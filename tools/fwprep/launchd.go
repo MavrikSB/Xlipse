@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 
 	"github.com/blacktop/go-plist"
 )
@@ -15,7 +16,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v8\n"
+const launchdPruneVersion = "p1-2-v9\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -287,13 +288,25 @@ var launchdReenabledLabels = []string{
 	"com.apple.mobile.lockdown",
 }
 
-// Poster (wallpaper) AppExtensions removed from launchd.plist's AppExtensions table. None:
-// the wallpaper PosterBoard shows is whichever poster the Data volume has chosen, which can be
-// one other than MercuryPosterExtension; with that poster's extension gone from the table the
-// Home Screen has no wallpaper (and a folder's backdrop, drawn from it, is blank). Keeping them
-// costs some boot time where PosterBoard starts them. The auto-removable proxy apps stay aside
-// (data.go).
-var launchdDisabledAppExtensions = []string{}
+// Poster (wallpaper) AppExtensions removed from launchd.plist's AppExtensions table:
+// PosterBoard starts one process per provider at boot, chosen or not, and on an 8 GB phone
+// that burst is a measurable share of the memory the boot ends with. MercuryPosterExtension
+// (the default) and the Legacy/Loading/Null fallbacks stay, as does whichever poster's
+// extension the Data volume has chosen (chosenPosterKeeps): with that one's extension gone
+// from the table the Home Screen would have no wallpaper (and a folder's backdrop, drawn from
+// it, blank). The auto-removable proxy apps stay aside (data.go).
+var launchdDisabledAppExtensions = []string{
+	"/System/Library/ExtensionKit/Extensions/AmbientPhotoFramePosterProvider.appex",
+	"/System/Library/ExtensionKit/Extensions/AvatarPosterExtension.appex",
+	"/System/Library/ExtensionKit/Extensions/ClockPosterExtension.appex",
+	"/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex",
+	"/System/Library/ExtensionKit/Extensions/DynamicBackgroundPosterExtension.appex",
+	"/System/Library/ExtensionKit/Extensions/GradientBackgroundPosterExtension.appex",
+	"/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex",
+	"/System/Library/Frameworks/ContactsUI.framework/PlugIns/MonogramPosterExtension.appex",
+	"/System/Library/PrivateFrameworks/AmbientUI.framework/PlugIns/InfographPoster.appex",
+	"/System/Library/PrivateFrameworks/ClockPoster.framework/PlugIns/ClockPosterExtension.appex",
+}
 
 // Daemons that keep their eager RunAtLoad through the prune. A client that asks for a Mach
 // service launchd only starts on demand gets an answer only if launchd can start it then;
@@ -371,9 +384,9 @@ func pruneLaunchdCache(root string) error {
 		return nil
 	}
 	if _, err := os.Stat(origPath); err == nil {
-		if b, err := os.ReadFile(stampPath); err == nil && string(b) == launchdPruneVersion {
-			return nil
-		}
+		// No stamp shortcut here: the poster selection can change after the stamp was
+		// written, and the consistency check below (cache vs. current selection) is what
+		// decides whether the cache stands. See pruneLaunchdCache's body.
 	} else if os.IsNotExist(err) {
 		origBytes, err := os.ReadFile(cachePath)
 		if err != nil {
@@ -401,7 +414,16 @@ func pruneLaunchdCache(root string) error {
 	}
 
 	watch := isWatch(root)
-	pruneLaunchdDocFor(doc, watch)
+	keep := chosenPosterKeeps(root, doc)
+	// The cache stands only if it is this prune version's and still holds exactly the
+	// poster extensions the current selection keeps: when the user picks a different
+	// wallpaper after the cache was made, the next boot (fwprep job) remakes it from
+	// .orig with the new choice kept, instead of leaving the chosen poster pruned.
+	if b, err := os.ReadFile(stampPath); err == nil && string(b) == launchdPruneVersion &&
+		posterCacheConsistent(cachePath, keep) {
+		return nil
+	}
+	pruneLaunchdDocFor(doc, watch, keep)
 	// iDroid's own jobs go into the same write: a cache made again from .orig never stands
 	// without them, whatever happens after this. (They are built for the phone's system.)
 	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok && !watch {
@@ -469,9 +491,106 @@ func disabledLabels(watch bool) []string {
 	return append(out, watchDisabledLabels...)
 }
 
-func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocFor(doc, false) }
+func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocFor(doc, false, nil) }
 
-func pruneLaunchdDocFor(doc map[string]any, watch bool) {
+// chosenPosterKeeps says which of the prunable poster extensions the Data volume has chosen
+// as its wallpaper (PosterBoard's preferences name the poster's extension by bundle
+// identifier or executable path, inside whatever structure it keeps them in): those stay in
+// the table, so the chosen wallpaper still draws.
+//
+// Fail-safe: a volume whose PosterBoard preferences exist but name no extension we recognize
+// (unreadable, or a selection recorded in a form the matcher does not know) keeps every
+// prunable provider — an unrecognized choice must not lose its wallpaper to this prune.
+// Only a volume with no PosterBoard preferences at all (fresh: the default
+// MercuryPosterExtension, not prunable, will be chosen) prunes the whole list.
+func chosenPosterKeeps(root string, doc map[string]any) map[string]bool {
+	keepAll := map[string]bool{}
+	for _, key := range launchdDisabledAppExtensions {
+		keepAll[key] = true
+	}
+	appex, ok := doc["AppExtensions"].(map[string]any)
+	if !ok {
+		return keepAll
+	}
+	var prefs []string
+	anyFile, anyParsed := false, false
+	for _, name := range []string{"com.apple.PosterBoard.plist", "com.apple.PosterBoard.unprotectedUserDefaults.plist"} {
+		raw, err := os.ReadFile(filepath.Join(root, "private/var/mobile/Library/Preferences", name))
+		if err != nil {
+			continue
+		}
+		anyFile = true
+		var v any
+		if _, err := plist.Unmarshal(raw, &v); err == nil {
+			anyParsed = true
+			collectStrings(v, &prefs)
+		}
+	}
+	if !anyFile {
+		return nil // fresh Data volume: nothing chosen yet, prune the list
+	}
+	if !anyParsed || len(prefs) == 0 {
+		return keepAll
+	}
+	keep := map[string]bool{}
+	for _, key := range launchdDisabledAppExtensions {
+		entry, _ := appex[key].(map[string]any)
+		info, _ := entry["_infoPlist"].(map[string]any)
+		bundleID, _ := info["CFBundleIdentifier"].(string)
+		exe, _ := entry["_executablePath"].(string)
+		for _, s := range prefs {
+			if (bundleID != "" && strings.Contains(s, bundleID)) || (exe != "" && strings.Contains(s, exe)) {
+				keep[key] = true
+				break
+			}
+		}
+	}
+	if len(keep) == 0 {
+		return keepAll // preferences exist, selection unrecognized: keep everything
+	}
+	return keep
+}
+
+// posterCacheConsistent says whether the cache at cachePath still holds exactly the prunable
+// poster extensions keep names (and nothing else of the prune list).
+func posterCacheConsistent(cachePath string, keep map[string]bool) bool {
+	raw, err := os.ReadFile(cachePath)
+	if err != nil {
+		return false
+	}
+	var doc map[string]any
+	if _, err := plist.Unmarshal(raw, &doc); err != nil {
+		return false
+	}
+	appex, ok := doc["AppExtensions"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, key := range launchdDisabledAppExtensions {
+		_, present := appex[key]
+		if present != keep[key] {
+			return false
+		}
+	}
+	return true
+}
+
+func collectStrings(v any, out *[]string) {
+	switch t := v.(type) {
+	case string:
+		*out = append(*out, t)
+	case []any:
+		for _, e := range t {
+			collectStrings(e, out)
+		}
+	case map[string]any:
+		for _, e := range t {
+			collectStrings(e, out)
+		}
+	}
+}
+
+func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]bool) {
 	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok {
 		disabled := map[string]bool{}
 		for _, l := range disabledLabels(watch) {
@@ -498,7 +617,9 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool) {
 	}
 	if appex, ok := doc["AppExtensions"].(map[string]any); ok {
 		for _, key := range launchdDisabledAppExtensions {
-			delete(appex, key)
+			if !keepAppex[key] {
+				delete(appex, key)
+			}
 		}
 	}
 }

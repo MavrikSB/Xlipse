@@ -49,12 +49,6 @@ final class DisplayLink {
         if (view == owner) setFrameRate(hz);
     }
 
-    static void boost() {
-        if (LOADED) hintBoost();
-    }
-
-    private static native void hintBoost();
-
     private static native void setSurface(Surface surface);
 
     private static native void setFrameRate(float hz);

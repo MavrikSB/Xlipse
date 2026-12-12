@@ -321,8 +321,17 @@ var watchCodePatches = []codePatch{
 	{0x1C3C03CFC, []uint32{0xD503237F}, []uint32{0xD65F03C0}},
 }
 
+var macCodePatches = []codePatch{
+	{0x181E8C00C, []uint32{0x39556108}, []uint32{0x52800008}},
+}
+
 var patchesByCache = map[string][]codePatch{
 	"5d2c3c24243038ad87c8de1e45cab89c": watchCodePatches,
+	"c208f2eb29b03d9eba5645fd90e37b16": macCodePatches,
+}
+
+var restoreForGPUByCache = map[string]bool{
+	"5d2c3c24243038ad87c8de1e45cab89c": true,
 }
 
 func selectCodePatches(dir string) {
@@ -339,12 +348,15 @@ func selectCodePatches(dir string) {
 	if _, err := f.ReadAt(uuid, 0x58); err != nil {
 		return
 	}
-	if p, ok := patchesByCache[fmt.Sprintf("%x", uuid)]; ok {
+	id := fmt.Sprintf("%x", uuid)
+	if p, ok := patchesByCache[id]; ok {
 		activePatches = p
-		replaced.Lock()
-		replaced.uuid = fmt.Sprintf("%x", uuid)
-		replaced.words = map[uint64]uint32{}
-		replaced.Unlock()
+		if restoreForGPUByCache[id] {
+			replaced.Lock()
+			replaced.uuid = id
+			replaced.words = map[uint64]uint32{}
+			replaced.Unlock()
+		}
 	}
 }
 
@@ -402,8 +414,12 @@ func saveAppsRestore(dir string) error {
 		return nil
 	}
 	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-	patches, ok := patchesByCache[strings.TrimPrefix(lines[0], "uuid ")]
-	if !ok || !strings.HasPrefix(lines[0], "uuid ") {
+	if !strings.HasPrefix(lines[0], "uuid ") {
+		return nil
+	}
+	id := strings.TrimPrefix(lines[0], "uuid ")
+	patches, ok := patchesByCache[id]
+	if !ok || !restoreForGPUByCache[id] || len(patches) < windowServerPatches {
 		return nil
 	}
 	server := map[uint64]bool{}
@@ -603,7 +619,21 @@ func prepareCacheFile(path string, o Options) error {
 }
 
 func mapFile(path string, fn func(b []byte) error) error {
+	var restoreMode os.FileMode
+	restore := false
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil && os.IsPermission(err) {
+		if st, serr := os.Stat(path); serr == nil && st.Mode().Perm()&0o200 == 0 {
+			if os.Chmod(path, st.Mode().Perm()|0o200) == nil {
+				restoreMode = st.Mode().Perm()
+				restore = true
+				f, err = os.OpenFile(path, os.O_RDWR, 0)
+			}
+		}
+	}
+	if restore {
+		defer os.Chmod(path, restoreMode)
+	}
 	if err != nil {
 		return err
 	}
@@ -664,6 +694,39 @@ func refreshWatchCachePatches(root string) error {
 		return err
 	}
 	return writeFileAtomic(stamp, []byte(watchCachePatchVersion))
+}
+
+const macCachePatchVersion = "mac-1\n"
+
+func refreshMacCachePatches(root string) error {
+	if !isMac(root) {
+		return nil
+	}
+	var dir string
+	for _, rel := range []string{
+		"System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld",
+		"System/Library/dyld",
+	} {
+		cand := filepath.Join(root, rel)
+		if _, err := os.Stat(filepath.Join(cand, "dyld_shared_cache_arm64e")); err == nil {
+			dir = cand
+			break
+		}
+	}
+	if dir == "" {
+		return nil
+	}
+	stamp := filepath.Join(root, "System/Library/Caches/idroid/cache-patches.version")
+	if b, err := os.ReadFile(stamp); err == nil && string(b) == macCachePatchVersion {
+		return nil
+	}
+	if err := patchCache(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
+		return err
+	}
+	return writeFileAtomic(stamp, []byte(macCachePatchVersion))
 }
 
 var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e(\.[0-9]+(\.dyld[a-z]+)?)?$`)

@@ -138,6 +138,27 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 		return nil, fmt.Errorf("no matching D27 profile for the available lenses")
 	}
 	profile["AVCaptureDevices"] = active
+	if common, ok := profile["AVCaptureDeviceCommonSettings"].(map[string]any); ok {
+		if _, ok := common["initialMemoryPoolSizeDistributionsMB"].(map[string]any); ok {
+			common["initialMemoryPoolSizeDistributionsMB"] = map[string]any{
+				"Default": 8, "RealTime": 24, "WriteCombine": 4,
+			}
+		}
+		for _, k := range []string{
+			"BackgroundBlurSupported", "BackgroundReplacementSupported",
+			"ReactionEffectsSupported", "StudioLightingSupported",
+			"smartCameraSupported", "softISPSupported",
+			"livePhotoVitalityScoringSupported", "objectDetectionSupported",
+			"faceTrackingSupported",
+		} {
+			if _, ok := common[k]; ok {
+				common[k] = false
+			}
+		}
+		if _, ok := common["SemanticRenderingVersion"]; ok {
+			common["SemanticRenderingVersion"] = 0
+		}
+	}
 	return plist.Marshal(profile, plist.BinaryFormat)
 }
 

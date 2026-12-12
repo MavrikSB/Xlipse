@@ -10,6 +10,7 @@ namespace idroid::kevent {
 trap::Sys kqueue_create();
 void socket_connecting(int fd);
 void fd_closed(int fd);
+void fd_replaced(int fd);
 trap::Sys workloop_ctl(const uint64_t* a);
 void reset_after_fork();
 trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a);

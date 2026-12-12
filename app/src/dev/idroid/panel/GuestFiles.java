@@ -23,7 +23,13 @@ final class GuestFiles {
     private GuestFiles() { }
 
     static void install(Context c, File root) {
-        if (Device.current(c) != Device.PHONE) {
+        Device device = Device.current(c);
+        if (device == Device.MAC) {
+            daemonJobs(c, root);
+            timeZone(root);
+            return;
+        }
+        if (!device.ios()) {
             daemonJobs(c, root);
             registry(c, root);
             return;

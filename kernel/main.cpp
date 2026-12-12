@@ -12,8 +12,11 @@
 
 #include "battery.h"
 #include "cpu_topo.h"
+#include "darwin.h"
 #include "gpu.h"
 #include "hostlink.h"
+#include "identity.h"
+#include "torch.h"
 #include "commpage.h"
 #include "loader.h"
 #include "log.h"
@@ -40,8 +43,8 @@ namespace {
 void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
-          "[--panel-port N] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... "
-          "[--scratch DIR] [--battery-socket PATH] "
+          "[--panel-port N] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... "
+          "[--scratch DIR] [--battery-socket PATH] [--torch-socket PATH] "
           "/guest/program [args...]\n");
   exit(2);
 }
@@ -81,6 +84,7 @@ int main(int argc, char** argv) {
   const char* gpu_host = nullptr;
   const char* scratch = nullptr;
   const char* battery_socket = nullptr;
+  const char* torch_socket = nullptr;
   int first_pid = -1;
   const char* envs[64];
   int nenv = 0;
@@ -113,7 +117,21 @@ int main(int argc, char** argv) {
     }
     else if (!strcmp(argv[i], "--pid") && i + 1 < argc) first_pid = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--panel-port") && i + 1 < argc) hostlink::g_port = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--panel") && i + 1 < argc) {
+      unsigned pw = 0, ph = 0, ppi = 0;
+      const int n = sscanf(argv[++i], "%ux%u@%u", &pw, &ph, &ppi);
+      if (n >= 2 && pw >= 320 && pw <= 4096 && ph >= 320 && ph <= 4096) {
+        iokit::g_panel_width = pw;
+        iokit::g_panel_height = ph;
+        if (n == 3 && ppi >= 120 && ppi <= 1000) iokit::g_panel_ppi = ppi;
+      }
+    }
     else if (!strcmp(argv[i], "--battery-socket") && i + 1 < argc) battery_socket = argv[++i];
+    else if (!strcmp(argv[i], "--touch-rotate") && i + 1 < argc) {
+      const int deg = atoi(argv[++i]);
+      if (deg == 0 || deg == 90 || deg == 180 || deg == 270) iokit::g_touch_rotate = deg;
+    }
+    else if (!strcmp(argv[i], "--torch-socket") && i + 1 < argc) torch_socket = argv[++i];
     else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {
       const int hz = atoi(argv[++i]);
       static char beat[40];
@@ -138,6 +156,7 @@ int main(int argc, char** argv) {
   log_init();
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
+  darwin::g_macos_ssv = identity::mac();
   {
     std::string d(root);
     size_t slash = d.find_last_of('/');
@@ -158,10 +177,13 @@ int main(int argc, char** argv) {
   }
   cpu_topo::init();
   shm::init();
+  iokit::init_panel_power();
   battery::init();
   iokit::init();
   if (battery_socket && hostlink::serve_battery(battery_socket) && !battery::wait_for_report())
     logf("ikernel: battery link: no initial reading");
+  torch::init();
+  if (torch_socket) hostlink::serve_torch(torch_socket);
   if (first_pid < 0) first_pid = strcmp(program, "/sbin/launchd") == 0 ? 1 : 100;
   ipc::init(first_pid);
   proc::init_first(first_pid);

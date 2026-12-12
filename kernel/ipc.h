@@ -21,7 +21,7 @@ int current_task();
 int32_t pid_of_task(int t);
 int task_create_for_spawn(int32_t pid, int parent_task);
 void become_task(int task);
-void task_destroy(int task);
+void task_destroy(int task, int32_t pid);
 uint32_t task_port_name(int task, int32_t pid = -1);
 int special_port_get(int task, int which, uint32_t* name);
 int special_port_set(int task, int which, uint32_t name);

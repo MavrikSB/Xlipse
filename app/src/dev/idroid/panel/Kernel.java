@@ -16,6 +16,7 @@ final class Kernel {
     private static final String TAG = "iDroid";
     private static final long PANEL_GONE_MS = 5000;
     static volatile int panelPort = PanelLink.PORT;
+    static volatile BootStats stats;
     private static Process process;
     private static volatile int generation;
     private static final Object bootLock = new Object();
@@ -35,12 +36,15 @@ final class Kernel {
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
         if (process != null && process.isAlive()) return State.RUNNING;
+        NetworkLink.start(c, home(c));
         panelPort = savedPort(c);
         if (panelAnswers()) return State.RUNNING;
         synchronized (bootLock) {
             killAll();
             ++generation;
         }
+        BootStats boot = new BootStats(android.os.SystemClock.elapsedRealtime(), DisplayLink.frames());
+        stats = boot;
         File home = home(c);
         java.util.List<String> extra = lines(new File(home, "ikernel.args"));
         Integer override = overridePort(extra);
@@ -53,11 +57,20 @@ final class Kernel {
         cmd.add(new File(home, "root").getPath());
         cmd.add("--battery-socket");
         cmd.add(BatteryLink.socketPath(c).getPath());
+        cmd.add("--torch-socket");
+        cmd.add(TorchLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));
-        boolean phone = Device.current(c) == Device.PHONE;
+        Device device = Device.current(c);
+        if (device == Device.MAC) {
+            int[] geom = Device.macPanelGeometry(c);
+            cmd.add("--panel");
+            cmd.add(geom[0] + "x" + geom[1] + "@" + geom[2]);
+            cmd.add("--touch-rotate");
+            cmd.add("0");
+        }
         java.util.List<String> gpu = Gpu.start(c, home);
         cmd.addAll(gpu);
-        if (phone && gpu.isEmpty()) {
+        if (device.ios() && gpu.isEmpty()) {
             cmd.add("--guest-env");
             cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
         }
@@ -66,6 +79,7 @@ final class Kernel {
             cmd.add(String.valueOf(port));
         }
         cmd.addAll(extra);
+        boolean requestsGpu = BootStats.requestsGpu(cmd);
         java.util.List<String> program = lines(new File(home, "ikernel.run"));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         try {
@@ -74,11 +88,17 @@ final class Kernel {
                     .redirectErrorStream(true)
                     .redirectOutput(new File(home, "ikernel.log"))
                     .start();
+            synchronized (boot) {
+                boot.launched = android.os.SystemClock.elapsedRealtime();
+                boot.child = process;
+                boot.gpu = requestsGpu;
+            }
             panelPort = port;
             savePort(c, port);
             Log.i(TAG, "booted: " + ikernel);
             return State.RUNNING;
         } catch (IOException e) {
+            synchronized (boot) { boot.failed = true; }
             Log.e(TAG, "cannot start ikernel", e);
             return State.FAILED;
         }
@@ -149,6 +169,7 @@ final class Kernel {
     static synchronized void switchTo(Context c, Device d) {
         if (process == null) panelPort = savedPort(c);
         killAll();
+        stats = null;
         process = null;
         long deadline = android.os.SystemClock.uptimeMillis() + PANEL_GONE_MS;
         while (panelAnswers() && android.os.SystemClock.uptimeMillis() < deadline)
@@ -157,7 +178,9 @@ final class Kernel {
     }
 
     static synchronized void shutdown() {
+        TorchLink.turnOff();
         killAll();
+        stats = null;
         process = null;
     }
 

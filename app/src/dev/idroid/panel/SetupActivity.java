@@ -50,6 +50,7 @@ public final class SetupActivity extends Activity {
     private ProgressBar progress;
     private TextView progressText, progressDetail;
     private String firmwareShape;
+    private boolean switching;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -89,6 +90,7 @@ public final class SetupActivity extends Activity {
         if (saved != null) step = Step.valueOf(saved.getString("step", Step.WELCOME.name()));
         else if (DownloadService.running()) step = Step.FIRMWARE;
         else if (Kernel.hasFirmware(this) && Setup.phantom(this) == Setup.Phantom.ON) step = Step.BACKGROUND;
+        else if (Setup.needsMacGuide(this)) step = Step.FIRST_BOOT;
         UpdateCheck.onLaunch(this);
     }
 
@@ -157,6 +159,73 @@ public final class SetupActivity extends Activity {
         title.setText(words(getText(R.string.welcome_title)));
         text(body, getString(R.string.welcome_body, Setup.bytes(FirmwareDownload.total(this))), 16, WHITE);
         next.setText(R.string.welcome_start);
+        TextView choose = text(body, getString(R.string.welcome_choose), 13, GREY);
+        choose.setPadding(0, dp(12), 0, 0);
+        Device current = Device.current(this);
+        for (Device d : Device.listed()) deviceRow(d, d == current);
+        next.setEnabled(!switching);
+    }
+
+    private void deviceRow(Device d, boolean chosen) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD);
+        bg.setCornerRadius(dp(12));
+        if (chosen) bg.setStroke(dp(2), GREEN);
+        row.setBackground(bg);
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(d.name);
+        name.setTextColor(WHITE);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        words.addView(name);
+        TextView detail = new TextView(this);
+        detail.setText(d.system + " " + d.version + " · " + (d.installed(this) ? getString(R.string.welcome_installed)
+                : getString(R.string.welcome_download, Setup.bytes(d.downloadTotal()))));
+        detail.setTextColor(GREY);
+        detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        words.addView(detail);
+        row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView mark = new TextView(this);
+        mark.setText(chosen ? "✓" : "");
+        mark.setTextColor(GREEN);
+        mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        mark.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(mark);
+        row.setContentDescription(d.name + ", " + detail.getText());
+        row.setSelected(chosen);
+        if (!chosen && !switching) row.setOnClickListener(v -> choose(d));
+        if (switching) row.setAlpha(0.5f);
+        body.addView(row, wrap(dp(8)));
+    }
+
+    private void choose(Device d) {
+        if (DownloadService.running()) {
+            android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (switching) return;
+        switching = true;
+        render();
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            Kernel.switchTo(app, d);
+            runOnUiThread(() -> {
+                switching = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (!Setup.needed(app)) {
+                    startActivity(new Intent(app, MainActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                    finish();
+                } else {
+                    render();
+                }
+            });
+        }, "choose device").start();
     }
 
     private void device() {
@@ -217,6 +286,9 @@ public final class SetupActivity extends Activity {
             boolean onlySpace = missing == null && kernel && xclipse != null;
             if (onlySpace) button(body, getString(R.string.retry), v -> render());
             else text(body, getString(R.string.device_unsupported), 16, RED);
+            if (onlySpace && !DownloadService.running() && !Kernel.hasFirmware(this)
+                    && FirmwareDownload.have(this) > 0)
+                button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
         }
         next.setEnabled(ok);
     }
@@ -419,12 +491,14 @@ public final class SetupActivity extends Activity {
 
         if (running) {
             button(body, getString(R.string.firmware_pause), v -> DownloadService.pause(this));
-        } else if (!Setup.storageOk(this)) {
+            return;
+        }
+        boolean started = FirmwareDownload.have(this) > 0;
+        if (!Setup.storageOk(this)) {
             text(body, getString(R.string.device_storage_low, Setup.bytes(Setup.freeStorage(this)),
                     Setup.bytes(Setup.storageNeeded(this))), 15, RED);
             button(body, getString(R.string.retry), v -> render());
         } else {
-            boolean started = FirmwareDownload.have(this) > 0;
             button(body, getString(started ? R.string.firmware_resume : R.string.firmware_download), v -> {
                 if (Build.VERSION.SDK_INT >= 33
                         && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -434,6 +508,19 @@ public final class SetupActivity extends Activity {
                 main.postDelayed(this::render, 100);
             });
         }
+        if (started) button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
+    }
+
+    private void cancelDownload() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(getString(R.string.firmware_cancel))
+                .setMessage(getString(R.string.firmware_cancel_detail, Setup.bytes(FirmwareDownload.have(this))))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.firmware_cancel_confirm, (dialog, which) -> {
+                    if (!DownloadService.running()) FirmwareDownload.delete(this);
+                    render();
+                })
+                .show();
     }
 
     @Override
@@ -490,7 +577,8 @@ public final class SetupActivity extends Activity {
 
     private void firstBoot() {
         title.setText(words(getText(R.string.first_boot_title)));
-        text(body, getText(R.string.first_boot_body), 16, WHITE);
+        boolean mac = Device.current(this) == Device.MAC;
+        text(body, getText(mac ? R.string.first_boot_body_mac : R.string.first_boot_body), 16, WHITE);
         boolean firmware = Kernel.hasFirmware(this);
         if (!firmware) text(body, getString(R.string.first_boot_no_firmware), 15, RED);
         next.setText(words(getText(R.string.first_boot_start)));

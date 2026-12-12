@@ -22,7 +22,6 @@ class Haptics implements HapticDetector.Sink {
     private static final int LONG_MS = 10_000;
     private static final int BEAT_MS = 32;
     private static final int BUMP = 64;
-    private static final int FAINTEST = 56;
     private static final int TAP_MS = 20;
     private static final AudioAttributes ATTRIBUTES = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME)
@@ -103,7 +102,12 @@ class Haptics implements HapticDetector.Sink {
     }
 
     private static int amplitude(float strength) {
-        return Math.max(1, Math.min(255, Math.round(255 * strength)));
+        return Math.max(1, Math.min(255, Math.round(255 * felt(strength))));
+    }
+
+    static float felt(float strength) {
+        float s = Math.max(0, Math.min(1, strength));
+        return 0.3f + 0.7f * (float) Math.sqrt(s);
     }
 
     @Override
@@ -112,7 +116,7 @@ class Haptics implements HapticDetector.Sink {
         if (primitives) {
             play(VibrationEffect.startComposition().addPrimitive(sharp && strength < 0.5f
                     ? VibrationEffect.Composition.PRIMITIVE_TICK : VibrationEffect.Composition.PRIMITIVE_CLICK,
-                    Math.max(0.05f, Math.min(1, strength))).compose());
+                    felt(strength)).compose());
             return;
         }
         if (Build.VERSION.SDK_INT >= 29) {
@@ -132,7 +136,7 @@ class Haptics implements HapticDetector.Sink {
     @Override
     public void sustain(float strength, float hz) {
         long now = SystemClock.uptimeMillis();
-        int a = amplitude ? Math.max(FAINTEST, amplitude((float) Math.sqrt(strength))) : VibrationEffect.DEFAULT_AMPLITUDE;
+        int a = amplitude ? amplitude(strength) : VibrationEffect.DEFAULT_AMPLITUDE;
         if (Math.abs(a - amplitudeNow) < 16 && until - now > 2 * HapticDetector.AGAIN_MS) return;
         play(VibrationEffect.createOneShot(LONG_MS, a));
         amplitudeNow = a;
@@ -148,7 +152,7 @@ class Haptics implements HapticDetector.Sink {
             return;
         }
         int hold = amplitudeNow;
-        int bump = Math.min(255, Math.max(hold + BUMP, amplitude((float) Math.sqrt(strength))));
+        int bump = Math.min(255, Math.max(hold + BUMP, amplitude(strength)));
         long ms = Math.max(20, Math.min(BEAT_MS, Math.round(2000 / Math.max(60f, hz))));
         play(VibrationEffect.createWaveform(new long[] {ms, LONG_MS}, new int[] {bump, hold}, -1));
         until = now + ms + LONG_MS;

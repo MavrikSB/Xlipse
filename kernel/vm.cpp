@@ -312,8 +312,10 @@ int map_anon(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, in
       addr = 0;
     }
     if (!addr) return 3;
-  } else if (!range_in_guest(addr, len) || (addr & (kPage - 1))) {
+  } else if (addr < kGuestLo || (addr & (kPage - 1))) {
     return 1;
+  } else if (!range_in_guest(addr, len)) {
+    return 3;
   } else if (!(flags & 0x4000) && !is_free(addr, len)) {
     return 3;
   }

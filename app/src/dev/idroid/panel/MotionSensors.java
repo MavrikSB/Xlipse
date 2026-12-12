@@ -2,6 +2,7 @@
 
 package dev.idroid.panel;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -10,6 +11,7 @@ import android.hardware.SensorManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.provider.Settings;
 
 final class MotionSensors implements SensorEventListener {
     static final int ACCELEROMETER = 1, GYRO = 2, MAGNETOMETER = 3, DEVICE_MOTION = 4, ORIENTATION = 5;
@@ -17,6 +19,7 @@ final class MotionSensors implements SensorEventListener {
     private static final float G = SensorManager.GRAVITY_EARTH;
 
     private final SensorManager manager;
+    private final ContentResolver resolver;
     private final PanelLink link;
     private final Sensor[] sensors = new Sensor[4];
     private final int[] micros = new int[6];
@@ -25,6 +28,7 @@ final class MotionSensors implements SensorEventListener {
 
     MotionSensors(Context context, PanelLink link) {
         this.link = link;
+        resolver = context.getContentResolver();
         manager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
         sensors[ACCELEROMETER] = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         sensors[GYRO] = first(Sensor.TYPE_GYROSCOPE_UNCALIBRATED, Sensor.TYPE_GYROSCOPE);
@@ -131,9 +135,17 @@ final class MotionSensors implements SensorEventListener {
     private final SensorEventListener orientation = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent e) {
-            float x = -e.values[0] / G, y = -e.values[1] / G, z = -e.values[2] / G;
+            int now = Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 0
+                    ? 1 : fromGravity(e.values);
+            if (now == held) return;
+            held = now;
+            link.sensor(e.timestamp - (SystemClock.elapsedRealtimeNanos() - System.nanoTime()), ORIENTATION, now, 0, 0);
+        }
+
+        private int fromGravity(float[] v) {
+            float x = -v[0] / G, y = -v[1] / G, z = -v[2] / G;
             float g = (float) Math.sqrt(x * x + y * y + z * z);
-            if (g < 0.8f || g > 1.2f) return;
+            if (g < 0.8f || g > 1.2f) return held;
             int now = held;
             if (Math.hypot(x, y) > 0.5f * g) {
                 double angle = Math.toDegrees(Math.atan2(x, -y));
@@ -145,9 +157,7 @@ final class MotionSensors implements SensorEventListener {
             } else if (Math.abs(z) > 0.9f * g) {
                 now = z < 0 ? 5 : 6;
             }
-            if (now == held) return;
-            held = now;
-            link.sensor(e.timestamp - (SystemClock.elapsedRealtimeNanos() - System.nanoTime()), ORIENTATION, now, 0, 0);
+            return now;
         }
 
         @Override

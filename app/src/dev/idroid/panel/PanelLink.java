@@ -25,6 +25,7 @@ final class PanelLink {
     private static final int DEVICE_MOTION = 0x4D444449;
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
+    static final int PAGE_KEYBOARD = 0x07, PAGE_CONSUMER = 0x0C;
     static final int USAGE_POWER = 0x30, USAGE_VOLUME_UP = 0xE9, USAGE_VOLUME_DOWN = 0xEA;
     static final int USAGE_HOME = 0x40;
 
@@ -112,7 +113,11 @@ final class PanelLink {
     }
 
     void key(int usage, boolean down) {
-        send(packet(KEY).putInt(0x0C).putInt(usage).putInt(down ? 1 : 0).putInt(0));
+        hidKey(PAGE_CONSUMER, usage, down);
+    }
+
+    void hidKey(int page, int usage, boolean down) {
+        send(packet(KEY).putInt(page).putInt(usage).putInt(down ? 1 : 0).putInt(0));
     }
 
     void ringer(boolean ring) {

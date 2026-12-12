@@ -25,6 +25,7 @@ final class Gpu {
     private static final String SOCKET = "@dev.xlipse.panel.gpu";
     private static final String BUNDLE = "assets/gpu/reims-graphics.bundle/";
     private static final String WATCH_BUNDLE = "assets/gpu-watch/reims-graphics.bundle/";
+    private static final String MAC_BUNDLE = "assets/gpu-mac/reims-graphics.bundle/";
     static final String HOST = "libgpuhost.so";
     static final String[] PROGRAMS = {HOST, "libreims_vgpu_compile.so", "libidroidrelay.so"};
 
@@ -34,6 +35,32 @@ final class Gpu {
     private static final String SHIM = "libidroid_vulkan.so";
     private static final String DRIVER = "gpu-driver";
 
+    enum TurnipMode {
+        SAFE(R.string.settings_turnip_safe, "TU_DEBUG=noubwc"),
+        UBWC_HINT(R.string.settings_turnip_ubwc_hint, "TU_DEBUG=", "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1"),
+        UBWC(R.string.settings_turnip_ubwc, "TU_DEBUG="),
+        SYSMEM(R.string.settings_turnip_sysmem, "TU_DEBUG=sysmem,noubwc");
+
+        private static final String PREF = "turnip_mode";
+        final int label;
+        private final String[] env;
+
+        TurnipMode(int label, String... env) {
+            this.label = label;
+            this.env = env;
+        }
+
+        static TurnipMode current(Context c) {
+            String saved = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getString(PREF, SAFE.name());
+            try { return valueOf(saved); }
+            catch (IllegalArgumentException e) { return SAFE; }
+        }
+
+        void save(Context c) {
+            c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putString(PREF, name()).apply();
+        }
+    }
+
     static List<String> start(Context c, File home) {
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, HOST);
@@ -41,9 +68,13 @@ final class Gpu {
         File dir = new File(home, "gpu"), log = new File(home, "gpu-host.log");
         new File(dir, "tmp").mkdirs();
         try {
-            if (!installBundle(c, Device.current(c) == Device.WATCH ? WATCH_BUNDLE : BUNDLE,
-                    new File(home, "root/System/Library/Extensions/reims-graphics.bundle"))) {
-                return Collections.emptyList();
+            Device device = Device.current(c);
+            File bundleDst = new File(home, "root/System/Library/Extensions/reims-graphics.bundle");
+            String bundleAsset = device == Device.WATCH ? WATCH_BUNDLE : device == Device.MAC ? MAC_BUNDLE : BUNDLE;
+            if (!installBundle(c, bundleAsset, bundleDst)) {
+                boolean hasMacBundle = device == Device.MAC
+                        && new File(bundleDst, "Contents/MacOS/reims-graphics").exists();
+                if (!hasMacBundle) return Collections.emptyList();
             }
             log.delete();
             boolean watch = Device.current(c) == Device.WATCH;
@@ -56,7 +87,10 @@ final class Gpu {
                 cmd.addAll(driver(c, turnip));
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
                 if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
-                if (Device.current(c) != Device.WATCH) {
+                if (device == Device.MAC) {
+                    int[] geom = Device.macPanelGeometry(c);
+                    Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);
+                } else if (device != Device.WATCH) {
                     int[] panel = panel(home);
                     if (panel != null)
                         Collections.addAll(cmd, "--mode", panel[0] + "x" + panel[1]);
@@ -119,8 +153,7 @@ final class Gpu {
     }
 
     private static List<Boolean> drivers(Context c, File home) {
-        File libs = new File(c.getApplicationInfo().nativeLibraryDir);
-        boolean carried = new File(libs, TURNIP).exists() && new File(libs, SHIM).exists();
+        boolean carried = carriesTurnip(c);
         boolean last = carried && home != null
                 && Kernel.lines(new File(home, DRIVER)).equals(java.util.Arrays.asList("turnip", stamp(c)));
         List<Boolean> order = new ArrayList<>();
@@ -129,10 +162,16 @@ final class Gpu {
         return order;
     }
 
+    static boolean carriesTurnip(Context c) {
+        File libs = new File(c.getApplicationInfo().nativeLibraryDir);
+        return new File(libs, TURNIP).exists() && new File(libs, SHIM).exists();
+    }
+
     private static List<String> driver(Context c, boolean turnip) {
         List<String> o = new ArrayList<>();
         if (!turnip) return o;
-        Collections.addAll(o, "--env", "TU_DEBUG=noubwc", "--driver", c.getApplicationInfo().nativeLibraryDir);
+        for (String env : TurnipMode.current(c).env) Collections.addAll(o, "--env", env);
+        Collections.addAll(o, "--driver", c.getApplicationInfo().nativeLibraryDir);
         return o;
     }
 
@@ -230,9 +269,11 @@ final class Gpu {
         File cameraProvider = new File(home, "root/System/Library/MediaCapture/ISP.mediacapture");
         if (!cameraProvider.isFile())
             Collections.addAll(o, "--gpu-not", "cameracaptured");
-        Collections.addAll(o, "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
-                "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
-                "--guest-env", "RB_DISABLE_GPU=1",
+        if (Device.current(c) != Device.MAC) {
+            Collections.addAll(o, "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
+                    "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
+        }
+        Collections.addAll(o, "--guest-env", "RB_DISABLE_GPU=1",
                 "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
         float fastest = 0;

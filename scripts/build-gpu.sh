@@ -89,6 +89,12 @@ build_bundle() {
     : > "$W/wire-version-$WIRE"
     codesign --force --sign - "$W"
     echo "built $W"
+    local M=$GPU_OUT/bundle-mac
+    rm -rf "$M"; mkdir -p "$M"
+    make -C "$SRC" -j"$JOBS" BUILD="$M/build" PACKAGE_ARCHS="arm64e arm64" package
+    cp -R "$M/build/package/reims-graphics.bundle" "$M/reims-graphics.bundle"
+    rm -rf "$M/build"
+    echo "built $M/reims-graphics.bundle"
 }
 
 build_host() {

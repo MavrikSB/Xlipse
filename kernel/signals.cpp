@@ -539,6 +539,7 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
     return;
   }
   if (sig == SIGSEGV && vm::write_held(reinterpret_cast<uint64_t>(si->si_addr))) return;
+  if (sig == SIGSEGV && memobj::on_remote_fault(reinterpret_cast<uint64_t>(si->si_addr))) return;
   if (sig == SIGSEGV && si->si_code == SEGV_ACCERR &&
       pc != reinterpret_cast<uint64_t>(si->si_addr) &&
       memobj::on_write_fault(reinterpret_cast<uint64_t>(si->si_addr))) return;
@@ -560,7 +561,20 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
       if (f[0] <= fp) break;
       fp = f[0];
     }
-    if (si->si_code <= 0) kevent::dump_recent();
+    if (si->si_code <= 0) {
+      for (auto& slot : g_live) {
+        ThreadHost* lt = slot.load(std::memory_order_acquire);
+        if (!lt) continue;
+        ucontext_t* guc = lt->in_call;
+        if (guc && vm::in_guest(guc->uc_mcontext.pc)) {
+          logf("  guest tid %d pc %#llx lr %#llx", lt->host_tid,
+               (unsigned long long)guc->uc_mcontext.pc,
+               (unsigned long long)guc->uc_mcontext.regs[30]);
+          log_guest_frames(guc->uc_mcontext.regs[29]);
+        }
+      }
+      kevent::dump_recent();
+    }
     signal(sig, SIG_DFL);
     return;
   }

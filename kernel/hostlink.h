@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 namespace idroid::hostlink {
@@ -28,6 +29,31 @@ void set_input_sink(InputSink sink);
 bool serve_battery(const char* path);
 void battery_before_fork();
 void battery_after_fork(bool child);
+
+bool serve_torch(const char* path);
+void torch_before_fork();
+void torch_after_fork(bool child);
+
+struct TorchSession {
+  int ls = -1;
+  int wake = -1;
+  uint32_t uid = 0;
+  int32_t self_host_pid = 0;
+  int client = -1;
+  int owner_pidfd = -1;
+  int32_t watched_pid = 0;
+  uint8_t rec[16] = {};
+  size_t have = 0;
+  uint32_t sent_cmd_gen = 0;
+
+  void clear_owner_watch();
+  bool sync_owner_watch(uint32_t op, int32_t owner_pid);
+  void drop_client();
+  void send_desired();
+  bool handle_poll(short ls_revents, short wake_revents, short client_revents, short owner_revents,
+                   int polled_client, int polled_owner_pidfd, int32_t polled_owner_pid);
+  void shutdown();
+};
 
 void power(bool on);
 

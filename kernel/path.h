@@ -18,4 +18,7 @@ int chdir(const char* guest);
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out = nullptr,
             const char* base_guest = nullptr);
 
+int link_fallback(const char* src, const char* dst, int error);
+int unlink_file(const char* name);
+
 }

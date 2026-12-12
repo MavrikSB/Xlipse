@@ -13,7 +13,7 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-const launchdPruneVersion = "p1-2-v9\n"
+const launchdPruneVersion = "p1-2-v11\n"
 
 var launchdDisabledLabels = []string{
 	"com.apple.fairplayd.H2",
@@ -181,7 +181,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.appmanagedfeaturesd",
 
 	"com.apple.rapportd",
-	"com.apple.sharingd",
 	"com.apple.cloudpaird",
 	"com.apple.coreservices.useractivityd",
 	"com.apple.carkitd",
@@ -200,8 +199,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.networkserviceproxy",
 	"com.apple.symptomsd",
 	"com.apple.pfd",
-	"com.apple.donotdisturbd",
-	"com.apple.liveactivitiesd",
 	"com.apple.mediaanalysisd",
 	"com.apple.photoanalysisd",
 
@@ -226,6 +223,9 @@ var launchdReenabledLabels = []string{
 	"com.apple.chronod",
 	"com.apple.locationd",
 	"com.apple.mobile.lockdown",
+	"com.apple.sharingd",
+	"com.apple.donotdisturbd",
+	"com.apple.liveactivitiesd",
 }
 
 var launchdDisabledAppExtensions = []string{
@@ -364,17 +364,21 @@ var watchDisabledLabels = []string{
 	"com.apple.locationd",
 }
 
-func isWatch(root string) bool {
+func productName(root string) string {
 	b, err := os.ReadFile(filepath.Join(root, "System/Library/CoreServices/SystemVersion.plist"))
 	if err != nil {
-		return false
+		return ""
 	}
 	var sv struct{ ProductName string }
 	if _, err := plist.Unmarshal(b, &sv); err != nil {
-		return false
+		return ""
 	}
-	return sv.ProductName == "Watch OS"
+	return sv.ProductName
 }
+
+func isWatch(root string) bool { return productName(root) == "Watch OS" }
+
+func isMac(root string) bool { return productName(root) == "macOS" }
 
 func disabledLabels(watch bool) []string {
 	if !watch {
@@ -571,6 +575,8 @@ func ownJobs(root string, lds map[string]any) bool {
 			"ProgramArguments": []any{"/usr/libexec/idroid-dns"},
 			"UserName":         "mobile",
 			"MachServices":     map[string]any{service: true},
+			"RunAtLoad":        true,
+			"KeepAlive":        true,
 		}
 		changed = changed || services[service] != nil || !reflect.DeepEqual(lds[dnsJobKey], job)
 		delete(services, service)
@@ -589,6 +595,9 @@ func jobCmd(args []string) error {
 	fl.Parse(args)
 	if *root == "" || fl.NArg() != 0 {
 		usage()
+	}
+	if isMac(*root) {
+		return refreshMacCachePatches(*root)
 	}
 	if err := disableDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root)); err != nil {
 		return err

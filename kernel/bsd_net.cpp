@@ -2,12 +2,14 @@
 
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <net/if.h>
 #include <netinet/tcp.h>
 #include <sys/eventfd.h>
 #include <sys/random.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -23,6 +25,7 @@
 #include "gen/trap_names.inc"
 #include "kevent.h"
 #include "log.h"
+#include "torch.h"
 #include "memobj.h"
 #include "path.h"
 #include "trap.h"
@@ -31,6 +34,7 @@
 namespace idroid { extern char g_exe_path[1024]; }
 
 namespace idroid::trap {
+bool net_lo_reconnect(int fd);
 namespace {
 using namespace idroid::gen;
 namespace d = idroid::darwin;
@@ -41,6 +45,25 @@ Sys host(long r) { return r < 0 ? Sys::fail(d::err(errno)) : Sys::ok(static_cast
 
 constexpr uint32_t kInterfaceIndex = 4;
 constexpr int kIpOutIf = 0x25e0;
+
+std::atomic<bool> g_has_routes{false};
+
+Sys open_route_socket(int type) {
+  if (type != SOCK_RAW) return Sys::fail(d::err(EPROTOTYPE));
+  int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+  if (fd < 0) return host(fd);
+  sockaddr_un name{};
+  name.sun_family = AF_UNIX;
+  sockaddr* addr = reinterpret_cast<sockaddr*>(&name);
+  socklen_t len = sizeof name;
+  if (bind(fd, addr, offsetof(sockaddr_un, sun_path)) || getsockname(fd, addr, &len) || connect(fd, addr, len)) {
+    int e = errno;
+    close(fd);
+    return Sys::fail(d::err(e));
+  }
+  g_has_routes = true;
+  return Sys::ok(fd);
+}
 
 constexpr int kInertBits = 1024;
 std::atomic<uint64_t> g_inert_ctl[kInertBits / 64];
@@ -90,11 +113,165 @@ constexpr uint32_t kDarwinUnixPath = 104;
 constexpr uint32_t kDarwinUnixSize = 2 + kDarwinUnixPath;
 constexpr uint32_t kAddressMax = kDarwinUnixSize;
 
+constexpr char kLoPrefix[] = "/udp";
+constexpr uint32_t kLoPrivileged = 1024;
+constexpr uint32_t kLoopback = 0x7f000001;
+
+struct LoDir {
+  int fd = -1;
+  ~LoDir() { if (fd >= 0) close(fd); }
+};
+
+bool lo_name(uint32_t port, sockaddr_un* un, socklen_t* len, LoDir& dir) {
+  un->sun_family = AF_UNIX;
+  int n;
+  if (strlen(path::shm_dir()) + sizeof kLoPrefix + 5 <= sizeof un->sun_path) {
+    n = snprintf(un->sun_path, sizeof un->sun_path, "%s%s%u", path::shm_dir(), kLoPrefix, port);
+  } else {
+    if (dir.fd < 0) dir.fd = open(path::shm_dir(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (dir.fd < 0) return false;
+    n = snprintf(un->sun_path, sizeof un->sun_path, "/proc/self/fd/%d/.%s%u", dir.fd, kLoPrefix, port);
+  }
+  if (n < 0 || static_cast<size_t>(n) >= sizeof un->sun_path) { errno = ENAMETOOLONG; return false; }
+  *len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + n + 1);
+  return true;
+}
+
+int lo_port(const char* name, size_t room) {
+  std::string_view p(name, strnlen(name, room));
+  std::string_view dir(path::shm_dir()), prefix(kLoPrefix);
+  if (p.starts_with(dir)) {
+    p.remove_prefix(dir.size());
+  } else {
+    constexpr std::string_view fds = "/proc/self/fd/";
+    if (!p.starts_with(fds)) return -1;
+    p.remove_prefix(fds.size());
+    size_t digits = p.find_first_not_of("0123456789");
+    if (!digits || digits == p.npos || p.substr(digits, 2) != "/.") return -1;
+    p.remove_prefix(digits + 2);
+  }
+  if (!p.starts_with(prefix) || p.size() == prefix.size()) return -1;
+  p.remove_prefix(prefix.size());
+  uint32_t port = 0;
+  for (char c : p) {
+    if (c < '0' || c > '9' || (port = port * 10 + (c - '0')) > 65535) return -1;
+  }
+  return static_cast<int>(port);
+}
+
+int lo_bound_port(int fd) {
+  sockaddr_un un{};
+  socklen_t len = sizeof un;
+  if (getsockname(fd, reinterpret_cast<sockaddr*>(&un), &len) != 0 || un.sun_family != AF_UNIX) return -1;
+  return lo_port(un.sun_path, len > offsetof(sockaddr_un, sun_path) ? len - offsetof(sockaddr_un, sun_path) : 0);
+}
+
+bool inet_udp(int fd) {
+  int v = 0;
+  socklen_t n = sizeof v;
+  if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &v, &n) != 0 || v != AF_INET) return false;
+  n = sizeof v;
+  return getsockopt(fd, SOL_SOCKET, SO_TYPE, &v, &n) == 0 && v == SOCK_DGRAM;
+}
+
+bool lo_stale(const sockaddr_un& un, socklen_t len) {
+  int probe = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  bool stale = probe >= 0 && connect(probe, reinterpret_cast<const sockaddr*>(&un), len) != 0 &&
+               errno == ECONNREFUSED;
+  if (probe >= 0) close(probe);
+  return stale;
+}
+
+std::atomic<uint16_t> g_lo_peers[65536]{};
+std::atomic<bool> g_has_loopback{false};
+
+int lo_convert(int fd, uint32_t port) {
+  if (mkdir(path::shm_dir(), 0777) != 0 && errno != EEXIST) return d::err(errno);
+  int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (s < 0) return d::err(errno);
+  for (int opt : {SO_RCVTIMEO, SO_SNDTIMEO}) {
+    timeval limit{};
+    socklen_t n = sizeof limit;
+    if (getsockopt(fd, SOL_SOCKET, opt, &limit, &n) == 0) setsockopt(s, SOL_SOCKET, opt, &limit, n);
+  }
+  LoDir dir;
+  sockaddr_un un{};
+  socklen_t len = 0;
+  uint32_t bound = 0;
+  int error = EADDRINUSE;
+  for (int attempt = 0; attempt < 64 && !bound; ++attempt) {
+    uint32_t p = port;
+    if (!p) {
+      uint16_t r = 0;
+      if (getrandom(&r, sizeof r, 0) != sizeof r) r = static_cast<uint16_t>(attempt * 977);
+      p = 49152 + r % 16384;
+    }
+    if (!lo_name(p, &un, &len, dir)) { error = errno; break; }
+    if (bind(s, reinterpret_cast<sockaddr*>(&un), len) == 0) { bound = p; break; }
+    if ((error = errno) != EADDRINUSE) break;
+    if (lo_stale(un, len) && unlink(un.sun_path) == 0 && bind(s, reinterpret_cast<sockaddr*>(&un), len) == 0) {
+      bound = p;
+      break;
+    }
+    if (port) break;
+  }
+  if (!bound) {
+    close(s);
+    return d::err(error);
+  }
+  std::vector<int> aliases;
+  struct stat old{};
+  if (fstat(fd, &old) != 0) {
+    int e = errno;
+    unlink(un.sun_path);
+    close(s);
+    return d::err(e);
+  }
+  {
+    if (DIR* dir = opendir("/proc/self/fd")) {
+      while (dirent* e = readdir(dir)) {
+        int other = atoi(e->d_name);
+        struct stat st{};
+        if (e->d_name[0] == '.' || other == fd || other == dirfd(dir) || other == s) continue;
+        if (fstat(other, &st) == 0 && st.st_ino == old.st_ino && st.st_dev == old.st_dev) aliases.push_back(other);
+      }
+      closedir(dir);
+    }
+  }
+  int status = fcntl(fd, F_GETFL);
+  if (status < 0 || ((status & O_NONBLOCK) && fcntl(s, F_SETFL, O_NONBLOCK) < 0)) {
+    int e = errno;
+    unlink(un.sun_path);
+    close(s);
+    return d::err(e);
+  }
+  g_lo_peers[bound] = 0;
+  g_has_loopback = true;
+  aliases.insert(aliases.begin(), fd);
+  for (size_t i = 0; i < aliases.size(); ++i) {
+    int flags = fcntl(aliases[i], F_GETFD);
+    struct stat current{};
+    bool same = flags >= 0 && !fstat(aliases[i], &current) &&
+                current.st_dev == old.st_dev && current.st_ino == old.st_ino;
+    if (!same || dup3(s, aliases[i], (flags & FD_CLOEXEC) ? O_CLOEXEC : 0) < 0) {
+      if (i) continue;
+      int e = same ? errno : EBADF;
+      unlink(un.sun_path);
+      close(s);
+      return d::err(e);
+    }
+    kevent::fd_replaced(aliases[i]);
+  }
+  close(s);
+  return 0;
+}
+
 struct Address {
   sockaddr_storage storage{};
   socklen_t len = sizeof storage;
   int dir = -1;
 
+  LoDir lo_dir;
   Address() = default;
   Address(const Address&) = delete;
   Address& operator=(const Address&) = delete;
@@ -151,7 +328,15 @@ struct Address {
   }
 
   void write(void* dst, uint32_t* size) {
-    if (storage.ss_family == AF_UNIX) return write_local(dst, size);
+    if (storage.ss_family == AF_UNIX) {
+      const auto& un = reinterpret_cast<const sockaddr_un&>(storage);
+      int port = lo_port(un.sun_path, len > offsetof(sockaddr_un, sun_path) ? len - offsetof(sockaddr_un, sun_path) : 0);
+      if (port < 0) return write_local(dst, size);
+      uint8_t in[16] = {16, 2, uint8_t(port >> 8), uint8_t(port), 127, 0, 0, 1};
+      memcpy(dst, in, std::min(*size, 16u));
+      *size = 16;
+      return;
+    }
     if (storage.ss_family != AF_INET && storage.ss_family != AF_INET6) {
       *size = 0;
       return;
@@ -187,9 +372,60 @@ struct Address {
   }
 };
 
+int lo_route(int fd, Address& dst, bool binding, bool* done) {
+  *done = false;
+  if (dst.storage.ss_family != AF_INET) return 0;
+  const auto& in = reinterpret_cast<const sockaddr_in&>(dst.storage);
+  uint32_t port = ntohs(in.sin_port), ip = ntohl(in.sin_addr.s_addr);
+  bool loop = ip == kLoopback;
+  if (!binding && !loop) {
+    int domain = 0;
+    socklen_t n = sizeof domain;
+    if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &n) == 0 && domain == AF_UNIX && lo_bound_port(fd) >= 0)
+      return d::err(ENETUNREACH);
+    return 0;
+  }
+  int own = lo_bound_port(fd);
+  if (binding) {
+    if (own >= 0) return d::EINVAL_;
+    if (!port || port >= kLoPrivileged || !loop || !inet_udp(fd)) return 0;
+    *done = true;
+    return lo_convert(fd, port);
+  }
+  if (own < 0) {
+    if (!port || port >= kLoPrivileged || !inet_udp(fd)) return 0;
+    sockaddr_in self{};
+    socklen_t self_len = sizeof self;
+    uint32_t keep = getsockname(fd, reinterpret_cast<sockaddr*>(&self), &self_len) == 0 &&
+                    self.sin_family == AF_INET ? ntohs(self.sin_port) : 0;
+    int e = lo_convert(fd, keep);
+    if (e && keep) e = lo_convert(fd, 0);
+    if (e) return e;
+  }
+  auto& un = reinterpret_cast<sockaddr_un&>(dst.storage);
+  return lo_name(port, &un, &dst.len, dst.lo_dir) ? 0 : d::err(errno);
+}
+
+bool lo_routed(const Address& dst) { return dst.storage.ss_family == AF_UNIX && dst.dir < 0 && lo_port(
+    reinterpret_cast<const sockaddr_un&>(dst.storage).sun_path, sizeof(sockaddr_un) - offsetof(sockaddr_un, sun_path)) >= 0; }
+
+Sys lo_sent(const Address& dst, bool dgram, long r, size_t size) {
+  if (r < 0 && (errno == ENOENT || errno == ECONNREFUSED) && lo_routed(dst)) return Sys::ok(size);
+  return sent(dgram, r);
+}
+
+Sys lo_connected(int fd, const Address& dst, Sys r) {
+  if (!lo_routed(dst)) return r;
+  int own = lo_bound_port(fd);
+  int port = lo_port(reinterpret_cast<const sockaddr_un&>(dst.storage).sun_path, sizeof(sockaddr_un::sun_path));
+  if (own >= 0 && port > 0) g_lo_peers[own] = static_cast<uint16_t>(port);
+  if (r.err == d::err(ENOENT)) return Sys::fail(d::err(ECONNREFUSED));
+  return r;
+}
+
 int message_flags(uint32_t flags) {
-  return ((flags & 2) ? MSG_PEEK : 0) | ((flags & 0x40) ? MSG_WAITALL : 0) |
-         ((flags & 0x80) ? MSG_DONTWAIT : 0);
+  return ((flags & 0x1) ? MSG_OOB : 0) | ((flags & 2) ? MSG_PEEK : 0) |
+         ((flags & 0x40) ? MSG_WAITALL : 0) | ((flags & 0x80) ? MSG_DONTWAIT : 0);
 }
 
 constexpr int kDarwinSolSocket = 0xffff;
@@ -215,6 +451,7 @@ int control_to_host(uint64_t addr, uint32_t len, std::vector<uint8_t>& out) {
     for (uint32_t i = 0; i < count; ++i) {
       int fd;
       memcpy(&fd, p + at + kDarwinCmsgHeader + 4 * i, 4);
+      if (torch::is_writable_fd(fd)) return d::EPERM_;
       fds.push_back(fd);
     }
     at += darwin_cmsg_align(clen);
@@ -284,6 +521,9 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
       if (!vm::range_in_guest(h.name, std::min(h.name_len, kAddressMax))) return Sys::fail(d::EFAULT_);
     } else if (int e = peer.read(h.name, h.name_len)) {
       return Sys::fail(e);
+    } else {
+      bool done;
+      if (int e2 = lo_route(fd, peer, false, &done)) return Sys::fail(e2);
     }
     msg.msg_name = peer.ptr();
     msg.msg_namelen = peer.len;
@@ -297,7 +537,11 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
     }
     bool dgram = local_dgram(fd);
     int sflags = flags | MSG_NOSIGNAL | (is_inert_ctl(fd) || dgram ? MSG_DONTWAIT : 0);
-    return sent(dgram, sendmsg(fd, &msg, sflags));
+    size_t size = 0;
+    for (int32_t i = 0; i < h.count; ++i) size += h.iov[i].iov_len;
+    long r = sendmsg(fd, &msg, sflags);
+    if (r < 0 && !h.name && net_lo_reconnect(fd)) r = sendmsg(fd, &msg, sflags);
+    return lo_sent(peer, dgram, r, size);
   }
   uint32_t control_room = h.control ? h.control_len : 0;
   if (control_room) {
@@ -348,6 +592,7 @@ Sys open_socket(int domain, int type, int protocol) {
     if (fd >= 0) set_inert_ctl(fd, false);
     return host(fd);
   }
+  if (domain == 17) return open_route_socket(type);
   if (domain == 32 && protocol == 1) {
     int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (fd >= 0) set_inert_ctl(fd, false);
@@ -425,7 +670,7 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
     }
     return Sys::ok();
   }
-  if (domain != AF_INET && domain != AF_INET6) {
+  if (domain != AF_INET && domain != AF_INET6 && !(domain == AF_UNIX && level == 0xffff && lo_bound_port(fd) >= 0)) {
     if (get && a[3] && a[4]) {
       if (!vm::range_in_guest(a[4], sizeof(uint32_t))) return Sys::fail(d::EFAULT_);
       uint32_t n = std::min(*gp<uint32_t>(a[4]), 4096u);
@@ -585,6 +830,7 @@ Sys necp_action(const uint64_t* a) {
   }
 }
 void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t cap, size_t* len) {
+  if (name_len && name[name_len - 1] == '.') --name_len;
   if (cap < 4 || name_len == 0 || name_len > 253) return;
   char host[256];
   memcpy(host, name, name_len);
@@ -737,7 +983,47 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
 }
 }
 
+bool net_loopback(const sockaddr_storage& addr) { return loopback(addr); }
+
+bool net_route_fd(int fd) {
+  if (!g_has_routes) return false;
+  sockaddr_un local{}, peer{};
+  socklen_t len = sizeof local, n = sizeof peer;
+  return getsockname(fd, reinterpret_cast<sockaddr*>(&local), &len) == 0 &&
+         local.sun_family == AF_UNIX && len > offsetof(sockaddr_un, sun_path) + 1 &&
+         len <= sizeof local && !local.sun_path[0] &&
+         getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &n) == 0 && n == len &&
+         !memcmp(&local, &peer, len);
+}
+
 void net_fd_closed(int fd) { set_inert_ctl(fd, false); }
+
+int net_lo_closing(int fd) { return g_has_loopback ? lo_bound_port(fd) : -1; }
+
+bool net_lo_reconnect(int fd) {
+  int error = errno;
+  if (error != ECONNREFUSED && error != ENOTCONN) return false;
+  int own = g_has_loopback ? lo_bound_port(fd) : -1;
+  int port = own < 0 ? 0 : g_lo_peers[own].load();
+  if (!port) {
+    errno = error;
+    return false;
+  }
+  LoDir dir;
+  sockaddr_un un{};
+  socklen_t len = 0;
+  if (lo_name(static_cast<uint32_t>(port), &un, &len, dir) && connect(fd, reinterpret_cast<sockaddr*>(&un), len) == 0)
+    return true;
+  errno = ECONNREFUSED;
+  return false;
+}
+
+void net_lo_closed(int port) {
+  LoDir dir;
+  sockaddr_un un{};
+  socklen_t len = 0;
+  if (port >= 0 && lo_name(static_cast<uint32_t>(port), &un, &len, dir) && lo_stale(un, len)) unlink(un.sun_path);
+}
 
 Sys resolve4(const uint64_t* a) {
   if (!a[5] || a[5] > 254) return Sys::fail(d::EINVAL_);
@@ -745,7 +1031,8 @@ Sys resolve4(const uint64_t* a) {
     return Sys::fail(d::EFAULT_);
   const char* name = gp<char>(a[4]);
   for (size_t i = 0; i < a[5]; ++i)
-    if (static_cast<unsigned char>(name[i]) <= ' ') return Sys::fail(d::EINVAL_);
+    if (static_cast<unsigned char>(name[i]) <= ' ' || name[i] == '"' || name[i] == '\\')
+      return Sys::fail(d::EINVAL_);
   auto* len = gp<size_t>(a[3]);
   size_t cap = *len;
   *len = 0;
@@ -826,9 +1113,13 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       }
       if (!e && ep.src) {
         e = src.read(ep.src, ep.src_len, true);
-        if (!e && bind(fd, src.ptr(), src.len) < 0) e = d::err(errno);
+        bool done = false;
+        if (!e) e = lo_route(fd, src, true, &done);
+        if (!e && !done && bind(fd, src.ptr(), src.len) < 0) e = d::err(errno);
       }
-      *out = e ? Sys::fail(e) : connect_socket(fd, dst);
+      bool done;
+      if (!e) e = lo_route(fd, dst, false, &done);
+      *out = e ? Sys::fail(e) : lo_connected(fd, dst, connect_socket(fd, dst));
       if (!out->err || out->err == d::EINPROGRESS_) {
         if (a[6]) *gp<size_t>(a[6]) = 0;
         if (a[7]) *gp<uint32_t>(a[7]) = 1;
@@ -841,7 +1132,12 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       if (e == d::EAFNOSUPPORT_ && n != B_bind && gp<uint8_t>(a[1])[1] == 32)
         *out = Sys::ok();
       else if (e) *out = Sys::fail(e);
-      else *out = n == B_bind ? host(bind(fd, addr.ptr(), addr.len)) : connect_socket(fd, addr);
+      else {
+        bool done = false;
+        if ((e = lo_route(fd, addr, n == B_bind, &done))) *out = Sys::fail(e);
+        else if (done) *out = Sys::ok();
+        else *out = n == B_bind ? host(bind(fd, addr.ptr(), addr.len)) : lo_connected(fd, addr, connect_socket(fd, addr));
+      }
       return true;
     }
     case B_getsockname: case B_getpeername: case B_recvfrom: case B_recvfrom_nocancel: {
@@ -870,17 +1166,33 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_sendto: case B_sendto_nocancel: {
+      if (torch::is_inherited_writable(fd)) {
+        *out = Sys::fail(d::EPERM_);
+        return true;
+      }
       Address addr;
       int e = a[4] ? addr.read(a[4], a[5]) : 0;
+      bool done;
+      if (!e && a[4]) e = lo_route(fd, addr, false, &done);
       bool dgram = !e && local_dgram(fd);
       int sflags = MSG_NOSIGNAL | message_flags(a[3]) | (is_inert_ctl(fd) || dgram ? MSG_DONTWAIT : 0);
-      *out = e ? Sys::fail(e) : sent(dgram, sendto(fd, gp<void>(a[1]), a[2], sflags,
-                                                   a[4] ? addr.ptr() : nullptr, a[4] ? addr.len : 0));
+      auto send = [&] {
+        return sendto(fd, gp<void>(a[1]), a[2], sflags, a[4] ? addr.ptr() : nullptr, a[4] ? addr.len : 0);
+      };
+      long r = e ? -1 : send();
+      if (!e && r < 0 && !a[4] && net_lo_reconnect(fd)) r = send();
+      *out = e ? Sys::fail(e) : lo_sent(addr, dgram, r, a[2]);
       return true;
     }
-    case B_sendmsg: case B_sendmsg_nocancel: case B_recvmsg: case B_recvmsg_nocancel:
-      *out = socket_message(fd, a[1], message_flags(a[2]), n == B_recvmsg || n == B_recvmsg_nocancel);
+    case B_sendmsg: case B_sendmsg_nocancel: case B_recvmsg: case B_recvmsg_nocancel: {
+      const bool recv = n == B_recvmsg || n == B_recvmsg_nocancel;
+      if (!recv && torch::is_inherited_writable(fd)) {
+        *out = Sys::fail(d::EPERM_);
+        return true;
+      }
+      *out = socket_message(fd, a[1], message_flags(a[2]), recv);
       return true;
+    }
     case B_listen: *out = listen_socket(fd, static_cast<int>(a[1])); return true;
     case B_accept: case B_accept_nocancel: *out = accept_socket(fd, a[1], a[2]); return true;
     case B_shutdown: *out = host(shutdown(fd, a[1])); return true;

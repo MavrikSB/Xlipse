@@ -32,7 +32,7 @@ final class Setup {
     static long storageNeededLocal(Context c) {
         return storageNeededWhole(c) - FirmwareDownload.total(c);
     }
-    static final long MEMORY_RECOMMENDED = 7L << 30;
+    static final long MEMORY_RECOMMENDED = (6L << 30) + 1;
     private static final String[] CPU_REQUIRED = {"atomics"};
     private static final String[] CPU_EMULATED = {"lrcpc", "jscvt", "paca", "pacg"};
 
@@ -42,18 +42,32 @@ final class Setup {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    private static File macGuideSeenFile(Context c) {
+        return new File(Kernel.home(c), "mac-guide-seen");
+    }
+
+    static boolean needsMacGuide(Context c) {
+        return Device.current(c) == Device.MAC && Kernel.hasFirmware(c) && !macGuideSeenFile(c).exists();
+    }
+
     static boolean needed(Context c) {
         if (!Kernel.hasFirmware(c)) return true;
         if (new File(Kernel.home(c), "setup-by-script").exists()) return false;
+        if (needsMacGuide(c)) return true;
         return !prefs(c).getBoolean(DONE, false) || phantom(c) == Phantom.ON;
     }
 
     static void markDone(Context c) {
         prefs(c).edit().putBoolean(DONE, true).apply();
+        if (Device.current(c) == Device.MAC) {
+            try {
+                macGuideSeenFile(c).createNewFile();
+            } catch (IOException ignored) { }
+        }
     }
 
     static boolean firstBoot(Context c) {
-        if (Device.current(c) != Device.PHONE) return false;
+        if (!Device.current(c).ios()) return false;
         return !new File(Kernel.home(c), "root/private/var/mobile/Library/SpringBoard/IconState.plist").exists();
     }
 

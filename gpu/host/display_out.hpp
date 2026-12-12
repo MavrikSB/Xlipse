@@ -4,6 +4,7 @@
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #include <media/NdkImageReader.h>
+#include <reims_vgpu.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -28,21 +29,8 @@ class DisplayOut {
 
   bool start(uint32_t width, uint32_t height, const std::string& relay) {
     width_ = width, height_ = height, relay_ = relay;
-    const uint64_t usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
-    media_status_t r = AImageReader_newWithUsage(static_cast<int32_t>(width), static_cast<int32_t>(height),
-                                                 AIMAGE_FORMAT_RGBA_8888, usage, kImages, &reader_);
-    if (r != AMEDIA_OK || !reader_) {
-      say_("the display: no image reader (%d)", r);
-      return false;
-    }
-    AImageReader_ImageListener listener = {this, [](void* ctx, AImageReader*) {
-                                             static_cast<DisplayOut*>(ctx)->image_available();
-                                           }};
-    AImageReader_setImageListener(reader_, &listener);
-    if (AImageReader_getWindow(reader_, &window_) != AMEDIA_OK || !window_) {
-      say_("the display: the image reader has no window");
-      return false;
-    }
+    reader_ = make_reader(&window_);
+    if (!reader_) return false;
     std::thread([this] { link_loop(); }).detach();
     return true;
   }
@@ -53,7 +41,7 @@ class DisplayOut {
 
   bool showing() {
     std::lock_guard<std::mutex> hold(lock_);
-    return link_ >= 0 && showing_;
+    return link_ >= 0 && showing_ && !retired_;
   }
 
   void note_presented() {
@@ -64,27 +52,72 @@ class DisplayOut {
  private:
   static constexpr int32_t kImages = 8;
 
+  AImageReader* make_reader(ANativeWindow** window) {
+    const uint64_t usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
+    AImageReader* reader = nullptr;
+    media_status_t result = AImageReader_newWithUsage(static_cast<int32_t>(width_), static_cast<int32_t>(height_),
+                                                      AIMAGE_FORMAT_RGBA_8888, usage, kImages, &reader);
+    if (result != AMEDIA_OK || !reader) {
+      say_("the display: no image reader (%d)", result);
+      return nullptr;
+    }
+    AImageReader_ImageListener listener = {this, [](void* ctx, AImageReader* source) {
+                                             static_cast<DisplayOut*>(ctx)->image_available(source);
+                                           }};
+    if (AImageReader_getWindow(reader, window) != AMEDIA_OK || !*window ||
+        AImageReader_setImageListener(reader, &listener) != AMEDIA_OK) {
+      say_("the display: cannot set up the image reader");
+      AImageReader_delete(reader);
+      return nullptr;
+    }
+    return reader;
+  }
+
+  bool replace_reader() {
+    ANativeWindow* next_window = nullptr;
+    AImageReader* next = make_reader(&next_window);
+    if (!next) return false;
+    {
+      std::lock_guard<std::mutex> hold(lock_);
+      next_reader_ = next;
+    }
+    const bool replaced = rvg_android_replace_native_window(next_window);
+    AImageReader* discard = next;
+    {
+      std::lock_guard<std::mutex> hold(lock_);
+      next_reader_ = nullptr;
+      if (replaced) {
+        discard = reader_;
+        reader_ = next;
+        held_.clear();
+        retired_ = false;
+      }
+    }
+    AImageReader_delete(discard);
+    return replaced;
+  }
+
   static double now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   }
 
-  void image_available() {
+  void image_available(AImageReader* source) {
     std::unique_lock<std::mutex> hold(lock_);
-    if (held_.size() == kImages) {
+    if (source == reader_ && held_.size() == kImages) {
       ++waited_;
-      image_released_.wait(hold, [&] { return held_.size() < kImages; });
+      image_released_.wait(hold, [&] { return held_.size() < kImages || retired_ || source != reader_; });
     }
+    if (source != next_reader_ && (source != reader_ || retired_)) return;
     AImage* image = nullptr;
     int fence = -1;
-    media_status_t r = AImageReader_acquireNextImageAsync(reader_, &image, &fence);
+    media_status_t r = AImageReader_acquireNextImageAsync(source, &image, &fence);
     if (r != AMEDIA_OK || !image) {
       if (++failures_ <= 5) say_("the display: no image of a presented frame (%d)", r);
       return;
     }
     AHardwareBuffer* buffer = nullptr;
     if (link_ < 0 || !showing_ || AImage_getHardwareBuffer(image, &buffer) != AMEDIA_OK || !buffer) {
-      if (fence >= 0) close(fence);
-      AImage_delete(image);
+      AImage_deleteAsync(image, fence);
       ++dropped_;
       return;
     }
@@ -103,7 +136,8 @@ class DisplayOut {
     const uint32_t seq = ++seq_;
     if (ok) {
       DisplayPacket p = {kDisplayFrame, static_cast<uint32_t>(id), static_cast<uint32_t>(id >> 32), seq,
-                         fence >= 0 ? 1u : 0u};
+                         (fence >= 0 ? kDisplayAcquireFence : 0u) |
+                             (release_fences_ ? kDisplayReleaseFences : 0u)};
       iovec iov = {&p, sizeof p};
       msghdr msg = {};
       msg.msg_iov = &iov;
@@ -120,12 +154,13 @@ class DisplayOut {
       }
       ok = sendmsg(link_, &msg, MSG_NOSIGNAL) == static_cast<ssize_t>(sizeof p);
     }
-    if (fence >= 0) close(fence);
     if (!ok) {
-      AImage_delete(image);
+      shutdown(link_, SHUT_RDWR);
+      AImage_deleteAsync(image, fence);
       ++dropped_;
       return;
     }
+    if (fence >= 0) close(fence);
     held_[seq] = image;
     ++frames_;
     const double t = now();
@@ -136,14 +171,6 @@ class DisplayOut {
           frames_, t - since_, presented_, released_, dropped_, waited_, held_.size());
       since_ = t, frames_ = presented_ = released_ = dropped_ = waited_ = 0;
     }
-  }
-
-  void forget_link() {
-    for (auto& [seq, image] : held_) AImage_delete(image);
-    held_.clear();
-    image_released_.notify_one();
-    sent_.clear();
-    showing_ = false;
   }
 
   void link_loop() {
@@ -174,38 +201,84 @@ class DisplayOut {
       }
       for (;;) {
         DisplayPacket p;
+        iovec iov = {&p, sizeof p};
+        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+        msghdr msg = {};
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = control;
+        msg.msg_controllen = sizeof control;
         ssize_t n;
-        do n = recv(sv[0], &p, sizeof p, 0);
+        do n = recvmsg(sv[0], &msg, MSG_CMSG_CLOEXEC);
         while (n < 0 && errno == EINTR);
-        if (n != static_cast<ssize_t>(sizeof p)) break;
+        int fence = -1;
+        size_t descriptors = 0;
+        for (cmsghdr* c = n > 0 ? CMSG_FIRSTHDR(&msg) : nullptr; c; c = CMSG_NXTHDR(&msg, c)) {
+          if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+          const size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+          descriptors += count;
+          for (size_t i = 0; i < count; ++i) {
+            int fd;
+            memcpy(&fd, CMSG_DATA(c) + i * sizeof(int), sizeof fd);
+            if (fence < 0) fence = fd;
+            else close(fd);
+          }
+        }
+        const bool received = n == static_cast<ssize_t>(sizeof p) && !(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
+        const bool released = received && p.magic == kDisplayReleased;
+        const bool with_fence = released && p.b == kDisplayReleaseFence;
+        if (!received || (released && p.b && !with_fence) || descriptors != static_cast<size_t>(with_fence)) {
+          if (fence >= 0) close(fence);
+          if (n > 0) say_("the display: incomplete release packet");
+          break;
+        }
         std::lock_guard<std::mutex> hold(lock_);
-        if (p.magic == kDisplayReleased) {
+        if (released) {
           auto it = held_.find(p.a);
           if (it != held_.end()) {
-            AImage_delete(it->second);
+            AImage_deleteAsync(it->second, fence);
+            fence = -1;
             held_.erase(it);
             image_released_.notify_one();
             ++released_;
           }
         } else if (p.magic == kDisplayShowing) {
-          const bool showing = p.a != 0;
+          const bool compatible = p.c == kDisplayVersion;
+          const bool showing = compatible && p.a != 0;
           if (showing != showing_) say_("the display: the app %s", showing ? "shows it" : "has no surface");
-          if (!showing) forget_link();
+          release_fences_ = compatible && p.b != 0;
           showing_ = showing;
         }
+        if (fence >= 0) close(fence);
       }
+      shutdown(sv[0], SHUT_RDWR);
+      bool retired;
       {
         std::lock_guard<std::mutex> hold(lock_);
         if (showing_) say_("the display: the app is gone");
         link_ = -1;
-        forget_link();
+        showing_ = false;
+        release_fences_ = false;
+        sent_.clear();
+        retired = retired_ = !held_.empty();
+        image_released_.notify_one();
       }
       close(sv[0]);
       int status = 0;
-      waitpid(pid, &status, 0);
+      pid_t ended;
+      do ended = waitpid(pid, &status, 0);
+      while (ended < 0 && errno == EINTR);
+      if (ended < 0) {
+        say_("the display: waiting for the relay failed (%s)", strerror(errno));
+        return;
+      }
       if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0 && WEXITSTATUS(status) != 3)) {
         say_("the display: the relay cannot run (%s: status %#x); frames go the panel link's way", relay_.c_str(),
             status);
+        return;
+      }
+      if (retired && !replace_reader()) {
+        say_("the display: cannot replace the retired queue; frames go the panel link's way");
         return;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -215,13 +288,16 @@ class DisplayOut {
   void (*say_)(const char* fmt, ...);
   uint32_t width_ = 0, height_ = 0;
   std::string relay_;
-  AImageReader* reader_ = nullptr;
   ANativeWindow* window_ = nullptr;
 
   std::mutex lock_;
+  AImageReader* reader_ = nullptr;
+  AImageReader* next_reader_ = nullptr;
   std::condition_variable image_released_;
   int link_ = -1;
   bool showing_ = false;
+  bool release_fences_ = false;
+  bool retired_ = false;
   std::set<uint64_t> sent_;
   std::map<uint32_t, AImage*> held_;
   uint32_t seq_ = 0;

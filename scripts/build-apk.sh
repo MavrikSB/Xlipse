@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
 BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
 JAR="$SDK/platforms/android-36/android.jar"
+[ -f "$JAR" ] || JAR="$(ls "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)"
 O=build/apk
 if [ -z "$VERSION_NAME" ]; then
   VERSION_NAME="$(git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null | sed 's/^v//')"
@@ -30,19 +31,29 @@ CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1
   -landroid -lnativewindow -llog -ldl
 "$CC" -O2 -Wall -Wextra -fPIE -pie -o "$O/lib/arm64-v8a/libidroidrelay.so" tools/display-relay.c
 (cd "$O" && zip -q base.apk lib/arm64-v8a/libikernel.so lib/arm64-v8a/libidroidpanel.so lib/arm64-v8a/libidroidrelay.so)
-if [ -f build/gpu/host/bin/gpu-host ] && [ -d build/gpu/bundle/reims-graphics.bundle ]; then
+if [ -f build/gpu/host/bin/gpu-host ] && { [ -d build/gpu/bundle/reims-graphics.bundle ] || [ -d build/gpu/bundle-mac/reims-graphics.bundle ]; }; then
   STRIP="$(dirname "$CC")/llvm-strip"
   "$STRIP" -o "$O/lib/arm64-v8a/libgpuhost.so" build/gpu/host/bin/gpu-host
   "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu.so" build/gpu/host/lib/libreims_vgpu.so
   "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu_compile.so" build/gpu/host/bin/reims-vgpu-compile
-  mkdir -p "$O/assets/gpu"
-  cp -R build/gpu/bundle/reims-graphics.bundle "$O/assets/gpu/"
+  GPU_ASSETS=""
+  if [ -d build/gpu/bundle/reims-graphics.bundle ]; then
+    mkdir -p "$O/assets/gpu"
+    cp -R build/gpu/bundle/reims-graphics.bundle "$O/assets/gpu/"
+    GPU_ASSETS="$GPU_ASSETS assets/gpu"
+  fi
   if [ -d build/gpu/bundle-watch/reims-graphics.bundle ]; then
     mkdir -p "$O/assets/gpu-watch"
     cp -R build/gpu/bundle-watch/reims-graphics.bundle "$O/assets/gpu-watch/"
+    GPU_ASSETS="$GPU_ASSETS assets/gpu-watch"
+  fi
+  if [ -d build/gpu/bundle-mac/reims-graphics.bundle ]; then
+    mkdir -p "$O/assets/gpu-mac"
+    cp -R build/gpu/bundle-mac/reims-graphics.bundle "$O/assets/gpu-mac/"
+    GPU_ASSETS="$GPU_ASSETS assets/gpu-mac"
   fi
   (cd "$O" && zip -q -r base.apk lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
-    lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu $([ -d assets/gpu-watch ] && echo assets/gpu-watch))
+    lib/arm64-v8a/libreims_vgpu_compile.so $GPU_ASSETS)
   if [ -f build/gpu/driver/libvulkan_freedreno.so ]; then
     cp build/gpu/driver/*.so "$O/lib/arm64-v8a/"
     DRIVER_LIBS="$(cd build/gpu/driver && ls *.so | sed 's|^|lib/arm64-v8a/|')"

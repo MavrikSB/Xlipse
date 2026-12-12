@@ -12,6 +12,14 @@ enum {
   kDisplayShowing = 0x48534449,
 };
 
+enum {
+  kDisplayAcquireFence = 1u << 0,
+  kDisplayReleaseFences = 1u << 1,
+  kDisplayReleaseFence = 1u << 0,
+};
+
+enum { kDisplayVersion = 1 };
+
 struct DisplayPacket {
   uint32_t magic;
   uint32_t a, b, c, d;

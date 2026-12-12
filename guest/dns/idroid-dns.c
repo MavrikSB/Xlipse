@@ -1,17 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <CoreFoundation/CoreFoundation.h>
+#include <arpa/inet.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/sysctl.h>
+#include <unistd.h>
 #include <xpc/xpc.h>
 
 extern xpc_connection_t mach_listener(const char*, dispatch_queue_t, uint64_t)
     __asm__("_xpc_connection_create_mach_service");
 
 static void answer(xpc_connection_t peer, xpc_object_t request);
+static int serve_queries(void);
+static void publish_service(void);
 
 int main(void) {
+  if (serve_queries()) publish_service();
   xpc_connection_t listener = mach_listener("com.apple.dnssd.service", NULL, XPC_CONNECTION_MACH_SERVICE_LISTENER);
   xpc_connection_set_event_handler(listener, ^(xpc_object_t peer) {
     if (xpc_get_type(peer) != XPC_TYPE_CONNECTION) return;
@@ -87,4 +100,270 @@ static void answer(xpc_connection_t peer, xpc_object_t request) {
     xpc_release(event);
     xpc_release(peer);
   });
+}
+
+enum { kDnsHeader = 12, kDnsMax = 512, kDnsTtl = 60 };
+
+struct Query {
+  int fd;
+  struct sockaddr_storage from;
+  socklen_t from_len;
+  size_t len;
+  uint8_t packet[kDnsMax + 1];
+};
+
+static void reply(struct Query* q) {
+  const uint8_t* p = q->packet;
+  uint8_t out[kDnsMax];
+  int rcode = 0, qend = 0, count = 0;
+  char name[256];
+  size_t at = kDnsHeader, name_len = 0;
+  if (q->len < kDnsHeader || (p[2] & 0x80)) return;
+  if ((p[2] & 0x78) || p[4] || p[5] != 1) rcode = (p[2] & 0x78) ? 4 : 1;
+  while (!rcode && at < q->len && p[at]) {
+    size_t label = p[at++];
+    if (label > 63 || at + label > q->len || at + label - kDnsHeader > 254) {
+      rcode = 1;
+      break;
+    }
+    for (size_t i = 0; i < label; ++i) {
+      uint8_t c = p[at + i];
+      if (c <= ' ' || c == '.' || c == '"' || c == '\\') { rcode = 1; break; }
+    }
+    if (rcode) break;
+    if (name_len) name[name_len++] = '.';
+    memcpy(name + name_len, p + at, label);
+    name_len += label;
+    at += label;
+  }
+  if (!rcode && at + 5 > q->len) rcode = 1;
+  if (!rcode && name_len) name[name_len++] = '.';
+  if (!rcode) qend = (int)(at + 5);
+  memcpy(out, p, rcode ? kDnsHeader : (size_t)qend);
+  out[2] = 0x80 | (p[2] & 0x79);
+  out[3] = 0x80 | rcode;
+  out[4] = 0;
+  out[5] = rcode ? 0 : 1;
+  memset(out + 6, 0, 6);
+  size_t len = rcode ? kDnsHeader : (size_t)qend;
+  uint16_t type = rcode ? 0 : (uint16_t)(p[at + 1] << 8 | p[at + 2]);
+  uint16_t qclass = rcode ? 0 : (uint16_t)(p[at + 3] << 8 | p[at + 4]);
+  if (!rcode && type == 1 && qclass == 1 && name_len) {
+    uint32_t addresses[16];
+    size_t size = sizeof addresses;
+    name[name_len] = 0;
+    if (sysctlbyname("net.idroid.resolve4", addresses, &size, name, name_len)) size = 0;
+    for (size_t i = 0; i < size / 4 && len + 16 <= sizeof out; ++i, ++count) {
+      const uint8_t rr[12] = {0xc0, kDnsHeader, 0, 1, 0, 1, 0, 0, 0, kDnsTtl, 0, 4};
+      memcpy(out + len, rr, sizeof rr);
+      memcpy(out + len + sizeof rr, &addresses[i], 4);
+      len += 16;
+    }
+  }
+  out[7] = (uint8_t)count;
+  sendto(q->fd, out, len, 0, (struct sockaddr*)&q->from, q->from_len);
+}
+
+static int serve_queries(void) {
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET, .sin_port = htons(53),
+                             .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  if (fd < 0 || bind(fd, (struct sockaddr*)&addr, sizeof addr) != 0) {
+    fprintf(stderr, "idroid-dns: no server at 127.0.0.1:53: %s\n", strerror(errno));
+    if (fd >= 0) close(fd);
+    return 0;
+  }
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    fprintf(stderr, "idroid-dns: cannot make UDP socket nonblocking: %s\n", strerror(errno));
+    close(fd);
+    return 0;
+  }
+  dispatch_source_t source =
+      dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, dispatch_queue_create("dev.idroid.dns.udp", NULL));
+  dispatch_source_set_event_handler(source, ^{
+    for (;;) {
+      struct Query* q = malloc(sizeof *q);
+      if (!q) return;
+      q->fd = fd;
+      q->from_len = sizeof q->from;
+      ssize_t n = recvfrom(fd, q->packet, sizeof q->packet, 0, (struct sockaddr*)&q->from, &q->from_len);
+      if (n <= 0 || n > kDnsMax) {
+        int error = errno;
+        free(q);
+        if (n >= 0 || error == EINTR) continue;
+        return;
+      }
+      q->len = (size_t)n;
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        reply(q);
+        free(q);
+      });
+    }
+  });
+  dispatch_resume(source);
+  return 1;
+}
+
+typedef const struct __SCDynamicStore* SCDynamicStoreRef;
+extern SCDynamicStoreRef store_create(CFAllocatorRef, CFStringRef, void*, void*) __asm__("_SCDynamicStoreCreate");
+extern Boolean store_set(SCDynamicStoreRef, CFDictionaryRef, CFArrayRef, CFArrayRef)
+    __asm__("_SCDynamicStoreSetMultiple");
+extern CFPropertyListRef store_copy(SCDynamicStoreRef, CFStringRef) __asm__("_SCDynamicStoreCopyValue");
+extern int sc_error(void) __asm__("_SCError");
+extern const char* sc_error_string(int) __asm__("_SCErrorString");
+
+#define SERVICE_KEY "State:/Network/Service/dev.idroid.en0/"
+enum { kRecheckSeconds = 10 };
+
+enum { kNetRtFlags = 2, kRtfGateway = 0x2, kRtaxDst = 0, kRtaxGateway = 1, kRtaxMax = 8 };
+struct RouteMessage {
+  uint16_t msglen;
+  uint8_t version, type;
+  uint16_t index;
+  int32_t flags, addrs, pid, seq, error, use;
+  uint32_t inits;
+  uint32_t metrics[14];
+};
+_Static_assert(sizeof(struct RouteMessage) == 92, "struct rt_msghdr");
+
+struct Lease {
+  struct in_addr addr, mask, router;
+};
+
+static int read_lease(struct Lease* lease) {
+  memset(lease, 0, sizeof *lease);
+  struct ifaddrs* list = NULL;
+  if (getifaddrs(&list) != 0) return -1;
+  for (struct ifaddrs* i = list; i; i = i->ifa_next) {
+    if (strcmp(i->ifa_name, "en0") || !i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
+    lease->addr = ((struct sockaddr_in*)i->ifa_addr)->sin_addr;
+    if (i->ifa_netmask) lease->mask = ((struct sockaddr_in*)i->ifa_netmask)->sin_addr;
+    break;
+  }
+  freeifaddrs(list);
+  if (!lease->addr.s_addr) return 0;
+  unsigned index = if_nametoindex("en0");
+  int mib[6] = {CTL_NET, PF_ROUTE, 0, AF_INET, kNetRtFlags, kRtfGateway};
+  size_t size = 0;
+  if (!index || sysctl(mib, 6, NULL, &size, NULL, 0) != 0) return -1;
+  if (!size) return 1;
+  char* table = malloc(size);
+  if (!table || sysctl(mib, 6, table, &size, NULL, 0) != 0) {
+    free(table);
+    return -1;
+  }
+  for (char* at = table; at + sizeof(struct RouteMessage) <= table + size;) {
+    struct RouteMessage* rtm = (struct RouteMessage*)at;
+    if (rtm->msglen < sizeof *rtm || at + rtm->msglen > table + size) break;
+    char* end = at + rtm->msglen;
+    struct sockaddr* found[kRtaxMax] = {0};
+    char* sa = (char*)(rtm + 1);
+    for (int bit = 0; bit < kRtaxMax && sa + 2 <= end; ++bit) {
+      if (!(rtm->addrs & (1 << bit))) continue;
+      size_t sa_len = (uint8_t)sa[0];
+      if (sa + (sa_len ? sa_len : 4) > end) break;
+      found[bit] = (struct sockaddr*)sa;
+      sa += sa_len ? ((sa_len + 3) & ~(size_t)3) : 4;
+    }
+    struct sockaddr* dst = found[kRtaxDst];
+    struct sockaddr* gw = found[kRtaxGateway];
+    if (rtm->index == index && dst && dst->sa_family == AF_INET && dst->sa_len >= 8 && gw &&
+        gw->sa_family == AF_INET && gw->sa_len >= 8 && !((struct sockaddr_in*)dst)->sin_addr.s_addr) {
+      lease->router = ((struct sockaddr_in*)gw)->sin_addr;
+      break;
+    }
+    at = end;
+  }
+  free(table);
+  return 1;
+}
+
+static CFArrayRef one_address(struct in_addr addr) {
+  char text[INET_ADDRSTRLEN];
+  inet_ntop(AF_INET, &addr, text, sizeof text);
+  CFStringRef s = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
+  CFArrayRef array = CFArrayCreate(NULL, (const void**)&s, 1, &kCFTypeArrayCallBacks);
+  CFRelease(s);
+  return array;
+}
+
+static CFDictionaryRef dictionary(const void** keys, const void** values, CFIndex count) {
+  return CFDictionaryCreate(NULL, keys, values, count, &kCFTypeDictionaryKeyCallBacks,
+                            &kCFTypeDictionaryValueCallBacks);
+}
+
+static int publish(SCDynamicStoreRef store, const struct Lease* lease) {
+  CFStringRef ipv4_key = CFSTR(SERVICE_KEY "IPv4"), dns_key = CFSTR(SERVICE_KEY "DNS");
+  Boolean done;
+  if (!lease) {
+    const void* keys[] = {ipv4_key, dns_key};
+    CFArrayRef gone = CFArrayCreate(NULL, keys, 2, &kCFTypeArrayCallBacks);
+    done = store_set(store, NULL, gone, NULL);
+    CFRelease(gone);
+  } else {
+    CFArrayRef addresses = one_address(lease->addr), masks = one_address(lease->mask),
+               router = one_address(lease->router), servers = one_address((struct in_addr){htonl(INADDR_LOOPBACK)});
+    const void* ipv4_keys[] = {CFSTR("Addresses"), CFSTR("SubnetMasks"), CFSTR("InterfaceName"), CFSTR("Router")};
+    const void* ipv4_values[] = {addresses, masks, CFSTR("en0"), CFArrayGetValueAtIndex(router, 0)};
+    const void* root = CFSTR("");
+    CFArrayRef domains = CFArrayCreate(NULL, &root, 1, &kCFTypeArrayCallBacks);
+    const void* dns_keys[] = {CFSTR("ServerAddresses"), CFSTR("SupplementalMatchDomains")};
+    const void* dns_values[] = {servers, domains};
+    CFDictionaryRef ipv4 = dictionary(ipv4_keys, ipv4_values, lease->router.s_addr ? 4 : 3);
+    CFDictionaryRef dns = dictionary(dns_keys, dns_values, lease->router.s_addr ? 1 : 2);
+    CFRelease(domains);
+    const void* keys[] = {ipv4_key, dns_key};
+    const void* values[] = {ipv4, dns};
+    CFDictionaryRef both = dictionary(keys, values, 2);
+    done = store_set(store, both, NULL, NULL);
+    CFRelease(both);
+    CFRelease(dns);
+    CFRelease(ipv4);
+    CFRelease(servers);
+    CFRelease(router);
+    CFRelease(masks);
+    CFRelease(addresses);
+  }
+  if (!done) fprintf(stderr, "idroid-dns: cannot publish en0's service: %s\n", sc_error_string(sc_error()));
+  return done;
+}
+
+static int still_published(SCDynamicStoreRef store) {
+  CFPropertyListRef dns = store_copy(store, CFSTR(SERVICE_KEY "DNS"));
+  if (!dns) return 0;
+  CFRelease(dns);
+  CFPropertyListRef ipv4 = store_copy(store, CFSTR(SERVICE_KEY "IPv4"));
+  if (!ipv4) return 0;
+  CFRelease(ipv4);
+  return 1;
+}
+
+static void publish_service(void) {
+  dispatch_queue_t queue = dispatch_queue_create("dev.idroid.dns.service", NULL);
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+  __block SCDynamicStoreRef store = NULL;
+  __block struct Lease last;
+  __block int have = -1;
+  dispatch_source_set_event_handler(timer, ^{
+    if (!store && !(store = store_create(NULL, CFSTR("dev.idroid.dns"), NULL, NULL))) {
+      fprintf(stderr, "idroid-dns: no configd store: %s\n", sc_error_string(sc_error()));
+      return;
+    }
+    struct Lease now;
+    int up = read_lease(&now);
+    if (up < 0) return;
+    if (up == have && (!up || (!memcmp(&now, &last, sizeof now) && still_published(store)))) return;
+    if (!publish(store, up ? &now : NULL)) {
+      CFRelease(store);
+      store = NULL;
+      have = -1;
+      return;
+    }
+    last = now;
+    have = up;
+  });
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), kRecheckSeconds * NSEC_PER_SEC,
+                            NSEC_PER_SEC);
+  dispatch_resume(timer);
 }

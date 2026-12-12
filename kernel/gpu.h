@@ -36,7 +36,7 @@ void event_port_gone(uint64_t name);
 
 bool event_wait(uint64_t name, uint64_t value, uint32_t timeout_ms);
 void event_signal(uint64_t name, uint64_t value);
-bool present_surface(uint32_t surface, bool* copied = nullptr);
+bool present_surface(uint32_t surface, bool* copied = nullptr, uint64_t since_ns = 0, uint64_t period_ns = 0);
 
 bool surface_ram(int* fd, uint64_t* size);
 void surface_lock(uint32_t id, bool read_only);

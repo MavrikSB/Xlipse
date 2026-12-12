@@ -19,5 +19,8 @@ struct Identity {
 
 const Identity& get();
 bool phone();
+bool watch();
+bool mac();
+bool ios();
 
 }

@@ -7,10 +7,6 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
     CMSampleBufferRef sample, CVPixelBufferRef image, CMVideoFormatDescriptionRef *format,
     CMSampleBufferRef *copy);
 
-@interface NSObject (IDroidCaptureSink)
-- (NSString *)sinkID;
-@end
-
 @interface IDroidPreviewConverter : NSObject {
   VTPixelTransferSessionRef _transfer;
   CVPixelBufferPoolRef _pool;
@@ -62,7 +58,7 @@ static char converterKey;
 
 static void renderPreview(id sink, SEL selector, CMSampleBufferRef sample, id input) {
   CMSampleBufferRef copy = NULL;
-  if ([[sink sinkID] hasPrefix:@"<AVSpatialOverCaptureVideoPreviewLayer-"] && sample) {
+  if (sample) {
     CVPixelBufferRef source = CMSampleBufferGetImageBuffer(sample);
     OSType format = source ? CVPixelBufferGetPixelFormatType(source) : 0;
     if (format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
@@ -83,6 +79,6 @@ static void renderPreview(id sink, SEL selector, CMSampleBufferRef sample, id in
 __attribute__((constructor)) static void installPreviewConversion(void) {
   Class sink = NSClassFromString(@"BWImageQueueSinkNode");
   Method render = class_getInstanceMethod(sink, NSSelectorFromString(@"renderSampleBuffer:forInput:"));
-  if (render && class_getInstanceMethod(sink, @selector(sinkID)))
+  if (render)
     renderSample = (void *)method_setImplementation(render, (IMP)renderPreview);
 }

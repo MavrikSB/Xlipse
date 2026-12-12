@@ -216,6 +216,21 @@ var watchFills = map[string][]byte{
 var watchAdded = map[string][]kv{
 	"chosen": {{"display-scale", vData(u32(2))}},
 }
+
+var padFills = map[string][]byte{
+	"serial-number":           []byte("F2LXJ0NN0J31\x00"),
+	"mlb-serial-number":       []byte("C07J31000000000AB\x00"),
+	"region-info":             []byte("LL/A\x00"),
+	"model-number":            []byte("MK7M3\x00"),
+	"regulatory-model-number": []byte("A2567\x00"),
+	"board-id":                u32(0x04),
+}
+
+func padAdded() map[string][]kv {
+	chosen := append([]kv{}, phoneAdded["chosen"]...)
+	return map[string][]kv{"chosen": append(chosen, kv{"display-scale", vData(u32(2))})}
+}
+
 var deviceFills map[string][]byte
 var deviceAdded map[string][]kv
 
@@ -324,6 +339,9 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 	watch := strings.HasPrefix(cstr(m), "Watch")
 	if watch {
 		deviceFills, deviceAdded = watchFills, watchAdded
+	}
+	if strings.HasPrefix(cstr(m), "iPad") {
+		deviceFills, deviceAdded = padFills, padAdded()
 	}
 	tree := dtToNodes(dt, id)
 	services := []*regNode{
@@ -439,6 +457,9 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 			props: vDict{{"IOClass", vStr("IOMobileFramebufferShim")}, {"IOProviderClass", vStr("AppleARMIODevice")},
 				{"IOUserClientClass", vStr("IOMobileFramebufferUserClient")}, {"IOMFBDisplayExternal", vBool(false)}}})
 	}
+	if node := find(tree, "backlight"); node != nil && lcd(dt) {
+		node.children = append(node.children, backlightService(node, id))
+	}
 	model, compatible, board := []byte("iPhone14,7\x00"), []byte("D27AP\x00iPhone14,7\x00AppleARM\x00"), "D27AP"
 	if m, ok := dt.prop("model"); ok && len(m) > 1 {
 		model = m
@@ -458,6 +479,40 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 			{"OSKernelCPUType", vU32(0x0100000C)}, {"OSKernelCPUSubtype", vU32(2)},
 			{"IORegistryPlanes", vDict{{"IOService", vStr("IOService")}, {"IODeviceTree", vStr("IODeviceTree")}}}},
 		children: []*regNode{platform, tree}}
+}
+
+func lcd(dt *dtNode) bool {
+	for _, c := range dt.children {
+		if n, _ := c.prop("name"); cstr(n) == "backlight" {
+			_, ok := c.prop("milliAmps2DACTablePart1")
+			return ok
+		}
+	}
+	return false
+}
+
+func backlightService(node *regNode, id *ids) *regNode {
+	fixed := func(name string) uint64 {
+		if v, _ := node.props.get(name); v != nil {
+			if d, ok := v.(vData); ok && len(d) == 4 {
+				return uint64(binary.LittleEndian.Uint32(d))
+			}
+		}
+		return 0
+	}
+	most, mid, least := fixed("LmaxProduct"), fixed("LmidProduct"), fixed("LminProduct")
+	level := func(min, max, v uint64) vDict {
+		return vDict{{"min", vNum(min)}, {"max", vNum(max)}, {"value", vNum(v)}}
+	}
+	milli := func(f uint64) uint64 { return f * 1000 >> 16 }
+	return service("AppleARMBacklight", "AppleARMBacklight", base, vDict{
+		{"IOProviderClass", vStr("AppleARMIODevice")}, {"backlight-control", vBool(true)},
+		{"IODisplayParameters", vDict{{"brightness", level(0, 0x10000, 0x8000)},
+			{"BrightnessMilliNits", level(milli(least), milli(most), milli(mid))},
+			{"BrightnessMicroAmps", level(0, milli(fixed("calibratedMaxCurrent")), milli(fixed("calibratedMidCurrent")))}}},
+		{"backlight-calibration-parameters", vDict{{"lMaxProduct", vNum(most)}, {"lMidProduct", vNum(mid)},
+			{"lMinProduct", vNum(least)}, {"lMaxPanel", vNum(most)}, {"lMidPanel", vNum(mid)},
+			{"lMinPanel", vNum(least)}, {"milliAmps2NitsScaleFactor", vNum(1 << 16)}}}}, id)
 }
 
 func batteryService(id *ids) *regNode {
@@ -602,16 +657,30 @@ func makeRegistry(devicetree, out string, camera bool) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(out, serializeRegistry(nodeValue(buildRegistry(dt, camera))), 0o644)
+	var reg *regNode
+	if isMacTree(dt) {
+		reg = buildMacRegistry(dt)
+	} else {
+		reg = buildRegistry(dt, camera)
+	}
+	return os.WriteFile(out, serializeRegistry(nodeValue(reg)), 0o644)
 }
 
 const registryVersion = "6\n"
 
 const watchRegistryVersion = "3.1\n"
 
+const macRegistryVersion = "mac-1\n"
+
+const padRegistryVersion = "1\n"
+
 func stampFor(dt *dtNode) string {
 	if m, _ := dt.prop("model"); strings.HasPrefix(cstr(m), "Watch") {
 		return watchRegistryVersion
+	} else if strings.HasPrefix(cstr(m), "Mac") {
+		return macRegistryVersion
+	} else if strings.HasPrefix(cstr(m), "iPad") {
+		return padRegistryVersion
 	}
 	return registryVersion
 }
@@ -674,7 +743,13 @@ func writeRegistry(dir string, dt *dtNode, keepTree []byte) error {
 	if err := writeIdentity(dir, dt); err != nil {
 		return err
 	}
-	return writeRegistryAndStamp(dir, nodeValue(buildRegistry(dt, false)), stampFor(dt))
+	var reg *regNode
+	if isMacTree(dt) {
+		reg = buildMacRegistry(dt)
+	} else {
+		reg = buildRegistry(dt, false)
+	}
+	return writeRegistryAndStamp(dir, nodeValue(reg), stampFor(dt))
 }
 
 func writeRegistryAndStamp(dir string, v value, stamp string) error {

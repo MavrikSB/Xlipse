@@ -6,6 +6,7 @@
 #include <ctime>
 
 #include "darwin.h"
+#include "loader.h"
 #include "log.h"
 #include "trap.h"
 #include "proc.h"
@@ -53,7 +54,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
   uint64_t buf = a[4], cap = a[5];
   int self = proc::self_pid();
   int32_t target_ppid = 0;
-  char target_path[256] = {};
+  char target_path[512] = {};
   if (call == 2) {
     int32_t t = pid ? pid : self;
     if (!proc::path_of(t, target_path, sizeof target_path)) return Sys::fail(d::ESRCH_);
@@ -131,7 +132,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           return copy_out(buf, cap, b, sizeof b);
         }
         case 30: {
-          uint32_t platform = 2;
+          uint32_t platform = loader::g_platform;
           return copy_out(buf, cap, &platform, 4);
         }
         case 20: {

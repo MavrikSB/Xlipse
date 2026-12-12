@@ -40,6 +40,8 @@ bool entitlement(const char* guest_path, const char* key, char* out, size_t cap)
 int32_t volume_dev(const char* host_path);
 int32_t volume_dev(int fd);
 
+int32_t audit_auid_of(int32_t asid);
+
 const char* bsd_name(int num);
 const char* mach_name(int num);
 

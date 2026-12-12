@@ -34,7 +34,7 @@ final class GuestClipboard {
     };
     private static final int HEADER = 9, LIMIT = 4096;
 
-    private static boolean hasHelper(Activity a) {
+    static boolean hasHelper(Activity a) {
         String base = "assets/clip/Payload/Clip.app/";
         try (ZipFile apk = new ZipFile(a.getApplicationInfo().sourceDir)) {
             for (String file : new String[]{"Clip", "Info.plist"}) {

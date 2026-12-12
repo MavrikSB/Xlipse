@@ -215,7 +215,7 @@ public final class SettingsActivity extends Activity {
         g.addView(follow);
         g.addView(brightness);
         g = group(null);
-        if (Device.current(this) == Device.PHONE)
+        if (Device.current(this) == Device.PHONE && GuestClipboard.hasHelper(this))
             row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());

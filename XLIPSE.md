@@ -1,9 +1,8 @@
 # Xlipse: iDroid v0.5 for Exynos phones with an Xclipse GPU
 
-A personal build based on iDroid's main branch after v0.5 (branch `xlipse`; 0.5-xclipse6 has
-iDroid up to 1f5169e). It runs only on Samsung Exynos chips with an
-AMD-based Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). The setup guide shows a red "Chip"
-item on any other phone. It installs as its own app (`dev.xlipse.panel`, named "Xlipse"), next to the
+Xlipse is iDroid's main branch after v0.5, changed for Samsung Exynos chips with an AMD-based
+Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); 0.5-xclipse7 has iDroid up to ac18456. On any
+other phone it does not start: it shows what it needs and stops. It installs as its own app (`dev.xlipse.panel`, named "Xlipse"), next to the
 official iDroid, because the trademark rules (TRADEMARKS.md) require a changed build to use its own
 name, package and icon. Every v0.5 feature (sound, haptics, motion sensors, ring switch, Back to
 Home) is kept; iOS's camera is a switch in Settings, off at first (below).
@@ -107,6 +106,29 @@ The first boot after updating compiles every pipeline again, because the transla
 changed. The iOS-side pieces still come from the v0.5 APK because they need Apple's SDK to build. So
 iDroid's newer guest code is not in them: the flashlight bridge (#167), libc DNS answers (#701), and
 install progress (#761, #759). IPAs still install, but their entries in Settings stay "waiting".
+
+## 0.5-xclipse7
+
+The logs of an S24 boot with the Xclipse GPU paths on: backboardd made Core Animation's precompiled
+`inplace_copy_lph` (vertex `std_vert1_lph`, fragment `inplace_copy_lph`, on the formats
+`RGB10A8_2P_XR10`, `RGBA16Float` and `R32Float`). The translator refused it ("the translator refused
+the feature RasterOrderGroups, needing FragmentShaderPixelInterlock"), backboardd aborted with
+"Metal failed to build render pipeline", and iOS restarted it five times.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| A fragment function in a raster order group runs without the pixel interlock where the GPU has none, noted as an unordered fetch | here (`metal2vulkan/0038`) | The Xclipse has no `VK_EXT_fragment_shader_interlock`. `inplace_copy_lph` puts its attachments in a group; a copy's fragments do not overlap, so it draws as Metal does. |
+| With the Xclipse GPU paths on, the second refused backboardd pipeline in a boot turns the switch off, shows a notice and restarts iOS | here | iOS kept restarting with the switch on, and only turning it off by hand helped. |
+| The previous boot's `ikernel.log` and `gpu-host.log` are kept as `*.prev.log` and shared with the logs | here | The app deleted the failed boot's logs when it booted again. |
+| Xlipse starts only on a Samsung chip whose GL renderer is an Xclipse: the launcher, the Settings shortcut and a shared IPA all check | here | A scripted setup got past the setup guide's check. |
+| The GPU host always runs on Samsung's own driver: the Turnip driver choice, `gpu-host --driver`, its loader and their build are gone | here | They never ran on the Xclipse. |
+| Merged iDroid up to ac18456: a tighter ADPF target with a boost on the first frame after idle (iDroid #827), the guest paced at the rate the display allows (#352), the frame hint's thread cap (#817), the iPhone's interface size and scale in Settings (#634), quick actions (#496), two-plane render targets (#838), photoanalysisd on demand (#721), the exit summary (#637) | iDroid | Steady 60 now caps the rate the display allows, which follows Android's peak refresh rate setting. |
+| The update check reads MavrikSB/Xlipse's releases and compares the whole version | here | It offered iDroid's releases, and `0.5-xclipse7` read as `0.5`. |
+| The clipboard row in Settings shows only when the APK carries iDroid's Clip helper | here | v0.5's iOS pieces have no helper, so the row could only fail. |
+
+`metal2vulkan/0037` is the XR10 shader blend of 0.5-xclipse6, renumbered after iDroid's 0035 and
+0036. The first boot after updating compiles every pipeline again: the translator's cache version
+changed.
 
 ## Build
 

@@ -146,6 +146,20 @@ booted iOS on the safe paths.
 The first boot after updating compiles every pipeline again: the translator's cache version
 changed.
 
+## 0.5-xclipse9
+
+The logs of an S24 boot of 0.5-xclipse8 with the Xclipse GPU paths on reached the home screen.
+backboardd took 400 to 800 ms of the GPU's time a second for 20 to 35 frames, a median of 23 ms
+from swap to picture: the GPU bounds the frame rate, at 390 points by 3, 1170 by 2532 pixels, on
+a panel 1080 wide.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| Merged iDroid up to bb5e85d: IOSurface aligns the rows and plane offsets it works out to the GPU host's 256 bytes (iDroid #894), the settings and the guide on one design system (#893), POSIX signal delivery fixes (#843) | iDroid | A surface whose rows the host's GPU cannot take in place is copied. |
+| gpu-host starts the display relay again, up to five times, when a signal kills it | here | It sent every later frame the panel link's way, the slow one, until iOS restarted. |
+
+Left out of the merge: iDroid #890, a two-subpass patch for Qualcomm's driver alone.
+
 ## Build
 
 ```

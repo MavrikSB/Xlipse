@@ -272,11 +272,13 @@ class DisplayOut {
         say_("the display: waiting for the relay failed (%s)", strerror(errno));
         return;
       }
-      if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0 && WEXITSTATUS(status) != 3)) {
+      const bool killed = WIFSIGNALED(status) && ++relay_kills_ <= kRelayRestarts;
+      if (!killed && (!WIFEXITED(status) || (WEXITSTATUS(status) != 0 && WEXITSTATUS(status) != 3))) {
         say_("the display: the relay cannot run (%s: status %#x); frames go the panel link's way", relay_.c_str(),
             status);
         return;
       }
+      if (killed) say_("the display: the relay was killed (signal %d); starting it again", WTERMSIG(status));
       if (retired && !replace_reader()) {
         say_("the display: cannot replace the retired queue; frames go the panel link's way");
         return;
@@ -288,6 +290,8 @@ class DisplayOut {
   void (*say_)(const char* fmt, ...);
   uint32_t width_ = 0, height_ = 0;
   std::string relay_;
+  static constexpr unsigned kRelayRestarts = 5;
+  unsigned relay_kills_ = 0;
   ANativeWindow* window_ = nullptr;
 
   std::mutex lock_;

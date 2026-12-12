@@ -1,0 +1,356 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Sat, 12 Dec 2026 14:18:35 +0200
+Subject: [PATCH] Run raster order groups unordered where the device has no
+ pixel interlock
+
+Core Animation's precompiled inplace_copy_lph puts a raster order group on
+its pass's attachments. On a device without fragmentShaderPixelInterlock,
+such as the Xclipse 940, the pipeline was refused and backboardd aborted at
+every start. The function now runs without the interlock, noted
+UnorderedFetchWithinDraw like an unordered framebuffer fetch: exact where
+the draw's fragments do not overlap, as in a copy of the pass into itself.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ crates/metal2vulkan-runtime/src/floor.rs      |  4 +--
+ .../src/tests/pixel_interlock.rs              | 25 +++++-----------
+ crates/metal2vulkan/src/cache/mod.rs          |  2 +-
+ crates/metal2vulkan/src/device/metal.rs       |  6 ----
+ .../metal2vulkan/src/device/tests/subgroup.rs |  6 ++--
+ crates/metal2vulkan/src/lower/fragment/mod.rs |  2 +-
+ crates/metal2vulkan/src/lower/fragment/rog.rs | 21 +++++---------
+ .../src/tests/engine_dead_reads.rs            | 11 +++++--
+ .../metal2vulkan/src/tests/engine_fragment.rs | 23 +++++++--------
+ .../src/tests/engine_identity_interlock.rs    | 29 ++++++++-----------
+ .../metal2vulkan/src/tests/engine_stencil.rs  | 13 +--------
+ 11 files changed, 56 insertions(+), 86 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index d79f34a94f254229b57aba0740be382467e0c277..84c3d29ae2ddbae80a6f8b109bc3c1253f787b84 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -910,8 +910,8 @@ pub(crate) const QUAD_CONTROL: &[Feature] =
+ /// The feature of `VK_EXT_fragment_shader_interlock` (one of [`OPTIONAL_EXTENSIONS`]), which
+ /// device creation enables where the device lists the extension and reports it: a fragment
+ /// function's raster order group on memory the function reads and writes runs inside the ordered
+-/// pixel interlock, the one form the translator builds; on a device without it the translator
+-/// refuses the group (`RasterOrderGroups`). Under the identity domains the interlock chooses no
++/// pixel interlock; on a device without it the function runs unordered within a draw
++/// (`UnorderedFetchWithinDraw`). Under the identity domains the interlock chooses no
+ /// other form: a framebuffer fetch, a stencil output and a blend the function computes take the
+ /// forms they take without it. No answer chooses a second form, and no other feature of the
+ /// extension is enabled.
+diff --git a/crates/metal2vulkan-runtime/src/tests/pixel_interlock.rs b/crates/metal2vulkan-runtime/src/tests/pixel_interlock.rs
+index ac8c21212661875d1b1d8bbb172378c7c0c96e91..21a411486cf75dc57f2d04f8e130b1f0b77bc71a 100644
+--- a/crates/metal2vulkan-runtime/src/tests/pixel_interlock.rs
++++ b/crates/metal2vulkan-runtime/src/tests/pixel_interlock.rs
+@@ -2,7 +2,7 @@
+ //! `PIXEL_INTERLOCK`), under a device cfg on every device of the cfg's kind: where device creation
+ //! enabled `VK_EXT_fragment_shader_interlock`, the translator's profile has
+ //! `fragmentShaderPixelInterlock`, the state is made and the draw answers Metal's values; elsewhere
+-//! creation refuses the state, naming `RasterOrderGroups`.
++//! the state is made without the interlock, its fragments unordered within a draw.
+ //!
+ //! `rog_buffer` (engine `fragment_rog`) adds 1 to its pixel's float in a buffer in raster order
+ //! group 0 and writes the sum, under four whole-target triangles in one draw, so each pixel's float
+@@ -18,12 +18,11 @@ mod on_device {
+     };
+     use crate::{Error, FunctionDescriptor, PixelFormat, PrimitiveType, StageSource, TextureUsage};
+     use metal2vulkan::device::VkFeature;
+-    use metal2vulkan::error::Feature;
+     use metal2vulkan_devtools::engine_dir;
+ 
+     /// Where Vulkan offers `fragmentShaderPixelInterlock`, a fragment function's raster order
+     /// group orders its read-modify-write of its pixel's float, as Metal's does; elsewhere the
+-    /// state is refused naming raster order groups.
++    /// state is made unordered.
+     #[test]
+     fn every_device_orders_raster_order_groups_where_it_offers_the_pixel_interlock() {
+         let (Some(examples), Some(groups)) =
+@@ -47,21 +46,13 @@ mod on_device {
+                 listed || !on,
+                 "{name}: fragmentShaderPixelInterlock without its extension"
+             );
+-            let state = match device
++            let state = device
+                 .new_render_pipeline_state(&d, crate::tests::no_constexpr_samplers)
+-            {
+-                Ok(state) => state,
+-                Err(Error::Translation {
+-                    error: metal2vulkan::error::Error::Unsupported(u),
+-                    ..
+-                }) if !on => {
+-                    assert_eq!(u.feature, Feature::RasterOrderGroups, "{name}: {u:?}");
+-                    println!("pixel_interlock: {name}: no pixel interlock; the state is refused");
+-                    return;
+-                }
+-                Err(error) => panic!("{name}: {error}"),
+-            };
+-            assert!(on, "{name}: a state made without the pixel interlock");
++                .unwrap_or_else(|error| panic!("{name}: {error}"));
++            if !on {
++                println!("pixel_interlock: {name}: no pixel interlock; the state runs unordered");
++                return;
++            }
+             const LAYERS: usize = 4;
+             let mut buffers = Buffers::new(&device);
+             let whole: [f32; 6] = [-1.0, -1.0, 3.0, -1.0, -1.0, 3.0];
+diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
+index 1a23aa574e95a79211f89a3082241d62ff064ae8..9a7914d7a72cb535c1def0239ad380a1b80d175c 100644
+--- a/crates/metal2vulkan/src/cache/mod.rs
++++ b/crates/metal2vulkan/src/cache/mod.rs
+@@ -60,7 +60,7 @@ mod tests;
+ /// unchanged version, and its bless records the version. Independent of the crate's version and of
+ /// [`ARTIFACT_FORMAT_VERSION`]. The commit that bumps it says what changed; this comment keeps no
+ /// history.
+-pub const SEMANTICS_VERSION: u32 = 2434;
++pub const SEMANTICS_VERSION: u32 = 2435;
+ 
+ /// The byte-layout version of encoded artifacts (`CompiledFunction::to_bytes` and the
+ /// [`PipelineArtifact`] encodings). Every encoded artifact carries it, and a decode under another
+diff --git a/crates/metal2vulkan/src/device/metal.rs b/crates/metal2vulkan/src/device/metal.rs
+index 4c136d08f52de6831df4b8b0d11b6bc97785102e..4f6040e2c42deb353fa3facb3de9cfc10d2157c0 100644
+--- a/crates/metal2vulkan/src/device/metal.rs
++++ b/crates/metal2vulkan/src/device/metal.rs
+@@ -251,12 +251,6 @@ fn unsupported_features(profile: &DeviceProfile) -> Vec<Unsupported> {
+             feature(VkFeature::ShaderFloat64),
+         ));
+     }
+-    if !f.fragment.pixel_interlock {
+-        out.push(Unsupported::needs_any_of(
+-            Feature::RasterOrderGroups,
+-            vec![vec![feature(VkFeature::FragmentShaderPixelInterlock)]],
+-        ));
+-    }
+     // Framebuffer fetch refuses on no device: input attachments ordered between draws
+     // (`PrecisionNote::UnorderedFetchWithinDraw`).
+     // `[[barycentric_coord]]`: the device's builtins.
+diff --git a/crates/metal2vulkan/src/device/tests/subgroup.rs b/crates/metal2vulkan/src/device/tests/subgroup.rs
+index 4abbcd71f60a50158f59091537bb98411762f6ea..10c99118312f89931b7b775ca18d97025baa5c55 100644
+--- a/crates/metal2vulkan/src/device/tests/subgroup.rs
++++ b/crates/metal2vulkan/src/device/tests/subgroup.rs
+@@ -762,10 +762,10 @@ fn metal_properties_report_d3_d4_values() {
+     assert!(m.simd.kernel.matrix);
+     assert!(!m.simd.fragment.matrix);
+     let has = |f: &Feature| m.unsupported_features.iter().any(|u| u.feature == *f);
+-    assert!(has(&Feature::RasterOrderGroups));
+-    // No pixel interlock: framebuffer fetch reads input attachments ordered between draws, a
+-    // note, not a refusal.
++    // No pixel interlock: raster order groups and framebuffer fetch run unordered within a draw,
++    // a note, not a refusal.
+     assert!(!floor.profile().fields().fragment.pixel_interlock);
++    assert!(!has(&Feature::RasterOrderGroups));
+     assert!(!has(&Feature::FramebufferFetch));
+     let nv = device("nvidia-rtx50-linux");
+     let m = nv.metal_properties();
+diff --git a/crates/metal2vulkan/src/lower/fragment/mod.rs b/crates/metal2vulkan/src/lower/fragment/mod.rs
+index 5ba2936a177659ffac48d8cec231fb0a57830adb..1ff8419d6215312163e38db565df21fa3d4907f9 100644
+--- a/crates/metal2vulkan/src/lower/fragment/mod.rs
++++ b/crates/metal2vulkan/src/lower/fragment/mod.rs
+@@ -280,7 +280,7 @@ pub fn finish(cx: &mut SelectCx<'_>, m: &mut Meter) -> Result<(), Error> {
+     }
+     coverage::finish(cx)?;
+     let interlock = if rog::declared(cx) {
+-        Some(rog::mode(cx)?)
++        rog::mode(cx)?
+     } else {
+         None
+     };
+diff --git a/crates/metal2vulkan/src/lower/fragment/rog.rs b/crates/metal2vulkan/src/lower/fragment/rog.rs
+index 5997de6b44dfb826b9ff681cfafe3ac06c473f9f..441a8debdc0609501ac75fcd37b4acc6ab3fc452 100644
+--- a/crates/metal2vulkan/src/lower/fragment/rog.rs
++++ b/crates/metal2vulkan/src/lower/fragment/rog.rs
+@@ -45,15 +45,15 @@
+ //!
+ //! **Mode** ([`mode`]). `PixelInterlockOrderedEXT` where the profile has
+ //! `fragmentShaderPixelInterlock`: it orders every invocation covering the pixel, which covers
+-//! Metal's pixel- and sample-rate ordering. Otherwise the function is refused
+-//! `Unsupported{RasterOrderGroups, AnyOf[[FragmentShaderPixelInterlock]]}`.
++//! Metal's pixel- and sample-rate ordering. Otherwise the function runs without it, and covering
++//! fragments read and write unordered (`PrecisionNote::UnorderedFetchWithinDraw`).
+ 
+ use std::collections::BTreeSet;
+ 
+ use crate::air::abi::{MemberKind, OutputRole, ParamRole, StructRef};
+-use crate::device::requirements::VkFeature;
+-use crate::error::{Capability, Error, Feature, Unsupported};
++use crate::error::{Error, Feature, Unsupported};
+ use crate::lower::select::SelectCx;
++use crate::pipeline::artifact::PrecisionNote;
+ use crate::pipeline::sym::Stage;
+ use crate::spirv::ir::ExecMode;
+ 
+@@ -134,19 +134,14 @@ pub(super) fn declared(cx: &SelectCx<'_>) -> bool {
+ 
+ /// The interlock mode of a function in a raster order group, or its refusal. Called once the
+ /// stage interface is planned (`fragment::finish`).
+-pub(super) fn mode(cx: &SelectCx<'_>) -> Result<ExecMode, Error> {
++pub(super) fn mode(cx: &mut SelectCx<'_>) -> Result<Option<ExecMode>, Error> {
+     if cx.stage != Stage::Fragment {
+         // Metal orders raster order groups between fragments only.
+         return Err(Unsupported::not_implemented(Feature::RasterOrderGroups).into());
+     }
+     if cx.profile.fields().fragment.pixel_interlock {
+-        return Ok(ExecMode::PixelInterlockOrdered);
++        return Ok(Some(ExecMode::PixelInterlockOrdered));
+     }
+-    Err(Unsupported::needs_any_of(
+-        Feature::RasterOrderGroups,
+-        vec![vec![Capability::Feature(
+-            VkFeature::FragmentShaderPixelInterlock,
+-        )]],
+-    )
+-    .into())
++    cx.precision.insert(PrecisionNote::UnorderedFetchWithinDraw);
++    Ok(None)
+ }
+diff --git a/crates/metal2vulkan/src/tests/engine_dead_reads.rs b/crates/metal2vulkan/src/tests/engine_dead_reads.rs
+index 715f414c3e6d8b40259aa3c8d1be1728eeba450a..13c47791ef80231937e168891f35bb9dd942ccf7 100644
+--- a/crates/metal2vulkan/src/tests/engine_dead_reads.rs
++++ b/crates/metal2vulkan/src/tests/engine_dead_reads.rs
+@@ -216,8 +216,15 @@ fn a_raster_order_group_on_an_input_dead_after_specialization_takes_no_interlock
+                 assert!(interlocks(fragment(&p)), "{what}: no interlock");
+                 validate(&p, dev, &what);
+             }
+-            // What the device lacks: the interlock.
+-            (false, Err(Error::Unsupported(u))) if u.feature == Feature::RasterOrderGroups => {}
++            (false, Ok(p)) => {
++                assert!(!interlocks(fragment(&p)), "{what}: interlocked");
++                let noted = (p.stages.iter()).any(|m| {
++                    m.precision_notes
++                        .contains(&PrecisionNote::UnorderedFetchWithinDraw)
++                });
++                assert!(noted, "{what}: not noted");
++                validate(&p, dev, &what);
++            }
+             (_, other) => panic!("{what}: {:?}", other.map(|_| ())),
+         }
+     }
+diff --git a/crates/metal2vulkan/src/tests/engine_fragment.rs b/crates/metal2vulkan/src/tests/engine_fragment.rs
+index 45a33058f056df13605b6edf0d7b163c57988290..8c30fb801016342c24999a6ab1ae83eda3f585d7 100644
+--- a/crates/metal2vulkan/src/tests/engine_fragment.rs
++++ b/crates/metal2vulkan/src/tests/engine_fragment.rs
+@@ -788,13 +788,6 @@ pub(super) fn moltenvk_without(features: &[VkFeature]) -> DeviceProfile {
+         .clone()
+ }
+ 
+-/// The refusal of a raster order group on a device without pixel interlock.
+-fn pixel_interlock() -> Needs {
+-    Needs::AnyOf(vec![vec![Capability::Feature(
+-        VkFeature::FragmentShaderPixelInterlock,
+-    )]])
+-}
+-
+ /// After a site with demote semantics (MSL ≥ 2.3), a simdgroup reduction predicates the site with a
+ /// whole-quad exit before the reduction where the profile has fragment quad operations (a discarded
+ /// thread stays a lane while its quad keeps a live thread, and a wholly discarded quad leaves, as
+@@ -1121,7 +1114,12 @@ fn raster_order_groups_run_the_body_inside_the_interlock() {
+         for entry in entries {
+             if !f.fragment.pixel_interlock {
+                 match compile(&bc, entry, &p) {
+-                    Err(Error::Unsupported(_)) => {}
++                    Ok(a) => assert!(
++                        a.precision.contains(&PrecisionNote::UnorderedFetchWithinDraw),
++                        "{entry} on {stem}"
++                    ),
++                    Err(Error::NeedsInput(_)) if entry == "rog_texture" => {}
++                    Err(Error::Unsupported(u)) if u.feature != Feature::RasterOrderGroups => {}
+                     other => panic!("{entry} on {stem}: {:?}", other.map(|_| ())),
+                 }
+                 continue;
+@@ -1195,17 +1193,18 @@ fn a_group_of_color_outputs_alone_needs_no_interlock() {
+ /// one of a function that runs at sample rate included: the translator takes the pixel interlock
+ /// alone.
+ #[test]
+-fn without_the_pixel_interlock_a_sample_rate_group_is_refused() {
++fn without_the_pixel_interlock_a_group_runs_unordered() {
+     let Some(bc) = fixture("fragment_rog") else {
+         return;
+     };
+     let p = moltenvk_without(&[VkFeature::FragmentShaderPixelInterlock]);
+     for entry in ["rog_sample", "rog_buffer"] {
+-        assert_eq!(
+-            refusal(&bc, entry, &p),
+-            (Feature::RasterOrderGroups, pixel_interlock()),
++        let a = compile(&bc, entry, &p).unwrap_or_else(|e| panic!("{entry}: {e}"));
++        assert!(
++            a.precision.contains(&PrecisionNote::UnorderedFetchWithinDraw),
+             "{entry}"
+         );
++        link_and_validate(&a, &p).unwrap_or_else(|e| panic!("{entry}: L3: {e}"));
+     }
+ }
+ 
+diff --git a/crates/metal2vulkan/src/tests/engine_identity_interlock.rs b/crates/metal2vulkan/src/tests/engine_identity_interlock.rs
+index 4697d375db1bab3b41938c14c43ae4eb09f6cf00..a5c38f32a5be8168a409f8dd8bd663bb2afe548c 100644
+--- a/crates/metal2vulkan/src/tests/engine_identity_interlock.rs
++++ b/crates/metal2vulkan/src/tests/engine_identity_interlock.rs
+@@ -18,7 +18,7 @@
+ use crate::budget::Budget;
+ use crate::device::requirements::VkFeature;
+ use crate::device::Device;
+-use crate::error::{Capability, Error, Feature, Needs};
++use crate::error::Error;
+ use crate::library::Library;
+ use crate::metal::PixelFormat;
+ use crate::pipeline::artifact::{PrecisionNote, RenderPipeline, StageModule};
+@@ -127,22 +127,17 @@ fn the_pixel_interlock_orders_a_raster_order_group_on_memory_alone_under_the_ide
+         check_words_valid(&m.spirv, &ordered.requirements, with.profile())
+             .unwrap_or_else(|e| panic!("rog_buffer: {:?}: {e}", m.stage));
+     }
+-    match pipeline(&without, &examples, &groups, "rog_buffer") {
+-        Err(Error::Unsupported(u)) => assert_eq!(
+-            (u.feature, u.needs),
+-            (
+-                Feature::RasterOrderGroups,
+-                Needs::AnyOf(vec![vec![Capability::Feature(
+-                    VkFeature::FragmentShaderPixelInterlock
+-                )]])
+-            ),
+-            "rog_buffer without the interlock"
+-        ),
+-        other => panic!(
+-            "rog_buffer without the interlock: {:?}",
+-            other.map(|_| "compiled")
+-        ),
+-    }
++    let unordered = pipeline(&without, &examples, &groups, "rog_buffer")
++        .unwrap_or_else(|e| panic!("rog_buffer without the interlock: {e}"));
++    assert!(
++        !interlocks(&fragment(&unordered).spirv),
++        "rog_buffer without the interlock"
++    );
++    assert!(
++        (unordered.stages.iter())
++            .any(|m| m.precision_notes.contains(&PrecisionNote::UnorderedFetchWithinDraw)),
++        "rog_buffer without the interlock: not noted"
++    );
+ 
+     // A group on the color the function reads alone: the fetch's own form, which the interlock
+     // does not choose.
+diff --git a/crates/metal2vulkan/src/tests/engine_stencil.rs b/crates/metal2vulkan/src/tests/engine_stencil.rs
+index 05e07919a2add29dff901156ba24260c99e7ffdc..87b31b4adea2e742cae833551697bd011e33b006 100644
+--- a/crates/metal2vulkan/src/tests/engine_stencil.rs
++++ b/crates/metal2vulkan/src/tests/engine_stencil.rs
+@@ -207,18 +207,7 @@ fn without_stencil_export_a_function_that_writes_a_color_or_memory_refuses_the_o
+             &format!("{stem}: a color"),
+         );
+         let memory = compile(&stx, "stx_stencil_in_order", &p);
+-        if p.fields().fragment.pixel_interlock {
+-            refused(memory, &format!("{stem}: memory"));
+-        } else {
+-            // The function's raster order group is refused first, without the interlock.
+-            match memory {
+-                Err(Error::Unsupported(u)) => {
+-                    assert_eq!(u.feature, Feature::RasterOrderGroups, "{stem}: memory")
+-                }
+-                Err(other) => panic!("{stem}: memory: {other}"),
+-                Ok(_) => panic!("{stem}: memory: not refused"),
+-            }
+-        }
++        refused(memory, &format!("{stem}: memory"));
+         for entry in [
+             "stx_stencil_by_pixel",
+             "stx_stencil_with_depth",

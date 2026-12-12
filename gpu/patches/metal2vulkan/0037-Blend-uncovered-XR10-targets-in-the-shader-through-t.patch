@@ -43,7 +43,7 @@ Signed-off-by: Xlipse <xlipse@localhost>
  8 files changed, 222 insertions(+), 52 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
-index 8472159a8bfdb64917d94d4d2600021ce12dcd08..c714fcdc78a3da38523c71e48bca463b1c8bbff2 100644
+index 23ae3f369de5fc4a27f8d8ed1ea2164dd107763f..5c6925e88cf0c11d106b8e2c575e247708ddf780 100644
 --- a/crates/metal2vulkan-runtime/README.md
 +++ b/crates/metal2vulkan-runtime/README.md
 @@ -2535,8 +2535,11 @@ that may reach one through a handle (`Metrics::two_plane_contents`,
@@ -72,7 +72,7 @@ index 8472159a8bfdb64917d94d4d2600021ce12dcd08..c714fcdc78a3da38523c71e48bca463b
    multisampled two-plane target is unmeasured); and one whose planes pass the device's
    `maxColorAttachments` (`InterfaceComponents`, naming the limit). A view of such a texture in the
 diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
-index 074052a42933be7bfbee78f1bf9d222a150f6855..ab70f71d51a6bf908639c33c89c7cbd504fb9453 100644
+index 57b70c4516d7605d60aa31dbd356f8df828a525d..1a23aa574e95a79211f89a3082241d62ff064ae8 100644
 --- a/crates/metal2vulkan/src/cache/mod.rs
 +++ b/crates/metal2vulkan/src/cache/mod.rs
 @@ -60,7 +60,7 @@ mod tests;

@@ -41,7 +41,6 @@ int32_t guest_pgid_of_host(int32_t host_pgid);
 int task_of_pid(int32_t pid);
 int32_t host_pid_of(int32_t pid);
 int32_t guest_pid_of(int32_t host_pid);
-int32_t memorystatus_level();
 bool poll_children();
 int host_pids(int32_t* out, int cap);
 

@@ -41,8 +41,8 @@ const (
 var firmwares = map[string]firmwareSet{
 	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, deviceTree, deviceTreeSize},
 	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "DeviceTree.n207sap.im4p", 39613},
-	macDevice: {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "DeviceTree.j313ap.im4p", 43208},
-	"iPad14,1": {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, "DeviceTree.j310ap.im4p", 40079},
+	macDevice:   {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "DeviceTree.j313ap.im4p", 43208},
+	"iPad14,1":  {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, "DeviceTree.j310ap.im4p", 40079},
 }
 
 func (f firmwareSet) members() []ipswMember {

@@ -10,8 +10,8 @@ UPSTREAM_SHA256 = "6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd086
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.5-xclipse5")
-VERSION_CODE = os.environ.get("VERSION_CODE", "233")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.5-xclipse6")
+VERSION_CODE = os.environ.get("VERSION_CODE", "234")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 EXE = ".exe" if os.name == "nt" else ""
@@ -110,10 +110,15 @@ def main():
     fix = []
     hdr = glob.glob(os.path.join(llvm, "..", "sysroot", "usr", "include", "android", "surface_control.h"))[0]
     text = open(hdr, encoding="utf-8").read()
-    if "const ARect&" in text:
+    fixed = text.replace("const ARect&", "const ARect*")
+    if "ASurfaceTransaction_OnBufferRelease" not in fixed:
+        end = fixed.rindex("__END_DECLS")
+        fixed = fixed[:end] + ("typedef void (*ASurfaceTransaction_OnBufferRelease)(void* _Null_unspecified context,"
+                               " int release_fence_fd);\n\n") + fixed[end:]
+    if fixed != text:
         d = os.path.join(OUT, "ndkfix", "android")
         os.makedirs(d, exist_ok=True)
-        open(os.path.join(d, "surface_control.h"), "w", encoding="utf-8").write(text.replace("const ARect&", "const ARect*"))
+        open(os.path.join(d, "surface_control.h"), "w", encoding="utf-8").write(fixed)
         fix = ["-I" + os.path.join(OUT, "ndkfix")]
     run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC"] + page + fix + [
          "-o", os.path.join(lib, "libidroidpanel.so"), os.path.join(ROOT, "app", "jni", "display.c"),

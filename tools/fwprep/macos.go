@@ -65,7 +65,7 @@ func buildMacRegistry(dt *dtNode) *regNode {
 	}
 
 	macAdded := map[string][]kv{
-		"sep": {{"sepfw-loaded", vData(u32(1))}},
+		"sep":    {{"sepfw-loaded", vData(u32(1))}},
 		"arm-io": {{"soc-generation", vData("H10\x00")}},
 		"chosen": {
 			{"display-scale", vData(u32(2))},

@@ -19,11 +19,9 @@
 
 #include <atomic>
 #include <cerrno>
-#include <chrono>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
-#include <string_view>
 
 #include "commpage.h"
 #include "darwin.h"
@@ -101,7 +99,6 @@ struct Table {
   std::atomic<uint32_t> events;
   void* slots[8];
   int32_t next_pid;
-  std::atomic<int32_t> mem_level;
   Proc procs[kMaxProcs];
 };
 
@@ -241,7 +238,6 @@ void* shared_slot(const char* name, size_t size) {
 void init_first(int32_t pid) {
   g = shm::make<Table>();
   g->next_pid = pid + 1;
-  g->mem_level = 80;
   shared_slot("personas", 32 * 1024);
   shared_slot("fileports", 64 * 1024);
   shared_slot("audit", 16 * 1024);
@@ -364,136 +360,6 @@ void on_exit(int status) {
   self().task_gone = true;
 }
 
-int32_t memorystatus_level() { return g ? g->mem_level.load() : 80; }
-
-namespace {
-
-bool protected_daemon(const char* path) {
-  static constexpr std::string_view kProtectedPaths[] = {
-      "/usr/libexec/idroid-installd",
-      "/usr/libexec/idroid-dns",
-      "/usr/libexec/cameracaptured",
-  };
-  const std::string_view p(path);
-  for (std::string_view prot : kProtectedPaths)
-    if (p == prot) return true;
-  const size_t slash = p.rfind('/');
-  const std::string_view base = slash == std::string_view::npos ? p : p.substr(slash + 1);
-  static constexpr std::string_view kCore[] = {
-      "launchd",              "SpringBoard",         "backboardd",       "runningboardd",
-      "configd",              "logd",                "tccd",             "securityd",
-      "notifyd",              "distnoted",           "fseventsd",        "containermanagerd",
-      "cfprefsd",             "lsd",                 "trustd",           "timed",
-      "powerd",               "powerexceptionsd",    "UserEventAgent",   "mDNSResponder",
-      "audiomxd",             "iconservicesagent",   "pkd",              "fontservicesd",
-      "keybagd",              "usermanagerd",        "MobileFileIntegrity", "apfs_iosd",
-      "syslogd",              "bluetoothd",          "wifid",            "WirelessRadioManager",
-      "PerfPowerServices",    "seld",                "aonsensed",        "dhcp6d",
-      "sntpd",                "ClarityBoard",        "checkerboard",     "idroid-installd",
-      "idroid-dns",           "cameracaptured",
-  };
-  for (std::string_view k : kCore)
-    if (base == k) return true;
-  return false;
-}
-
-void shed_under_pressure() {
-  static std::atomic<int64_t> last_ns{0};
-  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch())
-                          .count();
-  int64_t last = last_ns.load();
-  if (now - last < 1000000000LL) return;
-  if (!last_ns.compare_exchange_strong(last, now)) return;
-
-  long total_kb = 0, avail_kb = 0;
-  if (FILE* f = fopen("/proc/meminfo", "r")) {
-    char line[128];
-    while (fgets(line, sizeof line, f)) {
-      if (sscanf(line, "MemTotal: %ld", &total_kb) == 1) continue;
-      if (sscanf(line, "MemAvailable: %ld", &avail_kb) == 1) break;
-    }
-    fclose(f);
-  }
-  if (total_kb <= 0) return;
-  long pct = avail_kb * 100 / total_kb;
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
-  g->mem_level = static_cast<int32_t>(pct);
-  if (pct >= 12) return;
-  const bool severe = pct < 6;
-
-  struct Victim {
-    int32_t pid;
-    int32_t host;
-    int tier;
-    char path[256];
-  };
-  static thread_local Victim victims[kMaxProcs];
-  int n = 0;
-  {
-    shm::Hold h(g->lock);
-    for (auto& p : g->procs) {
-      if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
-      const std::string_view gp(p.path);
-      int tier;
-      if (gp.find(".appex/") != std::string_view::npos)
-        tier = 0;
-      else if (severe && !protected_daemon(p.path) &&
-               gp.find(".app/") == std::string_view::npos &&
-               (gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/")))
-        tier = 1;
-      else
-        continue;
-      victims[n].pid = p.pid;
-      victims[n].host = p.host_pid;
-      victims[n].tier = tier;
-      snprintf(victims[n].path, sizeof victims[n].path, "%s", p.path);
-      ++n;
-    }
-  }
-  constexpr int kCooldownCap = 512;
-  constexpr int64_t kCooldownNs = 20000000000LL;
-  static struct {
-    uint64_t hash;
-    int64_t at_ns;
-  } shed[kCooldownCap];
-  const int budget = severe ? 16 : 8;
-  int killed = 0;
-  for (int tier = 0; tier <= 1 && killed < budget; ++tier) {
-    for (int i = 0; i < n && killed < budget; ++i) {
-      if (victims[i].tier != tier) continue;
-      uint64_t vh = 1469598103934665603ull;
-      for (const char* s = victims[i].path; *s; ++s) {
-        vh ^= static_cast<uint8_t>(*s);
-        vh *= 1099511628211ull;
-      }
-      if (vh == 0) vh = 1;
-      bool recent = false;
-      int free_slot = -1;
-      for (int j = 0; j < kCooldownCap; ++j) {
-        if (shed[j].hash == vh && now - shed[j].at_ns < kCooldownNs) {
-          recent = true;
-          break;
-        }
-        if (free_slot < 0 && (shed[j].hash == 0 || now - shed[j].at_ns >= kCooldownNs))
-          free_slot = j;
-      }
-      if (recent) continue;
-      if (::kill(victims[i].host, SIGKILL) != 0) continue;
-      ++killed;
-      if (free_slot >= 0) {
-        shed[free_slot].hash = vh;
-        shed[free_slot].at_ns = now;
-      }
-      logf("ikernel: jetsam: pid %d (%s, host %d) shed at memory level %d (available %ld of %ld kB)",
-           victims[i].pid, victims[i].path, victims[i].host, g->mem_level.load(), avail_kb, total_kb);
-    }
-  }
-}
-
-}
-
 bool poll_children() {
   struct Child { int slot; pid_t host; int32_t pid; };
   static thread_local Child kids[kMaxProcs];
@@ -528,7 +394,6 @@ bool poll_children() {
     torch::release_process(static_cast<int32_t>(kids[i].host));
     shm::wake_all(&g->events);
   }
-  if (self().pid == 1) shed_under_pressure();
   return running;
 }
 

@@ -17,7 +17,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/crates/reims-vgpu/src/graphics/compile.rs b/crates/reims-vgpu/src/graphics/compile.rs
-index 1a9e568b8714bd7b250c72821f3ea825d21f68c7..70786784e85e02d9695f55d723fa1314700661e7 100644
+index 110e305b7e46dadac5ec3dbcb4ec45a6d427043f..9dbc30933dc57ad91d0a3c7c7263971b2b900a64 100644
 --- a/crates/reims-vgpu/src/graphics/compile.rs
 +++ b/crates/reims-vgpu/src/graphics/compile.rs
 @@ -151,7 +151,7 @@ use reims_vgpu_vulkan::exit_gate;

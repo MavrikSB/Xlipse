@@ -20,7 +20,7 @@ var panels = map[string][3]int{
 	"Watch7,2": {396, 484, 326}, "Watch7,4": {396, 484, 326},
 	"Watch7,5":       {410, 502, 338},
 	"MacBookAir10,1": {2560, 1600, 227},
-	"iPad14,1": {1488, 2266, 326}, "iPad14,2": {1488, 2266, 326},
+	"iPad14,1":       {1488, 2266, 326}, "iPad14,2": {1488, 2266, 326},
 }
 
 func writeIdentity(dir string, dt *dtNode) error {

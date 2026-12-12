@@ -130,6 +130,22 @@ the feature RasterOrderGroups, needing FragmentShaderPixelInterlock"), backboard
 0036. The first boot after updating compiles every pipeline again: the translator's cache version
 changed.
 
+## 0.5-xclipse8
+
+The logs of an S24 boot of 0.5-xclipse7 with the Xclipse GPU paths on: `inplace_copy_lph` now
+made, backboardd made Core Animation's precompiled `buffer_image_blit_frag_lph` next, which writes
+two color attachments into a pass whose first is `BGRA10_XR`. The translator refused it ("the
+translator refused the feature DualSourceBlending, needing MaxFragmentDualSrcAttachments 2,
+available 1"), backboardd aborted twice, and 0.5-xclipse7's safety net turned the switch off and
+booted iOS on the safe paths.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| A `BGRA10_XR` attachment whose blend needs a second output blends in the fragment shader through the attachment feedback loop when the function writes more attachments than the GPU's dual-source limit | here (`metal2vulkan/0039`) | The Xclipse 940 gives dual-source blending to one attachment. A function writing one attachment keeps the fixed-function blend. |
+
+The first boot after updating compiles every pipeline again: the translator's cache version
+changed.
+
 ## Build
 
 ```

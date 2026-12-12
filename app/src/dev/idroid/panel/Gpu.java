@@ -269,12 +269,13 @@ final class Gpu {
         File cameraProvider = new File(home, "root/System/Library/MediaCapture/ISP.mediacapture");
         if (!cameraProvider.isFile())
             Collections.addAll(o, "--gpu-not", "cameracaptured");
+        boolean feedback = Device.current(c) == Device.PHONE && feedbackPaths(c);
         if (Device.current(c) != Device.MAC) {
-            Collections.addAll(o, "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
-                    "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
+            if (!feedback) Collections.addAll(o, "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1");
+            Collections.addAll(o, "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
         }
-        Collections.addAll(o, "--guest-env", "RB_DISABLE_GPU=1",
-                "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
+        if (!feedback) Collections.addAll(o, "--guest-env", "RB_DISABLE_GPU=1");
+        Collections.addAll(o, "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
         float fastest = 0;
         Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
@@ -288,11 +289,22 @@ final class Gpu {
     }
 
     static void setSteady(Context c, boolean on) {
-        File f = new File(c.getFilesDir(), "ios-60hz");
+        keep(new File(c.getFilesDir(), "ios-60hz"), on);
+    }
+
+    static boolean feedbackPaths(Context c) {
+        return new File(c.getFilesDir(), "ios-gpu-feedback").exists();
+    }
+
+    static void setFeedbackPaths(Context c, boolean on) {
+        keep(new File(c.getFilesDir(), "ios-gpu-feedback"), on);
+    }
+
+    private static void keep(File f, boolean on) {
         try {
             if (on) f.createNewFile(); else f.delete();
         } catch (IOException e) {
-            Log.w(TAG, "cannot keep the frame rate setting", e);
+            Log.w(TAG, "cannot keep the setting " + f.getName(), e);
         }
     }
 

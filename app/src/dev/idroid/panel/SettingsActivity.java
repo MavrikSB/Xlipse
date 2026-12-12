@@ -183,6 +183,10 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.settings_frame_rate),
                     getString(steady ? R.string.settings_frame_rate_steady : R.string.settings_frame_rate_fastest),
                     v -> { Gpu.setSteady(this, !steady); go(Page.MAIN); });
+            boolean feedback = Gpu.feedbackPaths(this);
+            row(g, getString(R.string.settings_gpu_paths),
+                    getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off),
+                    v -> { Gpu.setFeedbackPaths(this, !feedback); go(Page.MAIN); });
         }
         g = group(getString(R.string.panel_brightness));
         android.widget.SeekBar brightness = new android.widget.SeekBar(this);

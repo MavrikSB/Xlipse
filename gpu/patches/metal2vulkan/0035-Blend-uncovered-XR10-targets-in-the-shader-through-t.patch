@@ -1,0 +1,534 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Sat, 12 Dec 2026 12:20:58 +0200
+Subject: [PATCH] Blend uncovered XR10 targets in the shader through the
+ feedback loop
+
+WebKit's GPU process draws into RGB10A8_2P_XR10 targets with blends that
+fixed-function Vulkan cannot give the color plane. Those were blended in
+the fragment shader only over ordered input attachments, which need
+rasterization-order attachment access, and the runtime gives no input
+attachments on a device with the attachment feedback loop. Such a device
+refused the pipeline as TwoPlaneBlend and the GPU process aborted (an
+Xclipse 940 log: fixed_frag_lph_cph).
+
+On a device with VK_EXT_attachment_feedback_loop_layout the color plane's
+blend now reads the destination through its pushed sampled element
+(FetchedColor), and the alpha plane through FetchedPlane where the blend
+reads the destination alpha, as a [[color(n)]] read does there. Link
+leaves the color plane unblended. Overlapping fragments of one draw read
+unordered (UnorderedFetchWithinDraw). BGR10_XR takes the same path. The
+ordered path is unchanged.
+
+SEMANTICS_VERSION is bumped: pipelines refused before are accepted.
+
+Checked with the engine_extended_range tests on the lavapipe and
+amd-780m-radv profiles (the latter has the feedback loop without ordered
+access, as the Xclipse does): the shader blend, the plane element where
+needed, the link's blend states, and spirv-val (SPIRV-Tools v2022.4,
+Vulkan 1.3 rules). Not run on a GPU.
+
+Upstream-Status: Pending
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ crates/metal2vulkan-runtime/README.md         |  11 +-
+ crates/metal2vulkan/src/cache/mod.rs          |   2 +-
+ .../metal2vulkan/src/lower/fragment/color.rs  |   6 +-
+ crates/metal2vulkan/src/lower/fragment/mod.rs |   2 +-
+ .../lower/stage_io/extended_unorm_color.rs    |  71 +++++++--
+ .../src/pipeline/link/graphics.rs             |  30 +++-
+ .../tests/engine_extended_range/targets.rs    | 143 ++++++++++++++----
+ docs/API.md                                   |   9 +-
+ 8 files changed, 222 insertions(+), 52 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
+index 8472159a8bfdb64917d94d4d2600021ce12dcd08..c714fcdc78a3da38523c71e48bca463b1c8bbff2 100644
+--- a/crates/metal2vulkan-runtime/README.md
++++ b/crates/metal2vulkan-runtime/README.md
+@@ -2535,8 +2535,11 @@ that may reach one through a handle (`Metrics::two_plane_contents`,
+   the attachment where the device has the pixel interlock, then goes back to the planner. A blend
+   whose factors read the destination's colour, `BGRA10_XR`'s destination alpha, the blend colour
+   or a second output of the function's own, or a reverse subtraction, is refused
+-  (`NotImplemented(Format)`); a blend whose destination factor reads the source's colour or alpha
+-  reads it from a second output, which needs dual-source blending at attachment 0.
++  (`NotImplemented(Format)`); on a device with the attachment feedback loop, `BGR10_XR` takes such
++  a blend but for the blend colour and a second output, the function blending over its own read of
++  the attachment (`PrecisionNote::UnorderedFetchWithinDraw`); a blend whose destination factor
++  reads the source's colour or alpha reads it from a second output, which needs dual-source
++  blending at attachment 0.
+ - An `RGB10A8_2P_XR10` attachment's colour plane blends as `BGR10_XR`'s, reading the source's
+   alpha from the first output (Vulkan takes no dual-source factor past colour attachment 0), and
+   its alpha plane blends its byte in the device's precision, rounded at every draw
+@@ -2544,7 +2547,9 @@ that may reach one through a handle (`Metrics::two_plane_contents`,
+   whose colour terms read the destination alpha, which the other plane holds (a factor of it, or
+   the saturated source alpha), the source's colour as a destination factor, the destination or
+   blend colour, a second output, or a reverse subtraction (`NotImplemented(Format)` naming
+-  `FormatCause::TwoPlaneBlend`); a pipeline of more than one raster sample
++  `FormatCause::TwoPlaneBlend`), on a device with the attachment feedback loop only the blend colour
++  and a second output, the function blending the rest over its own read of both planes
++  (`PrecisionNote::UnorderedFetchWithinDraw`); a pipeline of more than one raster sample
+   (`FormatCause::TwoPlaneSamples`: the alpha plane is an image of one sample, and Metal's
+   multisampled two-plane target is unmeasured); and one whose planes pass the device's
+   `maxColorAttachments` (`InterfaceComponents`, naming the limit). A view of such a texture in the
+diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
+index 074052a42933be7bfbee78f1bf9d222a150f6855..ab70f71d51a6bf908639c33c89c7cbd504fb9453 100644
+--- a/crates/metal2vulkan/src/cache/mod.rs
++++ b/crates/metal2vulkan/src/cache/mod.rs
+@@ -60,7 +60,7 @@ mod tests;
+ /// unchanged version, and its bless records the version. Independent of the crate's version and of
+ /// [`ARTIFACT_FORMAT_VERSION`]. The commit that bumps it says what changed; this comment keeps no
+ /// history.
+-pub const SEMANTICS_VERSION: u32 = 2433;
++pub const SEMANTICS_VERSION: u32 = 2434;
+ 
+ /// The byte-layout version of encoded artifacts (`CompiledFunction::to_bytes` and the
+ /// [`PipelineArtifact`] encodings). Every encoded artifact carries it, and a decode under another
+diff --git a/crates/metal2vulkan/src/lower/fragment/color.rs b/crates/metal2vulkan/src/lower/fragment/color.rs
+index 084286dd9c5f5229c965559f3a190cf4e9aedd21..20ca4be03a71457ccf790b2f9648f79b23dc6896 100644
+--- a/crates/metal2vulkan/src/lower/fragment/color.rs
++++ b/crates/metal2vulkan/src/lower/fragment/color.rs
+@@ -412,7 +412,7 @@ enum Taken {
+ /// for a float read and of the attachment's own integer class for an integer one (`int` for a
+ /// signed-integer attachment, `LoweringInputs::signed_color_attachments`), which the element's
+ /// view of the attachment's format takes (`VUID-vkCmdDraw-format-07753`).
+-fn texture_class(cx: &SelectCx<'_>, color: u32, form: Form) -> ImageHandleClass {
++pub(crate) fn texture_class(cx: &SelectCx<'_>, color: u32, form: Form) -> ImageHandleClass {
+     let sampled_type = match (
+         form.is_float(),
+         cx.inputs.signed_color_attachments.contains(&color),
+@@ -489,7 +489,7 @@ pub(super) fn value(
+ /// level 0 of the calling fragment's own pixel, its byte's value rounded to `half` as the colour's
+ /// decode rounds (`narrow::round`). The element is uniform over the draw. A fetch, its lane's
+ /// narrowing (a conversion and its widening, where it is one) and a shuffle.
+-fn plane_alpha(
++pub(crate) fn plane_alpha(
+     cx: &mut EmitCx<'_>,
+     fb: &mut FunctionBuilder<'_>,
+     color: u32,
+@@ -537,7 +537,7 @@ fn plane_alpha(
+ /// the invocation's sample for a per-sample function; for a color read in place
+ /// (`FragmentPlan::in_place_colors`), its input attachment's where its pushed word's bit 31 is set
+ /// (`fragment::input`).
+-pub(super) fn input_texel<'c>(
++pub(crate) fn input_texel<'c>(
+     cx: &mut EmitCx<'c>,
+     fb: &mut FunctionBuilder<'_>,
+     color: u32,
+diff --git a/crates/metal2vulkan/src/lower/fragment/mod.rs b/crates/metal2vulkan/src/lower/fragment/mod.rs
+index b824164047529b9300d79e911696be36401c708a..5ba2936a177659ffac48d8cec231fb0a57830adb 100644
+--- a/crates/metal2vulkan/src/lower/fragment/mod.rs
++++ b/crates/metal2vulkan/src/lower/fragment/mod.rs
+@@ -49,7 +49,7 @@ mod interpolate;
+ mod logic;
+ mod rog;
+ 
+-pub(crate) use color::texture_decl;
++pub(crate) use color::{input_texel, plane_alpha, texture_class, texture_decl};
+ 
+ use std::borrow::Cow;
+ use std::collections::{BTreeMap, BTreeSet};
+diff --git a/crates/metal2vulkan/src/lower/stage_io/extended_unorm_color.rs b/crates/metal2vulkan/src/lower/stage_io/extended_unorm_color.rs
+index b6ed3e4ef276bb09a6a985dcc2e00f5c72fb8bef..a1999091ae0e45b926f11f70a70ef2446d549069 100644
+--- a/crates/metal2vulkan/src/lower/stage_io/extended_unorm_color.rs
++++ b/crates/metal2vulkan/src/lower/stage_io/extended_unorm_color.rs
+@@ -51,17 +51,15 @@ use crate::pipeline::extended_blend::{
+ use crate::pipeline::facts::RuntimeFact;
+ use crate::pipeline::lower_inputs::{ExtendedUnormBlend, ExtendedUnormColor};
+ use crate::pipeline::stage_io::{IoNumeric, IoType};
+-use crate::pipeline::sym::{SampledType, Stage};
++use crate::pipeline::sym::{PushField, SampledType, Stage};
+ use crate::spirv::builder::FunctionBuilder;
+ use crate::spirv::error::BResult;
+ use crate::spirv::ids::Value;
+ use crate::spirv::ir::{BinOp, ConvOp, GlslOp, Type};
+ 
+ /// Plan for a color attachment (`RGB10A8_2P_XR10` or `BGR10_XR`) whose RGB blend is computed in
+-/// the fragment shader over an ordered in-place input attachment read because fixed-function
+-/// Vulkan blending does not cover it (`pipeline::extended_blend::shader_blend_supported`) and the
+-/// active render path guarantees primitive-order reads via
+-/// `VK_EXT_rasterization_order_attachment_access`.
++/// the fragment shader because fixed-function Vulkan blending does not cover it
++/// (`pipeline::extended_blend::shader_blend_supported`).
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct ShaderBlend {
+     /// Fields of the attachment's color plane (`Fields::Ten`).
+@@ -69,6 +67,7 @@ pub struct ShaderBlend {
+     /// When the RGB blend factors read destination alpha from `RGB10A8_2P_XR10`'s second plane,
+     /// the alpha plane's Vulkan input attachment index (`VariantKey::input_attachments`).
+     pub(super) plane_input: Option<u32>,
++    pub(super) looped: bool,
+ }
+ 
+ /// The form whose codes a `BGR10_XR` or `BGRA10_XR` output takes: the four linear codes, red
+@@ -127,12 +126,7 @@ fn refused_blend(e: ExtendedUnormColor) -> Error {
+ }
+ 
+ /// Plan a shader-emulated RGB blend for color attachment `color` (`RGB10A8_2P_XR10` or
+-/// `BGR10_XR`) strictly over the ordered in-place input-attachment path
+-/// (`VK_EXT_rasterization_order_attachment_access` + `LoweringInputs::input_attachments`).
+-/// Retains the pipeline refusal whenever primitive-order reads of every destination plane the
+-/// blend uses cannot be guaranteed (e.g. feedback-loop / dynamic-rendering paths, `bare` passes
+-/// without input attachments, devices without rasterization-order color attachment access,
+-/// arrayed fetches, or planes past `IN_PLACE_COLORS`).
++/// `BGR10_XR`).
+ fn plan_shader_blend(
+     cx: &mut SelectCx<'_>,
+     color: u32,
+@@ -145,6 +139,15 @@ fn plan_shader_blend(
+     if e.plane.is_some() && cx.inputs.multisampled {
+         return Err(Unsupported::format_use(FormatCause::TwoPlaneSamples).into());
+     }
++    let looped = VkFeature::AttachmentFeedbackLoopLayout;
++    if !cx.inputs.input_attachments.contains_key(&color)
++        && !cx.inputs.arrayed_fetches.contains(&color)
++        && !cx.inputs.tile_image_attachments
++        && cx.profile.fields().enabled.features.contains(&looped)
++    {
++        let plane = e.plane.is_some() && shader_blend_needs_dst_alpha(b);
++        return plan_looped_shader_blend(cx, color, fields, plane);
++    }
+     let ordered = VkFeature::RasterizationOrderColorAttachmentAccess;
+     if !cx.profile.fields().enabled.features.contains(&ordered) {
+         return Err(refused_blend(e));
+@@ -183,6 +186,44 @@ fn plan_shader_blend(
+         ShaderBlend {
+             fields,
+             plane_input,
++            looped: false,
++        },
++    );
++    Ok(())
++}
++
++fn plan_looped_shader_blend(
++    cx: &mut SelectCx<'_>,
++    color: u32,
++    fields: Fields,
++    plane: bool,
++) -> Result<(), Error> {
++    let form = Form {
++        held: Held::Float(FloatFmt::F32),
++        lanes: 4,
++    };
++    let class = crate::lower::fragment::texture_class(cx, color, form);
++    cx.families.fragment.texture_fetches.insert(color, class);
++    cx.push.insert(PushField::FetchedColor {
++        color,
++        texels: class.sampled_type,
++    });
++    cx.families.fragment.fetch_coord = Some(super::frag_coord(cx));
++    cx.facts.insert(RuntimeFact::FramebufferFetch { color });
++    if plane {
++        cx.families.fragment.plane_fetches.insert(color);
++        cx.push.insert(PushField::FetchedPlane { color });
++    }
++    crate::lower::fragment::fetch::plan_sample(cx)?;
++    cx.precision.insert(PrecisionNote::ExtendedRangeFetch);
++    cx.precision.insert(PrecisionNote::ExtendedRangeBlend);
++    cx.precision.insert(PrecisionNote::UnorderedFetchWithinDraw);
++    cx.families.stage_io.extended_unorm_shader_blends.insert(
++        color,
++        ShaderBlend {
++            fields,
++            plane_input: None,
++            looped: true,
+         },
+     );
+     Ok(())
+@@ -218,7 +259,10 @@ pub(super) fn encode(
+         let Some(b) = e.blend else {
+             return Err(cx.fail("shader-emulated extended blend without blend state"));
+         };
+-        let raw_dst = crate::lower::fragment::input::texel(cx, fb, color)?;
++        let raw_dst = match sb.looped {
++            true => crate::lower::fragment::input_texel(cx, fb, color)?,
++            false => crate::lower::fragment::input::texel(cx, fb, color)?,
++        };
+         let dst = crate::lower::texture::extended_unorm::fetched(fb, sb.fields, raw_dst)?;
+         let dst = match sb.plane_input {
+             Some(slot) => {
+@@ -230,6 +274,9 @@ pub(super) fn encode(
+                 let byte = narrow::round(fb, half, byte)?;
+                 fb.vector_shuffle(dst, byte, &[0, 1, 2, 4])?
+             }
++            None if sb.looped && e.plane.is_some() && shader_blend_needs_dst_alpha(&b) => {
++                crate::lower::fragment::plane_alpha(cx, fb, color, None, dst)?
++            }
+             None => dst,
+         };
+         let dst = clamped(fb, dst)?;
+diff --git a/crates/metal2vulkan/src/pipeline/link/graphics.rs b/crates/metal2vulkan/src/pipeline/link/graphics.rs
+index 5df1940ceb3acff4770e5b7db92f45591c67d905..3abc3514ebbe106e7ebaee697617d1d7f4507f9d 100644
+--- a/crates/metal2vulkan/src/pipeline/link/graphics.rs
++++ b/crates/metal2vulkan/src/pipeline/link/graphics.rs
+@@ -458,8 +458,36 @@ pub fn graphics_state(
+                                 }
+                                 true
+                             });
++                        let looped_shader_blend = written_here
++                            && color_writes::extended_unorm_blended(a)
++                            && fs.is_some_and(|f| {
++                                let b = crate::pipeline::lower_inputs::ExtendedUnormBlend::of(a);
++                                let fetched = |plane: bool| {
++                                    f.push.fields.iter().any(|placed| match placed.field {
++                                        PushField::FetchedColor { color: c, .. } => {
++                                            !plane && c == color
++                                        }
++                                        PushField::FetchedPlane { color: c } => plane && c == color,
++                                        _ => false,
++                                    })
++                                };
++                                crate::pipeline::extended_blend::shader_blend_supported(
++                                    a.pixel_format,
++                                    &b,
++                                ) && !crate::pipeline::extended_blend::fixed_plane_multiply(
++                                    a.pixel_format,
++                                    &b,
++                                    p,
++                                ) && p.fields().enabled.features.contains(
++                                    &crate::device::requirements::VkFeature::AttachmentFeedbackLoopLayout,
++                                ) && !f.in_place_colors.contains(&color)
++                                    && fetched(false)
++                                    && (metal::format::second_plane(a.pixel_format).is_none()
++                                        || !crate::pipeline::extended_blend::shader_blend_needs_dst_alpha(&b)
++                                        || fetched(true))
++                            });
+                         let blend = match written_here && color_writes::extended_unorm_blended(a) {
+-                            true if ordered_shader_blend => None,
++                            true if ordered_shader_blend || looped_shader_blend => None,
+                             true => crate::pipeline::extended_blend::extended_blend_for(
+                                 a,
+                                 first_alpha,
+diff --git a/crates/metal2vulkan/src/tests/engine_extended_range/targets.rs b/crates/metal2vulkan/src/tests/engine_extended_range/targets.rs
+index 4c3d760566589816ec460ac0d5d5ab83e2d2fac9..fa6dabad727d526201fd8fa9b99a9cc48c6c2f34 100644
+--- a/crates/metal2vulkan/src/tests/engine_extended_range/targets.rs
++++ b/crates/metal2vulkan/src/tests/engine_extended_range/targets.rs
+@@ -330,6 +330,16 @@ fn fragment_outputs_to_unorm_targets_write_codes() {
+                     c.destination_alpha_blend_factor = factors[1];
+                     let inputs = fragment_inputs(&r, &p);
+                     let compiled = compile_with(&bc, entry, &p, &inputs);
++                    let looped =
++                        &crate::device::requirements::VkFeature::AttachmentFeedbackLoopLayout;
++                    if planes
++                        && name == "destination-over"
++                        && p.fields().enabled.features.contains(looped)
++                    {
++                        let f = compiled.unwrap_or_else(|e| panic!("{what}: {e}"));
++                        assert_looped_blend(&v, &f, &r, &p, &what, true, None);
++                        continue;
++                    }
+                     if (four || planes) && name == "destination-over" {
+                         let e = compiled.expect_err("refused");
+                         assert!(is_format_refusal(&e), "{what}: {e:?}");
+@@ -874,24 +884,82 @@ fn two_plane_targets_render_their_alpha_planes_past_the_last_attachment() {
+         // Destination-over reads the destination alpha, which the alpha plane holds.
+         let mut under = r.clone();
+         under.color_attachments[0] = Some(blended([F::OneMinusDestinationAlpha, F::One]));
+-        let e = compile_with(&groups, "cg_five", &p, &inputs(&under, &p)).expect_err(stem);
++        let compiled = compile_with(&groups, "cg_five", &p, &inputs(&under, &p));
++        let looped = &crate::device::requirements::VkFeature::AttachmentFeedbackLoopLayout;
++        if p.fields().enabled.features.contains(looped) {
++            let f = compiled.unwrap_or_else(|e| panic!("{stem}: {e}"));
++            let plane = Some((V::ONE_MINUS_DST_COLOR, V::ONE, vk::BlendOp::ADD));
++            assert_looped_blend(&v, &f, &under, &p, stem, true, plane);
++            continue;
++        }
++        let e = compiled.expect_err(stem);
+         assert!(is_cause(&e, FormatCause::TwoPlaneBlend), "{stem}: {e}");
+     }
+ }
+ 
++fn assert_looped_blend(
++    v: &crate::library::FunctionArtifact,
++    f: &crate::library::FunctionArtifact,
++    r: &RenderLinkInputs,
++    p: &crate::device::profile::DeviceProfile,
++    name: &str,
++    needs_alpha: bool,
++    plane: Option<(vk::BlendFactor, vk::BlendFactor, vk::BlendOp)>,
++) {
++    use crate::pipeline::artifact::PrecisionNote;
++    use crate::pipeline::sym::PushField;
++    let pushed = |plane: bool| {
++        f.interface
++            .push
++            .fields
++            .iter()
++            .any(|placed| match placed.field {
++                PushField::FetchedColor { color, .. } => !plane && color == 0,
++                PushField::FetchedPlane { color } => plane && color == 0,
++                _ => false,
++            })
++    };
++    assert!(f.interface.in_place_colors.is_empty(), "looped {name}");
++    assert!(pushed(false), "looped {name}: color plane element");
++    assert_eq!(
++        pushed(true),
++        needs_alpha,
++        "looped {name}: alpha plane element"
++    );
++    assert!(
++        f.precision
++            .contains(&PrecisionNote::UnorderedFetchWithinDraw),
++        "looped {name}"
++    );
++    let l = link(&[v, f], &render(r), p).unwrap_or_else(|e| panic!("looped {name} link: {e}"));
++    let states = &l.graphics.as_ref().expect("graphics").color_attachments;
++    assert!(
++        states[0].expect("color 0").blend.is_none(),
++        "looped {name}: shader-blended"
++    );
++    if let Some(want) = plane {
++        let sp = states[3].expect("alpha plane at 3");
++        assert_eq!(sp.format, vk::Format::R8_UNORM, "looped {name}");
++        assert_eq!(sp.write_mask, vk::ColorComponentFlags::R, "looped {name}");
++        let pb = sp.blend.expect("alpha plane blend");
++        assert_eq!(
++            (pb.src_color, pb.dst_color, pb.color_op),
++            want,
++            "looped {name}"
++        );
++    }
++    for s in [v, f] {
++        let w = relocate(s, &l.table).expect("relocate");
++        check_words_valid(&w, &s.requirements, p)
++            .unwrap_or_else(|e| panic!("looped {name} L3: {e}"));
++    }
++}
++
+ /// Uncovered RGB blends on `RGB10A8_2P_XR10` (such as Core Animation's clip-mask multiply
+ /// `DestinationColor`/`Zero`, `DestinationOver`, `SourceAtop`, `Screen`, `ReverseSubtract`,
+-/// `Min`, and `Max`) and `BGR10_XR` lower in the fragment shader ONLY when the active render path
+-/// guarantees primitive-order reads of every destination plane the blend uses:
+-/// `VkFeature::RasterizationOrderColorAttachmentAccess` enabled AND the color plane (plus the
+-/// alpha plane when reading destination alpha) present in `LoweringInputs::input_attachments`.
+-///
+-/// Paths without that ordering guarantee — dynamic rendering / feedback-loop paths with empty
+-/// `input_attachments`, devices lacking `RasterizationOrderColorAttachmentAccess`, arrayed
+-/// fetches, or alpha planes past `IN_PLACE_COLORS` — refuse shader blending. Devices lacking
+-/// the feature can still multiply a two-plane target using fixed-function blending.
++/// `Min`, and `Max`) and `BGR10_XR` lower in the fragment shader.
+ #[test]
+-fn uncovered_two_plane_and_bgr10_blends_require_ordered_input_attachments() {
++fn uncovered_two_plane_and_bgr10_blends_lower_in_the_fragment_shader() {
+     use crate::device::requirements::VkFeature;
+     use crate::metal::{BlendFactor as F, BlendOperation as O};
+     use crate::pipeline::artifact::PrecisionNote;
+@@ -973,6 +1041,11 @@ fn uncovered_two_plane_and_bgr10_blends_require_ordered_input_attachments() {
+         "lavapipe enables RasterizationOrderColorAttachmentAccess"
+     );
+     let v_ordered = compile(&bc, "rt6_fill_vertex", &ordered).expect("vertex");
++    let radv = venue("amd-780m-radv");
++    let radv_features = &radv.fields().enabled.features;
++    assert!(radv_features.contains(&VkFeature::AttachmentFeedbackLoopLayout));
++    assert!(!radv_features.contains(&VkFeature::RasterizationOrderColorAttachmentAccess));
++    let v_radv = compile(&bc, "rt6_fill_vertex", &radv).expect("vertex");
+     for (name, src, dst, op, needs_alpha, want_plane_blend) in cases {
+         let mut r = RenderLinkInputs::new();
+         let mut c0 = ColorAttachmentDescriptor::new(PixelFormat::RGB10A82PXR10);
+@@ -1042,17 +1115,31 @@ fn uncovered_two_plane_and_bgr10_blends_require_ordered_input_attachments() {
+                 .unwrap_or_else(|e| panic!("ordered {name} L3: {e}"));
+         }
+ 
+-        // Without `input_attachments` (dynamic rendering / feedback-loop path, or `bare` pass),
+-        // even on a profile with `AttachmentFeedbackLoopLayout` AND
+-        // `RasterizationOrderColorAttachmentAccess`, the pipeline MUST stay refused.
+         let bare_inputs = fragment_inputs(&r, &ordered);
+-        let e = compile_with(&bc, "rt6_fill_rgba16float", &ordered, &bare_inputs)
+-            .expect_err("without input_attachments must refuse");
+-        assert!(
+-            matches!(&e, Error::Unsupported(u)
+-                if u.cause == Some(Cause::Format(FormatCause::TwoPlaneBlend))),
+-            "bare {name}: {e:?}"
+-        );
++        let f = compile_with(&bc, "rt6_fill_rgba16float", &ordered, &bare_inputs)
++            .unwrap_or_else(|e| panic!("looped {name}: {e}"));
++        let plane = Some(want_plane_blend);
++        assert_looped_blend(&v_ordered, &f, &r, &ordered, name, needs_alpha, plane);
++
++        let f = compile_with(
++            &bc,
++            "rt6_fill_rgba16float",
++            &radv,
++            &fragment_inputs(&r, &radv),
++        )
++        .unwrap_or_else(|e| panic!("radv {name}: {e}"));
++        let radv_name = format!("radv {name}");
++        if name == "multiply" {
++            assert!(
++                !f.interface.push.fields.iter().any(|p| matches!(
++                    p.field,
++                    PushField::FetchedColor { .. } | PushField::FetchedPlane { .. }
++                )),
++                "{radv_name}: fixed-function"
++            );
++        } else {
++            assert_looped_blend(&v_radv, &f, &r, &radv, &radv_name, needs_alpha, plane);
++        }
+ 
+         // With arrayed fetch on color 0, input attachments cannot serve it: must stay refused.
+         let mut arrayed_inputs = inputs.clone();
+@@ -1117,8 +1204,7 @@ fn uncovered_two_plane_and_bgr10_blends_require_ordered_input_attachments() {
+     }
+ 
+     // 3. Profile WITHOUT `RasterizationOrderColorAttachmentAccess` (`moltenvk-m3`): even WITH
+-    //    `input_attachments` populated, shader blending MUST refuse because overlapping fragments
+-    //    within a draw are unordered.
++    //    `input_attachments` populated, shader blending MUST refuse.
+     let unordered = venue("moltenvk-m3");
+     assert!(
+         !unordered
+@@ -1176,8 +1262,7 @@ fn uncovered_two_plane_and_bgr10_blends_require_ordered_input_attachments() {
+     }
+ 
+     // 4. `BGR10_XR` clip-mask multiply (`DestinationColor`/`Zero`) and `ReverseSubtract`:
+-    //    succeeds with ordered `input_attachments`, refuses without `input_attachments` or
+-    //    without `RasterizationOrderColorAttachmentAccess`.
++    //    succeeds with ordered `input_attachments`.
+     for (name, src, dst, op) in [
+         ("multiply", F::DestinationColor, F::Zero, O::Add),
+         ("reverse-subtract", F::One, F::One, O::ReverseSubtract),
+@@ -1212,11 +1297,11 @@ fn uncovered_two_plane_and_bgr10_blends_require_ordered_input_attachments() {
+                 .unwrap_or_else(|e| panic!("bgr10 {name} L3: {e}"));
+         }
+ 
+-        // Bare (no input_attachments) on ordered profile: refused.
+         let bare_inputs = fragment_inputs(&r, &ordered);
+-        let e = compile_with(&bc, "rt6_fill_rgba16float", &ordered, &bare_inputs)
+-            .expect_err("bgr10 bare must refuse");
+-        assert!(is_format_refusal(&e), "bgr10 bare {name}: {e:?}");
++        let f = compile_with(&bc, "rt6_fill_rgba16float", &ordered, &bare_inputs)
++            .unwrap_or_else(|e| panic!("bgr10 looped {name}: {e}"));
++        let looped_name = format!("bgr10 {name}");
++        assert_looped_blend(&v_ordered, &f, &r, &ordered, &looped_name, false, None);
+ 
+         // With input_attachments on unordered profile: refused.
+         let mut u_inputs = fragment_inputs(&r, &unordered);
+diff --git a/docs/API.md b/docs/API.md
+index b8684b3b9de4cdc812ca1c49a29c8891d4dbbf0f..2636591cc9c9be292a9e6f05329aee7a03f32a80 100644
+--- a/docs/API.md
++++ b/docs/API.md
+@@ -1084,7 +1084,10 @@ Where Metal's rules differ from Vulkan's, the pipeline gives Metal's answer:
+   `PrecisionNote::ExtendedRangeBlend`, and with `PrecisionNote::ExtendedRangeBlendWindow` where
+   `X` can leave `[0, 1]` for a source in Metal's range. A blend whose factors read the destination's colour,
+   `BGRA10_XR`'s destination alpha, the blend colour or a second output of the function's own, or a
+-  reverse subtraction, is refused (`Unsupported{Format}` at the color attachment).
++  reverse subtraction, is refused (`Unsupported{Format}` at the color attachment). On a device with
++  the attachment feedback loop, `BGR10_XR` takes such a blend but for the blend colour and a second
++  output: the function blends over its own read of the attachment
++  (`PrecisionNote::UnorderedFetchWithinDraw`).
+   An `RGB10A8_2P_XR10` texture's own image is its color plane, `BGR10_XR`'s, and its second plane
+   (`metal::format::second_plane`) an `R8_UNORM` image read with its byte in every lane, the element
+   of set 2's array at the texture's index. A function lowered for it
+@@ -1112,7 +1115,9 @@ Where Metal's rules differ from Vulkan's, the pipeline gives Metal's answer:
+   read the destination alpha (a factor of it, or the saturated source alpha), the source's colour
+   as a destination factor, the destination colour outside that multiply, the blend colour,
+   a second output, or reverse subtraction (`Unsupported{Format}` naming
+-  `FormatCause::TwoPlaneBlend`); a pipeline of more than one raster sample
++  `FormatCause::TwoPlaneBlend`), where the device has the attachment feedback loop only the blend
++  colour and a second output, the function blending the rest over its own read of both planes
++  (`PrecisionNote::UnorderedFetchWithinDraw`); a pipeline of more than one raster sample
+   (`FormatCause::TwoPlaneSamples`); and a plane past the device's
+   `maxColorAttachments` (`Unsupported{InterfaceComponents}` naming the limit). A write the
+   function would compute over its own read of the attachment, where no Vulkan blend or write mask

@@ -1,6 +1,7 @@
 # Xlipse: iDroid v0.5 for Exynos phones with an Xclipse GPU
 
-A personal build based on iDroid v0.5 (branch `xlipse`). It runs only on Samsung Exynos chips with an
+A personal build based on iDroid's main branch after v0.5 (branch `xlipse`; 0.5-xclipse6 has
+iDroid up to 1f5169e). It runs only on Samsung Exynos chips with an
 AMD-based Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). The setup guide shows a red "Chip"
 item on any other phone. It installs as its own app (`dev.xlipse.panel`, named "Xlipse"), next to the
 official iDroid, because the trademark rules (TRADEMARKS.md) require a changed build to use its own
@@ -34,9 +35,8 @@ for them again. Video in Safari still fails (videocodecd faults, and two-plane r
 not translated): as in v0.5.
 
 Not taken: PR #508 (guest jetsam). In 0.5-xclipse2 it shed the wallpaper and widget extensions at
-11% free memory, a usual level on an 8 GB phone running iOS, so the Home Screen had none. PR #510
-(cached pipeline refusals). It answers with a sequence number nothing is posted
-for, which could not be checked without a device, and the log shows only 3 refusals.
+11% free memory, a usual level on an 8 GB phone running iOS, so the Home Screen had none. iDroid
+merged it later; 0.5-xclipse6 turns it off again (below).
 
 ## 0.5-xclipse5
 
@@ -87,6 +87,26 @@ set aside. Merging upstream changes into files without comments conflicts more o
 gpu-host is built here from v0.5's source and linked against the GPU library built here. The Metal
 bundle and the iOS-side pieces (audio, camera, installer, DNS) come unchanged from the official v0.5
 APK (its sha256 is checked).
+
+## 0.5-xclipse6
+
+iDroid's main branch had 61 commits after v0.5 (up to 1f5169e). They are merged, with the changes
+above on top. gpu-host is now built from the merged source.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| Merged GPU and speed work: the kernel's lock fast path; Android buffers returned with their release fences; one framebuffer power state for all guest processes; ADPF hint sessions and P-core placement (replacing the narrower version here); refused pipeline creates answered from gpu-host's 30-second cache; the XR10 mask blend; the GPU patch series' copy, texture and descriptor fixes | #828, #292, #298, #513, #510, #598 and #799, #745, #541, #374, #660, #770 | Performance and GPU fixes since v0.5. |
+| Also merged: the device choice (iPhone, iPad, Watch; Mac is an experiment, drawn on the CPU here because v0.5's APK has no Mac GPU bundle), picture-in-picture, Focus and Live Activities, boot milestones and frame activity in Settings, the auto-rotate lock, and light haptics that can be felt | #834, #404, #431, #631, #623, #636, #831, #724 | Haptic strength now follows #724's curve (`0.3 + 0.7 * sqrt(strength)`, softest 77 of 255), not this build's own. |
+| Guest jetsam (#508) off again | here | As in 0.5-xclipse2: it sheds the wallpaper and widgets at the free memory an 8 GB phone running iOS usually has. |
+| Safari: a blend that Vulkan's fixed-function blending can't do on an `RGB10A8_2P_XR10` or `BGR10_XR` target runs in the fragment shader, which reads the target through the attachment feedback loop | here (`metal2vulkan/0035`) | Xclipse has the feedback loop but not the ordered attachment reads this blend needed. So WebKit's pipeline was refused (`fixed_frag_lph_cph` in an S24 log of 0.5-xclipse4), its GPU process quit, and the page went blank. Shapes that overlap within one draw may blend in a different order than on an iPhone. |
+| "Xclipse GPU paths (experimental)" switch in Settings, off at first | here | On, iOS starts with Core Animation's precompiled pipelines and SwiftUI's RenderBox on the GPU. iDroid keeps both off because their shaders read the framebuffer, which needs the attachment feedback loop Adreno lacks; Xclipse has it. Not yet tried on a phone. |
+| Turnip (Mesa's Adreno driver) and its loader libraries are left out of the APK | here (`build-xlipse.py`) | They run only on Adreno. Without them Settings has no Turnip row and the APK is smaller. |
+| `display.c` builds with NDK r27, whose header lacks API 36's buffer release callback type | here (`build-xlipse.py`) | #292 uses it. On Android 15 the older path runs. |
+
+The first boot after updating compiles every pipeline again, because the translator's cache version
+changed. The iOS-side pieces still come from the v0.5 APK because they need Apple's SDK to build. So
+iDroid's newer guest code is not in them: the flashlight bridge (#167), libc DNS answers (#701), and
+install progress (#761, #759). IPAs still install, but their entries in Settings stay "waiting".
 
 ## Build
 

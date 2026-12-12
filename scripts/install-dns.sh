@@ -1,9 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Puts the DNS bridge daemon (guest/dns, built by scripts/build-dns.sh) into the root on the
-# device, /usr/libexec/idroid-dns (IDROID_TARGET as for scripts/device.sh). Its launchd job
-# is `fwprep job`'s / `fwprep data`'s, which scripts/prepare-data.sh runs.
 set -e
 cd "$(dirname "$0")/.."
 . scripts/device.sh

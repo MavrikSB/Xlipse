@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// One device number per volume, the same from stat, fstat and getattrlist: CoreFoundation
-// lists a directory by URL only if fstat's st_dev of the open directory equals the device
-// id getattrlist gave for it (else "not a directory"), and the feature-flag table built at
-// boot comes from such a listing of /System/Library/FeatureFlags/Domain.
-// Also ATTR_CMN_ERROR: asked for together with the returned set, it is not packed unless
-// FSOPT_PACK_INVAL_ATTRS is given.
 #import <Foundation/Foundation.h>
 #include <fcntl.h>
 #include <sys/attr.h>
@@ -50,8 +44,6 @@ int main(void) {
     check(devs[0] == devs[1] && devs[2] == devs[3], "one number per volume");
     check(devs[0] != devs[2], "the system and the data volume differ");
 
-    // Without the option the device id follows the returned set directly; with it the
-    // error (0) comes between them.
     struct DevAttrs a;
     struct stat st;
     stat("/usr/lib/dyld", &st);

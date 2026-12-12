@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Host big.LITTLE CPU topology detection and Darwin QoS -> Linux nice/affinity mapping.
-// Initialized once in main() before launchd forks so all guest processes inherit the
-// parsed cluster masks without re-reading sysfs.
 #pragma once
 
 #include <dirent.h>
@@ -26,8 +23,8 @@ struct Info {
   int p_cpus = 1;
   int e_cpus = 0;
   bool heterogeneous = false;
-  bool can_restore_nice = false;  // true only if RLIMIT_NICE allows raising back to nice 0
-  int min_nice = 0;               // lowest (highest-priority) nice allowed by RLIMIT_NICE
+  bool can_restore_nice = false;
+  int min_nice = 0;
   cpu_set_t all_mask;
   cpu_set_t p_mask;
   cpu_set_t e_mask;
@@ -37,12 +34,12 @@ struct ThreadSched {
   int tid = 0;
   cpu_set_t base{};
   int base_nice = 0;
-  int8_t req_tier = 1;  // THREAD_QOS_DEFAULT
+  int8_t req_tier = 1;
 };
 
 inline Info g_info;
 inline bool g_initialized = false;
-inline std::atomic<bool> g_proc_bg{false};  // PRIO_DARWIN_PROCESS + PRIO_DARWIN_BG (bsd/sys/resource.h)
+inline std::atomic<bool> g_proc_bg{false};
 inline Lock g_sched_lock;
 inline int g_sched_pid = 0;
 constexpr int kMaxTrackedThreads = 1024;
@@ -86,9 +83,6 @@ inline void init() {
   g_info.heterogeneous = false;
   g_info.can_restore_nice = false;
   g_info.min_nice = 0;
-  // Only adjust nice values when RLIMIT_NICE permits restoring at least nice 0 (Linux
-  // RLIMIT_NICE encodes ceiling = 20 - min_nice, so >= 20 permits restoring nice 0;
-  // Android sets RLIMIT_NICE=40, whereas unprivileged desktop Linux defaults to 0).
   struct rlimit rl {};
   if (getrlimit(RLIMIT_NICE, &rl) == 0 && rl.rlim_cur >= 20) {
     g_info.can_restore_nice = true;
@@ -100,7 +94,6 @@ inline void init() {
   CPU_ZERO(&g_info.e_mask);
   for (int i = 0; i < ncpu; ++i) CPU_SET(i, &g_info.all_mask);
 
-  // Read cpufreq policy max frequencies to distinguish efficiency vs performance clusters.
   struct Policy {
     long max_khz;
     cpu_set_t mask;
@@ -142,17 +135,12 @@ inline void init() {
   }
   closedir(dir);
 
-  // Need at least two distinct frequency clusters (at least 10% apart).
   if (npol < 2 || max_khz <= min_khz + min_khz / 10) return;
 
-  // A partial or overlapping read (a policy that vanished, related_cpus listing a CPU
-  // twice) must not produce totals that disagree with the masks: count from the masks,
-  // and abandon the split entirely if any CPU is claimed by two policies.
   cpu_set_t seen;
   CPU_ZERO(&seen);
   bool overlap = false;
   for (int i = 0; i < npol; ++i) {
-    // Lowest-frequency cluster(s) are efficiency cores; all faster clusters are performance cores.
     bool is_e = (policies[i].max_khz <= min_khz + min_khz / 20);
     for (int c = 0; c < ncpu; ++c) {
       if (!CPU_ISSET(c, &policies[i].mask)) continue;
@@ -165,8 +153,6 @@ inline void init() {
     }
   }
   const int pc = CPU_COUNT(&g_info.p_mask), ec = CPU_COUNT(&g_info.e_mask);
-  // Require a complete, disjoint partition of all reported CPUs so incomplete cpufreq
-  // reads never drop a cluster's CPUs from hw.perflevel*.logicalcpu.
   if (!overlap && pc > 0 && ec > 0 && pc + ec == ncpu) {
     g_info.p_cpus = pc;
     g_info.e_cpus = ec;
@@ -182,15 +168,12 @@ inline const Info& info() {
   return g_info;
 }
 
-// Maps a Darwin thread QoS index (osfmk/mach/thread_policy_private.h:
-// THREAD_QOS_MAINTENANCE=1, BACKGROUND=2, UTILITY=3, DEFAULT=4,
-// USER_INITIATED=5, USER_INTERACTIVE=6) to a scheduling tier (-1..3).
 inline int8_t tier_for_qos(uint32_t qos) {
-  if (qos >= 6) return 3;   // THREAD_QOS_USER_INTERACTIVE
-  if (qos == 5) return 2;   // THREAD_QOS_USER_INITIATED
-  if (qos == 4) return 1;   // THREAD_QOS_DEFAULT / LEGACY
-  if (qos == 3) return 0;   // THREAD_QOS_UTILITY
-  return -1;                // THREAD_QOS_BACKGROUND (2) / MAINTENANCE (1)
+  if (qos >= 6) return 3;
+  if (qos == 5) return 2;
+  if (qos == 4) return 1;
+  if (qos == 3) return 0;
+  return -1;
 }
 
 inline int nice_for_tier(int8_t tier) {
@@ -237,7 +220,6 @@ inline ThreadSched* find_or_add_locked(int tid, const cpu_set_t* explicit_base =
     s.req_tier = 1;
     return &s;
   }
-  // Table full: reuse a slot belonging to an exited thread if any.
   char path[64];
   for (int i = 0; i < g_nthreads; ++i) {
     snprintf(path, sizeof path, "/proc/self/task/%d", g_threads[i].tid);
@@ -252,9 +234,6 @@ inline ThreadSched* find_or_add_locked(int tid, const cpu_set_t* explicit_base =
   return nullptr;
 }
 
-// Returns the calling thread's pre-QoS baseline affinity mask and nice value so newly
-// spawned threads inherit the creator's original scheduling baseline rather than a
-// temporarily narrowed QoS state.
 inline bool capture_baseline(cpu_set_t* out, int* out_nice = nullptr) {
   const Info& t = info();
   if (!t.heterogeneous) return false;
@@ -266,8 +245,6 @@ inline bool capture_baseline(cpu_set_t* out, int* out_nice = nullptr) {
   return true;
 }
 
-// Records a newly started thread's pre-QoS baseline mask and nice value before its
-// first QoS update.
 inline void set_thread_baseline(const cpu_set_t& base, int base_nice = 0) {
   const Info& t = info();
   if (!t.heterogeneous) return;
@@ -289,18 +266,15 @@ inline void apply_effective_to(int tid, int8_t eff_tier, const cpu_set_t& base, 
   }
   const cpu_set_t* want = &t.all_mask;
   if (eff_tier <= -1 && t.e_cpus >= 2)
-    want = &t.e_mask;  // background/maintenance on efficiency cores
+    want = &t.e_mask;
   else if (eff_tier >= 3 && t.p_cpus >= 4)
-    want = &t.p_mask;  // interactive work off LITTLE cores when enough P-cores exist
+    want = &t.p_mask;
   cpu_set_t eff;
   CPU_AND(&eff, want, &base);
   if (CPU_COUNT(&eff) == 0) eff = base;
   sched_setaffinity(tid, sizeof eff, &eff);
 }
 
-// Records the calling thread's requested tier and applies the effective tier (clamped
-// to background while process-wide PRIO_DARWIN_BG is active) against that thread's own
-// pre-QoS baseline affinity mask and nice value. On a homogeneous host nothing changes.
 inline void apply_tier(int8_t tier) {
   const Info& t = info();
   if (!t.heterogeneous) return;
@@ -322,9 +296,6 @@ inline void apply_tier(int8_t tier) {
   apply_effective_to(tid, eff_tier, base, base_nice);
 }
 
-// Re-initializes the scheduling lock and per-thread table in a forked child before any
-// QoS lookup, carrying the forking thread's saved pre-QoS baseline so the child does
-// not inherit a locked futex or a temporarily narrowed QoS state.
 inline void reset_after_fork(const cpu_set_t* parent_base, int parent_nice = 0) {
   new (&g_sched_lock) Lock();
   g_sched_pid = getpid();
@@ -340,10 +311,6 @@ inline void reset_after_fork(const cpu_set_t* parent_base, int parent_nice = 0) 
   apply_effective_to(tid, 1, *parent_base, parent_nice);
 }
 
-// Updates process-wide backgrounding (PRIO_DARWIN_PROCESS, bsd/sys/resource.h):
-// preserves each peer thread's own baseline mask (captured before any narrowing) and
-// requested tier, clamping all threads to background while active and restoring each
-// thread's own requested tier when cleared.
 inline void set_process_background(bool bg) {
   {
     Hold h(g_sched_lock);
@@ -397,8 +364,6 @@ inline void apply_qos(uint32_t qos, int8_t* last_tier = nullptr) {
   const int8_t eff_tier = g_proc_bg.load(std::memory_order_relaxed) ? -1 : req_tier;
   if (last_tier) {
     if (*last_tier == eff_tier) {
-      // Still keep the thread's requested tier up to date while process-bg is active
-      // so clearing process-bg restores the current request's QoS.
       if (info().heterogeneous && g_proc_bg.load(std::memory_order_relaxed)) {
         Hold h(g_sched_lock);
         if (ThreadSched* s = find_or_add_locked(static_cast<int>(gettid()))) s->req_tier = req_tier;
@@ -415,4 +380,4 @@ inline uint32_t qos_from_pthread_priority(uint64_t pp) {
   return bits ? static_cast<uint32_t>(__builtin_ctz(bits)) + 1 : 0;
 }
 
-}  // namespace idroid::cpu_topo
+}

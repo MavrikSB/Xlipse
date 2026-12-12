@@ -1,19 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# boot-wait.sh [ikernel options]: boots with the GPU and the frame log, brings the app to the
-# front, waits until the Home Screen has drawn, wakes the panel and unlocks.
-#   IDROID_TARGET=shell (default)  scripts/boot-gpu.sh boots, which takes the options
-#   IDROID_TARGET=app              the app boots its own system anew: the options are in its
-#                                  files/ikernel.args for this one boot
-# The system is busy for some minutes after that (cpu.sh shows when it is quiet): rates
-# measured before are low.
 HERE=$(cd "$(dirname "$0")" && pwd)
 S=$HERE/../../scripts
 . "$HERE/../env.sh"
 gpu_target
-# The app comes to the front: only over the launcher or itself (the phone's owner, or another
-# test, may have something else open).
 if ! adb shell 'dumpsys activity activities | grep -a topResumedActivity' | grep -q -E 'dev\.idroid\.panel/|launcher|Launcher'; then
   echo "boot-wait.sh: something else is in front; nothing started" >&2
   exit 1

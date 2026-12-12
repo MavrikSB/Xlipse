@@ -1,32 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Builds the GPU path's three parts into build/gpu (the sources: scripts/gpu-sources.sh).
-#   scripts/build-gpu.sh [lib] [bundle] [host] [record]     (default: lib bundle host)
-#
-#   lib     reims-vgpu's host library for Android arm64, laid out as `cargo xtask dist` lays
-#           one out on Linux: build/gpu/dist/lib/libreims_vgpu.so, bin/reims-vgpu-compile (the
-#           shader compile helper the library starts beside its host's executable),
-#           include/reims_vgpu.h, and bin/harness, the C API's test host. Needs rustup (the
-#           working copy names its toolchain) with that toolchain's aarch64-linux-android
-#           target; the first build takes a long while.
-#   bundle  reims-vgpu's guest Metal bundle for iOS (arm64e), out of its tree:
-#           build/gpu/bundle/reims-graphics.bundle. Needs the iOS SDK; the private IOGPU
-#           framework, which the SDK lacks, is linked against gpu/bundle/compat's stub.
-#   host    gpu-host (gpu/host), against the library: build/gpu/host/bin, with the library
-#           and its helper beside it as they go to the device (the library is looked for in
-#           ../lib, and beside the host, where an app's package has it).
-#   record  record-device (gpu/record), which writes the record of a device's answers that
-#           ikernel --gpu-record reads: build/gpu/host/bin/record-device.
-#   driver  what gpu-host --driver takes, where the device's own driver is below metal2vulkan's
-#           floor (Qualcomm's for the Adreno 740: no shaderInt64): Mesa's Turnip built for Android
-#           on KGSL, libidroid_vulkan.so (gpu/host/vulkan_shim.c) and libadrenotools' hooks, in
-#           build/gpu/driver, which build-apk.sh packs beside the host. Needs Meson, Python's mako,
-#           packaging and pyyaml, flex, bison, glslangValidator and a compiler for this machine
-#           (Mesa builds tools of its own with it), and CMake. TURNIP=FILE takes a
-#           libvulkan_freedreno.so built elsewhere, with TURNIP_NOTICES=FILE, its notices (the
-#           Mesa it was built from, and the copyright notices and terms of what is built into
-#           it), which LICENSES.txt carries in place of those this build collects.
 set -eu
 . "$(dirname "$0")/../gpu/env.sh"
 DIST=$GPU_OUT/dist
@@ -63,10 +37,9 @@ build_bundle() {
       RgfxAirArguments RgfxKnownPipelines RgfxSlabs RgfxIcbSlotTable RgfxLibraryStream
       RgfxMetallibWriter RgfxGLLowering RgfxClMode RgfxLog RgfxFilePages RgfxMemoryShadow RgfxFiles
       RgfxVideoDriver RgfxVideoH264 RgfxVideoH265"
-    compile() { # source, extra flags
+    compile() {
         local src=$1 name
         name=$(basename "${src%.*}")
-        # shellcheck disable=SC2086
         if xcrun clang++ $COMMON $2 -ferror-limit=0 -c "$src" -o "$OBJ/$name.o" > "$OBJ/$name.log" 2>&1; then
             echo "ok $name"
         else
@@ -89,8 +62,6 @@ build_bundle() {
     echo "compiled: $(grep -c '^ok' "$OBJ/status.txt") ok, $(grep -c '^FAIL' "$OBJ/status.txt" || true) failed (logs in $OBJ)"
     ! grep -q '^FAIL' "$OBJ/status.txt" || exit 1
 
-    # IOGPU, private (no SDK has it): the device class's superclass is a link-time
-    # dependency, bound two-level so dyld loads IOGPU with the bundle; compat's stub names it.
     local B=$OUT/reims-graphics.bundle WIRE
     rm -rf "$B"; mkdir -p "$B"
     xcrun clang++ -arch arm64e -isysroot "$SDK" -miphoneos-version-min="$MIN" -fobjc-arc \
@@ -99,14 +70,10 @@ build_bundle() {
         -F "$COMPAT" -framework IOGPU "$OBJ"/*.o -o "$B/reims-graphics"
     WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' \
         "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
-    # iOS bundles are flat: the plist and the executable side by side.
     sed -e 's/MacOSX/iPhoneOS/' "$SRC/Info.plist" > "$B/Info.plist"
     : > "$B/wire-version-$WIRE"
     codesign --force --sign - "$B"
     echo "built $B (wire $WIRE)"
-    # The watch's: the same objects linked once more and marked as watchOS's. The watchOS SDK
-    # has no Metal, IOKit or IOSurface to build against; the watch's firmware has all three
-    # under the same names, less two constants of Metal that compat/watch defines.
     local W=$GPU_OUT/bundle-watch/reims-graphics.bundle
     rm -rf "$W"; mkdir -p "$W"
     xcrun clang -arch arm64e -isysroot "$SDK" -miphoneos-version-min="$MIN" -fobjc-arc -Os -Wall -Werror \
@@ -146,8 +113,6 @@ build_record() {
     echo "built $H/bin/record-device"
 }
 
-# Runs a command with its output in a log of its own, and that log's end on the terminal where it
-# fails: a CI run shows why, the log keeps the rest.
 logged() {
     local log=$1
     shift
@@ -168,8 +133,6 @@ build_driver() {
     for hook in main_hook hook_impl file_redirect_hook gsl_alloc_hook; do
         "$NDK_BIN/llvm-strip" -o "$D/lib$hook.so" "$A/src/hook/lib$hook.so"
     done
-    # The shim, its one symbol exported (the C++ runtime it links stays its own), named
-    # libvulkan.so.1: gpu-host.cpp (use_driver) says why.
     "$CC_aarch64_linux_android" -std=c11 -O2 -Wall -Wextra -Werror -fPIC \
         -I "$GPU_SRC/libadrenotools/include" -c "$REPO/gpu/host/vulkan_shim.c" -o "$A/vulkan_shim.o"
     "$CXX_aarch64_linux_android" -shared -o "$A/libidroid_vulkan.so" "$A/vulkan_shim.o" \
@@ -201,12 +164,6 @@ build_driver() {
     echo "built $D"
 }
 
-# The copyright notices of every source and header built into Turnip (each object's, as `ninja -t
-# deps` lists them), the licenses they name (SPDX) and those licenses' texts, out of Mesa's
-# licenses/ (MIT for most; Apache-2.0 for a few, some of them MIT as well; GPL-2.0 with the Linux
-# syscall note for a kernel interface header, which the note keeps out of the program it is used
-# in), and the terms of those that name none but carry their own (scripts/source-terms.py: MIT's
-# variants, and BSD's for xxHash and Berkeley SoftFloat).
 turnip_notices() {
     local B=$GPU_OUT/mesa/build L=$GPU_SRC/mesa/licenses
     local files
@@ -230,15 +187,6 @@ turnip_notices() {
     (cd "$B" && echo "$files" | python3 "$REPO/scripts/source-terms.py")
 }
 
-# Turnip, Mesa's Vulkan driver for the Adreno, as an Android HAL module (what the system's loader
-# loads, here through libadrenotools) on KGSL, Qualcomm's kernel driver, the one Android
-# kernels have.
-# Built with -Dandroid-strict=false. By default Mesa on Android only advertises the KHR
-# extensions that the targeted Android release (platform-sdk-version) knows about. That rule is
-# for a system driver; this one is only ever loaded by gpu-host. With the filter on, Turnip hid
-# VK_KHR_maintenance8, metal2vulkan fell back to a 256-way switch for every texture sample at a
-# computed offset, and Mesa's compiler never finished cameracaptured's kernels, which froze the
-# screen (docs/gpu/adreno-740-turnip.md).
 build_turnip() {
     local M=$GPU_OUT/mesa
     mkdir -p "$M"
@@ -264,8 +212,6 @@ CROSS
         -Dplatform-sdk-version=33 -Dandroid-stub=true -Dandroid-libbacktrace=disabled \
         -Dgallium-drivers= -Dvideo-codecs= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl \
         -Degl=disabled -Dzstd=disabled -Dandroid-strict=false
-    # Setup is skipped for a build directory that exists, and one from before this option was
-    # added still has the filter: set the option there too.
     logged "$M/configure.log" meson configure "$M/build" -Dandroid-strict=false
     logged "$M/ninja.log" ninja -C "$M/build" src/freedreno/vulkan/libvulkan_freedreno.so
     "$NDK_BIN/llvm-strip" -o "$1/libvulkan_freedreno.so" "$M/build/src/freedreno/vulkan/libvulkan_freedreno.so"

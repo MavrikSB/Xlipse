@@ -1,14 +1,3 @@
-# Triage for bug reports (ISSUE_TEMPLATE/bug.yml): a report without logs gets the label
-# needs-logs and one comment saying how to share them; logs added later, in the issue or in a
-# comment of its author's, take the label off; an issue still without them after a week is
-# closed. The project's own people are not asked. Only gh and jq, which the runner has.
-#
-# Comments are read by the hourly sweep, not as they are written: issue_comment cannot tell
-# an issue from a pull request, and would start a run (skipped) for every comment on either.
-# Logs edited into the issue itself take the label off at once.
-#
-# Logs count as given when the text links an uploaded file (github.com/user-attachments/files/
-# or /<repo>/files/), a .zip, or a gist.
 name: Issues
 
 on:
@@ -45,7 +34,6 @@ jobs:
           ACTION: ${{ github.event.action }}
           HAS_LABEL: ${{ contains(github.event.issue.labels.*.name, 'needs-logs') }}
         run: |
-          # The text is read from the event's file, never put into the script.
           text=$(jq -r '.issue.body // ""' "$GITHUB_EVENT_PATH")
           if grep -qiE "$LOGS" <<<"$text"; then
             if [ "$HAS_LABEL" = true ]; then
@@ -53,7 +41,6 @@ jobs:
             fi
             exit 0
           fi
-          # Only a new report is asked; an edit without logs changes nothing.
           [ "$ACTION" = opened ] || exit 0
           gh label create "$LABEL" --color FBCA04 \
             --description "A bug report waiting for its logs" 2>/dev/null || true
@@ -71,8 +58,6 @@ jobs:
       - name: Logs given in a comment, or a week without them
         run: |
           cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
-          # jq reads the texts and prints only "logs N" or "stale N": nothing of them reaches
-          # the script. Logs count in the issue or in a comment of its author's.
           gh issue list --state open --label "$LABEL" --limit 200 \
             --json number,updatedAt,body,author,comments |
           jq -r --arg re "$LOGS" --arg cutoff "$cutoff" '

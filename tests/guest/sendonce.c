@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A send-once right given up unused: its port gets MACH_NOTIFY_SEND_ONCE (msgh_id 71),
-// whether the right went by mach_port_deallocate or by mach_port_mod_refs. Core Animation's
-// render server answers a commit's sync request this way, and UIKit reports a scene as
-// created only once that answer has come.
 #include <mach/mach.h>
 #include <mach/notify.h>
 #include <stdio.h>
 
-// 0 when `port` holds a send-once notification, read within a second.
 static int notified(mach_port_t port) {
   struct { mach_msg_header_t h; char rest[64]; } m = {0};
   kern_return_t kr = mach_msg(&m.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, port, 1000, MACH_PORT_NULL);
@@ -30,7 +25,6 @@ int main(void) {
   mach_port_t port = MACH_PORT_NULL;
   mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
 
-  // The right is a name of its own here (the task holds the receive right under another).
   mach_port_t once = send_once_of(port);
   bad |= mach_port_deallocate(mach_task_self(), once) != KERN_SUCCESS;
   bad |= notified(port);
@@ -39,7 +33,6 @@ int main(void) {
   bad |= mach_port_mod_refs(mach_task_self(), once, MACH_PORT_RIGHT_SEND_ONCE, -1) != KERN_SUCCESS;
   bad |= notified(port);
 
-  // One that is used sends its message and no notification.
   once = send_once_of(port);
   mach_msg_header_t h = {0};
   h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);

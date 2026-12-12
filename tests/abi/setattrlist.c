@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// setattrlist, fsetattrlist, setattrlistat and utimensat (which libsystem makes of
-// setattrlistat): what is set and read back, the order in which a list is refused (the
-// file, the list, the buffer), who may set what, and the lookup's options.
-//
-// Who may set what depends on who asks: the test gives up the superuser where it has it
-// (under ikernel a test starts as root, on a Mac as a user), so both kernels are asked by
-// a user who owns the files it made and nothing else.
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -24,7 +17,6 @@
 
 static int g_dir = -1;
 
-// setattrlistat of `common` on `name` in the test's directory.
 static void set_at(const char* key, const char* name, attrgroup_t common, void* buf, size_t size, uint32_t options) {
   struct attrlist al = {0};
   al.bitmapcount = ATTR_BIT_MAP_COUNT;
@@ -34,7 +26,6 @@ static void set_at(const char* key, const char* name, attrgroup_t common, void* 
   REC(key, "r=%d errno=%d", r, r ? errno : 0);
 }
 
-// The same with a whole list, for the groups that have nothing to set.
 static void set_list(const char* key, struct attrlist* al, void* buf, size_t size) {
   errno = 0;
   int r = setattrlistat(g_dir, "file", al, buf, size, 0);
@@ -51,7 +42,6 @@ static void times(const char* key, const char* name, int flag) {
       (long long)st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec);
 }
 
-// A link's own: the modification time only (walking through a link may count as access).
 static void link_time(const char* key) {
   struct stat st;
   if (fstatat(g_dir, "link", &st, AT_SYMLINK_NOFOLLOW) != 0) REC(key, "errno=%d", errno);
@@ -75,7 +65,6 @@ int main(void) {
     return 1;
   close(openat(g_dir, "sub/inner", O_CREAT | O_RDWR, 0644));
 
-  // Times, to the nanosecond.
   struct timespec two[2] = {{1700000100, 123456789}, {1700000200, 987654321}};
   errno = 0;
   int r = utimensat(g_dir, "file", two, 0);
@@ -95,7 +84,6 @@ int main(void) {
   set_at("the modification time, with bytes after it", "file", ATTR_CMN_MODTIME, pair, sizeof pair, 0);
   times("after the one with bytes after it", "file", 0);
 
-  // Several attributes in one buffer are in the order of their bits, whatever is between.
   struct {
     struct timespec creation, modification, access;
     uint8_t finder[32];
@@ -112,7 +100,6 @@ int main(void) {
   set_at("no flags", "file", ATTR_CMN_FLAGS, &word, 4, 0);
   mode_flags("mode and flags after that");
 
-  // By descriptor.
   struct attrlist al = {0};
   al.bitmapcount = ATTR_BIT_MAP_COUNT;
   al.commonattr = ATTR_CMN_MODTIME;
@@ -130,7 +117,6 @@ int main(void) {
   r = fsetattrlist(closed, &al, &one, sizeof one, 0);
   REC("fsetattrlist of a closed descriptor", "r=%d errno=%d", r, r ? errno : 0);
 
-  // A link itself, and the file through it.
   struct timespec link_times[2] = {{1700000700, 0}, {1700000800, 0}};
   r = utimensat(g_dir, "link", link_times, AT_SYMLINK_NOFOLLOW);
   REC("utimensat of a link", "r=%d errno=%d", r, r ? errno : 0);
@@ -141,8 +127,6 @@ int main(void) {
   times("the file after that", "file", 0);
   link_time("the link after that");
 
-  // What is refused, and before what: a file that is not there before a list that is
-  // wrong, the list before the buffer.
   set_at("a missing file", "missing", ATTR_CMN_MODTIME, &one, sizeof one, 0);
   set_at("a missing file, nothing to set", "missing", 0, NULL, 0, 0);
   set_at("a missing file, an attribute that cannot be set", "missing", ATTR_CMN_NAME, &one, sizeof one, 0);
@@ -168,7 +152,6 @@ int main(void) {
   set_list("an attribute of a fork", &al, &many, sizeof many);
   times("after all that was refused", "file", 0);
 
-  // Memory that cannot be read: a page of none, after one that can.
   size_t page = (size_t)getpagesize();
   char* mem = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
   if (mem == MAP_FAILED || mprotect(mem + page, page, PROT_NONE) != 0) return 1;
@@ -210,7 +193,6 @@ int main(void) {
   set_at("a buffer of 8193 bytes", "file", ATTR_CMN_MODTIME, large, 8193, 0);
   set_at("a buffer of 8193 bytes, nothing to set", "file", 0, large, 8193, 0);
 
-  // Nanoseconds that are none.
   utimensat(g_dir, "file", two, 0);
   struct timespec odd = {1700001000, 1000000000};
   set_at("a second of nanoseconds", "file", ATTR_CMN_MODTIME, &odd, sizeof odd, 0);
@@ -221,8 +203,6 @@ int main(void) {
   odd.tv_nsec = 0x3fffffff;
   set_at("0x3fffffff nanoseconds", "file", ATTR_CMN_MODTIME, &odd, sizeof odd, 0);
   times("after 0x3fffffff nanoseconds", "file", 0);
-  // Seconds a carry would take out of range: only whether the call is refused (what a
-  // file system makes of such a time is its own).
   odd.tv_sec = INT64_MAX;
   odd.tv_nsec = 1000000000;
   set_at("the last second and a second of nanoseconds", "file", ATTR_CMN_MODTIME, &odd, sizeof odd, 0);
@@ -230,7 +210,6 @@ int main(void) {
   odd.tv_nsec = -1;
   set_at("the first second and nanoseconds below zero", "file", ATTR_CMN_MODTIME, &odd, sizeof odd, 0);
 
-  // Who may set what: the owner of a file, who is not the superuser.
   utimensat(g_dir, "file", two, 0);
   struct stat st;
   fstat(fd, &st);
@@ -250,7 +229,6 @@ int main(void) {
   REC("owner and group after those", "%s", after.st_uid == st.st_uid && after.st_gid == st.st_gid ? "as before" : "changed");
   word = SF_ARCHIVED;
   set_at("a flag of the superuser's", "file", ATTR_CMN_FLAGS, &word, 4, 0);
-  // /private/var is the superuser's, here and on a Mac.
   int saved = g_dir;
   g_dir = AT_FDCWD;
   set_at("times of another's file", "/private/var", ATTR_CMN_MODTIME, &one, sizeof one, 0);
@@ -260,7 +238,6 @@ int main(void) {
   set_at("the flags of another's file", "/private/var", ATTR_CMN_FLAGS, &word, 4, 0);
   g_dir = saved;
 
-  // A relative path from a descriptor that is no directory's.
   errno = 0;
   r = setattrlistat(fd, "../file", &al, &one, sizeof one, 0);
   REC("a path from a file's descriptor", "r=%d errno=%d", r, r ? errno : 0);
@@ -273,7 +250,6 @@ int main(void) {
   REC("a path from the root, with a file's descriptor", "r=%d errno=%d", r, r ? errno : 0);
   times("the file after those", "file", 0);
 
-  // A path that ends in a slash is a directory's, and a link there is followed.
   one.tv_sec = 1700000950;
   set_at("a file with a slash after it", "file/", ATTR_CMN_MODTIME, &one, sizeof one, 0);
   set_at("a directory with a slash after it", "sub/", ATTR_CMN_MODTIME, &one, sizeof one, 0);
@@ -284,11 +260,6 @@ int main(void) {
   else REC("the directory after those", "modification %lld.%09ld", (long long)after.st_mtimespec.tv_sec, after.st_mtimespec.tv_nsec);
   times("the file after the slashes", "file", 0);
 
-  // An ACL comes as a reference to a kauth_filesec, which has to be whole: here one that
-  // says there is no ACL, then the same without its magic. (The SDK does not give the
-  // structure to a program; the layout and the two values are those of XNU's
-  // bsd/sys/kauth.h: kauth_filesec, KAUTH_FILESEC_MAGIC, KAUTH_FILESEC_NOACL.) A reference
-  // that ends before the count, with no ACL after it, is asked first.
   struct {
     struct timespec modification;
     attrreference_t ref;
@@ -314,7 +285,6 @@ int main(void) {
   set_at("a time and an ACL without its magic", "file", ATTR_CMN_MODTIME | ATTR_CMN_EXTENDED_SECURITY, &acl, sizeof acl, 0);
   times("after a time and an ACL without its magic", "file", 0);
 
-  // A link's own descriptor.
   int link_fd = openat(g_dir, "link", O_SYMLINK);
   one.tv_sec = 1700000990;
   errno = 0;
@@ -324,8 +294,6 @@ int main(void) {
   times("the file after the link's descriptor", "file", 0);
   close(link_fd);
 
-  // An ACL's reference that points back: at a kauth_filesec which is whole, laid over the
-  // modification time and the Finder info before the reference.
   struct {
     uint32_t magic;
     uint8_t ids[32];
@@ -342,7 +310,6 @@ int main(void) {
          sizeof back, 0);
   times("after an ACL before its reference", "file", 0);
 
-  // A descriptor that is no file's.
   int sock = socket(AF_INET, SOCK_DGRAM, 0);
   errno = 0;
   r = fsetattrlist(sock, &al, &one, sizeof one, 0);
@@ -366,14 +333,12 @@ int main(void) {
   close(ends[1]);
   close(queue);
 
-  // The owner a file has, given again, takes its set-user-id bit as a new one would.
   fchmod(fd, 04600);
   word = st.st_uid;
   set_at("the owner it has, of a set-user-id file", "file", ATTR_CMN_OWNERID, &word, 4, 0);
   mode_flags("the set-user-id file after the owner it has");
   fchmod(fd, 0600);
 
-  // A file its owner has made immutable: nothing of it is set, except with the flag.
   errno = 0;
   r = fchflags(fd, UF_IMMUTABLE);
   REC("make the file immutable", "r=%d errno=%d", r, r ? errno : 0);
@@ -391,7 +356,6 @@ int main(void) {
   fchflags(fd, 0);
   times("the file after a time and no flags", "file", 0);
 
-  // The lookup's options.
   one.tv_sec = 1700001100;
   set_at("the link itself", "link", ATTR_CMN_MODTIME, &one, sizeof one, FSOPT_NOFOLLOW);
   link_time("the link after its own time");

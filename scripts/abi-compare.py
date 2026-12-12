@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Compares the records of the ABI tests (tests/abi) from one kernel with the ones kept from
+USAGE = """Compares the records of the ABI tests (tests/abi) from one kernel with the ones kept from
 XNU (scripts/test-abi.sh runs the tests and calls this).
 
   scripts/abi-compare.py [--all] [--kernel NAME] [--deviations FILE] EXPECTED_DIR GOT_DIR TEST...
@@ -25,7 +25,6 @@ import sys
 
 
 def records(path):
-    """A file's records as (key, value) pairs, or None when there is no such file."""
     if not os.path.exists(path):
         return None
     out = []
@@ -39,7 +38,6 @@ def records(path):
 
 
 def deviations(path):
-    """{test: {key: (value, why)}} of FILE."""
     out = {}
     with open(path, encoding="utf-8") as f:
         for number, line in enumerate(f, 1):
@@ -57,7 +55,6 @@ def deviations(path):
 
 
 def compare(test, expected, got, listed):
-    """The lines that say what is wrong with `test`, and the deviations it used."""
     if expected is None:
         return ["no record of XNU's is kept for it (scripts/test-abi.sh record, on a Mac)"], []
     if not got:
@@ -89,7 +86,7 @@ def compare(test, expected, got, listed):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=USAGE, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--kernel", default="here", help="what ran the tests, for the messages")
     ap.add_argument("--deviations", metavar="FILE")
     ap.add_argument("--all", action="store_true", help="TEST... are all the tests there are")

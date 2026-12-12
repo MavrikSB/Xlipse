@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What a daemon does to act for a user's persona and to keep keychain items:
-//  - a voucher with a persona (bank attribute), adopted through libdispatch, makes that
-//    the thread's current persona, and dropping it gives the process's back;
-//  - a key wrapped by the keybag (AppleKeyStore) unwraps to the same key, and only as
-//    the class it was wrapped for.
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <dispatch/dispatch.h>
@@ -32,7 +27,7 @@ static mach_voucher_t persona_voucher(uint32_t persona) {
   struct {
     mach_voucher_attr_recipe_data_t r;
     struct { uint32_t persona_id; uint64_t unique_pid; } info;
-  } recipe = {{.key = MACH_VOUCHER_ATTR_KEY_BANK, .command = 611 /*BANK_MODIFY_PERSONA*/, .content_size = 16},
+  } recipe = {{.key = MACH_VOUCHER_ATTR_KEY_BANK, .command = 611 , .content_size = 16},
               {persona, 0}};
   mach_voucher_t kv = MACH_VOUCHER_NULL;
   kern_return_t kr = host_create_mach_voucher(mach_host_self(), (mach_voucher_attr_raw_recipe_array_t)&recipe,
@@ -53,15 +48,13 @@ int main(int argc, char** argv) {
   mach_voucher_t kv = persona_voucher(kOther);
   uint32_t id = 0;
   mach_voucher_attr_content_size_t size = sizeof id;
-  kern_return_t kr = kv ? mach_voucher_attr_command(kv, MACH_VOUCHER_ATTR_KEY_BANK, 3 /*BANK_PERSONA_ID*/, NULL, 0,
+  kern_return_t kr = kv ? mach_voucher_attr_command(kv, MACH_VOUCHER_ATTR_KEY_BANK, 3 , NULL, 0,
                                                     (mach_voucher_attr_content_t)&id, &size) : KERN_FAILURE;
   printf("persona voucher: %s, its persona %u (kr %d)\n", kv ? "made" : "null", id, kr);
   bad += !kv || kr || id != kOther;
 
-  // As UserManagement does it: the task's own voucher first (mach_voucher_persona_self),
-  // then one for the other persona made from it.
   mach_voucher_attr_recipe_data_t self_recipe[2] = {
-      {.key = MACH_VOUCHER_ATTR_KEY_BANK, .command = 610 /*BANK_CREATE*/},
+      {.key = MACH_VOUCHER_ATTR_KEY_BANK, .command = 610 },
       {.key = MACH_VOUCHER_ATTR_KEY_BANK, .command = MACH_VOUCHER_ATTR_SEND_PREPROCESS}};
   mach_voucher_t self_kv = MACH_VOUCHER_NULL;
   host_create_mach_voucher(mach_host_self(), (mach_voucher_attr_raw_recipe_array_t)self_recipe, sizeof self_recipe,
@@ -82,7 +75,7 @@ int main(int argc, char** argv) {
   IOServiceOpen(svc, mach_task_self(), 0, &conn);
   uint8_t key[32], wrapped[128], back[32];
   for (int i = 0; i < 32; ++i) key[i] = (uint8_t)(i * 7 + 1);
-  uint64_t in[2] = {0 /*handle*/, 7 /*class*/}, cls = 0;
+  uint64_t in[2] = {0 , 7 }, cls = 0;
   uint32_t ncls = 1;
   size_t wlen = sizeof wrapped, blen = sizeof back;
   kr = IOConnectCallMethod(conn, 10, in, 2, key, sizeof key, &cls, &ncls, wrapped, &wlen);
@@ -90,14 +83,12 @@ int main(int argc, char** argv) {
   printf("key wrap: kr %#x, %zu bytes, class %llu; unwrap: kr %#x, %zu bytes, %s\n", kr, wlen, cls, kr2, blen,
          blen == 32 && !memcmp(key, back, 32) ? "same key" : "DIFFERENT");
   bad += kr || kr2 || wlen != 40 || blen != 32 || memcmp(key, back, 32);
-  in[1] = 6;  // another class
+  in[1] = 6;
   blen = sizeof back;
   kr2 = IOConnectCallMethod(conn, 11, in, 2, wrapped, wlen, NULL, NULL, back, &blen);
   printf("unwrap as another class: %s\n", kr2 ? "refused" : "accepted");
   bad += kr2 == 0;
 
-  // Uncontainerized process: sandbox_container_path_for_pid fails with ENOTSUP (matching
-  // XNU) and _sandbox_in_a_container() is 0; a containerized child reports its container path.
   char path[1024];
   memset(path, 0xEE, sizeof path);
   errno = 0;
@@ -120,14 +111,11 @@ int main(int argc, char** argv) {
     bad += !cok;
   }
 
-  // sandbox_check with no operation asks whether a process is sandboxed. This program has
-  // no profile and launchd has none; nothing is denied (profiles are not evaluated). Once
-  // it applies a profile to itself it is sandboxed, and still nothing is denied.
   int self_boxed = sandbox_check(getpid(), NULL, 0);
   int init_boxed = sandbox_check(1, NULL, 0);
-  int denied = sandbox_check(getpid(), "mach-lookup", 2 /*SANDBOX_FILTER_GLOBAL_NAME*/, "com.apple.cfprefsd.daemon");
+  int denied = sandbox_check(getpid(), "mach-lookup", 2 , "com.apple.cfprefsd.daemon");
   char* err = NULL;
-  int applied = sandbox_init_with_parameters("temporary-sandbox", 2 /*SANDBOX_NAMED_BUILTIN*/, NULL, &err);
+  int applied = sandbox_init_with_parameters("temporary-sandbox", 2 , NULL, &err);
   int now_boxed = sandbox_check(getpid(), NULL, 0);
   int now_denied = sandbox_check(getpid(), "mach-lookup", 2, "com.apple.cfprefsd.daemon");
   printf("sandbox_check: sandboxed %d, launchd %d, denied %d; profile applied %d (%s): sandboxed %d, denied %d\n",

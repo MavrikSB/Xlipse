@@ -62,8 +62,6 @@ func testLocalIPSW(t *testing.T, localMembers []ipswMember) {
 	if _, e = r.ReadAt(b, 3); e != io.EOF {
 		t.Fatal(e)
 	}
-	// Corrupt the device tree CRC in the central directory, not an AEA member:
-	// AEA integrity is checked by the decryptor during installation.
 	a.members[localMembers[0].name].CRC32 ^= 1
 	if _, e = a.tree(); e == nil {
 		t.Fatal("device tree CRC corruption accepted")

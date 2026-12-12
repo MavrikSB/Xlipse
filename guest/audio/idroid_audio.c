@@ -1,19 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The phone's speaker, as the iOS audio server sees it: a CoreAudio server plug-in (the
-// public AudioServerPlugIn interface) that audiomxd's HAL loads from
-// /Library/Audio/Plug-Ins/HAL beside the firmware's own drivers. On a phone the built-in
-// devices come from BuiltinAudioPlugin, over the kernel's IOAudio2 family; here there is no
-// such hardware, and this driver stands for it: an output device, 48 kHz stereo, 16-bit.
-//
-// What the HAL mixes for the device is written, as it comes, to /dev/idroid-audio, which
-// ikernel has in devfs and passes on to the host (kernel/hostlink.h): first what the
-// samples are, then one write per IO cycle. The clock is the host's time; nothing paces
-// the device but that.
-//
-// A second device stands for the phone's linear actuator. iOS synthesizes its haptics as
-// audio and plays them on the device with the UID "Actuator": one channel, the waveform the
-// motor is to follow. That goes to /dev/idroid-haptic, which ikernel connects to the app.
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CFPlugInCOM.h>
 #include <CoreFoundation/CFPreferences.h>
@@ -35,29 +21,28 @@
 #include <unistd.h>
 
 enum { kObjPlugIn = kAudioObjectPlugInObject, kObjDevice = 2, kObjStream = 3, kObjActuator, kObjActuatorStream };
-enum { kSpeaker, kActuator, kDeviceCount };  // the devices, as the arrays below have them
+enum { kSpeaker, kActuator, kDeviceCount };
 
 #define kDeviceUID CFSTR("Speaker")
 #define kActuatorUID CFSTR("Actuator")
 #define kSampleRate 48000.0
 #define kChannels 2
 #define kBytesPerFrame (kChannels * 2)
-// The device's clock: a time stamp every kPeriodFrames, counted from when IO started.
 #define kPeriodFrames 4800
 
 static os_log_t gLog;
 static AudioServerPlugInHostRef gHost;
 static pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
 static UInt32 gRefCount;
-static UInt32 gIOClients[kDeviceCount];       // guarded by gLock
-static UInt64 gAnchorHostTime[kDeviceCount];  // guarded by gLock: host time of sample 0
-static UInt64 gPeriods[kDeviceCount];         // guarded by gLock: time stamps given so far
+static UInt32 gIOClients[kDeviceCount];
+static UInt64 gAnchorHostTime[kDeviceCount];
+static UInt64 gPeriods[kDeviceCount];
 static Float64 gHostTicksPerFrame;
-static int gSpeaker = -1;          // /dev/idroid-audio
-static int gHaptic = -1;           // /dev/idroid-haptic, replaced under gLock
-static atomic_bool gHapticGone = true;  // nobody is at its other end: the IO thread leaves it alone
-static int gVolumeDev = -1;        // /dev/idroid-volume: iOS's volume, one record a change
-static float gVolume = -1;         // what iOS has; -1 until the first reading
+static int gSpeaker = -1;
+static int gHaptic = -1;
+static atomic_bool gHapticGone = true;
+static int gVolumeDev = -1;
+static float gVolume = -1;
 
 static const AudioStreamBasicDescription kFormat = {
     .mSampleRate = kSampleRate,
@@ -70,7 +55,6 @@ static const AudioStreamBasicDescription kFormat = {
     .mBitsPerChannel = 16,
 };
 
-// The actuator's: the same but for its one channel.
 static const AudioStreamBasicDescription kActuatorFormat = {
     .mSampleRate = kSampleRate,
     .mFormatID = kAudioFormatLinearPCM,
@@ -91,13 +75,7 @@ static const char* fourcc(UInt32 v, char out[5]) {
   return out;
 }
 
-// ---- the system volume ----
-
-// The volume the HUD shows is MediaExperience's, not the HAL's: measured with a probe, the
-// audio server reads a control's class and never its level, and the scalar lives in
-// com.apple.mediaexperience's 'volumes' -> 'Speaker~Speaker' -> 'Audio/Video'. A record goes
-// to /dev/idroid-volume when it changes, and the app sets the phone's media volume to it.
-#define kVolumeMagic 0x4C564449  // 'IDVL'
+#define kVolumeMagic 0x4C564449
 #define kVolumeDomain CFSTR("com.apple.mediaexperience")
 #define kVolumeDeviceKey CFSTR("Speaker~Speaker")
 #define kVolumeValueKey CFSTR("Audio/Video")
@@ -111,7 +89,7 @@ static float system_volume(void) {
       CFTypeRef value = CFDictionaryGetValue(device, kVolumeValueKey);
       if (value && CFGetTypeID(value) == CFNumberGetTypeID()) {
         double d = -1;
-        if (CFNumberGetValue(value, kCFNumberFloat64Type, &d)) out = (float)d;  // the plist's precision
+        if (CFNumberGetValue(value, kCFNumberFloat64Type, &d)) out = (float)d;
       }
     }
   }
@@ -119,7 +97,6 @@ static float system_volume(void) {
   return out;
 }
 
-// Setting it is MediaExperience's too: the preference file alone is mediaserverd's to write.
 static id gAVController;
 static bool gAVTried;
 
@@ -145,12 +122,10 @@ static void volume_report(float v) {
   uint32_t magic = kVolumeMagic;
   memcpy(r, &magic, sizeof magic);
   memcpy(r + 4, &v, sizeof v);
-  write(gVolumeDev, r, sizeof r);  // SIGPIPE is ignored below: a host that went is EPIPE
+  write(gVolumeDev, r, sizeof r);
 }
 
-// The app that plays the haptics comes and goes with the screen: the device is opened as iOS
-// starts the actuator, and tried again while it runs, which can be for as long as a game does.
-static void haptic_open(void) {  // holds gLock
+static void haptic_open(void) {
   if (gHaptic >= 0) close(gHaptic);
   gHaptic = open("/dev/idroid-haptic", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
   atomic_store(&gHapticGone, gHaptic < 0);
@@ -162,15 +137,13 @@ static void haptic_retry(void) {
   pthread_mutex_unlock(&gLock);
 }
 
-// Half a second's pace: the HUD and the players change it, no notification comes to a HAL
-// plug-in.
 static void* volume_reader(void* arg) {
   (void)arg;
   while (true) {
     haptic_retry();
     if (gVolumeDev >= 0) {
       struct pollfd p = {gVolumeDev, POLLIN, 0};
-      int ready = poll(&p, 1, 500);  // half a second's pace for the preference too
+      int ready = poll(&p, 1, 500);
       if (ready < 0) {
         if (errno == EINTR) continue;
         break;
@@ -187,7 +160,7 @@ static void* volume_reader(void* arg) {
             float d = v > gVolume ? v - gVolume : gVolume - v;
             if (gVolume < 0 || d > 0.002f) {
               gVolume = v;
-              system_volume_set(v);  // iOS's own volume, the HUD's included
+              system_volume_set(v);
             }
           }
         }
@@ -201,15 +174,12 @@ static void* volume_reader(void* arg) {
     float d = v > gVolume ? v - gVolume : gVolume - v;
     if (gVolume < 0 || d > 0.002f) {
       gVolume = v;
-      volume_report(v);  // the phone follows
+      volume_report(v);
     }
   }
   return NULL;
 }
 
-// ---- properties ----
-
-// One value of a fixed size.
 #define PUT(type, value)                                                \
   do {                                                                  \
     *outSize = sizeof(type);                                            \
@@ -220,7 +190,6 @@ static void* volume_reader(void* arg) {
     return kAudioHardwareNoError;                                       \
   } while (0)
 
-// An array: all of it is the size; as many items as fit are given.
 static OSStatus put_array(const void* items, UInt32 count, UInt32 item_size, UInt32 inSize, UInt32* outSize, void* out) {
   if (!out) {
     *outSize = count * item_size;
@@ -233,8 +202,6 @@ static OSStatus put_array(const void* items, UInt32 count, UInt32 item_size, UIn
   return kAudioHardwareNoError;
 }
 
-// The value of a property, or with out == NULL its size; kAudioHardwareUnknownPropertyError
-// for what the object does not have.
 static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress* a, UInt32 qualifierSize,
                          const void* qualifier, UInt32 inSize, UInt32* outSize, void* out) {
   const bool output_side = a->mScope == kAudioObjectPropertyScopeGlobal || a->mScope == kAudioObjectPropertyScopeOutput;
@@ -289,7 +256,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
         }
         case kAudioDevicePropertyDeviceCanBeDefaultDevice:
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
-          PUT(UInt32, output_side && index == kSpeaker);  // no sound on the motor
+          PUT(UInt32, output_side && index == kSpeaker);
         case kAudioDevicePropertyLatency:
         case kAudioDevicePropertySafetyOffset: PUT(UInt32, 0);
         case kAudioObjectPropertyOwnedObjects:
@@ -335,7 +302,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
         case kAudioObjectPropertyOwner: PUT(AudioObjectID, device[0]);
         case kAudioObjectPropertyOwnedObjects: return put_array(stream, 0, sizeof(AudioObjectID), inSize, outSize, out);
         case kAudioStreamPropertyIsActive: PUT(UInt32, 1);
-        case kAudioStreamPropertyDirection: PUT(UInt32, 0);  // output
+        case kAudioStreamPropertyDirection: PUT(UInt32, 0);
         case kAudioStreamPropertyTerminalType:
           PUT(UInt32, index == kActuator ? kAudioStreamTerminalTypeUnknown : kAudioStreamTerminalTypeSpeaker);
         case kAudioStreamPropertyStartingChannel: PUT(UInt32, 1);
@@ -363,8 +330,6 @@ static bool settable(AudioObjectID object, AudioObjectPropertySelector selector)
   return false;
 }
 
-// What the server asks for and the device does not have, once each: how to learn what the
-// layers above (Virtual Audio) expect of a built-in device.
 static void note_unknown(AudioObjectID object, const AudioObjectPropertyAddress* a) {
   static UInt32 seen[64][2];
   static int count;
@@ -423,7 +388,7 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef driver, AudioObjectID
       return *(const Float64*)inData == kSampleRate ? kAudioHardwareNoError : kAudioHardwareIllegalOperationError;
     case kAudioStreamPropertyIsActive:
       return kAudioHardwareNoError;
-    default: {  // the stream's format: there is one
+    default: {
       if (inDataSize != sizeof(AudioStreamBasicDescription)) return kAudioHardwareBadPropertySizeError;
       const AudioStreamBasicDescription* f = inData;
       const AudioStreamBasicDescription* own = object == kObjActuatorStream ? &kActuatorFormat : &kFormat;
@@ -437,8 +402,6 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef driver, AudioObjectID
     }
   }
 }
-
-// ---- the driver ----
 
 static HRESULT QueryInterface(void* driver, REFIID iid, LPVOID* outInterface);
 static ULONG AddRef(void* driver) {
@@ -461,16 +424,16 @@ static OSStatus Initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
   gHostTicksPerFrame = (1e9 / kSampleRate) * tb.denom / tb.numer;
   signal(SIGPIPE, SIG_IGN);
   gSpeaker = open("/dev/idroid-audio", O_WRONLY | O_CLOEXEC);
-  const UInt32 format[4] = {0x55414449 /* 'IDAU' */, (UInt32)kSampleRate, kChannels, 16};
+  const UInt32 format[4] = {0x55414449 , (UInt32)kSampleRate, kChannels, 16};
   if (gSpeaker >= 0) write(gSpeaker, format, sizeof format);
   gVolumeDev = open("/dev/idroid-volume", O_RDWR | O_CLOEXEC);
   if (gVolumeDev >= 0) {
     int one = 1;
-    setsockopt(gVolumeDev, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);  // a host that went: EPIPE
+    setsockopt(gVolumeDev, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
   }
   if (gVolumeDev >= 0) {
     gVolume = system_volume();
-    if (gVolume >= 0) volume_report(gVolume);  // what iOS has now, before the first change
+    if (gVolume >= 0) volume_report(gVolume);
     pthread_t t;
     if (pthread_create(&t, NULL, volume_reader, NULL) == 0) pthread_detach(t);
   }
@@ -514,7 +477,7 @@ static OSStatus StartIO(AudioServerPlugInDriverRef driver, AudioObjectID device,
   if (gIOClients[i]++ == 0) {
     gPeriods[i] = 0;
     gAnchorHostTime[i] = mach_absolute_time();
-    if (i == kActuator) haptic_open();  // anew: the app that was there may be gone, or back
+    if (i == kActuator) haptic_open();
   }
   UInt32 n = gIOClients[i];
   pthread_mutex_unlock(&gLock);
@@ -533,7 +496,6 @@ static OSStatus StopIO(AudioServerPlugInDriverRef driver, AudioObjectID device, 
   return kAudioHardwareNoError;
 }
 
-// The clock: sample kPeriodFrames * n was at the anchor plus n periods of host time.
 static OSStatus GetZeroTimeStamp(AudioServerPlugInDriverRef driver, AudioObjectID device, UInt32 client,
                                  Float64* outSampleTime, UInt64* outHostTime, UInt64* outSeed) {
   const int i = device_index(device);
@@ -541,9 +503,6 @@ static OSStatus GetZeroTimeStamp(AudioServerPlugInDriverRef driver, AudioObjectI
   const Float64 ticks_per_period = gHostTicksPerFrame * kPeriodFrames;
   pthread_mutex_lock(&gLock);
   UInt64 now = mach_absolute_time();
-  // The most recent period is the one now falls in: after a stall (a descheduled
-  // IO thread, a busy machine) whole periods are gone, and the HAL's clock needs
-  // the mapping at once, not one period per call.
   if (gAnchorHostTime[i] && ticks_per_period > 0 && now > gAnchorHostTime[i]) {
     UInt64 periods = (UInt64)((now - gAnchorHostTime[i]) / ticks_per_period);
     if (periods > gPeriods[i]) gPeriods[i] = periods;
@@ -572,15 +531,12 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef driver, AudioObjectID d
                               void* mainBuffer, void* secondaryBuffer) {
   if (operation != kAudioServerPlugInIOOperationWriteMix) return kAudioHardwareNoError;
   if (stream == kObjActuatorStream) {
-    // A cycle the app has no room for is lost; where there is no app, volume_reader looks for it.
     if (!atomic_load(&gHapticGone) &&
         write(gHaptic, mainBuffer, (size_t)frames * kActuatorFormat.mBytesPerFrame) < 0 && errno != EAGAIN)
       atomic_store(&gHapticGone, true);
     return kAudioHardwareNoError;
   }
   if (stream != kObjStream) return kAudioHardwareNoError;
-  // The mix, in the stream's format. A write that is not taken (nobody reads fast enough)
-  // is a cycle lost: this thread does not wait.
   if (gSpeaker >= 0) write(gSpeaker, mainBuffer, (size_t)frames * kBytesPerFrame);
   return kAudioHardwareNoError;
 }
@@ -631,7 +587,6 @@ static HRESULT QueryInterface(void* driver, REFIID iid, LPVOID* outInterface) {
   return S_OK;
 }
 
-// The factory named in Info.plist (CFPlugInFactories).
 void* IDroidAudio_Create(CFAllocatorRef allocator, CFUUIDRef requestedType) {
   if (!CFEqual(requestedType, kAudioServerPlugInTypeUUID)) return NULL;
   if (!gLog) gLog = os_log_create("dev.idroid.audio", "driver");

@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Recreation7 <104385352+MavrikSB@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:26:57 +0200
+Subject: [PATCH] A phone's compile pool has six threads
+
+The pool took one thread a core up to four. A phone of ten cores, six of
+them big (Exynos 2400), then made a transition's new render pipelines four
+at a time: backboardd's creates waited 10 to 28 ms each behind the four
+driver compiles, and the frames that named them waited with them. Six
+threads make six at once where the host has the cores; a host of fewer
+cores keeps one a core.
+
+Signed-off-by: Recreation7 <104385352+MavrikSB@users.noreply.github.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/reims-vgpu/src/graphics/compile.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crates/reims-vgpu/src/graphics/compile.rs b/crates/reims-vgpu/src/graphics/compile.rs
+index 1a9e568b8714bd7b250c72821f3ea825d21f68c7..70786784e85e02d9695f55d723fa1314700661e7 100644
+--- a/crates/reims-vgpu/src/graphics/compile.rs
++++ b/crates/reims-vgpu/src/graphics/compile.rs
+@@ -151,7 +151,7 @@ use reims_vgpu_vulkan::exit_gate;
+ use zerocopy::FromBytes;
+ 
+ /// The most compile threads a device runs.
+-const MAX_THREADS: usize = 4;
++const MAX_THREADS: usize = 6;
+ 
+ /// The target of each compile's line.
+ const LOG_TARGET: &str = "reims_vgpu::graphics::compile";

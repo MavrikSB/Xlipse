@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// proc_info: the queries about this process that libSystem, libdispatch and Foundation
-// make about themselves.
 #include <unistd.h>
 
 #include <cstring>
@@ -34,12 +32,8 @@ Sys copy_out(uint64_t buf, uint64_t cap, const void* src, size_t len) {
   return Sys::ok(len);
 }
 
-}  // namespace
+}
 
-// proc_info_extended_id(callnum, pid, flavor, flags, ext_id, arg, buffer, buffersize): the
-// same queries, answered only if the pid still names the process the caller means
-// (PIF_COMPARE_IDVERSION 1: ext_id is its idversion; PIF_COMPARE_UNIQUEID 2: its unique
-// id). Here every process has idversion 1 and its pid as unique id.
 Sys proc_info(Ctx&, const uint64_t* a);
 Sys proc_info_extended_id(Ctx& c, const uint64_t* a) {
   uint32_t flags = static_cast<uint32_t>(a[3]);
@@ -52,7 +46,6 @@ Sys proc_info_extended_id(Ctx& c, const uint64_t* a) {
   return proc_info(c, b);
 }
 
-// proc_info(callnum, pid, flavor, arg, buffer, buffersize)
 Sys proc_info(Ctx&, const uint64_t* a) {
   int call = static_cast<int>(a[0]);
   int pid = static_cast<int>(a[1]);
@@ -62,7 +55,6 @@ Sys proc_info(Ctx&, const uint64_t* a) {
   int32_t target_ppid = 0;
   char target_path[256] = {};
   if (call == 2) {
-    // Any process in the table: answers are about it (`self` below means the target).
     int32_t t = pid ? pid : self;
     if (!proc::path_of(t, target_path, sizeof target_path)) return Sys::fail(d::ESRCH_);
     target_ppid = proc::ppid_of(t);
@@ -70,19 +62,19 @@ Sys proc_info(Ctx&, const uint64_t* a) {
     pid = t;
   }
   switch (call) {
-    case 1: {  // LISTPIDS
+    case 1: {
       if (!buf) return Sys::ok(4 * 64);
       int32_t p = self;
       return copy_out(buf, cap, &p, 4);
     }
-    case 2: {  // PIDINFO
+    case 2: {
       if (pid != self && pid != 0) return Sys::fail(d::ESRCH_);
       proc::Cred cr{};
-      proc::cred_of_pid(pid, &cr);  // the target's ids
+      proc::cred_of_pid(pid, &cr);
       switch (flavor) {
-        case 3: {  // PROC_PIDTBSDINFO
+        case 3: {
           uint8_t b[136] = {};
-          uint32_t v[12] = {0x10 /*LP64*/, 2 /*SRUN*/, 0, static_cast<uint32_t>(self),
+          uint32_t v[12] = {0x10 , 2 , 0, static_cast<uint32_t>(self),
                             static_cast<uint32_t>(target_ppid), cr.euid, cr.egid, cr.ruid, cr.rgid, cr.svuid,
                             cr.svgid};
           memcpy(b, v, 48);
@@ -94,23 +86,23 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           memcpy(b + 120, &start, 8);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 13: {  // PROC_PIDT_SHORTBSDINFO
+        case 13: {
           uint8_t b[64] = {};
           uint32_t v[4] = {static_cast<uint32_t>(self), static_cast<uint32_t>(target_ppid),
                            static_cast<uint32_t>(self), 2};
           memcpy(b, v, 16);
           strncpy(reinterpret_cast<char*>(b + 16), exe_name(target_path), 16);
-          uint32_t tail[7] = {0x10 /*LP64*/, cr.euid, cr.egid, cr.ruid, cr.rgid, cr.svuid, cr.svgid};
+          uint32_t tail[7] = {0x10 , cr.euid, cr.egid, cr.ruid, cr.rgid, cr.svuid, cr.svgid};
           memcpy(b + 32, tail, sizeof tail);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 11: {  // PROC_PIDPATHINFO: copies the NUL-terminated path and returns 0
+        case 11: {
           size_t len = strlen(target_path) + 1;
           if (cap < len) return Sys::fail(d::ENOMEM_);
           memcpy(reinterpret_cast<void*>(buf), target_path, len);
           return Sys::ok(0);
         }
-        case 18: {  // PROC_PIDT_BSDINFOWITHUNIQID: proc_bsdinfo + proc_uniqidentifierinfo
+        case 18: {
           uint8_t b[192] = {};
           uint32_t v[11] = {0x10, 2, 0, static_cast<uint32_t>(self), static_cast<uint32_t>(target_ppid),
                             cr.euid, cr.egid, cr.ruid, cr.rgid, cr.svuid, cr.svgid};
@@ -122,7 +114,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           memcpy(b + 136 + 16, &uniq, 8);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 17: {  // PROC_PIDUNIQIDENTIFIERINFO: uuid, uniqueid, puniqueid, idversion
+        case 17: {
           uint8_t b[56] = {};
           uint64_t uniq = static_cast<uint64_t>(self), puniq = 1;
           memcpy(b + 16, &uniq, 8);
@@ -131,38 +123,38 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           memcpy(b + 32, &idv, 4);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 4: {  // PROC_PIDTASKINFO: virtual/resident size, times, counts
+        case 4: {
           uint8_t b[96] = {};
           uint64_t vsz = 1ull << 32, rsz = 64ull << 20;
           memcpy(b, &vsz, 8);
           memcpy(b + 8, &rsz, 8);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 30: {  // PROC_PIDPLATFORMINFO: the platform the binary was built for
-          uint32_t platform = 2;  // PLATFORM_IOS
+        case 30: {
+          uint32_t platform = 2;
           return copy_out(buf, cap, &platform, 4);
         }
-        case 20: {  // PROC_PIDCOALITIONINFO: resource and jetsam coalition ids, then reserved
+        case 20: {
           uint64_t b[5] = {1, 2, 0, 0, 0};
           return copy_out(buf, cap, b, sizeof b);
         }
         default:
-          if (flavor == 24 || flavor == 25) return Sys::fail(d::ESRCH_);  // no exit reason yet
+          if (flavor == 24 || flavor == 25) return Sys::fail(d::ESRCH_);
           ILOG(kMissing, "proc_info pidinfo flavor %d", flavor);
           return Sys::fail(d::ENOTSUP_);
       }
     }
-    case 9: {  // PIDRUSAGE (proc_pid_rusage): rusage_info_v0..v6, all zero
+    case 9: {
       static const uint32_t kSizes[7] = {96, 144, 160, 248, 296, 304, 464};
       if (flavor < 0 || flavor > 6) return Sys::fail(d::EINVAL_);
       if (!proc::path_of(pid, nullptr, 0)) return Sys::fail(d::ESRCH_);
       memset(reinterpret_cast<void*>(buf), 0, kSizes[flavor]);
       return Sys::ok();
     }
-    case 5:   // SETCONTROL
-    case 8:   // DIRTYCONTROL
-    case 0xf: // SET_DYLD_IMAGES
-    case 0xe: // UDATA_INFO
+    case 5:
+    case 8:
+    case 0xf:
+    case 0xe:
       return Sys::ok();
     default:
       ILOG(kMissing, "proc_info call %d flavor %d", call, flavor);
@@ -170,4 +162,4 @@ Sys proc_info(Ctx&, const uint64_t* a) {
   }
 }
 
-}  // namespace idroid::trap
+}

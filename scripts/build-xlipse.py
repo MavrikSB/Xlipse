@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import glob, hashlib, os, re, shutil, subprocess, sys, urllib.request, zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "build", "xlipse")
+UPSTREAM_URL = "https://github.com/tiann/iDroid/releases/download/v0.5/iDroid-v0.5.apk"
+UPSTREAM = os.path.join(ROOT, "build", "upstream", "iDroid-v0.5.apk")
+UPSTREAM_SHA256 = "6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd0860c8"
+RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
+PACKAGE = "dev.xlipse.panel"
+M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.5-xclipse5")
+VERSION_CODE = os.environ.get("VERSION_CODE", "233")
+RUST_TARGET = "aarch64-linux-android"
+PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
+EXE = ".exe" if os.name == "nt" else ""
+
+
+def run(cmd, **kw):
+    print("+", " ".join(str(c) for c in cmd)[:200])
+    subprocess.run(cmd, check=True, **kw)
+
+
+def sdk():
+    for d in [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
+              os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk"),
+              os.path.expanduser("~/Android/Sdk"), os.path.expanduser("~/Library/Android/sdk")]:
+        if d and os.path.isdir(os.path.join(d, "build-tools")):
+            return d
+    sys.exit("build-xlipse: no Android SDK (set ANDROID_HOME)")
+
+
+def gpu_sources():
+    for name, d in (("reims-vgpu", RVG), ("metal2vulkan", M2V)):
+        git = lambda *a: subprocess.run(["git", "-C", d] + list(a), capture_output=True, text=True)
+        head, applied = git("rev-parse", "HEAD").stdout.strip(), git("rev-parse", "-q", "--verify", "refs/idroid/applied").stdout.strip()
+        if not head or head != applied or git("status", "--porcelain").stdout.strip():
+            sys.exit("build-xlipse: work/src/%s is not gpu/patches/%s as saved (scripts/gpu-sources.sh)" % (name, name))
+
+
+def gpu_libraries(llvm, lib):
+    gpu_sources()
+    cargo = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo" + EXE)
+    wrapper = lambda n: os.path.join(llvm, n + (".cmd" if os.name == "nt" else ""))
+    env = dict(os.environ,
+               CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=wrapper("aarch64-linux-android33-clang"),
+               CC_aarch64_linux_android=wrapper("aarch64-linux-android33-clang"),
+               CXX_aarch64_linux_android=wrapper("aarch64-linux-android33-clang++"),
+               AR_aarch64_linux_android=os.path.join(llvm, "llvm-ar" + EXE),
+               CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 "
+               "-C link-arg=-Wl,--pack-dyn-relocs=relr -C link-arg=-Wl,--use-android-relr-tags")
+    run([cargo, "rustc", "--release", "--target", RUST_TARGET, "-p", "reims-vgpu-c", "--lib", "--crate-type", "cdylib",
+         "--no-default-features", "--features", "vulkan", "--", "-C", "link-arg=-Wl,-soname,libreims_vgpu.so"], cwd=RVG, env=env)
+    run([cargo, "build", "--release", "--target", RUST_TARGET, "-p", "reims-vgpu-c", "-p", "reims-vgpu-vulkan",
+         "--no-default-features", "--features", "reims-vgpu-c/vulkan", "--bin", "reims-vgpu-compile"], cwd=RVG, env=env)
+    built = os.path.join(RVG, "target", RUST_TARGET, "release")
+    strip = os.path.join(llvm, "llvm-strip" + EXE)
+    run([strip, "-o", os.path.join(lib, "libreims_vgpu.so"), os.path.join(built, "libreims_vgpu_c.so")])
+    run([strip, "-o", os.path.join(lib, "libreims_vgpu_compile.so"), os.path.join(built, "reims-vgpu-compile")])
+
+
+def version_key(name):
+    return [int(x) if x.isdigit() else x for x in re.split(r"[.-]", name)]
+
+
+def main():
+    S = sdk()
+    bt = os.path.join(S, "build-tools", sorted(os.listdir(os.path.join(S, "build-tools")), key=version_key)[-1])
+    jar = os.path.join(S, "platforms", "android-36", "android.jar")
+    ndk = os.environ.get("ANDROID_NDK") or os.path.join(S, "ndk", sorted(os.listdir(os.path.join(S, "ndk")), key=version_key)[-1])
+    llvm = glob.glob(os.path.join(ndk, "toolchains", "llvm", "prebuilt", "*", "bin"))[0]
+    clang, clangxx = os.path.join(llvm, "clang" + EXE), os.path.join(llvm, "clang++" + EXE)
+    tool = lambda n: os.path.join(bt, n + (".bat" if os.name == "nt" and n in ("d8", "apksigner") else EXE))
+    page = ["-Wl,-z,max-page-size=16384"]
+    for p in (jar, clang):
+        if not os.path.exists(p):
+            sys.exit("build-xlipse: missing " + p)
+
+    shutil.rmtree(OUT, ignore_errors=True)
+    for d in ("obj", "classes", "dex", "gen", "lib/arm64-v8a"):
+        os.makedirs(os.path.join(OUT, d), exist_ok=True)
+    lib = os.path.join(OUT, "lib", "arm64-v8a")
+
+    if not os.path.exists(UPSTREAM):
+        os.makedirs(os.path.dirname(UPSTREAM), exist_ok=True)
+        print("downloading", UPSTREAM_URL)
+        urllib.request.urlretrieve(UPSTREAM_URL, UPSTREAM + ".part")
+        os.replace(UPSTREAM + ".part", UPSTREAM)
+    digest = hashlib.sha256(open(UPSTREAM, "rb").read()).hexdigest()
+    if digest != UPSTREAM_SHA256:
+        sys.exit("build-xlipse: %s is not the v0.5 release (sha256 %s)" % (UPSTREAM, digest))
+
+    cm = open(os.path.join(ROOT, "CMakeLists.txt"), encoding="utf-8").read()
+    srcs = re.search(r"add_executable\(ikernel\s+(.*?)\)", cm, re.S).group(1).split()
+    flags = ["--target=aarch64-linux-android33", "-O2", "-g", "-DNDEBUG", "-Wall", "-Wextra",
+             "-Wno-unused-parameter", "-fno-exceptions", "-fno-rtti", "-fno-stack-protector",
+             "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-I" + os.path.join(ROOT, "kernel")]
+    procs, objs = [], []
+    for s in srcs:
+        o = os.path.join(OUT, "obj", os.path.basename(s) + ".o")
+        objs.append(o)
+        extra = [] if s.endswith(".S") else ["-std=c++20"]
+        procs.append((s, subprocess.Popen([clangxx] + flags + extra + ["-c", os.path.join(ROOT, s), "-o", o])))
+    bad = [s for s, p in procs if p.wait() != 0]
+    if bad:
+        sys.exit("build-xlipse: ikernel did not compile: " + ", ".join(bad))
+    run([clangxx, "--target=aarch64-linux-android33", "-static"] + page + ["-o", os.path.join(lib, "libikernel.so")] + objs)
+
+    fix = []
+    hdr = glob.glob(os.path.join(llvm, "..", "sysroot", "usr", "include", "android", "surface_control.h"))[0]
+    text = open(hdr, encoding="utf-8").read()
+    if "const ARect&" in text:
+        d = os.path.join(OUT, "ndkfix", "android")
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "surface_control.h"), "w", encoding="utf-8").write(text.replace("const ARect&", "const ARect*"))
+        fix = ["-I" + os.path.join(OUT, "ndkfix")]
+    run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC"] + page + fix + [
+         "-o", os.path.join(lib, "libidroidpanel.so"), os.path.join(ROOT, "app", "jni", "display.c"),
+         "-landroid", "-lnativewindow", "-llog", "-ldl"])
+    run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-fPIE", "-pie"] + page + [
+         "-o", os.path.join(lib, "libidroidrelay.so"), os.path.join(ROOT, "tools", "display-relay.c")])
+
+    env = dict(os.environ, CGO_ENABLED="1", GOOS="android", GOARCH="arm64")
+    wrapper = os.path.join(llvm, "aarch64-linux-android29-clang" + (".cmd" if os.name == "nt" else ""))
+    env["CC"] = wrapper if os.path.exists(wrapper) else clang + " --target=aarch64-linux-android29"
+    run(["go", "build", "-trimpath", "-ldflags=-s -w -extldflags=" + page[0], "-o", os.path.join(lib, "libfwprep.so"), "."],
+        cwd=os.path.join(ROOT, "tools", "fwprep"), env=env)
+
+    wire = re.search(r"^#define RGFX_VERSION (\d+)$", open(os.path.join(
+        RVG, "crates", "reims-vgpu-graphics", "include", "reims_graphics_wire.h"), encoding="utf-8").read(), re.M)
+    with zipfile.ZipFile(UPSTREAM) as up:
+        if "assets/gpu/reims-graphics.bundle/wire-version-%s" % wire.group(1) not in up.namelist():
+            sys.exit("build-xlipse: work/src/reims-vgpu's wire %s is not the v0.5 bundle's" % wire.group(1))
+    gpu_libraries(llvm, lib)
+    gl = lib
+    host = os.path.join(OUT, "obj", "gpu-host")
+    run([clangxx, "--target=aarch64-linux-android33", "-std=c++17", "-O2", "-g", "-Wall", "-Wextra", "-Werror",
+         "-Wno-unused-parameter", "-I" + os.path.join(RVG, "crates", "reims-vgpu-c", "include"),
+         "-I" + os.path.join(RVG, "crates", "reims-vgpu-graphics", "include"),
+         "-I" + os.path.join(RVG, "guest", "kext", "src"), "-I" + os.path.join(ROOT, "kernel"),
+         os.path.join(ROOT, "gpu", "host", "gpu-host.cpp"), "-o", host, "-L" + gl, "-lreims_vgpu",
+         "-lmediandk", "-lnativewindow", "-landroid", "-static-libstdc++", "-Wl,-rpath,$ORIGIN/../lib:$ORIGIN"] + page)
+    run([os.path.join(llvm, "llvm-strip" + EXE), "-o", os.path.join(lib, "libgpuhost.so"), host])
+
+    res = os.path.join(OUT, "res.zip")
+    base = os.path.join(OUT, "base.apk")
+    run([tool("aapt2"), "compile", "--dir", os.path.join(ROOT, "app", "res"), "-o", res])
+    run([tool("aapt2"), "link", "--debug-mode", "-o", base, "-I", jar,
+         "--manifest", os.path.join(ROOT, "app", "AndroidManifest.xml"), "--java", os.path.join(OUT, "gen"),
+         "--rename-manifest-package", PACKAGE, "--version-code", VERSION_CODE, "--version-name", VERSION_NAME, res])
+    java = [os.path.join(dp, f) for top in (os.path.join(ROOT, "app", "src"), os.path.join(OUT, "gen"))
+            for dp, _, fs in os.walk(top) for f in fs if f.endswith(".java")]
+    run(["javac", "--release", "8", "-Xlint:-options", "-nowarn", "-cp", jar, "-d", os.path.join(OUT, "classes")] + java)
+    cj = os.path.join(OUT, "classes.jar")
+    with zipfile.ZipFile(cj, "w") as z:
+        for dp, _, fs in os.walk(os.path.join(OUT, "classes")):
+            for f in fs:
+                if f.endswith(".class"):
+                    z.write(os.path.join(dp, f), os.path.relpath(os.path.join(dp, f), os.path.join(OUT, "classes")))
+    run([tool("d8"), "--lib", jar, "--min-api", "26", "--output", os.path.join(OUT, "dex"), cj])
+
+    unsigned = os.path.join(OUT, "unsigned.apk")
+    taken = []
+    with zipfile.ZipFile(base) as b, zipfile.ZipFile(UPSTREAM) as up, \
+            zipfile.ZipFile(unsigned, "w", zipfile.ZIP_DEFLATED) as z:
+        for i in b.infolist():
+            z.writestr(i, b.read(i.filename))
+        z.write(os.path.join(OUT, "dex", "classes.dex"), "classes.dex")
+        for f in sorted(os.listdir(lib)):
+            z.write(os.path.join(lib, f), "lib/arm64-v8a/" + f)
+        for i in up.infolist():
+            if (i.filename.startswith("lib/arm64-v8a/") and not os.path.exists(os.path.join(lib, os.path.basename(i.filename)))) \
+                    or (PREBUILT_ASSET.match(i.filename) and not i.is_dir()):
+                z.writestr(i.filename, up.read(i.filename), zipfile.ZIP_DEFLATED)
+                taken.append(i.filename)
+        z.write(os.path.join(ROOT, "LICENSE"), "assets/LICENSE")
+        missing = [n for n in up.namelist() if n.startswith("lib/") and n not in z.namelist()]
+    print("from upstream:", len(taken), "files;", ", ".join(sorted({t.split('/')[1] if t.startswith('assets/') else os.path.basename(t) for t in taken})))
+    if missing:
+        sys.exit("build-xlipse: upstream libraries not carried: " + ", ".join(missing))
+    for need in ("lib/arm64-v8a/libgpuhost.so", "assets/gpu/", "assets/audio/", "assets/daemons/", "assets/camera/"):
+        if not any(t.startswith(need) for t in taken) and not os.path.exists(os.path.join(lib, os.path.basename(need))):
+            sys.exit("build-xlipse: upstream APK has no " + need)
+
+    aligned = os.path.join(OUT, "aligned.apk")
+    run([tool("zipalign"), "-f", "4", unsigned, aligned])
+    ks = os.path.join(ROOT, "build", "xlipse.keystore")
+    if not os.path.exists(ks):
+        keytool = shutil.which("keytool") or os.path.join(os.path.dirname(os.path.realpath(shutil.which("javac"))), "keytool")
+        if not shutil.which("keytool") and os.name == "nt":
+            keytool = (glob.glob(os.path.join(os.environ.get("JAVA_HOME", ""), "bin", "keytool.exe"))
+                       + sorted(glob.glob(r"C:\Program Files\Java\jdk-*\bin\keytool.exe")))[-1]
+        run([keytool, "-genkeypair", "-keystore", ks, "-storepass", "android", "-keypass", "android",
+             "-alias", "xlipse", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+             "-dname", "CN=Xlipse local build"])
+    apk = os.path.join(OUT, "xlipse.apk")
+    run([tool("apksigner"), "sign", "--ks", ks, "--ks-pass", "pass:android", "--key-pass", "pass:android",
+         "--out", apk, aligned])
+    run([tool("apksigner"), "verify", apk])
+    print("build-xlipse:", apk, os.path.getsize(apk), "bytes, version", VERSION_NAME, "(" + VERSION_CODE + ")")
+
+
+if __name__ == "__main__":
+    main()

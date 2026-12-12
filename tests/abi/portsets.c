@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A port's membership of port sets: what the calls answer, and what the port's receive
-// status says of it (mps_pset).
 #include <mach/mach.h>
 
 #include "abi.h"
@@ -41,7 +39,6 @@ int main(void) {
   pset("status after move to none", port);
   REC("move to none again", "kr=%d", mach_port_move_member(self, port, MACH_PORT_NULL));
 
-  // A set that goes away takes no member with it.
   mach_port_insert_member(self, port, b);
   REC("destroy b", "kr=%d", mach_port_mod_refs(self, b, MACH_PORT_RIGHT_PORT_SET, -1));
   pset("status after its set went", port);

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Feeds IOKit the bytes ikernel's digitizer puts in its event queue and prints what the
-// event system makes of them.
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <string.h>
@@ -44,7 +42,6 @@ static void show(const char* what, IOHIDEventRef e) {
 }
 
 int main(void) {
-  // In the queue every event, children too, has the 28-byte header before its data.
   struct {
     struct {
       uint64_t timestamp, sender;
@@ -67,7 +64,6 @@ int main(void) {
                             .minor_radius = 5};
   printf("sizeof Digi %zu, q %zu\n", sizeof(struct Digi), sizeof q);
   {
-    // The same events through the firmware's own serializer and back.
     IOHIDEventRef hand = IOHIDEventCreateDigitizerEvent(NULL, 1234, 3, 0, 0, 3, 0, 0.5, 0.6, 0, 0, 0, 1, 1, 0);
     IOHIDEventRef f = IOHIDEventCreateDigitizerFingerEvent(NULL, 1234, 1, 2, 3, 0.5, 0.6, 0, 0, 0, 1, 1, 0);
     IOHIDEventAppendEvent(hand, f, 0);

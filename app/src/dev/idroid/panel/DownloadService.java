@@ -17,17 +17,12 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 
-/**
- * The firmware's download (FirmwareDownload) and then its install (FirmwareInstall), in the
- * foreground with a notification, so that they go on while the user is elsewhere and the
- * screen is off: they take a while.
- */
 public final class DownloadService extends Service {
-    static final String START = "dev.idroid.panel.download.START", PAUSE = "dev.idroid.panel.download.PAUSE";
+    static final String START = "dev.xlipse.panel.download.START", PAUSE = "dev.xlipse.panel.download.PAUSE";
     private static final String CHANNEL = "download";
     private static final int NOTIFICATION = 1;
 
-    private static FirmwareDownload running;  // main thread; also while the install runs
+    private static FirmwareDownload running;
     private static volatile FirmwareInstall installing;
     private static volatile boolean localRun;
     private static volatile boolean cancelled;
@@ -60,7 +55,7 @@ public final class DownloadService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (PAUSE.equals(action)) {
             if (localRun) { cancelled = true; if (installing != null) installing.stop(); return START_NOT_STICKY; }
-            if (installing != null) return START_NOT_STICKY;  // it would start over: it goes on
+            if (installing != null) return START_NOT_STICKY;
             if (running != null) running.stop();
             else stopSelf();
             return START_NOT_STICKY;

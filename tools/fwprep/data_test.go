@@ -25,8 +25,6 @@ func TestStageSystemApps(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(staged, ".DS_Store"), []byte("ignore"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Pre-existing non-colliding app in /Applications must remain untouched; pre-existing
-	// pruned poster proxy apps in /Applications must be moved aside into .pruned.
 	if err := os.MkdirAll(filepath.Join(root, "Applications/Preferences.app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -58,12 +56,10 @@ func TestStageSystemApps(t *testing.T) {
 		t.Fatalf("existing /Applications app missing: %v", err)
 	}
 
-	// Second call must be a clean no-op.
 	if err := stageSystemApps(root); err != nil {
 		t.Fatalf("second stageSystemApps: %v", err)
 	}
 
-	// Re-staging over an existing /Applications/<App> replaces cleanly.
 	if err := os.MkdirAll(filepath.Join(staged, "Calculator.app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +111,6 @@ func TestMarkMigrated(t *testing.T) {
 		t.Fatalf("DMLastMigrationResults = %#v", got["DMLastMigrationResults"])
 	}
 
-	// Existing migration plist must be preserved across subsequent runs.
 	if err := writePlist(migPath, map[string]any{"LastSystemVersion": "CUSTOM"}); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +126,6 @@ func TestMarkMigrated(t *testing.T) {
 }
 
 func TestPruneLaunchdCache(t *testing.T) {
-	// Guard against accidental duplicates or overlap between core keep and disabled sets.
 	seen := make(map[string]bool, len(launchdDisabledLabels))
 	for _, lbl := range launchdDisabledLabels {
 		if seen[lbl] {
@@ -152,7 +146,6 @@ func TestPruneLaunchdCache(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	// Missing launchd.plist is a clean no-op.
 	if err := pruneLaunchdCache(root); err != nil {
 		t.Fatalf("pruneLaunchdCache (missing): %v", err)
 	}
@@ -209,7 +202,6 @@ func TestPruneLaunchdCache(t *testing.T) {
 	if err := pruneLaunchdCache(root); err != nil {
 		t.Fatalf("pruneLaunchdCache: %v", err)
 	}
-	// Original backup preserved byte-for-byte.
 	bakBytes, err := os.ReadFile(cachePath + ".orig")
 	if err != nil || string(bakBytes) != string(origBytes) {
 		t.Fatalf("launchd.plist.orig mismatch: err=%v", err)
@@ -230,16 +222,12 @@ func TestPruneLaunchdCache(t *testing.T) {
 	if _, ok := appex["/System/Library/ExtensionKit/Extensions/MercuryPosterExtension.appex"]; !ok {
 		t.Fatalf("default MercuryPosterExtension was unexpectedly removed")
 	}
-	// No chosen poster in the (absent) Data volume yet: the prunable poster extensions go,
-	// so PosterBoard does not start a process for each at boot.
 	if _, ok := appex["/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex"]; ok {
 		t.Fatalf("PhotosPosterProvider kept in AppExtensions though no poster is chosen")
 	}
 	if _, ok := appex["/System/Library/ExtensionKit/Extensions/ClockPosterExtension.appex"]; ok {
 		t.Fatalf("ClockPosterExtension kept in AppExtensions though no poster is chosen")
 	}
-	// Once the Data volume names Photos the chosen wallpaper, the next prune run (the
-	// pre-boot fwprep job, stamp intact) refreshes the cache to keep it.
 	prefsDir := filepath.Join(root, "private/var/mobile/Library/Preferences")
 	if err := os.MkdirAll(prefsDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -269,8 +257,6 @@ func TestPruneLaunchdCache(t *testing.T) {
 	if _, ok := appex["/System/Library/ExtensionKit/Extensions/ClockPosterExtension.appex"]; ok {
 		t.Fatalf("ClockPosterExtension kept though Photos is the chosen poster")
 	}
-	// Preferences that name no extension we recognize: fail safe, keep every provider
-	// rather than blank a wallpaper selection we could not resolve.
 	writePosterPrefs("com.apple.UnknownPosterProvider")
 	for _, key := range []string{
 		"/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex",
@@ -307,7 +293,6 @@ func TestPruneLaunchdCache(t *testing.T) {
 		t.Fatalf("installd Program changed: %#v", inst["Program"])
 	}
 
-	// Second call with matching stamp is a clean no-op; removing stamp re-prunes from .orig.
 	if err := pruneLaunchdCache(root); err != nil {
 		t.Fatalf("second pruneLaunchdCache: %v", err)
 	}

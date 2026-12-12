@@ -1,26 +1,11 @@
-// The phone in the hero: iDroid's boot animation (idroid-boot.svg, the one the app shows), then
-// a small iOS 26 to play with: the lock screen, the Home Screen, sixteen apps, Control Center
-// and the frame's side buttons. Without this file the page shows the boot picture in the HTML.
-//
-// Liquid Glass: elements with class "gl" are glass. Everywhere they blur, saturate and catch
-// light on their rims (phone.css); in Chromium, which can run an SVG filter on what is behind
-// an element, they also bend it near their edges like a lens (lens() below).
-//
-// Gestures: swipe up from the bottom edge (or tap the bar) to go home or unlock; swipe down
-// from the top edge for Control Center (right half) or the lock screen (left half); swipe right
-// from the left edge to go back; long-press an icon to make the icons jiggle.
 (function () {
   var phone = document.querySelector(".phone"), screen = phone && phone.querySelector(".screen");
   if (!screen || !screen.animate || !window.PointerEvent) return;
   var root = document.documentElement, still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   var replay = document.querySelector(".replay");
-  // idroid-boot.svg (tools/gen_logo.py) tells its story by 3.7 s and blinks at 3.95 s; after
-  // that the robot only waits, as the app's does for iOS, until the loop goes dark at 8.4 s.
-  // The page plays up to END, at its own pace, by setting the SVG's clock each frame, and the
-  // cover fades out with the robot on it.
   var END = 4.1, BOOT = END * 1000;
   var CURVE = "cubic-bezier(.2, .8, .2, 1)";
-  var REFRACT = !!navigator.userAgentData; // Chromium: backdrop-filter takes url(#svg-filter)
+  var REFRACT = !!navigator.userAgentData;
   var NS = "http://www.w3.org/2000/svg";
 
   var STR = {
@@ -84,7 +69,6 @@
     }
   };
 
-  // UI glyphs on a 24-unit grid; strokes take the current colour, class "f" fills with it.
   var G = {
     camera: '<path d="M4 8.5h3.2L9 6h6l1.8 2.5H20v10H4z"/><circle cx="12" cy="13.2" r="3.3"/>',
     globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.7 2.6 2.7 13.4 0 16M12 4c-2.7 2.6-2.7 13.4 0 16"/>',
@@ -123,7 +107,6 @@
   };
   function ic(name, cls) { return '<svg viewBox="0 0 24 24" class="g' + (cls ? " " + cls : "") + '" aria-hidden="true">' + G[name] + "</svg>"; }
 
-  // ---------- the app icons, drawn on a 60-unit square after iOS 26's ----------
   var GRAD = {
     set: ["#F4F5F7", "#B2B5BC"], gear: ["#83868E", "#3A3C42"], saf: ["#FFFFFF", "#E3E6EC"], dial: ["#63D5FF", "#0B5CF0", 1],
     grn: ["#76F785", "#19BF33"], mus: ["#FF6B87", "#F71D3B"], cam: ["#F5F5F7", "#BABCC2"], wx: ["#4FB3FF", "#1758D6"], sun: ["#FFEB70", "#FFB300"],
@@ -205,7 +188,6 @@
     }
   };
 
-  // Wallpapers: a deep gradient with three ribbons across it, so the glass has edges to bend.
   function wave(c) {
     var s = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 650' preserveAspectRatio='xMidYMid slice'><defs>" +
       "<linearGradient id='b' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='" + c[0] + "'/><stop offset='.55' stop-color='" + c[1] + "'/><stop offset='1' stop-color='" + c[2] + "'/></linearGradient>" +
@@ -230,7 +212,6 @@
                "linear-gradient(135deg,#D9D2FF,#4F7CFF)", "linear-gradient(135deg,#FAD0D0,#C2566B)"];
   var LENGTHS = [214, 187, 242];
   var GRID = ["photos", "camera", "mail", "clock", "maps", "weather", "notes", "reminders", "store", "calendar", "calc", "settings"], DOCK = ["phone", "safari", "messages", "music"];
-  // Apps drawn on black or colour, where the status bar stays white.
   var DARK = { calc: 1, camera: 1, weather: 1, music: 1, safari: 1 };
 
   function h(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
@@ -240,15 +221,12 @@
   function hm(d) { return zh ? two(d.getHours()) + ":" + two(d.getMinutes()) : (d.getHours() + 11) % 12 + 1 + ":" + two(d.getMinutes()); }
   function mmss(s) { return Math.floor(s / 60) + ":" + two(Math.floor(s % 60)); }
 
-  // ---------- Liquid Glass: a lens at the rim of each glass element (Chromium) ----------
   var defs = document.createElementNS(NS, "svg");
   defs.setAttribute("aria-hidden", "true");
   defs.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none";
   defs.innerHTML = "<defs>" + DEFS + "</defs>";
   document.body.appendChild(defs);
   var lenses = {};
-  // A displacement map for a rounded rectangle w x h with corner radius r: near the rim each
-  // pixel samples from further inside, along the rim's normal, so the backdrop bends inward.
   function lens(w, hh, r) {
     var key = "lg-" + w + "-" + hh + "-" + r;
     if (lenses[key]) return key;
@@ -257,7 +235,7 @@
     for (var y = 0; y < hh; y++) for (var x = 0; x < w; x++) {
       var px = x + .5 - w / 2, py = y + .5 - hh / 2, qx = Math.abs(px) - (w / 2 - r), qy = Math.abs(py) - (hh / 2 - r);
       var ox = Math.max(qx, 0), oy = Math.max(qy, 0), len = Math.sqrt(ox * ox + oy * oy);
-      var dist = r - len - Math.min(Math.max(qx, qy), 0); // distance in from the rim
+      var dist = r - len - Math.min(Math.max(qx, qy), 0);
       var nx, ny;
       if (len > 0) { nx = ox / len; ny = oy / len; } else if (qx > qy) { nx = 1; ny = 0; } else { nx = 0; ny = 1; }
       nx *= px < 0 ? -1 : 1; ny *= py < 0 ? -1 : 1;
@@ -284,7 +262,6 @@
   }
   function soon() { requestAnimationFrame(glassUp); }
 
-  // ---------- state shared by Settings, Control Center, the lock screen and the status bar ----------
   var st = { air: false, cell: true, wifi: true, bt: true, rot: false, sil: false, foc: false, torch: false, pct: false,
              bright: 1, vol: .5, wall: 0, play: false, track: 0, pos: 0, shots: [], read: {}, rem: {}, got: 0 };
   var zh, T, os = h("div", "os"), cover = h("div", "cover");
@@ -298,7 +275,6 @@
     return '<button class="app" type="button" data-app="' + id + '" aria-label="' + T.apps[id] + '">' + face + "<span>" + T.apps[id] + "</span></button>";
   }
 
-  // ---------- building the screen (again on a language switch) ----------
   function build() {
     zh = root.getAttribute("data-lang") === "zh"; T = STR[zh ? "zh" : "en"];
     stop(); open = null; stack = []; jig = false; os.className = "os";
@@ -367,7 +343,6 @@
     os.querySelectorAll(".tms").forEach(function (e) { e.innerHTML = "<span>" + mmss(st.pos) + "</span><span>-" + mmss(n - st.pos) + "</span>"; });
   }
 
-  // Once a second: the clocks, the calendar widget and icon, the song.
   function tick() {
     var d = new Date();
     sb.querySelector(".tm").textContent = hm(d);
@@ -383,7 +358,6 @@
     else progress();
   }, 1000);
 
-  // ---------- pages ----------
   function page(title, back, bare) {
     var p = h("div", "pg" + (bare ? " bare" : ""));
     p.dataset.t = title;
@@ -418,7 +392,6 @@
   }
   function search(text) { return '<div class="sf">' + ic("search") + text + "</div>"; }
 
-  // Settings' deeper pages, opened by rows with data-go.
   var SP = {
     general: function (bd) { bd.innerHTML = grp([cell(T.set.about, "", { go: "about" }), cell(T.set.update, "", { go: "update" })]); },
     about: function (bd) { bd.innerHTML = grp(T.set.info.map(function (r) { return cell(r[0], "<em>" + esc(r[1]) + "</em>"); })); },
@@ -618,7 +591,6 @@
     }
   };
 
-  // ---------- opening and closing apps ----------
   function from(id) {
     var btn = os.querySelector('.home .app[data-app="' + id + '"] .ic');
     var a = btn.getBoundingClientRect(), s = os.getBoundingClientRect(), k = s.width / os.offsetWidth || 1;
@@ -656,7 +628,6 @@
   function startJig() { if (!open && !locked) { jig = true; os.classList.add("jiggle"); soon(); } }
   function stopJig() { jig = false; os.classList.remove("jiggle"); }
 
-  // ---------- lock screen, Control Center, side buttons ----------
   function lockNow(slide) {
     locked = true; hideCC(); stopJig(); ink();
     if (document.activeElement && os.contains(document.activeElement)) document.activeElement.blur();
@@ -709,7 +680,6 @@
     clearTimeout(hudTimer); hudTimer = setTimeout(function () { hud.hidden = true; }, 1300);
   }
 
-  // ---------- input ----------
   var eat = false, g0 = null, slid = null;
   function swallow() { eat = true; setTimeout(function () { eat = false; }, 0); }
   os.addEventListener("click", function (e) {
@@ -768,7 +738,6 @@
   window.addEventListener("pointercancel", function () { slid = null; if (g0) { clearTimeout(g0.lp); g0 = null; } });
   var rz; window.addEventListener("resize", function () { clearTimeout(rz); rz = setTimeout(glassUp, 200); });
 
-  // ---------- boot ----------
   var svgText = null, run = 0;
   var svgReady = window.fetch ? fetch("idroid-boot.svg").then(function (r) { return r.ok ? r.text() : null; }).catch(function () { return null; }) : Promise.resolve(null);
   svgReady.then(function (t) { svgText = t; });
@@ -782,7 +751,6 @@
     var artEl = cover.querySelector(".art"); artEl.textContent = "";
     svgReady.then(function () {
       if (mine !== run) return;
-      // Inline, so the animation starts from its first frame on every boot.
       var s = null;
       if (svgText) { artEl.innerHTML = svgText; s = artEl.querySelector("svg"); }
       if (s && s.pauseAnimations) {
@@ -795,14 +763,11 @@
           if (t < END) requestAnimationFrame(frame); else ready(mine, true);
         })();
       } else {
-        // Without an inline SVG the picture runs at its own pace; it is cut off at BOOT.
         if (!s) artEl.innerHTML = '<img src="idroid-boot.svg?' + mine + '" alt="">';
         setTimeout(function () { ready(mine, true); }, BOOT);
       }
     });
   }
-  // The cover fades out over 0.45 s: freeze the SVG first, or it plays on (and its loop would
-  // bring the robot back) during the fade. It freezes at END, or where it is when skipped.
   function ready(mine, end) {
     if (mine !== run || !booting) return;
     booting = false; phone.classList.remove("booting"); soon();
@@ -815,7 +780,6 @@
   }
   cover.addEventListener("click", function () { ready(run); });
 
-  // ---------- start ----------
   screen.textContent = "";
   screen.appendChild(os); screen.appendChild(cover);
   build();

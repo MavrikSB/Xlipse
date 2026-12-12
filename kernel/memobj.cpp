@@ -26,42 +26,35 @@
 namespace idroid::memobj {
 namespace {
 
-// An entry (a VM object, in XNU's terms) lives while a port names it or a process has it
-// mapped. Ports are counted here; mappings are not (they end with munmap and with a
-// process's death), so entries no port names are looked for in the processes' maps from
-// time to time and the unmapped ones freed (collect()).
 struct Entry {
   bool used;
-  bool immutable;  // true => CoW snapshot (VM_COPY / vm_copy); clients always map MAP_PRIVATE
-  int32_t owner;   // host pid of the process that made it
-  int32_t ports;   // kernel-object ports naming it (and 1 while it is being made)
+  bool immutable;
+  int32_t owner;
+  int32_t ports;
   uint64_t size;
 };
 
 constexpr int kEntries = 4096;
-constexpr uint64_t kCowMinSize = 64 * 1024;  // minimum size for zero-copy CoW snapshots
+constexpr uint64_t kCowMinSize = 64 * 1024;
 constexpr uint64_t kHostPage = 4096;
 
 struct Table {
   shm::Lock lock;
-  int32_t used;        // entries in use
-  int32_t collect_at;  // collect when `used` reaches this
+  int32_t used;
+  int32_t collect_at;
   Entry entries[kEntries];
 };
 
 Table* g;
 
-// Per-process cache of memory-entry mappings and write-protected CoW snapshot ranges.
-// Protected by an async-signal-safe spinlock that is NEVER held across guest memory
-// dereferences, so on_write_fault() can safely acquire it from SIGSEGV context.
 struct LocalMap {
   uint64_t lo, hi;
-  int entry_id;       // > 0: mem-<entry_id>; 0: transient write-guard during snapshot copy
-  uint64_t file_off;  // offset into mem-<entry_id>
-  int orig_prot;      // logical guest protection
-  bool cow_ro;        // true => host mapping is write-protected (orig_prot & ~PROT_WRITE)
-  bool shared;        // true => MAP_SHARED on mutable mem-<entry_id>
-  bool immutable;     // true => entry_id is an immutable CoW snapshot
+  int entry_id;
+  uint64_t file_off;
+  int orig_prot;
+  bool cow_ro;
+  bool shared;
+  bool immutable;
 };
 
 constexpr int kLocalMaps = 512;
@@ -87,7 +80,6 @@ inline void erase_slot_locked(int i) {
 
 bool insert_slot_locked(const LocalMap& m) {
   if (g_local_used >= kLocalMaps) {
-    // Evict a non-write-protected entry (safe: only loses fast-path reuse hint).
     int victim = -1;
     for (int i = 0; i < g_local_used; ++i) {
       if (!g_local[i].cow_ro) {
@@ -104,9 +96,6 @@ bool insert_slot_locked(const LocalMap& m) {
   return true;
 }
 
-// Removes or splits any LocalMap overlapping [lo, hi). If splitting a cow_ro entry cannot
-// allocate a slot for the surviving right tail, unprotects that tail so no writable page
-// is ever left write-protected without a LocalMap entry.
 void remove_overlap_locked(uint64_t lo, uint64_t hi) {
   if (hi <= lo || g_local_used == 0) return;
   for (int i = g_local_used - 1; i >= 0; --i) {
@@ -134,21 +123,16 @@ void remove_overlap_locked(uint64_t lo, uint64_t hi) {
 }
 
 void ensure_table() {
-  // The first use happens in the first process (launchd) before any fork that needs it;
-  // creating it later in a child would not be seen by the others.
   static bool done = false;
   if (done) return;
   done = true;
   if (!g) g = shm::make<Table>();
 }
 
-// Entries live in files beside the guest root, so every process can open them by name
-// (another process's memfd cannot be reopened through /proc under Android's policy).
 void file_of(int i, char* out, size_t cap) {
   snprintf(out, cap, "%s/mem-%d", path::shm_dir(), i);
 }
 
-// An fd for entry i in this process.
 int fd_for(int i, bool rdonly = false) {
   Entry e;
   {
@@ -163,8 +147,6 @@ int fd_for(int i, bool rdonly = false) {
   return fd;
 }
 
-// Frees entry i: its file goes; pages still mapped somewhere stay with those mappings.
-// Lock held.
 void free_entry(int i) {
   char p[path::kMax + 64];
   file_of(i, p, sizeof p);
@@ -173,7 +155,6 @@ void free_entry(int i) {
   g->used--;
 }
 
-// Frees the entries that no port names and no process maps. Lock held.
 void collect() {
   static bool mapped[kEntries];
   memset(mapped, 0, sizeof mapped);
@@ -187,7 +168,6 @@ void collect() {
     snprintf(p, sizeof p, "/proc/%d/maps", pids[k]);
     int fd = open(p, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-      // Gone is fine; a process that cannot be looked at may map anything.
       if (errno != ENOENT && errno != ESRCH) complete = false;
       continue;
     }
@@ -223,13 +203,11 @@ void collect() {
         free_entry(i);
         ++freed;
       }
-  // Next time when as many again have been made (a scan reads every process's maps).
   g->collect_at = g->used * 2 < 1024 ? 1024 : g->used * 2;
   if (g->collect_at > kEntries - 64) g->collect_at = kEntries - 64;
   ILOG(kVm, "memory entries: %d freed, %d in use%s", freed, g->used, complete ? "" : " (a process could not be read)");
 }
 
-// One more port names entry i. False if there is no such entry (any more).
 bool retain(int i, bool* is_immutable = nullptr) {
   shm::Hold h(g->lock);
   if (i <= 0 || i >= kEntries || !g->entries[i].used) return false;
@@ -277,8 +255,6 @@ int new_backing(uint64_t len, int* index, bool immutable) {
   return fd;
 }
 
-// Copy readable spans in bulk. The caller decides which faults leave zero-filled pages: the
-// rest of the page src + off is in (src need not be page-aligned) is then zeros in dst.
 template <typename Fault>
 int read_guest_bytes(void* dst, uint64_t src, uint64_t len, Fault fault) {
   const pid_t self = getpid();
@@ -308,7 +284,6 @@ void safe_copy_from_guest(void* dst, uint64_t src, uint64_t len, int log_idx) {
   });
 }
 
-// One line of /proc/self/maps: the host mapping containing an address.
 struct MapInfo {
   uint64_t lo, hi, offset;
   int prot;
@@ -319,7 +294,6 @@ struct MapInfo {
 thread_local char g_maps_chunk[64 << 10];
 thread_local char g_maps_line[1024];
 
-// Streams host mappings from the first one intersecting or following addr.
 template <typename Visit>
 void visit_maps(uint64_t addr, Visit visit) {
   int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
@@ -371,7 +345,6 @@ bool map_info(uint64_t addr, MapInfo* out) {
   return found;
 }
 
-// Fast lookup of a local memory-entry mapping covering [addr, addr + len).
 bool find_local_covering(uint64_t addr, uint64_t len, LocalMap* out) {
   if (g_local_count.load(std::memory_order_relaxed) == 0) return false;
   LocalGuard lg;
@@ -385,7 +358,6 @@ bool find_local_covering(uint64_t addr, uint64_t len, LocalMap* out) {
   return false;
 }
 
-// A host VMA can cover multiple adjacent CoW records. Every byte must be logically writable.
 bool writable_cow_range(uint64_t addr, uint64_t end) {
   if (g_cow_count.load(std::memory_order_relaxed) == 0) return false;
   LocalGuard lg;
@@ -404,29 +376,19 @@ bool writable_cow_range(uint64_t addr, uint64_t end) {
   return true;
 }
 
-// What mach_vm_copy returns (kern_return_t).
 constexpr int kKernInvalidAddress = 1;
 constexpr int kKernProtectionFailure = 2;
 constexpr int kKernResourceShortage = 6;
 
-// kSnapshot: one private mapping, readable and writable, covers the destination, which a
-// CoW snapshot may replace. kBytes: the bytes are copied into the mappings that are there.
 enum class CopyTarget { kBytes, kSnapshot };
 
 int mapping_access_failure(uint64_t addr, int prot) {
-  // Free guest pages appear in the host's reserved range as PROT_NONE.
   if (prot == PROT_NONE && vm::is_free(vm::round_down(addr), vm::kPage)) return kKernInvalidAddress;
   return kKernProtectionFailure;
 }
 
-// A snapshot is a read-only private mapping of a memory entry's file until it is written:
-// not for memory that cannot be read, nor code (a file in the app's data cannot be mapped
-// executable there).
 bool snapshot_prot(int prot) { return (prot & PROT_READ) && !(prot & PROT_EXEC); }
 
-// Checks that every byte of the destination is mapped and writable (as XNU does before it
-// overwrites any of it), and picks how a large aligned copy takes the bytes. *prot is the
-// guest's protection of a kSnapshot destination.
 int classify_copy_target(uint64_t dst, uint64_t size, CopyTarget* target, int* prot) {
   LocalMap local;
   if (find_local_covering(dst, size, &local)) {
@@ -439,11 +401,10 @@ int classify_copy_target(uint64_t dst, uint64_t size, CopyTarget* target, int* p
   const uint64_t end = dst + size;
   for (int attempt = 0;; ++attempt) {
     uint64_t addr = dst, denied = 0;
-    int kr = kKernInvalidAddress;  // if no mapping covers the next byte
+    int kr = kKernInvalidAddress;
     visit_maps(dst, [&](uint64_t lo, uint64_t hi, uint64_t, int host_prot, bool shared, const char*) {
       if (lo > addr) return false;
       const uint64_t next = std::min(hi, end);
-      // A CoW snapshot keeps its pages read-only until they are written.
       const bool writable = (host_prot & PROT_WRITE) || writable_cow_range(addr, next);
       if (!writable) {
         denied = addr;
@@ -454,23 +415,18 @@ int classify_copy_target(uint64_t dst, uint64_t size, CopyTarget* target, int* p
         addr = next;
         return true;
       }
-      // Only a whole private mapping, with its protection on the host, takes a snapshot.
       const bool whole = addr == dst && !shared && (host_prot & PROT_WRITE) && snapshot_prot(host_prot);
       *target = whole ? CopyTarget::kSnapshot : CopyTarget::kBytes;
       *prot = host_prot;
       kr = 0;
       return false;
     });
-    // make_shareable holds its range read-only while it moves the bytes: wait, then look again.
     if (kr == kKernProtectionFailure && attempt < 2 && vm::write_held(denied)) continue;
     return kr;
   }
 }
 
-// Reads the guest's [src, src + size) into bytes. Pages of a readable file mapping that lie
-// past the file's end read as zeros; any other fault fails the copy.
 int stage_source(void* bytes, uint64_t src, uint64_t size) {
-  // Reuse the mapping lookup for repeated page faults in the same file-backed VMA.
   uint64_t file_end = 0;
   return read_guest_bytes(bytes, src, size, [&](uint64_t addr, int error) {
     if (error != EFAULT) return error == ENOMEM ? kKernResourceShortage : kKernInvalidAddress;
@@ -479,24 +435,19 @@ int stage_source(void* bytes, uint64_t src, uint64_t size) {
     MapInfo mi;
     if (!map_info(addr, &mi)) return kKernInvalidAddress;
     if (!(mi.prot & PROT_READ)) return mapping_access_failure(addr, mi.prot);
-    // Retain the existing zero-fill for faults within readable file mappings, including EOF.
     if (mi.path[0] != '/') return kKernInvalidAddress;
     file_end = mi.hi;
     return 0;
   });
 }
 
-// Why a write at addr faulted, as mach_vm_copy reports it.
 int write_fault_reason(uint64_t addr) {
   MapInfo mi;
   if (!map_info(addr, &mi) || mi.lo > addr) return kKernInvalidAddress;
-  // A writable mapping faults where its file no longer covers it.
   if (logical_prot(addr, mi.prot) & PROT_WRITE) return kKernInvalidAddress;
   return mapping_access_failure(addr, mi.prot);
 }
 
-// Writes [from, from + size) of ikernel's memory at the guest's dst, without faulting the
-// host: a page that cannot be written ends it with the reason.
 int write_guest_bytes(uint64_t dst, const void* from, uint64_t size) {
   const pid_t self = getpid();
   uint64_t off = 0;
@@ -511,18 +462,12 @@ int write_guest_bytes(uint64_t dst, const void* from, uint64_t size) {
       continue;
     }
     if (got < 0 && errno == ENOMEM) return kKernResourceShortage;
-    // Where a guest store would have faulted into on_write_fault or make_shareable's wait:
-    // a CoW guard taken since prepare_write, or a range make_shareable holds read-only.
     if (retries++ < 3 && (prepare_write(dst + off, size - off) || vm::write_held(dst + off))) continue;
     return write_fault_reason(dst + off);
   }
   return 0;
 }
 
-// Whether a store to every page of [addr, addr + len) would succeed now, asked of the host
-// without storing anything: it faults the pages in for writing (Linux 5.14), which changes
-// no byte and needs no read access. False where the host cannot say (an older kernel), or a
-// page cannot be written: the mappings then tell which, and why.
 bool writable_now(uint64_t addr, uint64_t len) {
   constexpr int kMadvPopulateWrite = 23;
   const uint64_t lo = addr & ~(kHostPage - 1);
@@ -533,12 +478,7 @@ bool writable_now(uint64_t addr, uint64_t len) {
   return ok;
 }
 
-// Copies through a staging buffer: the whole source is read before any destination byte is
-// written, since it may overlap or alias the destination, or fault. A destination the caller
-// has not checked is checked here once the source is known to be good, unless it lies in one
-// host page: a write there is whole or not at all. So a copy that cannot finish writes nothing.
 int copy_bytes(uint64_t src, uint64_t size, uint64_t dst, bool dst_checked) {
-  // A small copy stages on the stack: a mapping made and unmade per call costs more than it.
   constexpr uint64_t kStackStage = 16 << 10;
   alignas(16) uint8_t on_stack[kStackStage];
   uint8_t* bytes = on_stack;
@@ -560,9 +500,6 @@ int copy_bytes(uint64_t src, uint64_t size, uint64_t dst, bool dst_checked) {
   return kr;
 }
 
-// Atomically registers a transient write-guard for [addr, addr + len) so any concurrent
-// write while snapshotting flips the guard off (via on_write_fault). Returns true if the
-// guard was installed and the range is now read-only.
 bool begin_cow_guard(uint64_t addr, uint64_t len, int orig_prot) {
   LocalGuard lg;
   remove_overlap_locked(addr, addr + len);
@@ -577,8 +514,6 @@ bool begin_cow_guard(uint64_t addr, uint64_t len, int orig_prot) {
   return true;
 }
 
-// Finalizes a cow_guard into a real MAP_PRIVATE | PROT_READ mapping on mem-<idx> if no
-// concurrent write invalidated the guard during the snapshot copy.
 void commit_cow_guard(uint64_t addr, uint64_t len, int idx, int fd, int orig_prot) {
   LocalGuard lg;
   int slot = -1;
@@ -588,7 +523,7 @@ void commit_cow_guard(uint64_t addr, uint64_t len, int idx, int fd, int orig_pro
       break;
     }
   }
-  if (slot < 0) return;  // Concurrent writer already dirtied and unprotected the range.
+  if (slot < 0) return;
   int ro_prot = orig_prot & ~PROT_WRITE;
   void* r = mmap(reinterpret_cast<void*>(addr), len, ro_prot, MAP_PRIVATE | MAP_FIXED, fd, 0);
   if (r == MAP_FAILED) {
@@ -613,8 +548,6 @@ void abort_cow_guard(uint64_t addr, uint64_t len) {
   }
 }
 
-// Fallback /proc/self/maps check for a shared mem-* mapping (only needed if LocalMap
-// missed, e.g. after eviction on an unusually huge process).
 int entry_backing_maps(uint64_t addr) {
   MapInfo mi;
   if (!map_info(addr, &mi)) return -1;
@@ -622,12 +555,10 @@ int entry_backing_maps(uint64_t addr) {
   return m && !strstr(m, "(deleted)") ? atoi(m + strlen("/.ikernel-shm/mem-")) : -1;
 }
 
-}  // namespace
+}
 
 void init() { ensure_table(); }
 
-// Called with the IPC lock held: takes no lock of its own (an entry a port names is not
-// freed under it, so the count is all that changes).
 void port_gone(uint64_t index) {
   if (!g || index == 0 || index >= kEntries) return;
   __atomic_sub_fetch(&g->entries[index].ports, 1, __ATOMIC_ACQ_REL);
@@ -680,11 +611,9 @@ void on_protect(uint64_t addr, uint64_t len, int new_prot) {
   uint64_t lo = addr, hi = addr + len;
   LocalGuard lg;
   if ((new_prot & PROT_WRITE) || !(new_prot & PROT_READ)) {
-    // Becoming writable (may be dirtied without faulting) or unreadable: drop CoW/shared tracking.
     remove_overlap_locked(lo, hi);
     return;
   }
-  // Remaining read-only (PROT_READ or PROT_READ|PROT_EXEC): keep cow_ro clean, update orig_prot.
   for (int i = g_local_used - 1; i >= 0; --i) {
     if (i >= g_local_used) continue;
     LocalMap& m = g_local[i];
@@ -692,7 +621,6 @@ void on_protect(uint64_t addr, uint64_t len, int new_prot) {
     if (lo <= m.lo && hi >= m.hi) {
       m.orig_prot = new_prot;
     } else {
-      // Partial protect: remove and re-insert split pieces with updated orig_prot.
       LocalMap orig = m;
       erase_slot_locked(i);
       if (orig.lo < lo) {
@@ -719,8 +647,6 @@ void on_protect(uint64_t addr, uint64_t len, int new_prot) {
 }
 
 void reset_local() {
-  // Called during exec (single-threaded after fork): clear the spinlock directly in case
-  // another parent thread held it at the moment of fork(), matching vm::reset().
   g_local_lock.clear(std::memory_order_relaxed);
   memset(g_local, 0, sizeof g_local);
   g_local_used = 0;
@@ -746,26 +672,23 @@ int vm_copy(uint64_t src, uint64_t size, uint64_t dst) {
   if (!size) return 0;
   if (!vm::range_in_guest(src, size) || !vm::range_in_guest(dst, size)) return kKernInvalidAddress;
 
-  // Small, unaligned, or overlapping copies take the bytes.
   if (size < kCowMinSize || ((src | dst | size) & (vm::kPage - 1)) ||
       (src < dst + size && dst < src + size))
-    return copy_bytes(src, size, dst, /*dst_checked=*/false);
+    return copy_bytes(src, size, dst, false);
 
   CopyTarget target;
   int dst_prot;
   if (int kr = classify_copy_target(dst, size, &target, &dst_prot); kr) return kr;
-  if (target == CopyTarget::kBytes) return copy_bytes(src, size, dst, /*dst_checked=*/true);
-  // The snapshot keeps the destination's protection, write-protected until it is written.
+  if (target == CopyTarget::kBytes) return copy_bytes(src, size, dst, true);
   const int snap_prot = dst_prot & ~PROT_WRITE;
 
   ensure_table();
 
-  // Fast path 1: src is already backed by a clean immutable CoW snapshot in LocalMap.
   LocalMap sm;
   if (find_local_covering(src, size, &sm) && sm.cow_ro && sm.immutable) {
     bool imm = false;
     if (retain(sm.entry_id, &imm) && imm) {
-      int fd = fd_for(sm.entry_id, /*rdonly=*/true);
+      int fd = fd_for(sm.entry_id, true);
       if (fd >= 0) {
         uint64_t foff = sm.file_off + (src - sm.lo);
         bool mapped_ok = false;
@@ -797,12 +720,10 @@ int vm_copy(uint64_t src, uint64_t size, uint64_t dst) {
     }
   }
 
-  // Fast path 2: first large copy of a private readable mapping -> create ONE immutable
-  // snapshot entry, remap both src (if private) and dst as MAP_PRIVATE|PROT_READ CoW.
   MapInfo mi;
   if (map_info(src, &mi) && mi.lo <= src && src + size <= mi.hi && (mi.prot & PROT_READ)) {
     int idx = -1;
-    int fd = new_backing(size, &idx, /*immutable=*/true);
+    int fd = new_backing(size, &idx, true);
     if (fd >= 0) {
       bool guarded = !mi.shared && begin_cow_guard(src, size, mi.prot);
       void* tmp = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -842,7 +763,7 @@ int vm_copy(uint64_t src, uint64_t size, uint64_t dst) {
     }
   }
 
-  return copy_bytes(src, size, dst, /*dst_checked=*/true);
+  return copy_bytes(src, size, dst, true);
 }
 
 int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t parent, uint32_t* name) {
@@ -852,20 +773,18 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
   if (parent) {
     uint64_t pidx = 0;
     if (ipc::kobject_of(parent, &pidx) != mig::Kobj::kMemEntry || !retain(static_cast<int>(pidx))) return 4;
-    // A sub-range of an existing entry: share its object (offsets are applied at map).
     *name = port_for(static_cast<int>(pidx));
     return 0;
   }
 
-  const bool named_create = (permission & 0x020000 /*NAMED_CREATE*/) != 0;
-  const bool want_copy = (permission & 0x200000 /*VM_COPY*/) != 0;
+  const bool named_create = (permission & 0x020000 ) != 0;
+  const bool want_copy = (permission & 0x200000 ) != 0;
   uint64_t addr = 0;
 
   if (!named_create) {
     addr = vm::round_down(offset);
     if (!vm::range_in_guest(addr, len)) return 1;
 
-    // Check LocalMap FIRST (O(1), no /proc/self/maps scan, no throwaway backing file!).
     LocalMap lm;
     if (find_local_covering(addr, len, &lm) && lm.lo == addr && lm.file_off == 0) {
       if (want_copy && lm.cow_ro && lm.immutable) {
@@ -888,7 +807,6 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
       }
     }
 
-    // Fallback check only when creating a shared entry from an existing shared entry not in LocalMap.
     if (!want_copy && g_local_count.load(std::memory_order_relaxed) >= kLocalMaps) {
       int shared_id = entry_backing_maps(addr);
       bool imm = false;
@@ -905,12 +823,10 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
   }
 
   int idx = -1;
-  int fd = new_backing(len, &idx, /*immutable=*/!named_create && want_copy);
-  if (fd < 0) return 6;  // KERN_RESOURCE_SHORTAGE
+  int fd = new_backing(len, &idx, !named_create && want_copy);
+  if (fd < 0) return 6;
 
   if (!named_create) {
-    // If making a large VM_COPY snapshot from a private mapping, also CoW-guard src so any
-    // repeat VM_COPY on the same unmodified buffer hits zero-copy too.
     bool guarded = false;
     int orig_prot = PROT_READ | PROT_WRITE;
     if (want_copy && len >= kCowMinSize) {
@@ -934,8 +850,6 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
     if (want_copy) {
       if (guarded) commit_cow_guard(addr, len, idx, fd, orig_prot);
     } else {
-      // Shared extract (VM_SHARE or plain named entry): replace owner's mapping with MAP_SHARED
-      // so both sides see the same pages, and record it in LocalMap.
       vm::note_ro_cache_write(addr, len);
       {
         LocalGuard lg;
@@ -954,7 +868,7 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
 
   close(fd);
   *size = len;
-  *name = port_for(idx);  // takes over the reference the entry was made with
+  *name = port_for(idx);
   ILOG(kVm, "memory entry %d: %#llx bytes (flags %#x) from %#llx", idx, (unsigned long long)len, permission,
        (unsigned long long)offset);
   return 0;
@@ -976,23 +890,17 @@ int map_entry(uint64_t index, uint64_t* addr_io, uint64_t size, uint64_t mask, u
 
   const bool use_private = copy || e.immutable;
   const bool need_grow = offset + len > e.size;
-  int fd = fd_for(static_cast<int>(index), /*rdonly=*/use_private && !need_grow);
+  int fd = fd_for(static_cast<int>(index), use_private && !need_grow);
   if (fd < 0) return 4;
-  // The mapping may reach past the object's end (rounded sizes, offsets into it): grow
-  // the file so those pages read as zeros instead of raising SIGBUS.
   if (need_grow) {
     struct stat st;
     if (fstat(fd, &st) == 0 && static_cast<uint64_t>(st.st_size) < offset + len)
       (void)ftruncate(fd, static_cast<off_t>(offset + len));
   }
   uint64_t addr = *addr_io;
-  // Reserve the range like an anonymous allocation, then put the object there.
   int kr = vm::map_anon(&addr, len, mask, flags, PROT_NONE);
   if (kr) { close(fd); return kr; }
   int prot = cur_prot ? cur_prot : PROT_READ;
-  // For immutable CoW snapshots >= kCowMinSize, map write-protected initially and track in
-  // LocalMap so immediate client `mach_vm_copy` (e.g. CSStore moving into a tagged heap
-  // range) stays zero-copy; any guest write transparently unprotects via on_write_fault().
   bool track_cow = e.immutable && len >= kCowMinSize && (prot & PROT_READ);
   int map_prot = track_cow ? (prot & ~PROT_WRITE) : prot;
   bool tracked = false;
@@ -1027,12 +935,6 @@ int map_entry(uint64_t index, uint64_t* addr_io, uint64_t size, uint64_t mask, u
 
 namespace {
 
-// mach_vm_remap without copy: the pages at [start, start + len) at dst too, so that a
-// write at either address is read at the other (AttributeGraph grows its table so and keeps
-// using pointers into the old one: with a copy, every SwiftUI program stopped at
-// "attribute failed to set an initial value" once its table had grown). Shared memory is
-// mapped again; private anonymous memory first becomes shared memory of this process. False,
-// with dst to be filled another way, where part of the range is neither.
 bool share_range(uint64_t start, uint64_t len, uint64_t dst, const MapInfo* first_mi) {
   for (uint64_t p = start; p < start + len;) {
     MapInfo mi;
@@ -1052,7 +954,7 @@ bool share_range(uint64_t start, uint64_t len, uint64_t dst, const MapInfo* firs
   return true;
 }
 
-}  // namespace
+}
 
 int remap(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, uint64_t src, bool copy,
           int* cur, int* max) {
@@ -1060,8 +962,6 @@ int remap(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, uint6
   uint64_t start = vm::round_down(src);
   uint64_t len = vm::round_up(size + off_in_page);
   if (!vm::range_in_guest(start, len)) return 1;
-  // Unprotect CoW src before shared remap so share_range sees the real private/shared state,
-  // and preserve logical guest protection for both copy and shared paths.
   if (!copy) prepare_write(start, len);
   MapInfo mi;
   if (!map_info(start, &mi)) return 1;
@@ -1075,8 +975,6 @@ int remap(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, uint6
   if (shared) {
     done = true;
   } else if (whole && mi.path[0] == '/') {
-    // File-backed (shared cache, a memory entry): map the same file pages, shared for a
-    // memory entry without copy, private otherwise; code stays executable.
     int fd = open(mi.path, (mi.prot & PROT_WRITE) && mi.shared ? O_RDWR | O_CLOEXEC : O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
       int mf = (mi.shared && !copy ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED;
@@ -1086,14 +984,12 @@ int remap(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, uint6
                      static_cast<off_t>(mi.offset + (start - mi.lo)));
       close(fd);
       done = r != MAP_FAILED;
-      // Private writable data may differ from the file: copy the current bytes.
       if (done && !mi.shared && (mi.prot & PROT_WRITE)) {
         safe_copy_from_guest(reinterpret_cast<void*>(addr), start, len, -1);
       }
     }
   }
   if (!done) {
-    // Anonymous memory: a copy (sharing would need the source moved into a file).
     if (!copy) ILOG(kMissing, "mach_vm_remap %#llx: shared remap of anonymous memory done as a copy",
                     (unsigned long long)src);
     mmap(reinterpret_cast<void*>(addr), len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
@@ -1108,4 +1004,4 @@ int remap(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, uint6
   return 0;
 }
 
-}  // namespace idroid::memobj
+}

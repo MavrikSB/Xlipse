@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A small lock for kernel tables, usable from the trap handler (guest code never
-// holds it, so a guest thread cannot be interrupted while holding it).
 #pragma once
 #include <linux/futex.h>
 #include <sys/syscall.h>
@@ -27,7 +25,6 @@ class Lock {
     if (c != 2) c = s_.exchange(2, std::memory_order_acquire);
     int waits = 0;
     while (c != 0) {
-      // Waits are bounded only for diagnosis: a lock held for seconds is a kernel bug.
       struct timespec ts{5, 0};
       if (futex_call(&s_, FUTEX_WAIT_PRIVATE, 2, &ts) != 0 && errno == ETIMEDOUT && ++waits == 1)
         logf("ikernel: kernel lock %p held > 5 s by tid %d (waiter tid %d)", static_cast<void*>(this),
@@ -54,4 +51,4 @@ struct Hold {
   Lock& l_;
 };
 
-}  // namespace idroid
+}

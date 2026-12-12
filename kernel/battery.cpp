@@ -19,24 +19,17 @@
 namespace idroid::battery {
 namespace {
 
-// The reading, in the shared arena. `generation` counts readings: a process with clients
-// waits on it.
 struct Shared {
   shm::Lock lock;
   std::atomic<uint32_t> generation{0};
   Report report{};
-  int64_t full_charge = 0;  // mAh, or 0 until a report can estimate it
+  int64_t full_charge = 0;
 };
 Shared* g_shared = nullptr;
 
-// IOKit's interest notification (IOKit/OSMessageNotification.h), as XNU's
-// IOServiceMessageUserNotification sends it: the service as a port descriptor, an
-// OSNotificationHeader64 (the content's size, its type, the client's references) and an
-// IOServiceInterestContent64 (the message and its pointer-sized argument; an argument of
-// that size adds nothing to the type's top bits).
 constexpr uint32_t kOSNotificationMessageID = 53;
 constexpr uint32_t kIOServiceMessageNotificationType = 160;
-constexpr uint32_t kIOPMMessageBatteryStatusHasChanged = 0xe0024100;  // iokit_family_msg(sub_iokit_pmu, 0x100)
+constexpr uint32_t kIOPMMessageBatteryStatusHasChanged = 0xe0024100;
 
 struct __attribute__((packed)) InterestBody {
   uint32_t content_size, notification_type;
@@ -55,7 +48,6 @@ std::mutex g_clients_lock;
 std::vector<Client> g_clients;
 bool g_watching = false;
 
-// Tells this process's clients of every reading after the one they registered at.
 void* watch_main(void* arg) {
   uint32_t seen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
   while (true) {
@@ -77,7 +69,7 @@ void* watch_main(void* arg) {
   }
 }
 
-}  // namespace
+}
 
 void init() {
   g_shared = new (shm::alloc(sizeof(Shared))) Shared();
@@ -150,4 +142,4 @@ void after_fork(bool child) {
   g_clients_lock.unlock();
 }
 
-}  // namespace idroid::battery
+}

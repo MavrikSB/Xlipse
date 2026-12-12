@@ -39,20 +39,12 @@ constexpr int32_t kIOReturnExclusiveAccess = static_cast<int32_t>(0xE00002C5);
 constexpr int32_t kIOReturnNotReady = static_cast<int32_t>(0xE00002D8);
 constexpr int32_t kIOReturnAborted = static_cast<int32_t>(0xE00002EB);
 
-// ---- the two interfaces, as their clients speak them ---------------------------------------------
-//
-// Apple's IOGPU device client (IOGPUDeviceCreateWithOptions in IOGPU.framework, iOS 27.2.1):
-// opened with type 1 | options << 16; selector 2 is the device's info (0x218 bytes out),
-// selector 0 its configuration (0x40 bytes out), each with no input and at its exact size,
-// or there is no device; selector 4 (0x20 bytes out) may fail.
 constexpr uint32_t kIOGPUDeviceClient = 1;
 constexpr uint32_t kIOGPUSelConfig = 0, kIOGPUSelDeviceInfo = 2;
 constexpr uint32_t kIOGPUConfigSize = 0x40, kIOGPUDeviceInfoSize = 0x218;
-constexpr uint32_t kIOGPUConfigSharedMemory = 0x20;  // u64: the shared memory's size
+constexpr uint32_t kIOGPUConfigSharedMemory = 0x20;
 
-// reims-vgpu's own client (its guest/kext/src/RgfxUserClientABI.hpp, selector map 1, and the
-// wire's version 3 in crates/reims-vgpu-graphics/include/reims_graphics_wire.h).
-constexpr uint32_t kRgfxClient = 0x52474658;  // 'RGFX'
+constexpr uint32_t kRgfxClient = 0x52474658;
 constexpr uint32_t kRgfxSelectorMap = 1;
 constexpr uint32_t kRgfxSelFeatures = 3;
 constexpr uint32_t kRgfxSelOpenContext = 0x100;
@@ -65,21 +57,15 @@ constexpr uint64_t kRgfxAllocationsOffset = 4ull << 20;
 constexpr uint32_t kRgfxContextObjIdShift = 40;
 constexpr uint64_t kRgfxContextVaBase = 1ull << 46;
 constexpr uint64_t kRgfxContextVaSpan = 1ull << 41;
-// The feature bits the host acts on as it offers them; from bit 3 a bit holds only where
-// the guest's driver took it, and this one takes none.
 constexpr uint64_t kRgfxFeaturesUnasked = 7;
-// Contexts whose bundle takes no span from the kext hold kRgfxContextVaSpan each of the
-// guest's GPU addresses, [1 << 46, 1 << 47): 32 of them.
 constexpr uint32_t kContexts = 32;
 
-// ---- the recorded device -------------------------------------------------------------------------
-
 struct Record {
-  uint32_t magic;  // "IGDV"
+  uint32_t magic;
   uint32_t wire_version;
   uint64_t region_size;
-  uint64_t features;  // as the host offers them
-  uint64_t taken;     // as it read back from a driver that took none
+  uint64_t features;
+  uint64_t taken;
   uint32_t features_ext;
   uint32_t device_info_size;
   uint32_t video_caps_size;
@@ -88,30 +74,22 @@ struct Record {
 static_assert(sizeof(Record) == 48);
 constexpr uint32_t kRecordMagic = 0x56444749;
 
-// Set before the first fork, and so the same in every process.
 bool g_present = false;
-// The programs that find no accelerator (--gpu-not), set before the first fork.
 constexpr int kMaxKept = 16;
 char g_kept[kMaxKept][64];
 int g_nkept = 0;
 Record g_record;
-std::vector<uint8_t> g_info;  // the device info, then the video caps
+std::vector<uint8_t> g_info;
 
-// ---- contexts ------------------------------------------------------------------------------------
-
-// Who holds each context, by host pid (0: free), in the arena: a number and a range of
-// GPU addresses are one process's among all of them.
 struct Table {
   shm::Lock lock;
   int32_t holder[kContexts];
 };
 Table* g_table = nullptr;
 
-// This process's context: slot + 1 is its number.
 std::mutex g_lock;
 int g_slot = -1;
 uint64_t g_window = 0;
-// Bumped at the context's close, which lets its waiters go.
 std::atomic<uint32_t> g_closes{0};
 
 void give_back() {
@@ -121,7 +99,6 @@ void give_back() {
   g_slot = -1;
 }
 
-// Takes the device of a record's bytes. `from` names where they came from, for the log.
 bool adopt(const char* from, const std::vector<uint8_t>& bytes) {
   Record r{};
   bool ok = bytes.size() >= sizeof r;
@@ -151,34 +128,22 @@ bool adopt(const char* from, const std::vector<uint8_t>& bytes) {
   return true;
 }
 
-// ---- the host (--gpu SOCKET) ---------------------------------------------------------------------
-//
-// With a host, this process's client lives there (kernel/gpu_link.h): its calls go as they
-// are, each on a connection of its own while it is in flight, and what is done here is the
-// client's window, the range of this process where the blocks it is given lie, each mapped
-// out of the region's file at its region offset.
-
-// The host's socket, "" for none. Set before the first fork.
 std::string g_host;
 
-// Connections of no client's, for the calls any thread makes (a surface's lock): one a call in
-// flight, kept for the next. A fork's child has none of its parent's.
 std::mutex g_plain_lock;
 std::vector<int> g_plain;
 int g_plain_pid = 0;
 
-// The surface RAM's file here: -1 before the first ask, -2 where the host has none.
 std::mutex g_ram_lock;
 int g_ram_fd = -1;
 uint64_t g_ram_size = 0;
 
-// This process's client at the host (g_lock).
 uint64_t g_client = 0, g_key = 0;
 int g_region_fd = -1;
-std::vector<int> g_idle, g_busy;  // its connections
-uint32_t g_generation = 0;        // bumped at the client's end: a connection of before is stale
-std::map<uint64_t, uint64_t> g_blocks;  // region offset -> bytes, mapped in the window
-int g_opens = 0;  // the 'RGFX' connections this process holds
+std::vector<int> g_idle, g_busy;
+uint32_t g_generation = 0;
+std::map<uint64_t, uint64_t> g_blocks;
+int g_opens = 0;
 
 int dial() {
   int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
@@ -187,7 +152,7 @@ int dial() {
   addr.sun_family = AF_UNIX;
   const size_t len = g_host.size();
   memcpy(addr.sun_path, g_host.data(), len);
-  if (g_host[0] == '@') addr.sun_path[0] = 0;  // the abstract namespace
+  if (g_host[0] == '@') addr.sun_path[0] = 0;
   if (connect(fd, reinterpret_cast<sockaddr*>(&addr),
               static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + len)) != 0) {
     ::close(fd);
@@ -196,8 +161,6 @@ int dial() {
   return fd;
 }
 
-// One request and its reply. The reply's bytes past its header land in `bytes`, a file it
-// carries in *passed.
 bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink::Reply& rp,
               std::vector<uint8_t>& bytes, int* passed = nullptr) {
   iovec out[2] = {{const_cast<gpulink::Request*>(&rq), sizeof rq},
@@ -245,7 +208,6 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   return ok;
 }
 
-// A connection of this process's client for one call, the client opened at the first.
 int take_connection(uint32_t* generation) {
   std::lock_guard<std::mutex> hold(g_lock);
   *generation = g_generation;
@@ -288,18 +250,13 @@ void give_connection(int fd, uint32_t generation, bool good) {
   std::lock_guard<std::mutex> hold(g_lock);
   auto it = std::find(g_busy.begin(), g_busy.end(), fd);
   if (it != g_busy.end()) g_busy.erase(it);
-  // One of a client that has ended since, or that failed, is not used again. A failed one
-  // ends the client at the host, as any of its connections' ends does.
   if (good && generation == g_generation) g_idle.push_back(fd);
   else ::close(fd);
 }
 
-// The client's end here (g_lock held): its connections closed, which is its close at the
-// host, the calls in flight on them let go. The window's range is the caller's to drop.
 void end_client() {
   for (int fd : g_idle) ::close(fd);
   g_idle.clear();
-  // A call in flight holds its connection, and closes it as it returns.
   for (int fd : g_busy) shutdown(fd, SHUT_RDWR);
   if (g_region_fd >= 0) ::close(g_region_fd);
   g_region_fd = -1;
@@ -308,8 +265,6 @@ void end_client() {
   g_generation++;
 }
 
-// The shared events' ports no process holds any more, which the host has yet to hear of
-// (in the arena: the process that let go of the last right may be one that is ending).
 struct GonePorts {
   shm::Lock lock;
   uint32_t count;
@@ -317,8 +272,6 @@ struct GonePorts {
 };
 GonePorts* g_gone = nullptr;
 
-// A request of no client's, on `fd`: the reply's result, kIOReturnNotReady where the host is
-// gone.
 int32_t plain_call(int fd, gpulink::Op op, std::initializer_list<uint64_t> in, uint64_t* out0 = nullptr) {
   gpulink::Request rq{};
   rq.magic = gpulink::kMagic;
@@ -331,7 +284,6 @@ int32_t plain_call(int fd, gpulink::Op op, std::initializer_list<uint64_t> in, u
   return rp.result;
 }
 
-// Tells the host of the ports that went since the last call.
 void tell_gone_ports() {
   if (!g_gone || !g_gone->count) return;
   std::vector<uint64_t> names;
@@ -354,8 +306,6 @@ int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const st
       struct_in.size() > gpulink::kStructMax)
     return kIOReturnBadArgument;
   if (selector == kRgfxSelSurfaceBlock && in.size() == 6 && op == gpulink::kMethod) {
-    // A surface's block in place (base, length, size, 1, IOSurfaceID, cacheable): the host
-    // hears where the surface's pixels lie in the surface RAM. One that lies in none is copied.
     uint64_t at = 0, length = 0;
     if (!iosurface::pages_for_gpu(static_cast<uint32_t>(in[4]), in[0], in[1], &at, &length))
       return kIOReturnUnsupported;
@@ -365,7 +315,6 @@ int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const st
     return host_method(selector, more, struct_in, struct_out_max, out, struct_out, op);
   }
   if (selector == kRgfxSelFree && in.size() == 1) {
-    // The block leaves the process before the host learns of its release.
     std::lock_guard<std::mutex> hold(g_lock);
     auto it = g_blocks.find(in[0]);
     if (it != g_blocks.end()) {
@@ -391,7 +340,6 @@ int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const st
   const bool answered = exchange(fd, rq, struct_in.data(), rp, struct_out);
   give_connection(fd, generation, answered);
   if (!answered) {
-    // The client ended under the call (its close here, or the host's end).
     struct_out.clear();
     return selector == kRgfxSelWaitCompletions ? kIOReturnNotOpen : kIOReturnAborted;
   }
@@ -402,7 +350,6 @@ int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const st
   std::lock_guard<std::mutex> hold(g_lock);
   if (generation != g_generation) return kIOReturnNotOpen;
   if (selector == kRgfxSelOpenContext) {
-    // The window: the region's size of this process's addresses, nothing of it mapped yet.
     if (!g_window) g_window = vm::allocate(g_record.region_size);
     if (!g_window) return kIOReturnNoMemory;
     if (out.size() > 4) {
@@ -424,7 +371,7 @@ int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const st
   return 0;
 }
 
-}  // namespace
+}
 
 bool use_record(const char* host_path) {
   int fd = ::open(host_path, O_RDONLY | O_CLOEXEC);
@@ -502,7 +449,6 @@ void close(uint32_t type) {
   std::lock_guard<std::mutex> hold(g_lock);
   if (g_opens > 0) g_opens--;
   if (!g_host.empty()) {
-    // The process's connections share its one client at the host, which the last ends.
     if (g_opens > 0) return;
     end_client();
     if (g_window) vm::release(g_window, g_record.region_size);
@@ -520,7 +466,7 @@ void close(uint32_t type) {
 void reset() {
   std::lock_guard<std::mutex> hold(g_lock);
   g_opens = 0;
-  g_window = 0;  // vm::reset dropped it
+  g_window = 0;
   if (!g_host.empty()) {
     end_client();
     return;
@@ -529,13 +475,11 @@ void reset() {
 }
 
 void reset_after_fork() {
-  // The parent's client is the parent's: its connections are only closed here, which ends
-  // nothing while the parent holds them, and its window's range is free again.
   new (&g_lock) std::mutex();
   new (&g_plain_lock) std::mutex();
   new (&g_ram_lock) std::mutex();
   if (g_host.empty()) {
-    g_slot = -1;  // the parent's, by its pid in the table
+    g_slot = -1;
   } else {
     for (int fd : g_idle) ::close(fd);
     for (int fd : g_busy) ::close(fd);
@@ -558,15 +502,12 @@ int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in
   if (!g_present) return kIOReturnUnsupported;
 
   if (type != kRgfxClient) {
-    // The IOGPU base's device client.
     if (!in.empty() || !out.empty() || !struct_in.empty()) return kIOReturnUnsupported;
     if (selector == kIOGPUSelDeviceInfo && struct_out_max == kIOGPUDeviceInfoSize) {
-      // All zero: its u32 at 0x14 counts a table the base reads, and this device has none.
       struct_out.assign(kIOGPUDeviceInfoSize, 0);
       return 0;
     }
     if (selector == kIOGPUSelConfig && struct_out_max == kIOGPUConfigSize) {
-      // No memory of the GPU's own (0x10); the shared memory is the region's.
       struct_out.assign(kIOGPUConfigSize, 0);
       memcpy(struct_out.data() + kIOGPUConfigSharedMemory, &g_record.region_size, 8);
       return 0;
@@ -580,9 +521,6 @@ int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in
       if (g_opens == 0) return kIOReturnNotOpen;
     }
     if (!log_on(Log::kFrames)) return host_method(selector, in, struct_in, struct_out_max, out, struct_out);
-    // --log frames: once a second while this process calls, how many calls of the bundle's
-    // went to the host and how long they took from here (the wait for completions apart: it
-    // is a thread's sleep), with the object creates and destroys (selector 0x105) named.
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     const int32_t r = host_method(selector, in, struct_in, struct_out_max, out, struct_out);
@@ -609,25 +547,18 @@ int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in
 
   switch (selector) {
     case kRgfxSelFeatures:
-      // The device's feature word, the kext's own (none of its optional calls are here),
-      // and the selector map these numbers are of.
       if (!in.empty() || out.size() != 3) return kIOReturnBadArgument;
       out[0] = (g_record.features & kRgfxFeaturesUnasked) | (g_record.taken & ~kRgfxFeaturesUnasked);
       out[1] = 0;
       out[2] = kRgfxSelectorMap;
       return 0;
     case kRgfxSelDeviceInfo:
-      // The device info alone, or with the video caps after it, at its exact size.
       if (!in.empty() || !struct_in.empty()) return kIOReturnBadArgument;
       if (struct_out_max != g_record.device_info_size && struct_out_max != g_info.size())
         return kIOReturnBadArgument;
       struct_out.assign(g_info.begin(), g_info.begin() + static_cast<ptrdiff_t>(struct_out_max));
       return 0;
     case kRgfxSelOpenContext: {
-      // The context's number, its object-id and GPU-address bases, and its window: the
-      // range of this process where its parts of the region lie, nothing of it mapped yet.
-      // Five outputs: a client that asks for the span or a doorbell page reads a kext
-      // feature this one does not offer.
       if (!in.empty() || out.size() != 5) return kIOReturnBadArgument;
       std::lock_guard<std::mutex> hold(g_lock);
       if (g_slot >= 0) return kIOReturnExclusiveAccess;
@@ -636,7 +567,6 @@ int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in
         shm::Hold table(g_table->lock);
         for (uint32_t i = 0; i < kContexts && slot < 0; ++i) {
           int32_t pid = g_table->holder[i];
-          // A holder that is gone (killed, or ended without a close) left its slot.
           if (pid == 0 || (kill(pid, 0) != 0 && errno == ESRCH)) slot = static_cast<int>(i);
         }
         if (slot >= 0) g_table->holder[slot] = getpid();
@@ -657,8 +587,6 @@ int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in
       return 0;
     }
     case kRgfxSelWaitCompletions: {
-      // Returns when the count of completions is no longer the one given. With no host
-      // nothing completes, so only the context's close ends the wait.
       if (in.empty() || out.size() != 1) return kIOReturnBadArgument;
       uint32_t closes;
       {
@@ -674,8 +602,6 @@ int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in
   }
 }
 
-// ---- shared events' ports ------------------------------------------------------------------------
-
 uint64_t event_port_open() {
   if (g_host.empty()) return 0;
   tell_gone_ports();
@@ -689,16 +615,12 @@ uint64_t event_port_open() {
 
 int32_t event_method(uint64_t name, uint32_t selector, const std::vector<uint64_t>& in,
                      std::vector<uint64_t>& out) {
-  // reims-vgpu's kRgfxSharedEventMethodExport and kRgfxSharedEventMethodImport: the context,
-  // the event's id and its listen queue's in; the device's status out, and the value for an
-  // import.
   constexpr uint32_t kExport = 10, kImport = 11;
   if (g_host.empty()) return kIOReturnUnsupported;
   const bool exporting = selector == kExport;
   if ((!exporting && selector != kImport) || in.size() != 3 || out.size() != (exporting ? 1u : 2u))
     return kIOReturnUnsupported;
   {
-    // The caller's context is its client's, which it has open.
     std::lock_guard<std::mutex> hold(g_lock);
     if (g_opens == 0) return kIOReturnBadArgument;
   }
@@ -715,13 +637,12 @@ void event_port_gone(uint64_t name) {
 }
 
 namespace {
-// The display's connection to the host: the thread that shows swaps is its only user.
 int g_display_fd = -1;
 int g_display_pid = 0;
 
 int32_t display_call(gpulink::Op op, std::initializer_list<uint64_t> in, uint64_t* out0 = nullptr) {
   if (g_host.empty()) return kIOReturnUnsupported;
-  if (g_display_pid != getpid()) {  // a fork's child: the parent's connection is not its own
+  if (g_display_pid != getpid()) {
     if (g_display_fd >= 0) ::close(g_display_fd);
     g_display_fd = -1;
     g_display_pid = getpid();
@@ -729,13 +650,13 @@ int32_t display_call(gpulink::Op op, std::initializer_list<uint64_t> in, uint64_
   if (g_display_fd < 0) g_display_fd = dial();
   if (g_display_fd < 0) return kIOReturnNotReady;
   const int32_t r = plain_call(g_display_fd, op, in, out0);
-  if (r == kIOReturnNotReady) {  // no answer, or the port names no event
+  if (r == kIOReturnNotReady) {
     ::close(g_display_fd);
     g_display_fd = -1;
   }
   return r;
 }
-}  // namespace
+}
 
 bool event_wait(uint64_t name, uint64_t value, uint32_t timeout_ms) {
   return display_call(gpulink::kEventWait, {name, value, timeout_ms}) == 0;
@@ -779,7 +700,7 @@ int32_t any_call(gpulink::Op op, std::initializer_list<uint64_t> in) {
   return r;
 }
 
-}  // namespace
+}
 
 bool surface_ram(int* fd, uint64_t* size) {
   if (g_host.empty()) return false;
@@ -813,4 +734,4 @@ void surface_lock(uint32_t id, bool read_only) { any_call(gpulink::kSurfaceLock,
 
 bool surface_gone(uint32_t id) { return any_call(gpulink::kSurfaceGone, {id}) == 0; }
 
-}  // namespace idroid::gpu
+}

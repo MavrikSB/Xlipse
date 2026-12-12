@@ -18,23 +18,10 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 
-/**
- * The downloaded firmware made into the root iOS boots: libfwprep.so (tools/fwprep, a
- * program named as a library like ikernel) decrypts the two images as it reads them,
- * unpacks them, prepares the shared cache, writes the IOKit registry and makes the Data
- * volume, in files/root.new; that becomes files/root when it is all there. An install
- * that stops part way starts over. Run by DownloadService after the download.
- */
 final class FirmwareInstall {
     private static final String TAG = "iDroid";
 
-    /**
-     * The steps fwprep reports, with their weight in the whole (bytes it writes, or the
-     * like): the System volume and the cryptex are what take the time. The two sizes are
-     * the firmware's (Device.installWeights).
-     */
     private static final String[] STEPS = {"system", "cryptex", "cache", "registry", "data"};
-    /** The weights of the install under way, or of the last: the Device's (a watch has no cryptex step). */
     private static volatile long[] weights = Device.PHONE.installWeights;
 
     static long total() {
@@ -47,9 +34,9 @@ final class FirmwareInstall {
 
     static final class Status {
         volatile Phase phase = Phase.IDLE;
-        volatile int step = -1;     // index in STEPS
-        volatile long done;         // in total()'s units
-        volatile double rate;       // units a second, smoothed
+        volatile int step = -1;
+        volatile long done;
+        volatile double rate;
         volatile String error;
     }
 
@@ -73,7 +60,6 @@ final class FirmwareInstall {
         return new File(Kernel.home(c), "root.new");
     }
 
-    /** The step under way, as its name in fwprep's terms, or null. */
     static String stepName() {
         int s = status.step;
         return s >= 0 && s < STEPS.length ? STEPS[s] : null;
@@ -85,7 +71,6 @@ final class FirmwareInstall {
         if (p != null) p.destroyForcibly();
     }
 
-    /** Runs the install to its end; returns whether the root is in place. */
     boolean run() {
         final Device device = Device.current(context);
         final long[] WEIGHTS = weights = device.installWeights;
@@ -130,7 +115,6 @@ final class FirmwareInstall {
                     } else if (w[0].equals("progress") && w.length > 2 && status.step >= 0) {
                         long a = Long.parseLong(w[1]), t = Long.parseLong(w[2].split(" ")[0]);
                         long weight = WEIGHTS[status.step];
-                        // Unpacking reports bytes written (and files); the others "n of t".
                         long part = status.step <= 1 ? Math.min(a, weight) : (t > 0 ? (long) (weight * ((double) a / t)) : 0);
                         status.done = base + part;
                     } else if (w[0].equals("error")) {
@@ -177,7 +161,6 @@ final class FirmwareInstall {
         }
     }
 
-    // SCM_RIGHTS transfers the already-authorized descriptor without reopening its path.
     private void sendFirmwareFd(File path, ParcelFileDescriptor fd) throws IOException, InterruptedException {
         long deadline = System.nanoTime() + 15_000_000_000L;
         IOException last = null;

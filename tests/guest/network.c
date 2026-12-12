@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Loopback needs no external network. Pass a port to also fetch a local HTTP test page.
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,7 +12,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-enum { ip_out_if = 0x25e0 };  // Darwin private IP_OUT_IF
+enum { ip_out_if = 0x25e0 };
 
 static int datagram(struct sockaddr* addr);
 static int sockopts_and_close_reuse(void);
@@ -33,7 +32,6 @@ int main(int argc, char** argv) {
 static int sockopts_and_close_reuse(void) {
   int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (fd < 0) return 1;
-  // Dirty padding in Darwin struct timeval must not fail setsockopt(SO_RCVTIMEO) on Linux.
   struct timeval tv;
   memset(&tv, 0xaa, sizeof tv);
   tv.tv_sec = 1;
@@ -41,14 +39,12 @@ static int sockopts_and_close_reuse(void) {
   if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) != 0) return 1;
   struct timeval got = {0, 0};
   socklen_t len = sizeof got;
-  // (Linux keeps the timeout in ticks, rounded up: 252 ms at 250 Hz.)
   if (getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &got, &len) != 0 || len != sizeof got ||
       got.tv_sec != 1 || got.tv_usec < 250000 || got.tv_usec >= 260000) return 1;
   int nosig = 0;
   len = sizeof nosig;
   if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof nosig) != 0 ||
       getsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, &len) != 0 || nosig != 1) return 1;
-  // Closing an fd with a registered knote must drop it so a reused fd never fires the old knote.
   int kq = kqueue();
   if (kq < 0) return 1;
   struct kevent64_s ev = {.ident = (uint64_t)fd, .filter = EVFILT_WRITE, .flags = EV_ADD, .udata = 0xdeadbeef};
@@ -65,8 +61,6 @@ static int sockopts_and_close_reuse(void) {
   return 0;
 }
 
-// A listening socket takes a connection from this device: readable once one waits, and the
-// connection has the listener's O_NONBLOCK and the peer's address in Darwin's layout.
 static int listener(void) {
   int ls = socket(AF_INET, SOCK_STREAM, 0);
   struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_ANY)};
@@ -135,7 +129,6 @@ static int http(int port) {
                              .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
   sa_endpoints_t ep = {.sae_dstaddr = (struct sockaddr*)&addr, .sae_dstaddrlen = sizeof addr};
   if (fd < 0 || fcntl(fd, F_SETFL, O_NONBLOCK)) return 1;
-  // Network.framework registers the private EVFILT_SOCK before connecting.
   enum { sock_filter = -13, connected = 0x800, disconnected = 0x1000 };
   int kq = kqueue();
   struct kevent64_s ev = {.ident = fd, .filter = sock_filter, .flags = EV_ADD | EV_ONESHOT,

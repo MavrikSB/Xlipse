@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Private class layouts, stream properties and callback signatures were
-// observed at the provider boundary on the iPhone14,7 guest.
 #include <Accelerate/Accelerate.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMedia/CMFormatDescription.h>
@@ -46,7 +44,7 @@ struct StreamState {
   bool hasStillOutput;
   int width, height;
   bool front;
-  int control; /* fd + 1 while active, zero-initialized by Core Media */
+  int control;
   uint64_t session;
   bool pumping;
   pthread_t pumpThread;
@@ -191,7 +189,6 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
     cropWidth = (height * dstWidth / dstHeight) & ~(size_t)1;
   else if (width * dstHeight < height * dstWidth)
     cropHeight = (width * dstHeight / dstWidth) & ~(size_t)1;
-  // NV12 shares one CbCr pair among four luma samples. Use the same even origin for both planes.
   const size_t left = ((width - cropWidth) / 2) & ~(size_t)1;
   const size_t top = ((height - cropHeight) / 2) & ~(size_t)1;
   vImage_Error err = kvImageNoError;
@@ -471,7 +468,6 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
     BOOL front = [name isEqualToString:@"Front Camera"];
     if (!front && ![name isEqualToString:@"Back Camera"]) continue;
     NSDictionary *formats = device[@"MultiStream"][@"FigCaptureStreamFormats"];
-    // Prepared profiles have one physical stream format per wide-angle lens.
     NSDictionary *format = formats.count == 1 ? [formats allValues].firstObject : nil;
     if (!format) continue;
     CFTypeRef stream = NULL;

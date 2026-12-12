@@ -1,16 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The host's end of the display link (kernel/display_link.h): the window the library presents
-// the panel's pictures into, and each picture's way to the app as the buffer it was drawn in.
-//
-// The window is an AImageReader's: a buffer queue this process consumes. The library's swapchain
-// on it gives each presented frame as an image whose AHardwareBuffer goes to the app, which
-// sets it on its panel layer and says when it is off the screen; then the image goes back to
-// the queue. Nothing reads or copies a pixel here.
-//
-// The app listens on a socket this process (adb's shell user) may not connect to, so a relay
-// run as the app's user carries the packets: `relay` is its command line, to which the number
-// of the inherited socket is appended.
 #pragma once
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
@@ -35,7 +24,6 @@
 
 class DisplayOut {
  public:
-  // `say` writes a line of the host's log.
   explicit DisplayOut(void (*say)(const char* fmt, ...)) : say_(say) {}
 
   bool start(uint32_t width, uint32_t height, const std::string& relay) {
@@ -63,32 +51,26 @@ class DisplayOut {
   uint32_t width() const { return width_; }
   uint32_t height() const { return height_; }
 
-  // Whether the app shows what is presented now.
   bool showing() {
     std::lock_guard<std::mutex> hold(lock_);
     return link_ >= 0 && showing_;
   }
 
-  // A second's count, for the log: frames sent, and since the start.
   void note_presented() {
     std::lock_guard<std::mutex> hold(lock_);
     ++presented_;
   }
 
  private:
-  // 120 Hz presentation with async release-fence feedback can legitimately keep 5-6 images
-  // in flight at once (app/jni/display.c caches up to kBuffers = 16).
   static constexpr int32_t kImages = 8;
 
   static double now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   }
 
-  // The reader's thread: a frame the library presented.
   void image_available() {
     std::unique_lock<std::mutex> hold(lock_);
     if (held_.size() == kImages) {
-      // SurfaceFlinger may still be scanning out the oldest image.
       ++waited_;
       image_released_.wait(hold, [&] { return held_.size() < kImages; });
     }
@@ -156,7 +138,7 @@ class DisplayOut {
     }
   }
 
-  void forget_link() {  // lock_ held
+  void forget_link() {
     for (auto& [seq, image] : held_) AImage_delete(image);
     held_.clear();
     image_released_.notify_one();
@@ -164,7 +146,6 @@ class DisplayOut {
     showing_ = false;
   }
 
-  // The relay, for as long as it lives, again and again: the app may come and go.
   void link_loop() {
     for (;;) {
       int sv[2];
@@ -209,7 +190,7 @@ class DisplayOut {
         } else if (p.magic == kDisplayShowing) {
           const bool showing = p.a != 0;
           if (showing != showing_) say_("the display: the app %s", showing ? "shows it" : "has no surface");
-          if (!showing) forget_link();  // (its buffers stay known to it, but cost little to send again)
+          if (!showing) forget_link();
           showing_ = showing;
         }
       }
@@ -222,8 +203,6 @@ class DisplayOut {
       close(sv[0]);
       int status = 0;
       waitpid(pid, &status, 0);
-      // The relay ends with 0 (this end closed) or 3 (the app went); anything else is a relay
-      // that cannot run, or run-as refusing the package.
       if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0 && WEXITSTATUS(status) != 3)) {
         say_("the display: the relay cannot run (%s: status %#x); frames go the panel link's way", relay_.c_str(),
             status);
@@ -239,12 +218,12 @@ class DisplayOut {
   AImageReader* reader_ = nullptr;
   ANativeWindow* window_ = nullptr;
 
-  std::mutex lock_;  // all below
+  std::mutex lock_;
   std::condition_variable image_released_;
   int link_ = -1;
   bool showing_ = false;
-  std::set<uint64_t> sent_;          // the buffers this link's app knows
-  std::map<uint32_t, AImage*> held_;  // the frames the app has, by sequence
+  std::set<uint64_t> sent_;
+  std::map<uint32_t, AImage*> held_;
   uint32_t seq_ = 0;
   double since_ = 0;
   uint32_t frames_ = 0, presented_ = 0, released_ = 0, dropped_ = 0, waited_ = 0, failures_ = 0;

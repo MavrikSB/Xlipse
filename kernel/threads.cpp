@@ -38,7 +38,7 @@ struct Worker;
 struct Start {
   GuestRegs regs;
   uint32_t port;
-  uint32_t kevent_flags = 0;  // workqueue start: registers are built on the new thread
+  uint32_t kevent_flags = 0;
   Worker* worker = nullptr;
   bool has_base_mask = false;
   cpu_set_t base_mask{};
@@ -52,20 +52,15 @@ void* host_thread_main(void* arg) {
   delete static_cast<Start*>(arg);
   if (s.has_base_mask) {
     cpu_topo::set_thread_baseline(s.base_mask, s.base_nice);
-    // Regular pthreads inherit the creator's Linux affinity mask; apply the default
-    // startup QoS (honoring any active process-bg override) against the saved baseline
-    // so a pthread spawned from an E-core worker is not pinned to E-cores.
     if (!s.worker) cpu_topo::apply_tier(1);
   }
   ThreadHost* th = thread_prepare();
   th->thread_port = s.port;
   ILOG(kTrap, "  thread port %#x is host tid %d", s.port, th->host_tid);
-  // XNU writes the thread's port into its TSD slot along with the TSD base.
   auto set_port_slot = [&](const GuestRegs& r) {
     *reinterpret_cast<uint32_t*>(r.x18 + g_reg.mach_thread_self_offset) = s.port;
   };
   if (s.worker) {
-    // A new workqueue thread: build its upcall here, where waiting is allowed.
     bool first = true;
     while (!wq_start_regs(s.worker, s.kevent_flags, &s.regs)) {
       park_until_request(s.worker);
@@ -79,30 +74,28 @@ void* host_thread_main(void* arg) {
   idroid_enter_guest_regs(&s.regs.x[0]);
 }
 
-// ---- workqueue ------------------------------------------------------------------
-
 constexpr uint64_t kWqStackSize = 512 * 1024;
 constexpr uint64_t kPthreadTOffset = 12 * 1024;
 
 struct Request {
-  uint32_t upcall_flags;  // priority and overcommit bits; KEVENT for event delivery
-  uint64_t wl_id = 0;     // WORKLOOP: the workloop to serve
+  uint32_t upcall_flags;
+  uint64_t wl_id = 0;
 };
-constexpr uint32_t kFlagWorkloop = 0x00400000;  // WQ_FLAG_THREAD_WORKLOOP
+constexpr uint32_t kFlagWorkloop = 0x00400000;
 constexpr uint32_t kFlagKevent = 0x00080000;
-constexpr uint32_t kFlagManager = 0x00100000;  // WQ_FLAG_THREAD_EVENT_MANAGER
+constexpr uint32_t kFlagManager = 0x00100000;
 constexpr uint64_t kKeventListLen = 16, kKevSize = 72, kKeventDataSize = 32 * 1024;
-std::atomic<bool> g_kevent_requested[2];  // [0] normal, [1] manager
-std::atomic<bool> g_manager_busy{false};  // one event manager thread at a time
+std::atomic<bool> g_kevent_requested[2];
+std::atomic<bool> g_manager_busy{false};
 
 struct Worker {
-  uint64_t stack_base;  // guard page at stack_base
+  uint64_t stack_base;
   uint32_t port;
   std::atomic<int> wake{0};
   Request req{};
   Worker* next_idle = nullptr;
   uint64_t serving_wl = 0;
-  bool constrained = false;  // counted in g_constrained while it runs its request
+  bool constrained = false;
   int8_t last_tier = -128;
 };
 
@@ -112,36 +105,26 @@ constexpr int kMaxWorkers = 4096;
 Worker* g_workers[kMaxWorkers];
 int g_nworkers = 0;
 
-// XNU's admission: constrained requests (neither overcommit nor event delivery) run on
-// at most wq_max_constrained_threads (WORKQUEUE_MAXTHREADS / 8) threads, blocked ones
-// included; the rest wait until one of those threads returns. Without the bound a work
-// item that keeps re-queueing itself while others block starts a thread each time.
 constexpr int kMaxConstrained = 64;
-constexpr int kMaxThreads = 512;  // WORKQUEUE_MAXTHREADS
+constexpr int kMaxThreads = 512;
 int g_constrained = 0;
 constexpr int kMaxPending = 1024;
 Request g_pending[kMaxPending];
 int g_npending = 0;
 
 bool is_constrained(const Request& rq) {
-  return !(rq.upcall_flags & (0x00010000 /*OVERCOMMIT*/ | kFlagKevent | kFlagWorkloop | kFlagManager));
+  return !(rq.upcall_flags & (0x00010000 | kFlagKevent | kFlagWorkloop | kFlagManager));
 }
 
 uint32_t upcall_from_priority(uint64_t pp) {
   uint32_t qos_bits = static_cast<uint32_t>((pp >> 8) & 0x3fff);
-  uint32_t qos = qos_bits ? static_cast<uint32_t>(__builtin_ctz(qos_bits)) + 1 : 4;  // default
-  uint32_t f = 0x00040000 /*NEWSPI*/ | 0x00004000 /*PRIO_QOS*/ | (qos & 0xfff);
-  if (pp & 0x80000000ull) f |= 0x00010000;  // OVERCOMMIT
-  // The cooperative pool (Swift concurrency): the worker must come up marked as such,
-  // or libdispatch drains the ordinary root queue of that QoS and the tasks never run.
-  if (pp & 0x08000000ull) f |= 0x01000000;  // _PTHREAD_PRIORITY_COOPERATIVE_FLAG -> WQ_FLAG_THREAD_COOPERATIVE
+  uint32_t qos = qos_bits ? static_cast<uint32_t>(__builtin_ctz(qos_bits)) + 1 : 4;
+  uint32_t f = 0x00040000 | 0x00004000 | (qos & 0xfff);
+  if (pp & 0x80000000ull) f |= 0x00010000;
+  if (pp & 0x08000000ull) f |= 0x01000000;
   return f;
 }
 
-// Registers for entering _pthread_wqthread on a worker's stack. For a KEVENT upcall the
-// events go below the pthread_t, their message data below them (xnu's layout), and
-// `changes` (from THREAD_KEVENT_RETURN) are applied first. Returns false when a KEVENT
-// upcall finds nothing to deliver.
 bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64_t changes = 0,
              int nchanges = 0) {
   uint64_t self = w.stack_base + kWqStackSize + vm::kPage + kPthreadTOffset;
@@ -149,7 +132,7 @@ bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64
   r.pc = g_reg.wqthread;
   r.x[0] = self;
   r.x[1] = w.port;
-  r.x[2] = w.stack_base + vm::kPage;  // stack bottom (above the guard)
+  r.x[2] = w.stack_base + vm::kPage;
   r.x[3] = 0;
   r.x[5] = 0;
   r.sp = self & ~15ull;
@@ -175,18 +158,14 @@ bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64
     uint64_t left = 0;
     int n;
     if (manager) {
-      // The event manager is exclusive: the thread that holds it (serving_wl == ~0)
-      // keeps it until a collection finds nothing; others deliver nothing.
       if (w.serving_wl != ~0ull) {
         bool expected = false;
         if (!g_manager_busy.compare_exchange_strong(expected, true)) {
-          // The busy manager rescans when it finishes; this request is spent (left set,
-          // it would swallow every later manager request).
           g_kevent_requested[1].store(false);
           return false;
         }
       }
-      const_cast<Worker&>(w).serving_wl = ~0ull;  // marks the manager thread
+      const_cast<Worker&>(w).serving_wl = ~0ull;
       g_kevent_requested[1].store(false);
       n = kevent::workq_collect(changes, nchanges, list, data, kKeventDataSize, &left, true);
       if (n <= 0) {
@@ -207,7 +186,7 @@ bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64
   } else if (nchanges) {
     kevent::workq_apply(changes, nchanges);
   }
-  r.x[4] = flags | 0x00200000 /*TSD_BASE_SET*/ | (reuse ? 0x00020000 /*REUSE*/ : 0);
+  r.x[4] = flags | 0x00200000 | (reuse ? 0x00020000 : 0);
   r.x18 = self + g_reg.tsd_offset;
   *out = r;
   return true;
@@ -217,8 +196,8 @@ Worker* new_worker() {
   uint64_t size = kWqStackSize + vm::kPage + kPthreadTOffset + g_reg.pthread_size;
   uint64_t base = 0x170000000ull;
   if (g_nworkers >= kMaxWorkers) return nullptr;
-  if (vm::map_anon(&base, size, 0, 1 /*ANYWHERE*/, 3) != 0) return nullptr;
-  vm::protect(base, vm::kPage, 0);  // guard
+  if (vm::map_anon(&base, size, 0, 1 , 3) != 0) return nullptr;
+  vm::protect(base, vm::kPage, 0);
   auto* w = new Worker;
   w->stack_base = base;
   w->port = ipc::kobject_port(mig::Kobj::kThread, 0);
@@ -226,7 +205,6 @@ Worker* new_worker() {
   return w;
 }
 
-// Called with g_wq_lock held: hands the request to an idle worker or starts one.
 void start_worker(const Request& rq) {
   bool constrained = is_constrained(rq);
   if (constrained && g_constrained >= kMaxConstrained) {
@@ -276,7 +254,6 @@ Worker* worker_of(uint32_t port) {
   return nullptr;
 }
 
-// Blocks until start_worker hands this worker a request (w->req).
 void park_until_request(Worker* w) {
   {
     Hold h(g_wq_lock);
@@ -284,7 +261,6 @@ void park_until_request(Worker* w) {
       --g_constrained;
       w->constrained = false;
     }
-    // A waiting request this thread may run: take it instead of parking.
     for (int i = 0; i < g_npending; ++i) {
       bool c = is_constrained(g_pending[i]);
       if (c && g_constrained >= kMaxConstrained) continue;
@@ -293,8 +269,6 @@ void park_until_request(Worker* w) {
       --g_npending;
       if (c) ++g_constrained;
       w->constrained = c;
-      // The guest may have changed this thread's own scheduling while running the last
-      // request; the next item's QoS must be applied afresh, not skipped as unchanged.
       w->last_tier = -128;
       return;
     }
@@ -324,15 +298,11 @@ void restart(trap::Ctx& c, const GuestRegs& r) {
   *reinterpret_cast<uint32_t*>(r.x18 + g_reg.mach_thread_self_offset) = c.th->thread_port;
 }
 
-// WQOPS_THREAD_RETURN / THREAD_KEVENT_RETURN: apply returned changes, deliver more
-// events at once if there are some, else park until a request arrives and restart
-// _pthread_wqthread with REUSE by rewriting the saved context.
 void park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_thread, bool workloop = false) {
   Worker* w = worker_of(c.th->thread_port);
   if (!w) fatal("workqueue: unknown worker %#x", c.th->thread_port);
   GuestRegs r;
   if (workloop) {
-    // Same workloop again if it still has work (its changes applied first).
     uint32_t wl_flags = w->req.upcall_flags | kFlagWorkloop | kFlagKevent;
     if (wq_regs(*w, wl_flags, true, &r, changes, nchanges)) {
       uint32_t qos = (wl_flags & 0x00004000) ? (wl_flags & 0xfff) : 4;
@@ -354,7 +324,6 @@ void park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
     return;
   }
   if (kevent_thread && wq_regs(*w, w->req.upcall_flags | kFlagKevent, true, &r, changes, nchanges)) {
-    // more events of the same kind: deliver at once
     restart(c, r);
     return;
   }
@@ -374,11 +343,9 @@ void park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
   restart(c, r);
 }
 
-}  // namespace
+}
 
 void workloop_request(uint64_t id, int32_t qos) {
-  // Called with the kevent lock held; one request per idle workloop (it is marked as
-  // being served when a thread collects it).
   uint32_t q = 4;
   uint32_t qos_bits = static_cast<uint32_t>((static_cast<uint32_t>(qos) >> 8) & 0x3fff);
   if (qos_bits) q = static_cast<uint32_t>(__builtin_ctz(qos_bits)) + 1;
@@ -404,12 +371,11 @@ void kill_others() {
 }
 
 void kevent_request(bool manager) {
-  if (manager && g_manager_busy.load()) return;  // the busy manager collects on return
+  if (manager && g_manager_busy.load()) return;
   bool expected = false;
   if (!g_kevent_requested[manager].compare_exchange_strong(expected, true)) return;
   ILOG(kTrap, "  workq: kevent request%s", manager ? " (manager)" : "");
   Hold h(g_wq_lock);
-  // The manager thread carries no QoS; a kevent thread runs at default QoS (4).
   start_worker(Request{manager ? (0x00040000 | kFlagKevent | kFlagManager)
                                : (0x00040000 | 0x00004000 | 4 | kFlagKevent)});
 }
@@ -426,25 +392,22 @@ void spawn(const GuestRegs& r, uint32_t port) {
   pthread_attr_destroy(&attr);
 }
 
-// bsdthread_create(func, func_arg, stack, pthread, flags)
 trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
   uint32_t flags = static_cast<uint32_t>(a[4]);
-  if (!(flags & 0x01000000)) return trap::Sys::fail(darwin::EINVAL_);  // PTHREAD_START_CUSTOM
-  flags &= ~0x20000000u;                                               // SUSPENDED
-  flags |= 0x10000000;                                                 // TSD_BASE_SET
+  if (!(flags & 0x01000000)) return trap::Sys::fail(darwin::EINVAL_);
+  flags &= ~0x20000000u;
+  flags |= 0x10000000;
   uint32_t port = ipc::kobject_port(mig::Kobj::kThread, 0);
   GuestRegs r{};
   r.pc = g_reg.thread_start;
-  r.x[0] = a[3];  // pthread_t
+  r.x[0] = a[3];
   r.x[1] = port;
-  r.x[2] = a[0];  // func
-  r.x[3] = a[1];  // arg
-  r.x[4] = a[2];  // stack
+  r.x[2] = a[0];
+  r.x[3] = a[1];
+  r.x[4] = a[2];
   r.x[5] = flags;
   r.sp = a[2];
   r.x18 = a[3] + g_reg.tsd_offset;
-  // The port is in the new thread's TSD before the call returns: pthread_join reads it
-  // to tell a running thread from an exited one.
   *reinterpret_cast<uint32_t*>(r.x18 + g_reg.mach_thread_self_offset) = port;
   spawn(r, port);
   ILOG(kTrap, "  bsdthread_create: port %#x pthread %#llx sig %#llx flags %#x", port,
@@ -452,30 +415,24 @@ trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
   return trap::Sys::ok(a[3]);
 }
 
-// bsdthread_terminate(stackaddr, size, kthport, sem)
 trap::Sys bsdthread_terminate(trap::Ctx& c, const uint64_t* a) {
   if (a[0] && a[1]) vm::deallocate(a[0], a[1]);
   if (a[3]) ipc::semaphore_signal(static_cast<uint32_t>(a[3]), false);
-  // The thread is gone: so is its port, and the right libpthread kept for it (a[2]) is
-  // released, as XNU does here.
   if (a[2]) {
     ipc::kobject_destroy(static_cast<uint32_t>(a[2]));
     ipc::port_deallocate(static_cast<uint32_t>(a[2]));
   }
   if (gettid() == getpid()) {
-    // The main thread (dispatch_main): a host leader that exits turns the process into
-    // a zombie in /proc while its threads run on. Park it instead.
     while (true) pause();
   }
   thread_retire();
   pthread_exit(nullptr);
 }
 
-// workq_kernreturn(options, item, affinity, prio)
 trap::Sys workq_kernreturn(trap::Ctx& c, const uint64_t* a) {
   uint32_t op = static_cast<uint32_t>(a[0]);
   switch (op) {
-    case 0x020:  // WQOPS_QUEUE_REQTHREADS(n = a[2], priority = a[3])
+    case 0x020:
     case 0x030: {
       int n = static_cast<int>(a[2]);
       Request rq{upcall_from_priority(a[3])};
@@ -483,20 +440,20 @@ trap::Sys workq_kernreturn(trap::Ctx& c, const uint64_t* a) {
       for (int i = 0; i < n; ++i) start_worker(rq);
       return trap::Sys::ok();
     }
-    case 0x004:  // WQOPS_THREAD_RETURN: park; never returns to the caller
+    case 0x004:
       park_worker(c, 0, 0, false);
-      return trap::Sys::ok(c.x()[0], c.x()[1]);  // keeps the new x0/x1
-    case 0x100:  // WQOPS_THREAD_WORKLOOP_RETURN(eventlist, nevents)
+      return trap::Sys::ok(c.x()[0], c.x()[1]);
+    case 0x100:
       park_worker(c, a[1], static_cast<int>(a[2]), false, true);
       return trap::Sys::ok(c.x()[0], c.x()[1]);
-    case 0x040:  // WQOPS_THREAD_KEVENT_RETURN(eventlist, nevents)
+    case 0x040:
       park_worker(c, a[1], static_cast<int>(a[2]), true);
       return trap::Sys::ok(c.x()[0], c.x()[1]);
-    case 0x010:  // QUEUE_NEWSPISUPP
-    case 0x080:  // SET_EVENT_MANAGER_PRIORITY
-    case 0x400:  // SETUP_DISPATCH
+    case 0x010:
+    case 0x080:
+    case 0x400:
       return trap::Sys::ok();
-    case 0x200:  // SHOULD_NARROW
+    case 0x200:
       return trap::Sys::ok(0);
     default:
       ILOG(kMissing, "workq_kernreturn op %#x", op);
@@ -504,4 +461,4 @@ trap::Sys workq_kernreturn(trap::Ctx& c, const uint64_t* a) {
   }
 }
 
-}  // namespace idroid::threads
+}

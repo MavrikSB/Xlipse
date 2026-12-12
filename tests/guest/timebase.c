@@ -21,7 +21,6 @@ int main(void) {
   printf("Mach timebase %u/%u, frequency %llu Hz\n", tb.numer, tb.denom, (unsigned long long)hz);
   if (hz != 24000000 || tb.numer * 3ull != tb.denom * 125ull) return 1;
 
-  // Bracket both Mach clocks with wall time so preemption does not skew the comparison.
   int64_t before = wall_us();
   uint64_t start = mach_absolute_time();
   uint64_t continuous = mach_continuous_time();

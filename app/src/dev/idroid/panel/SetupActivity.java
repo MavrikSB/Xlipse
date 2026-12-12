@@ -30,12 +30,6 @@ import android.widget.TextView;
 
 import java.util.Locale;
 
-/**
- * The first-run guide: what a user who has only this app needs before iOS starts. This
- * device (can it run iOS at all), its GPU, Android's limits on an app's processes, the
- * firmware (downloaded from Apple's servers, DownloadService) and what the first start is
- * like. MainActivity opens it while Setup.needed says so.
- */
 public final class SetupActivity extends Activity {
     private enum Step { WELCOME, DEVICE, GPU, BACKGROUND, FIRMWARE, FIRST_BOOT }
 
@@ -49,12 +43,10 @@ public final class SetupActivity extends Activity {
     private ScrollView scroll;
     private Button back, next;
 
-    /** The GPU's answer, once asked (it takes a few seconds), and the device it was asked for: a watch's can differ. */
     private static Gpu.Probe gpu;
     private static Device gpuFor;
     private static boolean probing;
 
-    // The firmware step's moving parts, updated in place while a download runs.
     private ProgressBar progress;
     private TextView progressText, progressDetail;
     private String firmwareShape;
@@ -97,7 +89,7 @@ public final class SetupActivity extends Activity {
         if (saved != null) step = Step.valueOf(saved.getString("step", Step.WELCOME.name()));
         else if (DownloadService.running()) step = Step.FIRMWARE;
         else if (Kernel.hasFirmware(this) && Setup.phantom(this) == Setup.Phantom.ON) step = Step.BACKGROUND;
-        UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
+        UpdateCheck.onLaunch(this);
     }
 
     @Override
@@ -109,7 +101,7 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        render();  // what the user did elsewhere (Settings) shows on coming back
+        render();
         main.post(tick);
     }
 
@@ -129,7 +121,6 @@ public final class SetupActivity extends Activity {
                 if (!firmwareShape().equals(firmwareShape)) render();
                 else updateProgress();
             } else if (step == Step.BACKGROUND && ++ticks % 2 == 0) {
-                // Lifted with ADB while the page is open: it says so without a round trip.
                 if (Setup.phantom(SetupActivity.this) != shownPhantom) render();
             }
             main.postDelayed(this, 500);
@@ -162,8 +153,6 @@ public final class SetupActivity extends Activity {
         next.setAlpha(next.isEnabled() ? 1 : 0.4f);
     }
 
-    // ---- the steps ----
-
     private void welcome() {
         title.setText(words(getText(R.string.welcome_title)));
         text(body, getString(R.string.welcome_body, Setup.bytes(FirmwareDownload.total(this))), 16, WHITE);
@@ -174,6 +163,11 @@ public final class SetupActivity extends Activity {
         title.setText(words(getText(R.string.device_title)));
         text(body, getText(R.string.device_body), 16, WHITE);
         boolean ok = true;
+
+        String xclipse = Setup.xclipse();
+        ok &= xclipse != null;
+        item(R.string.device_chip, xclipse != null ? getString(R.string.device_chip_ok, xclipse)
+                : getString(R.string.device_chip_bad), xclipse != null ? GREEN : RED);
 
         Setup.CpuCheck cpu = Setup.checkCpu();
         String missing = cpu.missingRequired;
@@ -203,14 +197,13 @@ public final class SetupActivity extends Activity {
 
         long mem = Setup.totalMemory(this);
         double gib = mem / (double) (1L << 30);
-        int sold = 32;  // as sold: the size the device's memory is sold as, above what the system reports
+        int sold = 32;
         for (int g : new int[] {2, 3, 4, 6, 8, 10, 12, 16, 18, 20, 24}) if (g >= gib) { sold = g; break; }
         String memText = sold + " GB";
         boolean memOk = mem >= Setup.MEMORY_RECOMMENDED;
         item(R.string.device_memory, getString(memOk ? R.string.device_memory_ok : R.string.device_memory_low, memText),
                 memOk ? GREEN : AMBER);
 
-        // Enough for a download, or only for an IPSW already on the phone (amber), or neither.
         boolean storage = Setup.storageOk(this), storageLocal = Setup.storageOkLocal(this);
         ok &= storageLocal;
         String free = Setup.bytes(Setup.freeStorage(this));
@@ -221,7 +214,7 @@ public final class SetupActivity extends Activity {
                 storage ? GREEN : storageLocal ? AMBER : RED);
 
         if (!ok) {
-            boolean onlySpace = missing == null && kernel;
+            boolean onlySpace = missing == null && kernel && xclipse != null;
             if (onlySpace) button(body, getString(R.string.retry), v -> render());
             else text(body, getString(R.string.device_unsupported), 16, RED);
         }
@@ -282,7 +275,6 @@ public final class SetupActivity extends Activity {
             case ON: item(R.string.phantom_item, getString(R.string.phantom_on), RED); break;
         }
         if (p == Setup.Phantom.ON) {
-            // Android 14 has a switch for it in Developer options (some 13s too); 12 only ADB.
             if (Build.VERSION.SDK_INT >= 33) {
                 if (!Setup.developerOptions(this)) {
                     text(body, getText(R.string.phantom_how_devoptions), 15, WHITE);
@@ -334,7 +326,6 @@ public final class SetupActivity extends Activity {
         next.setEnabled(p != Setup.Phantom.ON);
     }
 
-    /** What the firmware step looks like, other than its numbers: rebuilt when this changes. */
     private String firmwareShape() {
         FirmwareDownload.Status s = FirmwareDownload.status;
         return Kernel.hasFirmware(this) + "/" + FirmwareDownload.downloaded(this) + "/" + DownloadService.running()
@@ -343,7 +334,6 @@ public final class SetupActivity extends Activity {
                 + "/" + (FirmwareDownload.have(this) == 0);
     }
 
-    /** The install's step, in words (the notification shows it too). */
     static String installStep(android.content.Context c) {
         String step = FirmwareInstall.stepName();
         if (step == null) return c.getString(R.string.install_starting);
@@ -390,7 +380,6 @@ public final class SetupActivity extends Activity {
             text(body, getString(R.string.local_hint), 14, GREY);
         }
         if (FirmwareDownload.downloaded(this)) {
-            // Downloaded: made into the root on this device (FirmwareInstall), which takes minutes.
             item(R.string.firmware_title, getString(R.string.firmware_downloaded), GREEN);
             text(body, getString(R.string.install_body), 15, WHITE);
             if (DownloadService.installing() || DownloadService.running()) {
@@ -513,8 +502,6 @@ public final class SetupActivity extends Activity {
         });
     }
 
-    // ---- views ----
-
     private void open(String action) {
         try {
             startActivity(new Intent(action));
@@ -534,7 +521,6 @@ public final class SetupActivity extends Activity {
         return lp;
     }
 
-    /** The guide's words, for the device the app is now (Device.words). */
     private CharSequence words(CharSequence s) {
         return Device.current(this).words(s);
     }
@@ -549,7 +535,6 @@ public final class SetupActivity extends Activity {
         return t;
     }
 
-    /** A line of the checks: a mark in the colour of the verdict, what was checked, the finding. */
     private void item(int label, String finding, int color) {
         LinearLayout row = new LinearLayout(this);
         TextView mark = new TextView(this);

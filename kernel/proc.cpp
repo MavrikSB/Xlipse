@@ -72,40 +72,37 @@ struct Proc {
   int32_t host_pid;
   int32_t task;
   int32_t status;
-  int32_t suspend_count;          // > 0: held before entering guest code
+  int32_t suspend_count;
   std::atomic<uint32_t> suspend_seq;
-  uint32_t execs;                 // EVFILT_PROC: images entered (NOTE_EXEC)
-  uint32_t forks;                 // children created (NOTE_FORK)
+  uint32_t execs;
+  uint32_t forks;
   char path[256];
-  char comm[17];                  // the executable's name (p_comm, MAXCOMLEN), from its full path
-  Cred cred;                      // inherited by spawned children
-  uint32_t persona;               // kNoPersona, or the persona it was spawned into (inherited)
-  bool task_gone;                 // its task (port space) has been destroyed
-  bool sandboxed;                 // a sandbox profile was applied to it (inherited); see set_sandboxed
-  char container[512];            // sandbox data container path, if containerized
+  char comm[17];
+  Cred cred;
+  uint32_t persona;
+  bool task_gone;
+  bool sandboxed;
+  char container[512];
 };
 
 struct Table {
   shm::Lock lock;
-  std::atomic<uint32_t> events;  // bumped on every exec, fork and exit (EVFILT_PROC)
-  void* slots[8];                // shared kernel objects other modules keep (by name below)
+  std::atomic<uint32_t> events;
+  void* slots[8];
   int32_t next_pid;
-  Proc procs[kMaxProcs];  // a slot stays taken until the process is reaped
+  Proc procs[kMaxProcs];
 };
 
 Table* g;
-int g_self = 0;  // slot (== task) of this process
+int g_self = 0;
 
 Proc& self() { return g->procs[g_self]; }
 
-// p_comm as XNU sets it at exec: the last component of the full path, before `path` may
-// cut it off.
 void set_comm(Proc& p, const char* full_path) {
   const char* base = strrchr(full_path, '/');
   snprintf(p.comm, sizeof p.comm, "%s", base ? base + 1 : full_path);
 }
 
-// An exec of a running process (not a spawned child's first image): NOTE_EXEC.
 void note_exec() {
   {
     shm::Hold h(g->lock);
@@ -120,8 +117,6 @@ Proc* by_pid(int32_t pid) {
   return nullptr;
 }
 
-// posix_spawn's persona attributes (_posix_spawn_persona_info: id, flags, uid, gid): the
-// process enters the persona, with the ids the flags name (POSIX_SPAWN_PERSONA_UID/GID).
 void adopt_persona(Proc& p, const uint32_t* info) {
   p.persona = info[0];
   if (info[1] & 0x10000) p.cred.ruid = p.cred.euid = p.cred.svuid = info[2];
@@ -134,8 +129,6 @@ Proc* by_host_pid(int32_t hp) {
   return nullptr;
 }
 
-// Copies a NULL-terminated guest string array into the host heap.
-// True when --only names this program (or is not given).
 bool only_matches(const char* gpath) {
   if (!g_log_only[0]) return true;
   const char* base = strrchr(gpath, '/');
@@ -150,15 +143,10 @@ bool only_matches(const char* gpath) {
   return false;
 }
 
-// The strings added to a program's environment, into `out` (room for 17): the --guest-env
-// ones, or none of them when --only names other programs (some daemons do not survive a
-// changed environment), and the panel's, which every program gets. Returns how many.
 int guest_env(const char* gpath, const char** out) {
   int n = 0;
   if (only_matches(gpath))
     for (int i = 0; i < g_nguest_env; ++i) {
-      // A later --guest-env of the same name replaces this one (ikernel.args, which follows
-      // the app's options, overrides them): a guest's getenv finds the first of a name.
       const char* eq = strchr(g_guest_env[i], '=');
       size_t len = eq ? static_cast<size_t>(eq - g_guest_env[i]) + 1 : strlen(g_guest_env[i]) + 1;
       bool replaced = false;
@@ -170,7 +158,6 @@ int guest_env(const char* gpath, const char** out) {
   return n;
 }
 
-// `extra`: strings appended to the copy (--guest-env, for every program's environment).
 char** copy_strings(uint64_t arr, const char* const* extra = nullptr, int nextra = 0) {
   const uint64_t* v = reinterpret_cast<const uint64_t*>(arr);
   size_t n = 0;
@@ -181,9 +168,9 @@ char** copy_strings(uint64_t arr, const char* const* extra = nullptr, int nextra
   return r;
 }
 
-const int kSigMap[][2] = {  // Darwin, Linux (those that differ)
-    {7, 0} /*SIGEMT*/, {10, SIGBUS}, {12, SIGSYS}, {16, SIGURG}, {17, SIGSTOP}, {18, SIGTSTP},
-    {19, SIGCONT}, {20, SIGCHLD}, {23, SIGIO}, {29, 0} /*SIGINFO*/, {30, SIGUSR1}, {31, SIGUSR2},
+const int kSigMap[][2] = {
+    {7, 0} , {10, SIGBUS}, {12, SIGSYS}, {16, SIGURG}, {17, SIGSTOP}, {18, SIGTSTP},
+    {19, SIGCONT}, {20, SIGCHLD}, {23, SIGIO}, {29, 0} , {30, SIGUSR1}, {31, SIGUSR2},
     {21, SIGTTIN}, {22, SIGTTOU}, {24, SIGXCPU}, {25, SIGXFSZ}, {26, SIGVTALRM}, {27, SIGPROF},
     {28, SIGWINCH}};
 
@@ -193,7 +180,7 @@ int wait_status_to_darwin(int st) {
   return st;
 }
 
-}  // namespace
+}
 
 int darwin_signal_to_linux(int sig) {
   for (auto& m : kSigMap)
@@ -214,7 +201,6 @@ const char* const kSlotNames[8] = {"personas", "fileports"};
 void* shared_slot(const char* name, size_t size) {
   for (int i = 0; i < 8; ++i)
     if (kSlotNames[i] && strcmp(kSlotNames[i], name) == 0) {
-      // Made by the first process (before any fork), so every process has the same pointer.
       if (!g->slots[i]) g->slots[i] = shm::alloc(size);
       return g->slots[i];
     }
@@ -257,7 +243,6 @@ int task_of_pid(int32_t pid) {
 }
 
 void exec_image(const char* path_in, const char* const* argv_in, const char* const* envp_in) {
-  // Copy everything that may live in the old image first.
   char path_buf[1024];
   snprintf(path_buf, sizeof path_buf, "%s", path_in);
   int argc = 0, nenv = 0;
@@ -272,7 +257,6 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   snprintf(self().path, sizeof self().path, "%s", path_buf);
   set_comm(self(), path_buf);
   {
-    // The host thread name shows the guest program in ps/top (15 characters).
     const char* base = strrchr(path_buf, '/');
     prctl(PR_SET_NAME, base ? base + 1 : path_buf, 0, 0, 0);
     log_program(base ? base + 1 : path_buf);
@@ -289,10 +273,6 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
     on_exit(127 << 8);
     _exit(127);
   }
-  // The Sandbox policy puts a program into a sandbox as it is entered when its signature
-  // names a profile, or when it is an app (those run in containers). "temporary-sandbox"
-  // is the profile of daemons that have none of their own yet: it restricts nothing, and
-  // such a process does not count as sandboxed (LaunchServices lets it map its database).
   static const char* const kProfileKeys[] = {"com.apple.private.sandbox.profile:embedded",
                                              "com.apple.private.sandbox.profile", "seatbelt-profiles"};
   bool profile = strstr(path_buf, "/var/containers/Bundle/Application/") != nullptr;
@@ -307,7 +287,6 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   th->host_tid = static_cast<int32_t>(gettid());
   th->thread_port = ipc::kobject_port(mig::Kobj::kThread, 0);
   th->reply_port = 0;
-  // An execve's call does not return to the old image: the thread is in no call.
   th->in_call = nullptr;
   th->call_state = 0;
   th->suspend_count = 0;
@@ -318,7 +297,6 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   loader::Image dyld;
   if (int e = loader::map_dylinker("/usr/lib/dyld", &dyld)) fatal("cannot load dyld: errno %d", e);
 
-  // posix_spawn with START_SUSPENDED: hold until task_resume/pid_resume.
   while (true) {
     uint32_t seq = self().suspend_seq.load();
     if (__atomic_load_n(&self().suspend_count, __ATOMIC_ACQUIRE) <= 0) break;
@@ -340,18 +318,13 @@ void on_exit(int status) {
   {
     shm::Hold h(g->lock);
     self().status = status;
-    self().exited = true;  // its task slot may be reused; the entry waits for the reaper
+    self().exited = true;
   }
   shm::wake_all(&g->events);
   ipc::task_destroy(self().task);
   self().task_gone = true;
 }
 
-// A process that is killed (SIGKILL from another guest, from Android, a crash inside the
-// kernel) never gets to say so. Its parent finds out here: called from time to time in
-// every process that has children, it marks those that have died exited (EVFILT_PROC
-// then tells the guest, which reaps them) and ends their tasks. Returns whether this
-// process has children that run.
 bool poll_children() {
   struct Child { int slot; pid_t host; };
   static thread_local Child kids[kMaxProcs];
@@ -367,7 +340,6 @@ bool poll_children() {
   bool running = false;
   for (int i = 0; i < n; ++i) {
     siginfo_t si{};
-    // WNOWAIT: the guest's wait4 collects it.
     if (waitid(P_PID, static_cast<id_t>(kids[i].host), &si, WEXITED | WNOHANG | WNOWAIT) != 0 || si.si_pid == 0) {
       running = true;
       continue;
@@ -376,9 +348,7 @@ bool poll_children() {
     {
       shm::Hold h(g->lock);
       Proc& p = g->procs[kids[i].slot];
-      if (!p.used || p.exited || p.host_pid != kids[i].host) continue;  // said so itself meanwhile
-      // It ended without saying so: by a signal of the host's (the guest's own faults and
-      // exits are reported by the process itself).
+      if (!p.used || p.exited || p.host_pid != kids[i].host) continue;
       logf("ikernel: pid %d (%s, host %d) ended without notice: %s %d", p.pid, p.path, kids[i].host,
            si.si_code == CLD_EXITED ? "exit status" : "host signal", si.si_status);
       p.status = si.si_code == CLD_EXITED ? (si.si_status & 0xff) << 8 : linux_signal_to_darwin(si.si_status) & 0x7f;
@@ -391,8 +361,6 @@ bool poll_children() {
   return running;
 }
 
-// posix_spawn(pid_t* pid, const char* path, struct _posix_spawn_args_desc* adesc,
-//             char** argv, char** envp)
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   char hpath[path::kMax];
   const char* gpath = reinterpret_cast<const char*>(a[1]);
@@ -412,9 +380,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     fa = desc[3];
     pa = desc[5];
     if (desc[6] >= 8 && desc[7]) {
-      // _posix_spawn_mac_policy_extensions: {alloc, count, {policy name[128], data, length}...}.
-      // Data for the "Sandbox" policy is sandbox_spawnattrs_t: container length at +0x0c and
-      // null-terminated container path at +0x50 (_sandbox_spawnattrs_setcontainer).
       const uint8_t* mx = reinterpret_cast<const uint8_t*>(desc[7]);
       int32_t count;
       memcpy(&count, mx + 4, 4);
@@ -447,7 +412,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       }
     }
     if (desc[10] >= 16 && desc[11]) {
-      // _posix_spawn_persona_info: id, flags, uid, gid, ...
       memcpy(persona, reinterpret_cast<void*>(desc[11]), 16);
       have_persona = true;
       ILOG(kLoad, "posix_spawn %s: persona id %u flags %#x uid %u gid %u", gpath, persona[0], persona[1],
@@ -465,8 +429,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   const int nadded = guest_env(gpath, added);
   char** envp = copy_strings(a[4], added, nadded);
   if (!spawn_container[0] && envp) {
-    // Fallback when launchd/runningboardd passes the app's Data container via
-    // CFFIXED_USER_HOME or HOME without sandbox_spawnattrs_setcontainer.
     auto is_container_home = [](const char* v) {
       return strncmp(v, "/private/var/mobile/Containers/Data/", 36) == 0 ||
              strncmp(v, "/var/mobile/Containers/Data/", 28) == 0 ||
@@ -484,8 +446,8 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   }
 
   int32_t pid;
-  int slot;   // the child's task
-  int pslot;  // its process table slot
+  int slot;
+  int pslot;
   if (setexec) {
     pid = self().pid;
     slot = self().task;
@@ -522,16 +484,15 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     self().forks++;
     shm::wake_all(&g->events);
     p.task = slot;
-    p.suspend_count = (flags & 0x80) ? 1 : 0;  // POSIX_SPAWN_START_SUSPENDED
+    p.suspend_count = (flags & 0x80) ? 1 : 0;
     snprintf(p.path, sizeof p.path, "%s", gpath);
     set_comm(p, gpath);
   }
 
-  // Port actions: special ports for the child (TASK_BOOTSTRAP_PORT, ...).
   if (pa) {
     int count;
     memcpy(&count, reinterpret_cast<uint8_t*>(pa) + 4, 4);
-    for (int i = 0; i < count && i < 4096; ++i) {  // a job with many services has hundreds (watch ports)
+    for (int i = 0; i < count && i < 4096; ++i) {
       const uint8_t* act = reinterpret_cast<const uint8_t*>(pa) + 8 + i * 24;
       int type, which;
       uint32_t port;
@@ -539,8 +500,8 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       memcpy(&port, act + 8, 4);
       memcpy(&which, act + 20, 4);
       ILOG(kLoad, "posix_spawn %s: port action type %d port %#x which %d", gpath, type, port, which);
-      if (type == 0) ipc::special_port_set(slot, which, port);          // PSPA_SPECIAL
-      else if (type == 4) ipc::registered_set(slot, which, port);       // PSPA_REGISTERED_PORTS
+      if (type == 0) ipc::special_port_set(slot, which, port);
+      else if (type == 4) ipc::registered_set(slot, which, port);
       else ILOG(kMissing, "posix_spawn port action type %d", type);
     }
   }
@@ -561,7 +522,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     return trap::Sys::ok();
   }
 
-  // Child (or exec in place).
   if (!setexec) {
     g_self = pslot;
     {
@@ -576,7 +536,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     iokit::reset_after_fork();
     trap::reset_sync_after_fork();
   }
-  // File actions.
   bool keep[1025] = {};
   if (fa) {
     int count;
@@ -589,7 +548,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       if (type == 2) { int nfd; memcpy(&nfd, act + 8, 4); if (nfd >= 0 && nfd < 1024) keep[nfd] = true; }
       else if (fd >= 0 && fd < 1024 && type != 1) keep[fd] = true;
       switch (type) {
-        case 0: {  // OPEN
+        case 0: {
           int oflag;
           uint16_t mode;
           memcpy(&oflag, act + 8, 4);
@@ -604,26 +563,23 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
           }
           break;
         }
-        case 1: close(fd); break;                                      // CLOSE
-        case 2: { int nfd; memcpy(&nfd, act + 8, 4); dup2(fd, nfd); break; }  // DUP2
+        case 1: close(fd); break;
+        case 2: { int nfd; memcpy(&nfd, act + 8, 4); dup2(fd, nfd); break; }
         case 3: { int fl = fcntl(fd, F_GETFD); if (fl >= 0) fcntl(fd, F_SETFD, fl & ~FD_CLOEXEC); break; }
-        case 5: path::chdir(reinterpret_cast<const char*>(act + 8)); break;  // CHDIR
+        case 5: path::chdir(reinterpret_cast<const char*>(act + 8)); break;
         default: ILOG(kMissing, "posix_spawn file action %d", type); break;
       }
     }
   }
-  if (flags & 0x4000) {  // CLOEXEC_DEFAULT: descriptors no action named are closed
+  if (flags & 0x4000) {
     for (int fd = 0; fd < 1024; ++fd)
       if (!keep[fd] && fd != kLogFd) close(fd);
   }
-  if (flags & 0x400) setsid();  // SETSID
+  if (flags & 0x400) setsid();
   if (setexec) note_exec();
   exec_image(gpath, argv, envp);
 }
 
-// fork(): the child is a copy of this process (the host's fork) with only the calling
-// thread, as a new task with an empty port space that inherits the special ports.
-// Returns the child's pid and 0 to the parent, and (anything, 1) to the child.
 trap::Sys fork() {
   int32_t pid;
   int slot, pslot = -1;
@@ -683,7 +639,6 @@ trap::Sys fork() {
   return trap::Sys::ok(static_cast<uint64_t>(pid), 1);
 }
 
-// execve(path, argv, envp)
 trap::Sys execve(trap::Ctx& c, const uint64_t* a) {
   char hpath[path::kMax];
   const char* gpath = reinterpret_cast<const char*>(a[0]);
@@ -695,7 +650,6 @@ trap::Sys execve(trap::Ctx& c, const uint64_t* a) {
   const char* added[17];
   const int nadded = guest_env(gpath, added);
   char** envp = copy_strings(a[2], added, nadded);
-  // Other threads of the old image end with it (exec keeps only the calling thread).
   threads::kill_others();
   threads::reset_after_fork();
   kevent::reset_after_fork();
@@ -707,10 +661,7 @@ trap::Sys execve(trap::Ctx& c, const uint64_t* a) {
   exec_image(path_copy, argv, envp);
 }
 
-// The identity the calling thread has assumed (settid), if any: that of the process whose
-// pid is t_assumed_by. A fork's child (another pid) acts as its process again: XNU takes
-// the child's credentials from the process, not from the forking thread.
-static thread_local int32_t t_assumed_by;  // 0: none
+static thread_local int32_t t_assumed_by;
 static thread_local Cred t_cred;
 
 static bool assumed() { return t_assumed_by && t_assumed_by == self().pid; }
@@ -730,9 +681,6 @@ int assume_identity(uint32_t uid, uint32_t gid) {
   return 0;
 }
 
-// The Sandbox policy. Profiles are not evaluated here, so nothing is ever denied; what is
-// kept is whether a process has had one applied, which programs ask about themselves
-// (sandbox_check with no operation) and some insist on.
 void set_sandboxed() { self().sandboxed = true; }
 
 bool sandboxed(int32_t pid) {
@@ -787,7 +735,6 @@ int32_t host_pid_of(int32_t pid) {
   return p ? p->host_pid : -1;
 }
 
-// wait4(pid, status*, options, rusage*)
 trap::Sys wait4(trap::Ctx& c, const uint64_t* a) {
   int32_t gpid = static_cast<int32_t>(a[0]);
   pid_t hpid = -1;
@@ -815,19 +762,18 @@ trap::Sys wait4(trap::Ctx& c, const uint64_t* a) {
       if (WIFEXITED(st) || WIFSIGNALED(st)) {
         p->exited = true;
         p->used = false;
-        if (!p->task_gone) reap_task = p->task;  // (its slot may be another process's by now)
+        if (!p->task_gone) reap_task = p->task;
         p->task_gone = true;
       }
     }
   }
-  if (reap_task >= 0) ipc::task_destroy(reap_task);  // when the child could not (killed)
+  if (reap_task >= 0) ipc::task_destroy(reap_task);
   int dst = wait_status_to_darwin(st);
   if (a[1]) memcpy(reinterpret_cast<void*>(a[1]), &dst, 4);
   if (a[3]) memset(reinterpret_cast<void*>(a[3]), 0, 144);
   return trap::Sys::ok(static_cast<uint64_t>(out_pid));
 }
 
-// kill(pid, signum, posix)
 trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
   int32_t gpid = static_cast<int32_t>(a[0]);
   int sig = darwin_signal_to_linux(static_cast<int>(a[1]));
@@ -844,7 +790,6 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
   }
   if (sig == 0) return trap::Sys::ok();
   if (sig == SIGCONT) {
-    // Also releases a child held by POSIX_SPAWN_START_SUSPENDED.
     Proc* p;
     {
       shm::Hold h(g->lock);
@@ -861,8 +806,6 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
   }
   if (::kill(hpid, sig) != 0) return trap::Sys::fail(d::err(errno));
   if (sig == SIGKILL) {
-    // Its parent looks for dead children when the process events change: tell it once
-    // the process is gone (a moment; not waited for longer).
     for (int i = 0; i < 50; ++i) {
       char path[40], buf[128];
       snprintf(path, sizeof path, "/proc/%d/stat", hpid);
@@ -933,4 +876,4 @@ int task_suspend_resume(int task, bool suspend) {
   return r.err ? 4 : 0;
 }
 
-}  // namespace idroid::proc
+}

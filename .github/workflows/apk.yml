@@ -1,11 +1,3 @@
-# Builds the Android app with every part (ikernel, fwprep, the GPU path, the speaker's driver,
-# the IPA installer and DNS bridge) on a Mac, as scripts/build-*.sh do by hand, and keeps it as the run's
-# artifact. A tag v* also puts it on that tag's release: a release made here is the latest at
-# once (not a pre-release), which the app's check for new versions offers (UpdateCheck.java).
-#
-# Signing: the repository secret ANDROID_KEYSTORE (build/debug.keystore, base64) signs with the
-# project's key, so a build installs over the last one. Without it (pull requests from forks)
-# a key made for the run signs it; a tag will not be released that way.
 name: APK
 
 on:
@@ -17,9 +9,6 @@ on:
     paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/workflows/docker.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
   workflow_dispatch:
 
-# A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
-# the one whose kept builds (the caches below) every pull request reads, and ended early it keeps
-# none, so each pull request would build Turnip and the Metal bundle for itself.
 concurrency:
   group: apk-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -33,15 +22,11 @@ jobs:
     timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      # The library takes the metallibs committed in reims-vgpu's working copy, as a Linux host
-      # does, not ones this runner's Xcode compiles: its build script then watches nothing of
-      # Xcode's, whose paths and times differ from runner to runner, and a kept target directory
-      # stays fresh (gpu/README.md).
       RVG_COMMITTED_METALLIBS: 1
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # all of the history and its tags: the app's version (scripts/build-apk.sh)
+          fetch-depth: 0
 
       - name: Toolchains
         run: |
@@ -55,12 +40,6 @@ jobs:
           go-version-file: tools/fwprep/go.mod
           cache-dependency-path: tools/fwprep/go.sum
 
-      # reims-vgpu's build (Rust) is most of the time: its dependencies, its target directory and
-      # the two working copies themselves are kept between runs, per pinned sources (gpu/sources.lock)
-      # and patches. scripts/gpu-sources.sh is in no key: a change to it changes no source, and it
-      # brings a kept working copy to what it would make anew.
-      # The working copies are kept because cargo goes by the sources' times: a new clone is
-      # newer than a kept target directory, and every crate of the two is built again.
       - uses: actions/cache@v6
         with:
           path: |
@@ -71,17 +50,12 @@ jobs:
           key: gpu2-${{ hashFiles('gpu/sources.lock', 'gpu/patches/**') }}
           restore-keys: gpu2-
 
-      # Turnip and what loads it (scripts/build-gpu.sh driver), built from the pinned Mesa and
-      # libadrenotools: kept, and not built again where neither the pins, the shim nor what writes
-      # its notices changed.
       - uses: actions/cache@v6
         id: driver
         with:
           path: build/gpu/driver
           key: driver-${{ hashFiles('gpu/sources.lock', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/env.sh', '.github/workflows/apk.yml') }}
 
-      # The Metal bundle is built from the same sources and this tree's gpu/bundle alone, with
-      # the Xcode this file names: kept whole, and not built where nothing of that changed.
       - uses: actions/cache@v6
         id: bundle
         with:
@@ -92,14 +66,6 @@ jobs:
 
       - name: GPU sources
         run: |
-          # Working copies kept from another pin or other patches (restore-keys) get the patches
-          # applied anew in place, which leaves the files no patch changed their times. One that
-          # cannot be (kept from before the patches were a series, or a patch that does not
-          # apply) is cloned anew, beside the target directory, which keeps the dependencies' builds.
-          # A kept working copy that matches keeps its index's time: git's reads write it anew, and
-          # reims-vgpu's library is built again (its link, minutes) where the index is newer than
-          # its last build. The same HEAD is the same sources: gpu-sources.sh's commits are the
-          # same from any run.
           IDX=work/src/reims-vgpu/.git/index
           WAS=$(git -C work/src/reims-vgpu rev-parse -q --verify HEAD 2>/dev/null || true)
           if [ -f $IDX ]; then touch -r $IDX "$RUNNER_TEMP/index-time"; fi
@@ -116,7 +82,7 @@ jobs:
             scripts/gpu-sources.sh
           fi
           cd work/src/reims-vgpu
-          rustup toolchain install   # the one its rust-toolchain.toml names
+          rustup toolchain install
           rustup target add aarch64-linux-android
 
       - name: ikernel
@@ -154,7 +120,6 @@ jobs:
       - name: APK
         run: |
           scripts/build-apk.sh | tee build/apk.log
-          # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
           NAME=iDroid-${GITHUB_REF_NAME//\//-}
           [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)

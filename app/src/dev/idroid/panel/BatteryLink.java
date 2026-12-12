@@ -17,22 +17,15 @@ import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/**
- * The client end of ikernel's battery link (kernel/hostlink.h): Android's BatteryManager is
- * the phone's fuel gauge, and what it says becomes the battery iOS's powerd reads
- * (kernel/battery.h). The link is up with the panel's; this reconnects for as long as the
- * app process lives, since iOS goes on running in the background and the battery goes on
- * changing there.
- */
 final class BatteryLink {
-    private static final int MAGIC = 0x54424449;  // 'IDBT'
+    private static final int MAGIC = 0x54424449;
     private static BatteryLink instance;
 
     private final Context app;
     private final Object lock = new Object();
-    private byte[] last;    // the latest report
-    private boolean fresh;  // `last` is not yet sent over the connection there is
-    private LocalSocket socket;  // the connection, under `lock`
+    private byte[] last;
+    private boolean fresh;
+    private LocalSocket socket;
     private boolean started;
 
     private BatteryLink(Context c) {
@@ -62,19 +55,11 @@ final class BatteryLink {
             app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         else
             app.registerReceiver(receiver, filter);
-        // The sticky broadcast holds the state as it is now; registering gives it to no
-        // receiver.
         Intent now = app.registerReceiver(null, filter);
         if (now != null) publish(now);
         new Thread(this::run, "battery-link").start();
     }
 
-    /**
-     * A watch is on a wrist, not on its charger, whatever this phone is plugged into: a watch
-     * that charges goes to Nightstand mode whenever it is left alone. So the watch is told the
-     * battery's level and that it discharges, unless Settings says it is on its charger (a file
-     * `watch-on-charger` in the app's files).
-     */
     static boolean watchOnCharger(Context c) {
         return new File(c.getFilesDir(), "watch-on-charger").exists();
     }
@@ -93,7 +78,6 @@ final class BatteryLink {
 
     private volatile Intent lastIntent;
 
-    /** One reading, as kernel/hostlink.h says: the values Android gives, little-endian. */
     private void publish(Intent i) {
         lastIntent = i;
         int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
@@ -107,8 +91,6 @@ final class BatteryLink {
             plugged = 0;
         }
         BatteryManager bm = app.getSystemService(BatteryManager.class);
-        // Microamperes, by the documentation; the sign is not the same from one vendor to
-        // the next, the charging status is: into the battery while it charges, out otherwise.
         int microamps = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
         int current = microamps == Integer.MIN_VALUE ? 0 : Math.abs(microamps / 1000);
         if (status != BatteryManager.BATTERY_STATUS_CHARGING) current = -current;
@@ -133,11 +115,6 @@ final class BatteryLink {
         }
     }
 
-    /**
-     * Sends the latest report whenever there is a newer one, and over every new connection:
-     * an iOS booted again in this app process has a new gauge, which reads nothing until
-     * the first report, and must have it before its processes ask whether there is a battery.
-     */
     private void run() {
         while (true) {
             byte[] report;
@@ -183,8 +160,6 @@ final class BatteryLink {
         synchronized (lock) {
             socket = s;
         }
-        // ikernel never writes: the end of the stream is the end of the system that served it
-        // (a write to it would be lost without an error), and the next one is connected to.
         new Thread(() -> {
             try {
                 while (s.getInputStream().read() >= 0) {
@@ -196,10 +171,9 @@ final class BatteryLink {
         return s;
     }
 
-    /** The connection `s` (or none yet) is gone: the latest report goes over the next. */
     private void lost(LocalSocket s) {
         synchronized (lock) {
-            if (socket != s) return;  // an older one's
+            if (socket != s) return;
             socket = null;
             fresh = true;
             lock.notifyAll();

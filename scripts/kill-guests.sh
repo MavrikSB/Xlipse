@@ -1,9 +1,6 @@
 #!/system/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Kills every guest process: they show the guest program's name, so match the binary
-# (through any thread: an exited main thread has no exe link). Repeats until a pass finds
-# none: processes forked while a pass runs are missed by it.
 i=0; n=1
 while [ $n -gt 0 ] && [ $i -lt 20 ]; do
   n=0; i=$((i + 1))

@@ -14,12 +14,8 @@ import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
 
-/**
- * The logs' archives (LogShare) to the app they are shared with: the files of cache/logs,
- * read-only, to an app the share's intent grants the one it names. Not exported.
- */
 public final class LogProvider extends ContentProvider {
-    static final String AUTHORITY = "dev.idroid.panel.logs";
+    static final String AUTHORITY = "dev.xlipse.panel.logs";
 
     static File dir(Context c) {
         return new File(c.getCacheDir(), "logs");

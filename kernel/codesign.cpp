@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Code signatures of guest executables: the identifier, team ID and entitlements from the
-// Mach-O's embedded signature (LC_CODE_SIGNATURE superblob), for csops. Nothing is
-// verified; the firmware's binaries are all platform binaries.
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -30,9 +27,9 @@ struct Sig {
   char path[256];
   char ident[256];
   char team[64];
-  uint8_t* ents;      // XML entitlements blob, with its header
+  uint8_t* ents;
   uint32_t ents_len;
-  uint8_t* der;       // DER entitlements blob, with its header
+  uint8_t* der;
   uint32_t der_len;
 };
 
@@ -49,7 +46,6 @@ uint32_t path_hash(const char* s) {
   return h;
 }
 
-// Reads the signature of a (thin or fat) arm64e Mach-O.
 bool load(const char* guest_path, Sig* s) {
   char hp[path::kMax];
   if (path::resolve(guest_path, true, hp)) return false;
@@ -58,7 +54,7 @@ bool load(const char* guest_path, Sig* s) {
   uint8_t h[32];
   uint64_t base = 0;
   bool ok = false;
-  if (pread(fd, h, 32, 0) == 32 && be32(h) == 0xCAFEBABE) {  // fat: pick arm64
+  if (pread(fd, h, 32, 0) == 32 && be32(h) == 0xCAFEBABE) {
     uint32_t n = be32(h + 4);
     for (uint32_t i = 0; i < n && i < 8; ++i) {
       uint8_t a[20];
@@ -73,7 +69,7 @@ bool load(const char* guest_path, Sig* s) {
     if (pread(fd, cmds, sz, static_cast<off_t>(base + 32)) == static_cast<ssize_t>(sz)) {
       for (uint32_t i = 0, off = 0; i < ncmds && off + 8 <= sz; ++i) {
         uint32_t cmd = le32(cmds + off), csz = le32(cmds + off + 4);
-        if (cmd == 0x1d) {  // LC_CODE_SIGNATURE
+        if (cmd == 0x1d) {
           uint32_t dataoff = le32(cmds + off + 8), datasize = le32(cmds + off + 12);
           uint8_t* blob = static_cast<uint8_t*>(malloc(datasize));
           if (pread(fd, blob, datasize, static_cast<off_t>(base + dataoff)) == static_cast<ssize_t>(datasize) &&
@@ -148,11 +144,8 @@ int copy_token(const void* start, uint32_t length, uint64_t usize, uint64_t uadd
   return 0;
 }
 
-}  // namespace
+}
 
-// The value of an entitlement in a program's signature, read from the XML form
-// (<key>NAME</key> followed by the value): "" when the entitlement is absent or false, the
-// text of its first string when it is a string or a list of strings, "true" otherwise.
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap) {
   out[0] = 0;
   std::lock_guard<std::mutex> lock(g_sig_mu);
@@ -185,7 +178,6 @@ bool entitlement(const char* guest_path, const char* key, char* out, size_t cap)
   return true;
 }
 
-// csops(pid, ops, useraddr, usersize) / csops_audittoken(..., token)
 Sys csops(Ctx&, const uint64_t* a) {
   int32_t pid = static_cast<int32_t>(a[0]);
   uint32_t ops = static_cast<uint32_t>(a[1]);
@@ -193,25 +185,23 @@ Sys csops(Ctx&, const uint64_t* a) {
   char gpath[256];
   if (!proc::path_of(pid ? pid : proc::self_pid(), gpath, sizeof gpath)) return Sys::fail(d::ESRCH_);
   switch (ops) {
-    case 0: {  // STATUS: as a hardened, validated platform binary: CS_VALID, HARD, KILL,
-               // RESTRICT, ENFORCEMENT, REQUIRE_LV, ENTITLEMENTS_VALIDATED, DYLD_PLATFORM,
-               // PLATFORM_BINARY, SIGNED (daemons trust entitlements only when validated)
+    case 0: {
       uint32_t flags = 0x1 | 0x100 | 0x200 | 0x800 | 0x1000 | 0x2000 | 0x4000 | 0x2000000 | 0x4000000 | 0x20000000;
       if (usize >= 4) memcpy(reinterpret_cast<void*>(uaddr), &flags, 4);
       return Sys::ok();
     }
-    case 5: {  // CDHASH
+    case 5: {
       if (usize < 20) return Sys::fail(d::EINVAL_);
       memset(reinterpret_cast<void*>(uaddr), 0, 20);
       return Sys::ok();
     }
-    case 7: case 16: {  // ENTITLEMENTS_BLOB, DER_ENTITLEMENTS_BLOB
+    case 7: case 16: {
       std::lock_guard<std::mutex> lock(g_sig_mu);
       const Sig* s = sig_of(gpath);
       int e = ops == 7 ? copy_token(s->ents, s->ents_len, usize, uaddr) : copy_token(s->der, s->der_len, usize, uaddr);
       return e ? Sys::fail(e) : Sys::ok();
     }
-    case 11: case 14: {  // IDENTITY, TEAMID
+    case 11: case 14: {
       std::lock_guard<std::mutex> lock(g_sig_mu);
       const Sig* s = sig_of(gpath);
       const char* id = ops == 11 ? s->ident : s->team;
@@ -226,17 +216,17 @@ Sys csops(Ctx&, const uint64_t* a) {
       memcpy(reinterpret_cast<uint8_t*>(uaddr) + 8, id, idlen);
       return Sys::ok();
     }
-    case 17: {  // VALIDATION_CATEGORY: platform
+    case 17: {
       uint32_t cat = 1;
       if (usize >= 4) memcpy(reinterpret_cast<void*>(uaddr), &cat, 4);
       return Sys::ok();
     }
     case 1: case 2: case 3: case 8: case 9: case 12: case 13: case 15:
-      return Sys::ok();  // mark/clear operations
+      return Sys::ok();
     default:
       ILOG(kMissing, "csops op %u", ops);
       return Sys::fail(d::EINVAL_);
   }
 }
 
-}  // namespace idroid::trap
+}

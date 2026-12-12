@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Check shared writes, snapshot isolation, and faults during multi-mapping copies.
 #include <mach/mach.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,7 +88,6 @@ static int check_source_eof(int fd, size_t size) {
     for (size_t i = 0; i < half && !bad; ++i) bad = dst[i] != 0x53 || dst[half + i] != 0;
   }
   if (!bad) {
-    // An inaccessible VMA after a readable file tail must still reject the whole copy.
     size_t quarter = size / 4;
     bad = mprotect(src + 3 * quarter, quarter, PROT_NONE) != 0;
     if (!bad) {
@@ -111,7 +109,6 @@ static int check_shared_alias(int fd, size_t size) {
   unsigned char* dst = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   int bad = src == MAP_FAILED || dst == MAP_FAILED;
   if (!bad) {
-    // The middle of dst aliases the last half of src, which the copy still needs to read.
     bad = mmap(dst + quarter, 2 * quarter, PROT_READ | PROT_WRITE,
                MAP_SHARED | MAP_FIXED, fd, 2 * quarter) == MAP_FAILED;
   }
@@ -136,7 +133,6 @@ static int all_bytes(const unsigned char* p, size_t n, unsigned char v) {
   return 1;
 }
 
-// A destination that is no longer allocated, or one read-only mapping, takes nothing.
 static int check_whole_destination(int fd, const void* src, size_t size) {
   unsigned char* dst = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   if (dst == MAP_FAILED || munmap(dst, size) != 0) return 1;
@@ -161,7 +157,6 @@ static int check_whole_destination(int fd, const void* src, size_t size) {
   return bad;
 }
 
-// A snapshot destination stays writable, and refuses a copy once it is made read-only.
 static int check_snapshot_protection(const unsigned char* src, size_t size) {
   unsigned char* dst = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   unsigned char* ro = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -172,7 +167,6 @@ static int check_snapshot_protection(const unsigned char* src, size_t size) {
     dst[size - 1] ^= 0xff;
     bad = dst[size - 1] == src[size - 1];
   }
-  // Read-only while still an unwritten snapshot.
   bad |= mach_vm_copy(mach_task_self(), (mach_vm_address_t)src, size,
                       (mach_vm_address_t)ro) != KERN_SUCCESS;
   bad |= mprotect(ro, size, PROT_READ) != 0;
@@ -189,8 +183,6 @@ static int check_snapshot_protection(const unsigned char* src, size_t size) {
   return bad;
 }
 
-// Small copies: faults on either side return an error and leave the destination as it was;
-// an overlapping copy moves the bytes as memmove does.
 static int check_small(void) {
   const size_t page = getpagesize();
   unsigned char* m = mmap(NULL, 4 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -202,7 +194,6 @@ static int check_small(void) {
                          (mach_vm_address_t)m) != KERN_SUCCESS || memcmp(m, expect, 2 * page);
   free(expect);
 
-  // [writable page][read-only page]: a copy across both writes neither.
   memset(m, 0x22, 2 * page);
   bad |= mprotect(m + page, page, PROT_READ) != 0;
   bad |= mach_vm_copy(mach_task_self(), (mach_vm_address_t)(m + 2 * page), 2 * page - 64,
@@ -210,8 +201,6 @@ static int check_small(void) {
   bad |= !all_bytes(m, 2 * page, 0x22);
   bad |= mprotect(m + page, page, PROT_READ | PROT_WRITE) != 0;
 
-  // The same within the size that is staged on the stack (16 KiB): an overlapping copy, and
-  // one that starts in the writable page and ends in the read-only one.
   for (size_t i = 0; i < page; ++i) m[i] = (unsigned char)(i * 5);
   expect = malloc(page / 2);
   memmove(expect, m + 100, page / 2);
@@ -225,7 +214,6 @@ static int check_small(void) {
   bad |= !all_bytes(m, 2 * page, 0x22);
   bad |= mprotect(m + page, page, PROT_READ | PROT_WRITE) != 0;
 
-  // An unmapped source, and an unmapped destination.
   bad |= munmap(m + 3 * page, page) != 0;
   bad |= mach_vm_copy(mach_task_self(), (mach_vm_address_t)(m + 3 * page), 64,
                       (mach_vm_address_t)m) != KERN_INVALID_ADDRESS;
@@ -236,15 +224,12 @@ static int check_small(void) {
   return bad;
 }
 
-// Small copies from a readable file mapping past the file's end: zeros, whatever the staging
-// buffer held, and only for the pages that are past the end.
 static int check_small_eof(void) {
   const size_t page = getpagesize();
   char file[] = "/tmp/idroid-vmcopy-eof.XXXXXX";
   int fd = mkstemp(file);
   if (fd < 0) return 1;
   unlink(file);
-  // [file page, in the file][file page, past its end][anonymous page]
   unsigned char* m = mmap(NULL, 3 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   unsigned char* dst = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   int bad = m == MAP_FAILED || dst == MAP_FAILED || ftruncate(fd, page) != 0 ||
@@ -252,7 +237,6 @@ static int check_small_eof(void) {
   if (!bad) {
     memset(m, 0x53, page);
     memset(m + 2 * page, 0x35, page);
-    // Wholly past the end, aligned and not.
     memset(dst, 0x6a, page);
     bad |= mach_vm_copy(mach_task_self(), (mach_vm_address_t)(m + page), 8192,
                         (mach_vm_address_t)dst) != KERN_SUCCESS;
@@ -262,23 +246,19 @@ static int check_small_eof(void) {
                         (mach_vm_address_t)(dst + 7)) != KERN_SUCCESS;
     bad |= !all_bytes(dst, 7, 0x6a) || !all_bytes(dst + 7, 5000, 0) ||
            !all_bytes(dst + 5007, page - 5007, 0x6a);
-    // From the file into the pages past its end.
     memset(dst, 0x6a, page);
     bad |= mach_vm_copy(mach_task_self(), (mach_vm_address_t)(m + page - 1000), 3000,
                         (mach_vm_address_t)dst) != KERN_SUCCESS;
     bad |= !all_bytes(dst, 1000, 0x53) || !all_bytes(dst + 1000, 2000, 0);
-    // From past the end, unaligned, into the page after the mapping: its bytes are copied.
     memset(dst, 0x6a, page);
     bad |= mach_vm_copy(mach_task_self(), (mach_vm_address_t)(m + 2 * page - 1000), 3000,
                         (mach_vm_address_t)dst) != KERN_SUCCESS;
     bad |= !all_bytes(dst, 1000, 0) || !all_bytes(dst + 1000, 2000, 0x35);
-    // The same with that page unreadable: the copy fails, and writes nothing.
     memset(dst, 0x6a, page);
     bad |= mprotect(m + 2 * page, page, PROT_NONE) != 0;
     bad |= mach_vm_copy(mach_task_self(), (mach_vm_address_t)(m + 2 * page - 1000), 3000,
                         (mach_vm_address_t)dst) != KERN_PROTECTION_FAILURE;
     bad |= !all_bytes(dst, page, 0x6a);
-    // And with it unmapped.
     bad |= munmap(m + 2 * page, page) != 0;
     bad |= mach_vm_copy(mach_task_self(), (mach_vm_address_t)(m + 2 * page - 1000), 3000,
                         (mach_vm_address_t)dst) != KERN_INVALID_ADDRESS;
@@ -290,8 +270,6 @@ static int check_small_eof(void) {
   return bad;
 }
 
-// A destination that may be written but not read takes a copy: within one host page, and
-// across several.
 static int check_write_only(void) {
   const size_t page = getpagesize();
   unsigned char* src = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -326,7 +304,6 @@ int main(void) {
 
   memset(src, 0x53, size);
   int shared = check_copy(fd, src, size, 0);
-  // Copy to a private destination so that ikernel can use its existing snapshot path.
   void* snapshot = mmap(NULL, size, PROT_READ | PROT_WRITE, private_flags, -1, 0);
   if (snapshot == MAP_FAILED || mach_vm_copy(mach_task_self(), (mach_vm_address_t)src,
                                              size, (mach_vm_address_t)snapshot)) return 1;

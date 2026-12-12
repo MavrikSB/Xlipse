@@ -1,20 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Compares two builds of ikernel by the guest's timings of its basic operations
-(tests/guest/bench.c), on this machine (arm64 Linux, as IDROID_TARGET=local).
-
-  scripts/bench-compare.py [--rounds N] [--limit PERCENT] [--summary FILE] ROOT BASE HEAD
-
-ROOT is a root with /usr/local/bin/bench in it (scripts/run.sh puts it there), BASE and HEAD
-the two ikernels. The two are run in turn, N times each (BASE HEAD HEAD BASE ..., so neither
-always follows the other), since a machine shared with others is not as fast one minute as
-the next: a stored number from another day says little, the other build a second later a
-lot. An operation counts as slower when HEAD's median and HEAD's fastest run are both more
-than PERCENT above BASE's: the median alone moves with the machine's load, the fastest run
-alone with one lucky run. Exit status 1 when one is; the table goes to standard output and,
-as Markdown, to FILE (a workflow's $GITHUB_STEP_SUMMARY).
-"""
 import argparse
 import os
 import re
@@ -27,9 +13,6 @@ LINE = re.compile(r"^(\S.*?)\s+([0-9]+(?:\.[0-9]+)?) ms$")
 
 
 def run(ikernel, root, scratch, expect=None):
-    """One run's timings by operation. A run that did not end well, or without exactly one
-    timing for each operation of `expect` (and for no other), ends the comparison: what is
-    missing from one side would be left out of it."""
     p = subprocess.run(
         [ikernel, "--root", root, "--scratch", scratch, "--panel-port", "0", "/usr/local/bin/bench"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
@@ -70,8 +53,6 @@ def main():
     root = os.path.realpath(a.root)
     builds = {"base": os.path.realpath(a.base), "head": os.path.realpath(a.head)}
     with tempfile.TemporaryDirectory(prefix="idroid-bench-") as scratch:
-        # The first run is not counted: the files are read once, for both, and it says which
-        # operations every run has to time.
         names = list(run(builds["base"], root, scratch))
         times = {which: {n: [] for n in names} for which in builds}
         for i in range(a.rounds):

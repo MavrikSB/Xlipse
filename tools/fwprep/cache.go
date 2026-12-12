@@ -19,22 +19,6 @@ import (
 	"syscall"
 )
 
-// The shared cache, prepared for a host that maps it itself. ikernel maps the cache at its
-// unslid base (slide 0) and runs arm64e code with the pointer-authentication keys off, so a
-// signed pointer is the plain pointer. This does once, in place, what the kernel and dyld
-// would do at every boot:
-//
-//   - applies slide info v5 with slide 0: every chained rebase becomes the raw pointer
-//     (regular: value_add + offset | high8 << 56; auth: value_add + offset, no signature);
-//   - rewrites `mrs xN, tpidrro_el0` to `mov xN, x18` in executable mappings (Linux keeps
-//     TPIDRRO_EL0 at zero; ikernel keeps the guest's thread pointer in x18, which Apple's
-//     ABI leaves to the platform);
-//   - rewrites the address-authentication instructions to their plain forms, and LDAPR to
-//     LDAR for a host without RCpc (rewriteCode);
-//   - and makes the code patches below.
-//
-// The rebases are not idempotent: a file is prepared once, from the firmware's own.
-
 const (
 	pageAttrNoRebase = 0xFFFF
 	mrsTpidrroMask   = 0xFFFFFFE0
@@ -50,17 +34,8 @@ type codePatch struct {
 
 func branch(from, to uint64) uint32 { return 0x14000000 | uint32(((to-from)>>2)&0x3FFFFFF) }
 
-// Code patches, by unslid address (a patch already made is left; expect, where given, is
-// what must be there otherwise). New ones go here; `fwprep cache -patch-only` adds them to
-// a prepared cache.
 var codePatches = []codePatch{
-	// QuartzCore: no Metal device exists, so the window server composites in software.
-	// CA::WindowServer::AccelServer::renderer() becomes a jump to Server::sw_renderer()
-	// (the CPU renderer every server carries); render_update/render_surface take whatever
-	// renderer() returns. (Where the GPU's host runs, ikernel undoes this at load:
-	// kernel/loader.cpp.)
 	{0x184301BB4, []uint32{0xD503237F}, []uint32{branch(0x184301BB4, 0x1846713D8)}},
-	// CAMetalContextCreate() waits 30 s for an IOAcceleratorES service: return NULL at once.
 	{0x1846BA540, nil, []uint32{0xD2800000, 0xD65F03C0}},
 }
 
@@ -71,8 +46,6 @@ type mapping struct {
 	initp                           uint32
 }
 
-// mappingTable is a cache's mapping table: count entries of entrySize bytes at off.
-// The header's fields are the file's, so the table must be in the file to be read.
 func mappingTable(b []byte, offPos, countPos, entrySize int) (uint32, uint32, error) {
 	if len(b) < countPos+4 {
 		return 0, 0, fmt.Errorf("cache header is too short")
@@ -84,7 +57,6 @@ func mappingTable(b []byte, offPos, countPos, entrySize int) (uint32, uint32, er
 	return off, count, nil
 }
 
-// inFile says whether a mapping's contents and slide info are in the cache file b.
 func (m mapping) inFile(b []byte) bool {
 	return m.foff <= uint64(len(b)) && m.size <= uint64(len(b))-m.foff &&
 		(m.sfsize == 0 || (m.sfoff <= uint64(len(b)) && m.sfsize <= uint64(len(b))-m.sfoff))
@@ -183,25 +155,6 @@ func rewriteTpidrro(b []byte, m mapping) int {
 	return n
 }
 
-// With the address keys off (ikernel turns them off on a host that has them) an
-// authenticated branch is the plain branch, a PAC/AUT leaves its register alone and LDRAA
-// is a load from the unsigned address. A host without PAuth traps on each of them (ikernel
-// then does it in software: kernel/isa_compat.cpp), and the cache has some 34 million of
-// them, one in most functions' return: so they become their plain forms here, on every
-// host. XPACD becomes a NOP too: the data pointers it strips were never signed (a canonical
-// user address has nothing where the signature would be), and dyld4 strips one in each
-// step of its loader lists (AuthenticatedValue). PACGA (a keyed hash: there is no plain
-// form), LDRAA whose offset no LDR takes and FJCVTZS are left; so is code outside the
-// cache (dyld itself, the programs).
-// Two more are rewritten only for a host without PAuth (Options.NoPauth), where each is a
-// trap and ikernel does in software exactly what the plain form does; a host with PAuth
-// runs them as they are. XPACI becomes a NOP: the compiler strips a code pointer to check
-// it before a tail call. And the stubs between the images lose their BRAA (rewriteStubs).
-// LDAPR (RCpc, Armv8.3) becomes LDAR, whose ordering is stronger, only for a host without
-// RCpc (Options.Ldar): on one that has it LDAR would be the slower. The cache has some
-// 166,000 of them.
-// Only instruction sections are looked at: the cache's executable mappings also hold
-// strings and constants, which a pattern of 19 fixed bits would match now and then.
 const (
 	machMagic64    = 0xFEEDFACF
 	cpuTypeArm64   = 0x0100000C
@@ -213,29 +166,28 @@ const (
 	insnRet        = 0xD65F03C0
 	insnRetaa      = 0xD65F0BFF
 	insnRetab      = 0xD65F0FFF
-	insnBr         = 0xD61F0000 // BLR: | 1<<21
+	insnBr         = 0xD61F0000
 	authBranchMask = 0xFFDFF800
-	authBranchReg  = 0xD71F0800 // BRAA/BRAB/BLRAA/BLRAB Xn, Xm
-	authBranchZero = 0xD61F0800 // BRAAZ/BRABZ/BLRAAZ/BLRABZ Xn (Rm = 31)
+	authBranchReg  = 0xD71F0800
+	authBranchZero = 0xD61F0800
 	pacAutMask     = 0xFFFFE000
-	pacAut         = 0xDAC10000 // PACIA..AUTDB Xd, Xn
-	pacAutZero     = 0xDAC12000 // PACIZA..AUTDZB Xd (Rn = 31)
+	pacAut         = 0xDAC10000
+	pacAutZero     = 0xDAC12000
 	xpacdMask      = 0xFFFFFFE0
-	xpacd          = 0xDAC147E0 // XPACD Xd
-	xpaci          = 0xDAC143E0 // XPACI Xd
-	stubLoad       = 0xF9400230 // LDR X16, [X17]
-	stubBranch     = 0xD71F0A11 // BRAA X16, X17
+	xpacd          = 0xDAC147E0
+	xpaci          = 0xDAC143E0
+	stubLoad       = 0xF9400230
+	stubBranch     = 0xD71F0A11
 	ldraaMask      = 0xFF200400
-	ldraa          = 0xF8200400 // LDRAA/LDRAB Xt, [Xn, #imm]{!}
-	ldrUnsignedOff = 0xF9400000 // LDR Xt, [Xn, #imm12*8]
-	ldurUnscaled   = 0xF8400000 // LDUR Xt, [Xn, #imm9]
-	ldrPreIndex    = 0xF8400C00 // LDR Xt, [Xn, #imm9]!
+	ldraa          = 0xF8200400
+	ldrUnsignedOff = 0xF9400000
+	ldurUnscaled   = 0xF8400000
+	ldrPreIndex    = 0xF8400C00
 	ldaprMask      = 0x3FFFFC00
-	ldapr          = 0x38BFC000 // LDAPR{B,H} Wt/Xt, [Xn] (size in bits 31:30)
-	ldar           = 0x08DFFC00 // LDAR{B,H} Wt/Xt, [Xn]
+	ldapr          = 0x38BFC000
+	ldar           = 0x08DFFC00
 )
 
-// plainLdapr is LDAPR's LDAR, or 0 where w is no LDAPR.
 func plainLdapr(w uint32) uint32 {
 	if w&ldaprMask != ldapr {
 		return 0
@@ -243,7 +195,6 @@ func plainLdapr(w uint32) uint32 {
 	return ldar | w&0xC00003FF
 }
 
-// plainPauth is w's plain form, or 0 where w is none of the rewritten ones.
 func plainPauth(w uint32) uint32 {
 	switch {
 	case w == insnRetaa || w == insnRetab:
@@ -257,9 +208,9 @@ func plainPauth(w uint32) uint32 {
 		return insnNop
 	case w&ldraaMask == ldraa:
 		rn, rt := (w>>5)&0x1F, w&0x1F
-		off := (int32((w>>12)&0x1FF) - int32((w>>13)&0x200)) * 8 // S:imm9, signed, in bytes
+		off := (int32((w>>12)&0x1FF) - int32((w>>13)&0x200)) * 8
 		switch {
-		case w&(1<<11) != 0: // pre-index, written back
+		case w&(1<<11) != 0:
 			if rn == rt || off < -256 || off > 255 {
 				return 0
 			}
@@ -273,15 +224,8 @@ func plainPauth(w uint32) uint32 {
 	return 0
 }
 
-// Images whose code checks itself: corecrypto's FIPS self-test at start-up hashes its own
-// __TEXT and fails on any change to it (launchd then stops the boot).
 var codeKeep = map[string]bool{"/usr/lib/system/libcorecrypto.dylib": true}
 
-// rewriteStubs rewrites the stubs of an executable mapping that holds no image. A call
-// from one image to another goes through a stub, which loads the target from the caller's
-// __auth_got and ends in BRAA X16, X17; the cache moves the stubs out of the images into
-// mappings of their own, with no Mach-O header and so no section to tell code from data.
-// Only the stub's last two instructions together are matched (64 fixed bits).
 func rewriteStubs(b []byte, m mapping) int {
 	n := 0
 	for off, end := m.foff, m.foff+m.size; off+8 <= end; off += 4 {
@@ -293,9 +237,6 @@ func rewriteStubs(b []byte, m mapping) int {
 	return n
 }
 
-// rewriteCode rewrites the instruction sections of the images whose Mach-O header lies in
-// the executable mapping m (an image's __TEXT, header first, is in one mapping), and for
-// a host without PAuth the stubs of a mapping without any.
 func rewriteCode(b []byte, m mapping, o Options) int {
 	n, images := 0, 0
 	end := m.foff + m.size
@@ -308,7 +249,6 @@ func rewriteCode(b []byte, m mapping, o Options) int {
 		if cmdsEnd > end {
 			continue
 		}
-		// The load commands: (offset, cmd, size) of each that fits.
 		var cmds [][3]uint64
 		for i, lc := uint32(0), h+32; i < ncmds && lc+8 <= cmdsEnd; i++ {
 			cmd, size := le.Uint32(b[lc:]), uint64(le.Uint32(b[lc+4:]))
@@ -356,7 +296,6 @@ func rewriteCode(b []byte, m mapping, o Options) int {
 	return n
 }
 
-// installName is the image's LC_ID_DYLIB name, or "".
 func installName(b []byte, cmds [][3]uint64) string {
 	for _, c := range cmds {
 		lc, size := c[0], c[2]
@@ -376,30 +315,16 @@ func installName(b []byte, cmds [][3]uint64) string {
 	return ""
 }
 
-// The same two patches for the QuartzCore of watchOS 27.2 (24S118, Watch7,1). The words this
-// list replaces are kept beside the cache (restoreFile), and ikernel puts them back at load
-// where the GPU's host runs (kernel/loader.cpp).
 var watchCodePatches = []codePatch{
-	// The window server's two (windowServerPatches below counts them).
 	{0x183ACA964, []uint32{0xD503237F}, []uint32{branch(0x183ACA964, 0x183DB7730)}},
 	{0x183E08B14, nil, []uint32{0xD2800000, 0xD65F03C0}},
-	// NanoTimeKit: without a Metal device every face is unavailable (NTKFaceStyleIsAvailable
-	// asks NTKGPUIsEnabled first), and the face gallery's loading is not written for that: a
-	// bundle's default face is nil, an array is made of its options, and ClockFace ends on
-	// the exception, again at each start, a few seconds apart, so the face flickers. The block
-	// that loads one bundle's gallery faces (-[NTKFacesBundleArrayGalleryCollection
-	// loadFaces]'s) returns at once: the gallery is empty where no face could be added
-	// anyway.
 	{0x1C3C03CFC, []uint32{0xD503237F}, []uint32{0xD65F03C0}},
 }
 
-// The patches of the caches that have their own, by the UUID in the main file's header;
-// every other cache gets codePatches, which fail on a cache they were not made for.
 var patchesByCache = map[string][]codePatch{
 	"5d2c3c24243038ad87c8de1e45cab89c": watchCodePatches,
 }
 
-// selectCodePatches chooses the patches for the cache in dir, for the calls that follow.
 func selectCodePatches(dir string) {
 	activePatches = codePatches
 	replaced.Lock()
@@ -423,25 +348,14 @@ func selectCodePatches(dir string) {
 	}
 }
 
-// What the patches of a cache with a list of its own replaced, by address: the words that
-// were in this copy of the firmware, kept on the device beside the cache so that ikernel can
-// put them back for a system with a GPU. They are never in this repository: the file is made
-// from the user's firmware when it is prepared. A cache patched by an fwprep that kept no
-// such file has none (a patch already made tells nothing of what was there), and is not
-// restored: its system draws on the CPU as before, until its firmware is installed again.
-//
-//	uuid 5d2c3c24243038ad87c8de1e45cab89c     the cache's, from its header
-//	183aca964 xxxxxxxx                        address and word, hexadecimal, one a line
 const restoreFile = "idroid-restore"
 
 var replaced struct {
 	sync.Mutex
-	uuid  string // "" where the cache has no list of its own: nothing is kept
+	uuid  string
 	words map[uint64]uint32
 }
 
-// saveReplaced adds what this run's patches replaced to dir's restoreFile. A word the file
-// already has for the cache stays: it is the firmware's.
 func saveReplaced(dir string) error {
 	replaced.Lock()
 	defer replaced.Unlock()
@@ -478,17 +392,10 @@ func saveReplaced(dir string) error {
 	return writeFileAtomic(path, []byte(out.String()))
 }
 
-// A GPU that draws for the apps but not for the window server (ikernel's `--gpu-not
-// backboardd`: a host that took the device under metal2vulkan's small floor, whose
-// translator refuses the two-plane blends the watch's window server composites with) gets
-// back only the words that are not the window server's: those of restoreFile but the first
-// windowServerPatches patches' of the cache's list, in a file of the same form beside it.
 const appsRestoreFile = "idroid-restore-apps"
 
 const windowServerPatches = 2
 
-// saveAppsRestore writes dir's appsRestoreFile from its restoreFile, where there is one for
-// a cache with a list of its own.
 func saveAppsRestore(dir string) error {
 	b, err := os.ReadFile(filepath.Join(dir, restoreFile))
 	if err != nil {
@@ -520,8 +427,6 @@ func saveAppsRestore(dir string) error {
 	return writeFileAtomic(path, []byte(out))
 }
 
-// saveRestoreFiles writes both files for the cache in dir, after its patches were made: a
-// fresh preparation and a later run of the patches alone leave the same two.
 func saveRestoreFiles(dir string) error {
 	if err := saveReplaced(dir); err != nil {
 		return err
@@ -531,11 +436,6 @@ func saveRestoreFiles(dir string) error {
 
 var activePatches = codePatches
 
-// applyCodePatches makes the code patches in b. The patches that are not made already
-// are all checked before any is made: one that does not fit (a cache they were not made
-// for) leaves the cache as it was, and the words of the ones before it as the firmware's
-// for restoreFile - made half way, they would look made already on the next run, and
-// their words could never be kept for ikernel to put back.
 func applyCodePatches(b []byte) (int, error) {
 	maps, err := plainMappings(b)
 	if err != nil {
@@ -586,18 +486,12 @@ func applyCodePatches(b []byte) (int, error) {
 	return done, nil
 }
 
-// Options are the host-dependent parts of the preparation.
 type Options struct {
-	Ldar    bool // LDAPR to LDAR: for a host without RCpc
-	NoPauth bool // XPACI to NOP, the stubs' BRAA to BR: for a host without PAuth
+	Ldar    bool
+	NoPauth bool
 }
 
-// HostOptions are the options for the machine fwprep runs on (the phone, when the app
-// installs the firmware). Elsewhere (a Mac preparing a cache for a device) they are the
-// defaults, which suit a host with every feature.
 func HostOptions() Options {
-	// The phone's build is GOOS=android, which "linux" does not match: NoPauth looks for
-	// both. Ldar is left as it was, so that this changes nothing on a phone with PAuth.
 	linux := runtime.GOOS == "linux" || runtime.GOOS == "android"
 	return Options{
 		Ldar:    runtime.GOOS == "linux" && runtime.GOARCH == "arm64" && !hostHWCap(hwcapLRCPC),
@@ -611,7 +505,6 @@ const (
 	hwcapPACA  = 1 << 30
 )
 
-// hostHWCap reports whether AT_HWCAP has bit; true where the auxiliary vector cannot be read.
 func hostHWCap(bit uint64) bool {
 	aux, err := os.ReadFile("/proc/self/auxv")
 	if err != nil {
@@ -625,8 +518,6 @@ func hostHWCap(bit uint64) bool {
 	return true
 }
 
-// prepareCache prepares the cache files in dir in place and deletes what the device has no
-// use for (the symbols, the atlas).
 func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	selectCodePatches(dir)
 	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
@@ -645,7 +536,6 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 			files = append(files, p)
 		}
 	}
-	// The files are independent of each other: `workers` at once.
 	var done atomic.Int64
 	var failure error
 	var mu sync.Mutex
@@ -712,7 +602,6 @@ func prepareCacheFile(path string, o Options) error {
 	})
 }
 
-// mapFile gives fn the file, mapped shared and writable: what fn changes is the file's.
 func mapFile(path string, fn func(b []byte) error) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
@@ -731,7 +620,6 @@ func mapFile(path string, fn func(b []byte) error) error {
 	return fn(b)
 }
 
-// patchCache makes the code patches alone, in a prepared cache: for a patch added since.
 func patchCache(dir string) error {
 	selectCodePatches(dir)
 	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
@@ -755,12 +643,7 @@ func patchCache(dir string) error {
 	return saveRestoreFiles(dir)
 }
 
-// A watch's root prepared by an older fwprep gets the code patches added since, before a
-// boot (`fwprep job`): the cache's files are patched in place, as `cache -patch-only` does,
-// once for each version of the list (a patch already made is left). The Data volume is not
-// touched. The phone's roots are left as they are: their list has no patch that a root made
-// by an older fwprep lacks and needs.
-const watchCachePatchVersion = "2\n" // 1: the empty face gallery; 2: appsRestoreFile
+const watchCachePatchVersion = "2\n"
 
 func refreshWatchCachePatches(root string) error {
 	if !isWatch(root) {
@@ -768,7 +651,7 @@ func refreshWatchCachePatches(root string) error {
 	}
 	dir := filepath.Join(root, "System/Library/Caches/com.apple.dyld")
 	if _, err := os.Stat(filepath.Join(dir, "dyld_shared_cache_arm64e")); err != nil {
-		return nil // no cache yet: an install prepares it with this list
+		return nil
 	}
 	stamp := filepath.Join(root, "System/Library/Caches/idroid/cache-patches.version")
 	if b, err := os.ReadFile(stamp); err == nil && string(b) == watchCachePatchVersion {
@@ -783,10 +666,6 @@ func refreshWatchCachePatches(root string) error {
 	return writeFileAtomic(stamp, []byte(watchCachePatchVersion))
 }
 
-// cloneCache puts the firmware's cache files from src into dir, as clones where the file
-// system has them (APFS: only the blocks the preparation changes take space), for
-// prepareCache to prepare: the main file and its subcaches, not the symbols, the atlas or
-// what other tools leave beside them (ipsw's .a2s).
 var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e(\.[0-9]+(\.dyld[a-z]+)?)?$`)
 
 func cloneCache(src, dir string) error {

@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Work groups and thread policies, as CoreAudio uses them when the audio server starts:
-// a work group is a work interval in the kernel with a port that names it (libdispatch
-// traps if the port does not answer as one), and thread_policy_get's "default" flag tells
-// a real-time thread from an ordinary one (the HAL asks before changing an I/O context).
 #include <mach/mach.h>
 #include <mach/thread_policy.h>
 #include <os/workgroup.h>
 #include <pthread.h>
 #include <stdio.h>
 
-// Not in the iOS SDK's headers.
 extern int wg_copy_port(os_workgroup_t wg, mach_port_t* out) __asm("_os_workgroup_copy_port");
 extern os_workgroup_t wg_create_with_port(const char* name, mach_port_t port) __asm("_os_workgroup_create_with_port");
 extern os_workgroup_t os_workgroup_interval_create_with_workload_id(const char* name, const char* workload_id,
@@ -44,8 +39,6 @@ int main(void) {
     pthread_join(t, NULL);
   }
 
-  // An ordinary thread: timeshare, and not "the default" (which THREAD_EXTENDED_POLICY
-  // reports only for real-time threads); its time constraint is the default one.
   mach_port_t self = mach_thread_self();
   boolean_t is_default = FALSE;
   mach_msg_type_number_t n = THREAD_EXTENDED_POLICY_COUNT;

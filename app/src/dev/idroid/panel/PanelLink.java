@@ -11,36 +11,26 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.LinkedBlockingQueue;
 
-/**
- * The client end of ikernel's panel link (kernel/hostlink.h): frames, the panel's power
- * state and the motion sensors iOS wants come in, touches, button changes and the sensors'
- * samples (MotionSensors) go out. Reconnects for as long as it runs.
- */
 final class PanelLink {
-    /** The port a system serves the link on unless another program has it (Kernel.panelPort). */
     static final int PORT = 27042;
-    private static final int FRAME = 0x42464449;  // 'IDFB'
-    static final int POWER = 0x57504449;  // 'IDPW': also the first thing a server sends
-    private static final int TOUCH = 0x43544449;  // 'IDTC'
-    private static final int KEY = 0x594B4449;    // 'IDKY'
-    private static final int WHEEL = 0x52434449;  // 'IDCR'
-    private static final int TIME = 0x4D544449;   // 'IDTM'
-    private static final int NO_PICTURES = 0x504E4449;  // 'IDNP'
-    private static final int SENSOR_RATE = 0x52534449;  // 'IDSR'
-    private static final int SENSOR = 0x4E534449;       // 'IDSN'
-    private static final int DEVICE_MOTION = 0x4D444449;  // 'IDDM'
+    private static final int FRAME = 0x42464449;
+    static final int POWER = 0x57504449;
+    private static final int TOUCH = 0x43544449;
+    private static final int KEY = 0x594B4449;
+    private static final int WHEEL = 0x52434449;
+    private static final int TIME = 0x4D544449;
+    private static final int NO_PICTURES = 0x504E4449;
+    private static final int SENSOR_RATE = 0x52534449;
+    private static final int SENSOR = 0x4E534449;
+    private static final int DEVICE_MOTION = 0x4D444449;
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
-    /** HID consumer page usages of the phone's buttons. */
     static final int USAGE_POWER = 0x30, USAGE_VOLUME_UP = 0xE9, USAGE_VOLUME_DOWN = 0xEA;
-    /** A watch's Digital Crown, pressed (a phone's Home button). */
     static final int USAGE_HOME = 0x40;
 
     interface Listener {
-        /** A frame: width * height RGBA pixels in `pixels` (valid until the call returns). */
         void onFrame(int width, int height, ByteBuffer pixels);
         void onPower(boolean on);
-        /** How often iOS draws at most, a second: what this screen should refresh at. */
         void onRefreshRate(int hz);
         void onConnection(PanelLink source, boolean connected);
     }
@@ -53,8 +43,8 @@ final class PanelLink {
     private boolean started;
     private int port = PORT;
     private volatile Socket socket;
-    private long touchTime;  // the time the server has for the touches and samples that follow
-    private volatile boolean ringer = true;  // the ring/silent switch: at ring (ringer())
+    private long touchTime;
+    private volatile boolean ringer = true;
     private Thread reader, writer;
 
     PanelLink(Listener listener, android.content.Context context) {
@@ -92,10 +82,6 @@ final class PanelLink {
         if (ms != null) ms.quit();
     }
 
-    /**
-     * A touch change that happened at `nanos` of the monotonic clock (a MotionEvent's time);
-     * 0: now, as the server gets it.
-     */
     synchronized void touch(long nanos, int finger, int phase, float x, float y) {
         if (nanos != touchTime) {
             touchTime = nanos;
@@ -104,16 +90,12 @@ final class PanelLink {
         send(packet(TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
     }
 
-    /** A motion sensor's sample (MotionSensors), taken at `nanos` of the monotonic clock. */
     synchronized void sensor(long nanos, int sensor, float x, float y, float z) {
-        // A stalled writer must not build a backlog of samples ahead of touches. The
-        // orientation is sent only when it changes: never left out.
         if (sensor != MotionSensors.ORIENTATION && outgoing.size() > 8) return;
         time(nanos);
         send(packet(SENSOR).putInt(sensor).putFloat(x).putFloat(y).putFloat(z));
     }
 
-    /** Device motion: attitude x, y, z, w, rotation rate, user acceleration (hostlink.h). */
     synchronized void deviceMotion(long nanos, float[] m) {
         if (outgoing.size() > 8) return;
         time(nanos);
@@ -133,17 +115,15 @@ final class PanelLink {
         send(packet(KEY).putInt(0x0C).putInt(usage).putInt(down ? 1 : 0).putInt(0));
     }
 
-    /** The ring/silent switch's position: at ring, or at silent. Each new server is told it. */
     void ringer(boolean ring) {
         ringer = ring;
         sendRinger();
     }
 
-    private void sendRinger() {  // the telephony page's Ringer key, down at ring
+    private void sendRinger() {
         send(packet(KEY).putInt(0x0B).putInt(0x2E).putInt(ringer ? 1 : 0).putInt(0));
     }
 
-    /** A wheel's turn (a watch's Digital Crown), in a scroll event's units: positive scrolls down. */
     void wheel(float turn) {
         send(packet(WHEEL).putFloat(turn).putInt(0).putInt(0).putInt(0));
     }
@@ -164,13 +144,12 @@ final class PanelLink {
             try (Socket s = new Socket()) {
                 s.connect(new InetSocketAddress("127.0.0.1", port), 1000);
                 s.setTcpNoDelay(true);
-                synchronized (this) {  // a new server has no time for the touches yet
+                synchronized (this) {
                     if (!running) break;
                     outgoing.clear();
                     touchTime = 0;
                     socket = s;
                 }
-                // The pictures the GPU's host shows come as its buffers (DisplayLink), not here.
                 if (DisplayLink.LOADED) send(packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0));
                 sendRinger();
                 listener.onConnection(this, true);
@@ -196,7 +175,6 @@ final class PanelLink {
                     }
                 }
             } catch (IOException e) {
-                // Not running yet, or gone: try again.
             } finally {
                 sensors.off();
                 synchronized (this) {
@@ -224,7 +202,6 @@ final class PanelLink {
             } catch (InterruptedException e) {
                 return;
             } catch (IOException e) {
-                // The reader notices the broken connection and reconnects.
             }
         }
     }

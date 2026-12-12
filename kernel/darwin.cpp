@@ -86,10 +86,8 @@ int open_flags_to_linux(int d) {
 }
 
 int32_t dev_from_linux(uint64_t dev) {
-  // Linux: the major in bits 8..19, the minor in bits 0..7 and 20..31.
   uint32_t major = static_cast<uint32_t>((dev >> 8) & 0xfff);
   uint32_t minor = static_cast<uint32_t>((dev & 0xff) | ((dev >> 12) & 0xfff00));
-  // Darwin keeps 8 bits of major and 24 of minor; no device here has a major over 255.
   return static_cast<int32_t>(((major & 0xff) << 24) | (minor & 0xffffff));
 }
 
@@ -99,7 +97,6 @@ void stat_from_linux(const struct ::stat& s, stat64_* o) {
   o->mode = static_cast<uint16_t>(s.st_mode);
   o->nlink = static_cast<uint16_t>(s.st_nlink);
   o->ino = s.st_ino;
-  // The guest owner (apply_guest_mode), not the host's.
   o->uid = s.st_uid;
   o->gid = s.st_gid;
   o->rdev = dev_from_linux(s.st_rdev);
@@ -121,7 +118,7 @@ int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow) {
   struct ::stat st;
   int r = fd >= 0 ? fstat(fd, &st) : (follow ? stat(host_path, &st) : lstat(host_path, &st));
   if (r != 0) return err(errno);
-  if (S_ISLNK(st.st_mode)) return 0;  // symlink modes do not matter on Linux
+  if (S_ISLNK(st.st_mode)) return 0;
   uint32_t perms = mode & 07777;
   uint32_t host_perms = perms | (S_ISDIR(st.st_mode) ? 0700 : 0600);
   r = fd >= 0 ? fchmod(fd, host_perms) : chmod(host_path, host_perms);
@@ -140,10 +137,6 @@ int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow) {
 constexpr const char* kOwnerAttr = "user.idroid.owner";
 constexpr const char* kFlagsAttr = "user.idroid.flags";
 
-// Files on the immutable System volume or /dev never carry user.idroid.* xattrs and are
-// always owned by root (0:0) with host permissions and flags == 0. Skipping xattr queries
-// on them avoids three getxattr syscalls per stat/getattrlist during LaunchServices and
-// dyld scans.
 bool is_immutable_system_path(const char* host_path) {
   if (!host_path) return false;
   if (strncmp(host_path, "/dev/", 5) == 0 || strcmp(host_path, "/dev") == 0) return true;
@@ -163,8 +156,6 @@ int set_guest_flags(const char* host_path, int fd, uint32_t flags, bool follow) 
   struct ::stat st;
   int r = fd >= 0 ? fstat(fd, &st) : (follow ? stat(host_path, &st) : lstat(host_path, &st));
   if (r != 0) return err(errno);
-  // Linux forbids user.* xattrs (EPERM) on anything other than regular files and directories
-  // (sockets, FIFOs, symlinks, device nodes).
   if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return 0;
   if (flags == 0) {
     if (fd >= 0) fremovexattr(fd, kFlagsAttr);
@@ -188,10 +179,8 @@ uint32_t get_guest_flags(const char* host_path, int fd, bool follow) {
   return n == 4 ? flags : 0;
 }
 
-// Without a recorded owner: the mobile user's home is mobile's (501), the rest root's.
 uint32_t default_owner(const char* host_path, int fd) {
   char buf[4096];
-  // A descriptor, or a file named through one (/proc/self/fd/N): where it is says whose.
   const bool through_fd = host_path && strncmp(host_path, "/proc/self/fd/", 14) == 0;
   if (!host_path || through_fd) {
     char link[64];
@@ -213,22 +202,17 @@ int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool fo
     if (is_new) return 0;
     r = fd >= 0 ? fremovexattr(fd, kOwnerAttr)
                 : (follow ? removexattr(host_path, kOwnerAttr) : lremovexattr(host_path, kOwnerAttr));
-    if (r != 0 && errno == ENODATA) return 0;  // none was recorded: it is the default already
+    if (r != 0 && errno == ENODATA) return 0;
   } else {
     r = fd >= 0 ? fsetxattr(fd, kOwnerAttr, v, 8, 0)
                 : (follow ? setxattr(host_path, kOwnerAttr, v, 8, 0) : lsetxattr(host_path, kOwnerAttr, v, 8, 0));
   }
-  // Linux forbids user.* xattrs (EPERM) on anything other than regular files and directories
-  // (sockets, FIFOs, symlinks, device nodes). Callers already check guest credentials;
-  // propagating EPERM from setxattr breaks callers that forward set_owner()
-  // errors (such as setattrlist() with ATTR_CMN_OWNERID/ATTR_CMN_GRPID).
   if (r != 0 && errno == EPERM) {
     struct ::stat st;
     int sr = fd >= 0 ? fstat(fd, &st) : (follow ? stat(host_path, &st) : lstat(host_path, &st));
     if (sr == 0 && !S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return 0;
     errno = EPERM;
   }
-  // A file system without extended attributes keeps no owner, as it keeps no flags.
   if (r != 0 && errno != ENOTSUP && errno != EOPNOTSUPP) return err(errno);
   return 0;
 }
@@ -257,4 +241,4 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
                       : (follow ? getxattr(host_path, kModeAttr, &v, 2) : lgetxattr(host_path, kModeAttr, &v, 2));
   if (n == 2) st.st_mode = (st.st_mode & S_IFMT) | (v & 07777);
 }
-}  // namespace idroid::darwin
+}

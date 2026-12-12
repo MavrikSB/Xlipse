@@ -30,44 +30,31 @@ import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
-/**
- * The firmware, from Apple's servers: of the IPSW (a zip archive, the phone's 11.4 GB) only
- * the members iDroid uses, read with byte ranges: the System volume's image, the OS cryptex's
- * (the shared cache; a watch has none) and the device tree. Which they are is the Device's. Each goes to files/firmware/NAME.part
- * in chunks of CHUNK bytes, CONNECTIONS of them at a time (Apple's servers give one connection
- * only so much speed); files/firmware/NAME.part.chunks says how much of each chunk is on the
- * storage, so a download goes on from where it stopped. When all are there, its CRC (the zip's) is checked
- * and it is renamed NAME. Run by DownloadService; the guide shows `status`.
- */
 final class FirmwareDownload {
     private static final String TAG = "iDroid";
 
-    /** What is downloaded of the firmware of the device the app is now (Device has its members). */
     static long total(Context c) {
         return Device.current(c).downloadTotal();
     }
 
     enum Phase { IDLE, CONNECTING, DOWNLOADING, WAITING, VERIFYING, PAUSED, DONE, FAILED }
 
-    /** What the guide and the notification show; written by the download's thread. */
     static final class Status {
         volatile Phase phase = Phase.IDLE;
         volatile long done;
-        volatile double speed;     // bytes a second, smoothed
-        volatile int retryIn;      // seconds, while WAITING
-        volatile String error;     // while FAILED
-        volatile boolean noSpace;  // while FAILED
+        volatile double speed;
+        volatile int retryIn;
+        volatile String error;
+        volatile boolean noSpace;
     }
 
     static final Status status = new Status();
 
-    /** How many ranges of a member are read at once. */
     private static final int CONNECTIONS = 6;
-    /** A member is fetched in chunks of this size; a stopped download loses at most the chunks under way. */
     private static final long CHUNK = 32L << 20;
 
     private final Context context;
-    private final Device device;  // whose firmware this downloads
+    private final Device device;
     private volatile boolean stopped;
     private final Set<HttpURLConnection> connections = Collections.synchronizedSet(new HashSet<>());
     private String etag;
@@ -81,7 +68,6 @@ final class FirmwareDownload {
         return new File(Kernel.home(c), "firmware");
     }
 
-    /** Where a member goes, whole and checked. */
     static File file(Context c, String member) {
         return new File(dir(c), member.substring(member.lastIndexOf('/') + 1));
     }
@@ -90,10 +76,6 @@ final class FirmwareDownload {
         return new File(file(c, member).getPath() + ".part");
     }
 
-    /**
-     * How much of each chunk of a member's .part is on the storage: a line "I" for chunk I
-     * whole, "I+N" for its first N bytes (where a stopped download left it).
-     */
     private static File chunks(Context c, String member) {
         return new File(file(c, member).getPath() + ".part.chunks");
     }
@@ -102,17 +84,13 @@ final class FirmwareDownload {
         return Math.min(size, (i + 1) * CHUNK) - i * CHUNK;
     }
 
-    /**
-     * How many bytes, from its start, of each chunk of the member's .part are there. A .part
-     * without a list is one an earlier build wrote from its start, as far as its length.
-     */
     private static long[] chunksGot(Context c, String member, long size) {
         File part = part(c, member), list = chunks(c, member);
         long[] got = new long[(int) ((size + CHUNK - 1) / CHUNK)];
         if (!part.exists()) return got;
         if (!list.exists()) {
             long have = part.length();
-            if (have > size) return got;  // not this member's
+            if (have > size) return got;
             for (int i = 0; i < got.length; i++) got[i] = Math.max(0, Math.min(chunkSize(size, i), have - i * CHUNK));
             return got;
         }
@@ -123,8 +101,6 @@ final class FirmwareDownload {
             Log.w(TAG, "cannot read " + list, e);
             return got;
         }
-        // Only lines ended by a newline: one cut short when the app was ended ("1" of "12",
-        // "12+3" of "12+33554432") says more than is there. What it was about is fetched again.
         for (String line : text.substring(0, text.lastIndexOf('\n') + 1).split("\n")) {
             try {
                 int plus = line.indexOf('+');
@@ -133,7 +109,6 @@ final class FirmwareDownload {
                 long n = plus < 0 ? chunkSize(size, i) : Long.parseLong(line.substring(plus + 1));
                 if (n >= 0 && n <= chunkSize(size, i)) got[i] = Math.max(got[i], n);
             } catch (NumberFormatException e) {
-                // not a line of this format: ignored
             }
         }
         return got;
@@ -150,7 +125,6 @@ final class FirmwareDownload {
         return true;
     }
 
-    /** How much is on the device: what the guide shows before a download starts again. */
     static long have(Context c) {
         long n = 0;
         for (String m : Device.current(c).members) {
@@ -177,7 +151,6 @@ final class FirmwareDownload {
         throw new IllegalArgumentException(member);
     }
 
-    /** Ends the download where it is (from any thread); run() returns with PAUSED. */
     void stop() {
         stopped = true;
         disconnectAll();
@@ -197,7 +170,6 @@ final class FirmwareDownload {
 
     private static final class Stopped extends IOException { }
 
-    /** A download that trying again would not mend. */
     private static final class Failed extends IOException {
         final boolean noSpace;
 
@@ -207,7 +179,6 @@ final class FirmwareDownload {
         }
     }
 
-    /** Downloads what is missing; returns when it is all there, paused, or failed for good. */
     void run() {
         status.error = null;
         status.noSpace = false;
@@ -216,7 +187,7 @@ final class FirmwareDownload {
         int wait = 2;
         while (true) {
             status.phase = Phase.CONNECTING;
-            status.done = have(context);  // less what chunks cut short by a failure had of themselves
+            status.done = have(context);
             try {
                 dir(context).mkdirs();
                 List<Member> plan = plan();
@@ -247,7 +218,6 @@ final class FirmwareDownload {
                     status.phase = Phase.FAILED;
                     return;
                 }
-                // The network, most likely: again, after a while that grows to half a minute.
                 Log.w(TAG, "firmware download: " + e + "; again in " + wait + " s");
                 status.speed = 0;
                 status.phase = Phase.WAITING;
@@ -273,19 +243,16 @@ final class FirmwareDownload {
         return m.contains("ENOSPC") || m.contains("No space left");
     }
 
-    // ---- the archive ----
-
     private static final class Member {
         String name;
-        int method;       // 0 stored, 8 deflated
-        long crc, size, compressedSize, header;  // header: the local header's offset
-        long data;        // the data's offset, from the local header
+        int method;
+        long crc, size, compressedSize, header;
+        long data;
     }
 
-    /** The members to fetch, where they are in the archive, from its end (the central directory). */
     private List<Member> plan() throws IOException {
         etag = null;
-        byte[] tail = get(-1, 65536);  // also takes the archive's ETag, which later ranges are bound to
+        byte[] tail = get(-1, 65536);
         ByteBuffer b = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN);
         int eocd = -1;
         for (int i = tail.length - 22; i >= 0; i--)
@@ -296,7 +263,6 @@ final class FirmwareDownload {
         if (eocd < 0) throw new Failed("not a zip archive", false);
         long cdSize = b.getInt(eocd + 12) & 0xffffffffL, cdOffset = b.getInt(eocd + 16) & 0xffffffffL;
         if (cdOffset == 0xffffffffL || cdSize == 0xffffffffL) {
-            // ZIP64: its locator just before the end record gives its own end record.
             int loc = eocd - 20;
             if (loc < 0 || b.getInt(loc) != 0x07064b50) throw new Failed("no ZIP64 end record", false);
             long z = b.getLong(loc + 8);
@@ -319,7 +285,6 @@ final class FirmwareDownload {
                     commentLen = cd.getShort(p + 32) & 0xffff;
             m.header = cd.getInt(p + 42) & 0xffffffffL;
             m.name = new String(cd.array(), p + 46, nameLen, StandardCharsets.UTF_8);
-            // The ZIP64 extra field holds, in this order, those of the three that did not fit.
             for (int e = p + 46 + nameLen; e + 4 <= p + 46 + nameLen + extraLen; ) {
                 int id = cd.getShort(e) & 0xffff, len = cd.getShort(e + 2) & 0xffff;
                 if (id == 1) {
@@ -339,7 +304,6 @@ final class FirmwareDownload {
             p += 46 + nameLen + extraLen + commentLen;
         }
         if (plan.size() != device.members.length) throw new Failed("the archive lacks members iDroid needs", false);
-        // The smallest first: what goes wrong with the archive shows in seconds, not after gigabytes.
         java.util.Collections.sort(plan, (x, y) -> Long.compare(x.compressedSize, y.compressedSize));
         for (Member m : plan) {
             ByteBuffer h = ByteBuffer.wrap(get(m.header, 30)).order(ByteOrder.LITTLE_ENDIAN);
@@ -349,14 +313,12 @@ final class FirmwareDownload {
         return plan;
     }
 
-    // ---- the members ----
-
     private void fetch(Member m) throws IOException {
         File part = part(context, m.name), whole = file(context, m.name), list = chunks(context, m.name);
         long size = m.compressedSize;
         long[] got = chunksGot(context, m.name, size);
         long have = bytes(got);
-        if (have == 0) {  // nothing of it, or not this member's
+        if (have == 0) {
             part.delete();
             list.delete();
         }
@@ -368,10 +330,6 @@ final class FirmwareDownload {
             for (int i = 0; i < got.length; i++) if (got[i] < chunkSize(size, i)) todo.add(i);
             status.phase = Phase.DOWNLOADING;
             if (!list.exists()) {
-                // A .part an earlier build wrote from its start, or none: the list says what of
-                // it is there before the .part is made whole size (which ends what an earlier
-                // build's .part says by its length). Written aside and renamed, so a list is
-                // there whole or not at all.
                 StringBuilder b = new StringBuilder();
                 for (int i = 0; i < got.length; i++)
                     if (got[i] == chunkSize(size, i)) b.append(i).append('\n');
@@ -411,12 +369,6 @@ final class FirmwareDownload {
         Log.i(TAG, "firmware: " + m.name + " downloaded");
     }
 
-    /**
-     * The chunks `todo` of the member, CONNECTIONS at a time, each from where `got` says it
-     * stopped, written where they go in `out`. What is on the storage is put on `log`: a chunk
-     * once whole, or as far as it got when the download stops or fails. Returns when all are
-     * there, or throws what ended the first that failed (the others are ended with it).
-     */
     private void download(Member m, FileChannel out, FileOutputStream log, List<Integer> todo, long[] got)
             throws IOException {
         AtomicInteger next = new AtomicInteger();
@@ -431,8 +383,6 @@ final class FirmwareDownload {
                         if (stopped) throw new Stopped();
                         if (failure.get() != null) return;
                         int i = todo.get(k);
-                        // A connection that breaks is tried again here a few times, before the
-                        // whole download stops and waits (run()).
                         for (int attempt = 1; ; attempt++) {
                             try {
                                 fetchChunk(m, i, got, out, log, buf, failure);
@@ -442,7 +392,6 @@ final class FirmwareDownload {
                             } catch (IOException e) {
                                 if (attempt == 3 || failure.get() != null) throw e;
                                 Log.w(TAG, "firmware chunk " + i + " of " + m.name + ": " + e + "; again");
-                                // The wait ends early when the download stops or another chunk fails.
                                 for (long until = System.nanoTime() + attempt * 1_000_000_000L;
                                      System.nanoTime() < until; ) {
                                     if (stopped) throw new Stopped();
@@ -464,7 +413,6 @@ final class FirmwareDownload {
             }, "iDroid-firmware-" + w);
             workers[w].start();
         }
-        // The speed, as the workers go.
         long sampleAt = System.nanoTime(), sampleDone = status.done;
         for (Thread t : workers) {
             while (t.isAlive()) {
@@ -487,25 +435,20 @@ final class FirmwareDownload {
         if (e != null) throw e;
     }
 
-    /**
-     * Chunk `i` of the member from where `got` says it stopped, written at the same offsets in
-     * `out`, and put on `log` and in `got`: whole, or as far as it got if it ends sooner.
-     */
     private void fetchChunk(Member m, int i, long[] got, FileChannel out, FileOutputStream log, byte[] buf,
                             AtomicReference<IOException> failure) throws IOException {
         long start = got[i];
         long from = i * CHUNK, to = Math.min(m.compressedSize, from + CHUNK), at = from + start;
         if (at >= to) return;
-        // No request once the download has stopped or another chunk failed.
         if (stopped) throw new Stopped();
         if (failure.get() != null) return;
-        Exception ended = null;  // what ended the fetch, if anything did
+        Exception ended = null;
         try {
             HttpURLConnection c = open(m.data + at, m.data + to - 1);
             try (InputStream in = c.getInputStream()) {
                 for (int n; at < to && (n = in.read(buf, 0, (int) Math.min(buf.length, to - at))) > 0; ) {
                     if (stopped) throw new Stopped();
-                    if (failure.get() != null) return;  // another chunk failed: this one goes on later
+                    if (failure.get() != null) return;
                     ByteBuffer b = ByteBuffer.wrap(buf, 0, n);
                     while (b.hasRemaining()) at += out.write(b, at);
                     addDone(n);
@@ -520,9 +463,6 @@ final class FirmwareDownload {
             ended = e;
             throw e;
         } finally {
-            // What got onto the storage, on the list. `got` follows the list only: a chunk whose
-            // line could not be written is fetched again from where the list has it. A failure
-            // here goes with what ended the fetch, if anything did; else it is the failure.
             if (at > from + start) {
                 try {
                     out.force(false);
@@ -592,9 +532,6 @@ final class FirmwareDownload {
         return all.toByteArray();
     }
 
-    // ---- HTTP ----
-
-    /** Bytes `from`.. of the archive (from < 0: its last `count`). */
     private byte[] get(long from, int count) throws IOException {
         HttpURLConnection c = from < 0 ? open(-count, -1) : open(from, from + count - 1);
         try (InputStream in = c.getInputStream()) {
@@ -605,12 +542,11 @@ final class FirmwareDownload {
         }
     }
 
-    /** A range of the archive, `from` to `to` inclusive; from < 0: the last -from bytes. */
     private HttpURLConnection open(long from, long to) throws IOException {
         if (stopped) throw new Stopped();
         HttpURLConnection c = (HttpURLConnection) new URL(device.ipswUrl).openConnection();
         connections.add(c);
-        if (stopped) {  // stop() ran before the connection was in the set
+        if (stopped) {
             connections.remove(c);
             throw new Stopped();
         }
@@ -634,7 +570,6 @@ final class FirmwareDownload {
             if (code == 404 || code == 410) throw new Failed("the firmware is no longer on Apple's server (" + code + ")", false);
             throw new IOException("HTTP " + code);
         }
-        // Content-Range: bytes A-B/TOTAL: the archive this build knows.
         String range = c.getHeaderField("Content-Range");
         if (range != null && range.contains("/")) {
             String total = range.substring(range.indexOf('/') + 1).trim();

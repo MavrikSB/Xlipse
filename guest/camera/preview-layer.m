@@ -3,8 +3,6 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <objc/runtime.h>
 
-// The D27 camera graph uses this helper to copy timing and sample metadata when
-// a node replaces an image. It also updates the caller's cached format description.
 extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
     CMSampleBufferRef sample, CVPixelBufferRef image, CMVideoFormatDescriptionRef *format,
     CMSampleBufferRef *copy);
@@ -82,8 +80,6 @@ static void renderPreview(id sink, SEL selector, CMSampleBufferRef sample, id in
   if (copy) CFRelease(copy);
 }
 
-// Primary preview, thumbnails and capture outputs share upstream buffers. Convert
-// at the image queue boundary so the compositor can keep its normal wallpaper path.
 __attribute__((constructor)) static void installPreviewConversion(void) {
   Class sink = NSClassFromString(@"BWImageQueueSinkNode");
   Method render = class_getInstanceMethod(sink, NSSelectorFromString(@"renderSampleBuffer:forInput:"));

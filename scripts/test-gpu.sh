@@ -1,27 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Runs a guest test program (tests/guest, build/guest) on the device with a GPU's host of
-# its own beside it, next to whatever system runs there: its own ikernel, host, socket and
-# scratch directory, all of this build (build/android, build/gpu), the root read as it is.
-#   scripts/test-gpu.sh [ikernel options] /usr/local/bin/PROGRAM [args]
-#       e.g. scripts/test-gpu.sh /usr/local/bin/metaltri    (draws a triangle, reads it back)
-#   scripts/test-gpu.sh --record [ikernel options] /usr/local/bin/PROGRAM [args]
-#       no host: the Metal bundle is answered from the record of a device (gpu/record), which
-#       is enough to make a device object and nothing more (metaldev); runs on the emulator too
-#   scripts/test-gpu.sh --script gpu/tests/stress.sh
-#       one of the device's own test scripts (gpu/tests), in the same place
-# IDROID_TARGET says whose firmware (scripts/device.sh):
-#   shell (default)  the root in /data/local/tmp/idroid, as adb's shell user; the programs go
-#                    to /data/local/tmp/idroid-gpu/test
-#   app              the app's own, as the app's user (run-as): the one copy of the firmware a
-#                    device with the app has. The programs go to the app's files/dev (the
-#                    library without its debug information, 12 MB). Nothing of the package is
-#                    used, so a change needs no new package to be tried.
-# The Metal bundle is the root's, which a system of this root uses too: the build's is put
-# there where it differs, unless that system is running (the app puts its package's back at
-# every boot). BUNDLE=keep runs with the root's as it is.
-# Logs: build/gpu/guest.log (ikernel and the program), build/gpu/host.log (the host).
 set -eu
 . "$(dirname "$0")/../gpu/env.sh"
 gpu_target
@@ -46,7 +25,7 @@ IK=$T/ikernel
 HOST=$T/bin/gpu-host
 B=$ROOT/System/Library/Extensions/reims-graphics.bundle
 dsh "mkdir -p $T/bin $T/lib $T/tmp $ROOT/usr/local/bin"
-dstop $IK $HOST  # what an earlier run left running
+dstop $IK $HOST
 dput "$REPO/build/android/ikernel" $IK
 dput "$GPU_OUT/host/bin/gpu-host" $HOST
 dput "$GPU_OUT/host/bin/reims-vgpu-compile" $T/bin/reims-vgpu-compile
@@ -68,12 +47,8 @@ if [ $same = 0 ] && [ "${BUNDLE:-}" != keep ]; then
         dput "$GPU_OUT/bundle/reims-graphics.bundle/$f" "$B/$f"
     done
 fi
-# The test programs, all of them (the device's scripts run several).
 (cd "$REPO/build/guest" && COPYFILE_DISABLE=1 tar cf - --exclude '*.dSYM' .) | adb exec-in $AS tar xf - -C $ROOT/usr/local/bin
 
-# What runs on the device, as the owner of the place. A script of gpu/tests gets the same
-# names: T (its directory, the one it is in), IK, HOST, ROOT, SOCKET, `host_start` and
-# `host_stop`.
 {
     cat <<HEAD
 T=$T IK=$IK HOST=$HOST ROOT=$ROOT SOCKET=$SOCKET
@@ -81,7 +56,7 @@ HOST_FLAGS='${HOST_FLAGS--v}'
 HEAD
     cat <<'BODY'
 cd $T || exit 1
-host_start() {  # the host, listening; its pid in H
+host_start() {
     rm -f test-host.log
     HOME=$T TMPDIR=$T/tmp $HOST $HOST_FLAGS $SOCKET > test-host.log 2>&1 < /dev/null &
     H=$!
@@ -98,7 +73,6 @@ BODY
     esac
 } > "$GPU_OUT/tmp/test.sh"
 adb push -q "$GPU_OUT/tmp/test.sh" /data/local/tmp/idroid-gpu-test.sh
-# shellcheck disable=SC2086
 adb shell $AS sh /data/local/tmp/idroid-gpu-test.sh "$@"
 adb shell rm -f /data/local/tmp/idroid-gpu-test.sh
 adb exec-out $AS cat $T/guest.log > "$GPU_OUT/guest.log" 2>/dev/null || true

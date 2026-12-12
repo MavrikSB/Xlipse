@@ -12,8 +12,6 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-// The IPSW and the members of it the app downloads, with their sizes unpacked: as in
-// FirmwareDownload.java, which changes with them (it has the device tree's packed size).
 const (
 	ipswSize       = 11435790353
 	systemImage    = "141-10327-223.dmg.aea"
@@ -21,17 +19,15 @@ const (
 	cryptexImage   = "141-09773-235.dmg.aea"
 	cryptexSize    = 2415919104
 	deviceTree     = "DeviceTree.d27ap.im4p"
-	deviceTreeDir  = "Firmware/all_flash/" // in the IPSW; the download keeps the base name
+	deviceTreeDir  = "Firmware/all_flash/"
 	deviceTreeSize = 51568
 )
 
-// A device's firmware: its IPSW and the members of it install reads. A watch has no OS
-// cryptex: its shared cache is on the System volume.
 type firmwareSet struct {
 	ipswSize       int64
 	systemImage    string
 	systemSize     uint64
-	cryptexImage   string // "" when the firmware has none
+	cryptexImage   string
 	cryptexSize    uint64
 	deviceTree     string
 	deviceTreeSize uint64
@@ -39,15 +35,11 @@ type firmwareSet struct {
 
 const phoneDevice = "iPhone14,7"
 
-// The firmwares install knows, by device. The watch's is watchOS 27.2 (24S118); the app's
-// FirmwareDownload.java has the same members.
 var firmwares = map[string]firmwareSet{
 	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, deviceTree, deviceTreeSize},
 	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "DeviceTree.n207sap.im4p", 39613},
 }
 
-// members are what install reads of the firmware's IPSW, the device tree first; the
-// images are read in place, so they must be stored, not compressed.
 func (f firmwareSet) members() []ipswMember {
 	m := []ipswMember{{deviceTreeDir + f.deviceTree, f.deviceTreeSize, false}}
 	if f.cryptexImage != "" {
@@ -56,8 +48,6 @@ func (f firmwareSet) members() []ipswMember {
 	return append(m, ipswMember{f.systemImage, f.systemSize, true})
 }
 
-// install makes a root ikernel boots out of the downloaded members, in `root`, which must
-// not exist yet or be what an interrupted install left (it is started over).
 func install(args []string) error {
 	fl := flag.NewFlagSet("install", flag.ExitOnError)
 	firmware := fl.String("firmware", "", "directory of the downloaded members")
@@ -98,7 +88,6 @@ func install(args []string) error {
 		if err != nil {
 			return err
 		}
-		// Keep the tiny device tree separate; large AEA members are never copied.
 		if err := os.WriteFile(img(fw.deviceTree)+".local", tree, 0600); err != nil {
 			return err
 		}
@@ -115,21 +104,17 @@ func install(args []string) error {
 		return err
 	}
 
-	// The System volume, with what restore leaves of the Data volume under private/var.
 	step("system")
 	im, err := open(fw.systemImage)
 	if err != nil {
 		return err
 	}
-	// The volume's root has a .file (a placeholder of the APFS driver's) no root has.
 	err = extract(im, "", *root, func(rel string) bool { return rel == ".file" }, progressBytes)
 	im.Close()
 	if err != nil {
 		return fmt.Errorf("system volume: %w", err)
 	}
 
-	// The OS cryptex, where the System volume's System/Cryptexes/OS points, and the shared
-	// cache in it; without one the cache is on the System volume.
 	cacheDir := filepath.Join(*root, "System/Library/Caches/com.apple.dyld")
 	if fw.cryptexImage != "" {
 		step("cryptex")
@@ -165,7 +150,6 @@ func install(args []string) error {
 		return fmt.Errorf("data volume: %w", err)
 	}
 
-	// What scripts/demo.sh marks a root it installed with.
 	for _, f := range []string{".system-volume", "private/var/.data-volume"} {
 		if err := os.WriteFile(filepath.Join(*root, f), nil, 0o644); err != nil {
 			return err

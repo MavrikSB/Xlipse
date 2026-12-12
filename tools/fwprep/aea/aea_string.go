@@ -5,8 +5,6 @@ package aea
 import "strconv"
 
 func _() {
-	// An "invalid array index" compiler error signifies that the constant values have changed.
-	// Re-run the stringer command to generate them again.
 	var x [1]struct{}
 	_ = x[NONE-45]
 	_ = x[LZ4-52]

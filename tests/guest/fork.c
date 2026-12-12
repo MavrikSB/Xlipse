@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// fork(): the child runs on as a copy (its own pid, the parent's memory), then becomes
-// another program with execv; the parent reaps both and checks what it prints.
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -13,7 +11,7 @@ int main(void) {
   pid_t parent = getpid();
   pid_t pid = fork();
   if (pid == 0) {
-    value++;  // the child's copy
+    value++;
     _exit(getpid() != parent && getppid() == parent && value == 42 ? 7 : 1);
   }
   int st = 0;
@@ -21,7 +19,7 @@ int main(void) {
   printf("child %s: exit %d, parent's value %d\n", r == pid ? "reaped" : "lost",
          WIFEXITED(st) ? WEXITSTATUS(st) : -1, value);
   bad += !(r == pid && WIFEXITED(st) && WEXITSTATUS(st) == 7);
-  bad += value != 41;  // the child incremented its copy, not the parent's
+  bad += value != 41;
 
   fflush(stdout);
   pid = fork();

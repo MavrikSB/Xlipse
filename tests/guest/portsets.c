@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A port in several port sets: CFRunLoop puts its wake-up port into the set of every mode,
-// so a message has to wake a receiver on any of them, and leaving one set must leave the
-// others alone.
 #include <mach/mach.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -20,7 +17,6 @@ static kern_return_t send_to(mach_port_t port, int id) {
   return mach_msg(&h, MACH_SEND_MSG, sizeof h, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
 }
 
-// Receives one message on `from` within `ms`; its id, or -1.
 static int receive_on(mach_port_t from, int ms) {
   struct { mach_msg_header_t h; mach_msg_trailer_t t; } m;
   kern_return_t kr = mach_msg(&m.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, from, ms, MACH_PORT_NULL);
@@ -48,24 +44,21 @@ int main(void) {
   mach_port_allocate(self, MACH_PORT_RIGHT_PORT_SET, &set_b);
   mach_port_allocate(self, MACH_PORT_RIGHT_PORT_SET, &set_c);
 
-  // A receiver waits on set A; the port then joins set B as well; a message wakes A's.
   bad |= mach_port_insert_member(self, port, g_set_a) != KERN_SUCCESS;
   pthread_t th;
   pthread_create(&th, NULL, waiter, NULL);
   usleep(200000);
   bad |= mach_port_insert_member(self, port, set_b) != KERN_SUCCESS;
-  bad |= sets_of(port) != 1;  // mps_pset says whether it is in a set, not in how many
+  bad |= sets_of(port) != 1;
   bad |= send_to(port, 100) != KERN_SUCCESS;
   pthread_join(th, NULL);
   printf("receiver on the first set got %d\n", g_got);
   bad |= g_got != 100;
 
-  // A queued message is seen through either set, and by one receiver only.
   bad |= send_to(port, 101) != KERN_SUCCESS;
   bad |= receive_on(set_b, 100) != 101;
   bad |= receive_on(g_set_a, 50) != -1;
 
-  // Leaving B leaves A; leaving a set it is not in is an error.
   bad |= mach_port_extract_member(self, port, set_b) != KERN_SUCCESS;
   bad |= mach_port_extract_member(self, port, set_b) != KERN_NOT_IN_SET;
   bad |= sets_of(port) != 1;
@@ -73,7 +66,6 @@ int main(void) {
   bad |= receive_on(set_b, 50) != -1;
   bad |= receive_on(g_set_a, 100) != 102;
 
-  // move_member takes it out of every set and into one.
   bad |= mach_port_insert_member(self, port, set_b) != KERN_SUCCESS;
   bad |= mach_port_move_member(self, port, set_c) != KERN_SUCCESS;
   bad |= sets_of(port) != 1;
@@ -84,7 +76,6 @@ int main(void) {
   bad |= mach_port_move_member(self, port, MACH_PORT_NULL) != KERN_SUCCESS;
   bad |= sets_of(port) != 0;
 
-  // A set that goes away takes no port with it; many members fit in one set.
   bad |= mach_port_insert_member(self, port, set_b) != KERN_SUCCESS;
   bad |= mach_port_mod_refs(self, set_b, MACH_PORT_RIGHT_PORT_SET, -1) != KERN_SUCCESS;
   bad |= sets_of(port) != 0;
@@ -95,7 +86,6 @@ int main(void) {
   }
   bad |= send_to(many[199], 104) != KERN_SUCCESS;
   bad |= receive_on(set_c, 100) != 104;
-  // A port that dies leaves its sets.
   mach_port_urefs_t refs;
   bad |= mach_port_get_refs(self, set_c, MACH_PORT_RIGHT_PORT_SET, &refs) || refs != 1;
   bad |= mach_port_get_refs(self, many[0], MACH_PORT_RIGHT_SEND, &refs) || refs != 0;

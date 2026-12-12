@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SplashBoard's write of a launch image or an app's snapshot, alone: a picture in an IOSurface
-// made a CGImage as UIKit makes one of a snapshot (UICreateCGImageFromIOSurface), written by
-// ImageIO as an ATX file (ASTC 4x4 blocks), linear and, as SplashBoard keeps them, in the GPU's
-// own layout (kCGImagePropertyASTCPreTwiddle, which asks the Metal device for its texture
-// layout); and a plain bitmap's image, for comparison. Prints the bytes of ASTC data each file
-// holds (a launch image whose file holds none is drawn as nothing as an app opens) and two
-// pixels of each file read back by ImageIO.
-//   atxwrite [WIDTH HEIGHT]     default 1170 x 2532, the phone's screen
-// The files go to /private/var/tmp/atxwrite-*.ktx. The picture: light grey with a red square at
-// the top left, 64 pixels on a side, so the order of the blocks can be seen.
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -19,12 +9,9 @@
 #include <string.h>
 
 static uint32_t pixel(size_t x, size_t y) {
-  // BGRA in memory, little-endian words: 0xAARRGGBB.
   return x < 64 && y < 64 ? 0xffff0000u : 0xfff2f2f7u;
 }
 
-// The bytes of the ASTC chunk's data in an ATX file ('ASTC' linear blocks, 'astc' blocks in the
-// GPU's layout), or -1 where it has none.
 static long astc_bytes(NSData* file) {
   const uint8_t* b = (const uint8_t*)file.bytes;
   for (NSUInteger i = 8; i + 12 <= file.length; i++)
@@ -36,7 +23,6 @@ static long astc_bytes(NSData* file) {
   return -1;
 }
 
-// Pixel (x, y) of the image ImageIO reads from `file`, as 0xAARRGGBB; 0 where none is read.
 static uint32_t read_back(NSData* file, size_t x, size_t y) {
   CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)file, NULL);
   CGImageRef image = src ? CGImageSourceCreateImageAtIndex(src, 0, NULL) : NULL;
@@ -82,7 +68,6 @@ int main(int argc, char** argv) {
   @autoreleasepool {
     size_t w = argc > 2 ? (size_t)atol(argv[1]) : 1170, h = argc > 2 ? (size_t)atol(argv[2]) : 2532;
 
-    // A bitmap's image.
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, 0, srgb,
                                              kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
@@ -96,12 +81,11 @@ int main(int argc, char** argv) {
     CGContextRelease(ctx);
     CGColorSpaceRelease(srgb);
 
-    // An IOSurface's, as UIKit makes one of a snapshot.
     NSDictionary* props = @{
       (id)kIOSurfaceWidth : @(w),
       (id)kIOSurfaceHeight : @(h),
       (id)kIOSurfaceBytesPerElement : @4,
-      (id)kIOSurfacePixelFormat : @(0x42475241),  // 'BGRA'
+      (id)kIOSurfacePixelFormat : @(0x42475241),
     };
     IOSurfaceRef surface = IOSurfaceCreate((__bridge CFDictionaryRef)props);
     if (!surface) {

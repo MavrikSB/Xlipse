@@ -1,5 +1,3 @@
-# The one form for an issue. The logs are what make a report something we can act on: an
-# issue without them is labelled needs-logs and closed after a week (workflows/issues.yml).
 name: Bug report
 description: iDroid fails, hangs or crashes. With its logs.
 labels: [bug]

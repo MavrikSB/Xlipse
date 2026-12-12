@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Regression tests for kernel fixes made during first-boot optimization:
-//  - PROC_PIDPATHINFO returns 0 (matching XNU) while writing the path, and is thread-safe;
-//  - chflags/fchflags persist via stat/fstat/getattrlist(ATTR_CMN_FLAGS), and
-//    __mac_syscall("Sandbox", 0x105) writes com.apple.rootless for DataVault;
-//  - mach_voucher_attr_command BANK_PERSONA_ADOPT_ANY (4) succeeds;
-//  - setiopolicy_np / getiopolicy_np round-trip for process and thread scopes;
-//  - setrlimit(RLIMIT_NOFILE, 512) does not break fileport_makeport;
-//  - mach_thread_self() grants a send uref balanced by mach_port_deallocate();
-//  - mach_port_set_context() / mach_port_get_context() round-trip;
-//  - IOKit Root entry publishes OSKernelCPUType and OSKernelCPUSubtype.
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <errno.h>
@@ -48,7 +38,7 @@ static void* pidpath_worker(void* arg) {
   for (int i = 0; i < 64; ++i) {
     char buf[1024];
     memset(buf, 0, sizeof buf);
-    int r = __proc_info(2 /*PROC_INFO_CALL_PIDINFO*/, getpid(), 11 /*PROC_PIDPATHINFO*/, 1, buf, sizeof buf);
+    int r = __proc_info(2 , getpid(), 11 , 1, buf, sizeof buf);
     if (r != 0 || strstr(buf, "bootfixes") == NULL) {
       *fail = 1;
       return NULL;
@@ -60,7 +50,6 @@ static void* pidpath_worker(void* arg) {
 int main(void) {
   int bad = 0;
 
-  // 1. PROC_PIDPATHINFO return value & multithreaded safety.
   {
     pthread_t th[4];
     int fails[4] = {};
@@ -71,13 +60,12 @@ int main(void) {
     bad += !ok;
   }
 
-  // 2. chflags / fchflags / stat / fstat / getattrlist(ATTR_CMN_FLAGS) + Sandbox 0x105.
   {
     char tmpl[] = "/tmp/idroid_bootfixes_XXXXXX";
     int fd = mkstemp(tmpl);
     int ok = 0;
     if (fd >= 0) {
-      uint32_t want = UF_HIDDEN | 0x80u /*UF_DATAVAULT*/;
+      uint32_t want = UF_HIDDEN | 0x80u ;
       int rc1 = chflags(tmpl, want);
       struct stat st1 = {}, st2 = {};
       int rs1 = stat(tmpl, &st1);
@@ -107,19 +95,18 @@ int main(void) {
     bad += !ok;
   }
 
-  // 3. mach_voucher_attr_command BANK_PERSONA_ADOPT_ANY (4).
   {
     struct {
       mach_voucher_attr_recipe_data_t r;
       struct { uint32_t persona_id; uint64_t unique_pid; } info;
-    } recipe = {{.key = MACH_VOUCHER_ATTR_KEY_BANK, .command = 611 /*BANK_MODIFY_PERSONA*/, .content_size = 16},
+    } recipe = {{.key = MACH_VOUCHER_ATTR_KEY_BANK, .command = 611 , .content_size = 16},
                 {1001, 0}};
     mach_voucher_t kv = MACH_VOUCHER_NULL;
     kern_return_t kr1 = host_create_mach_voucher(mach_host_self(), (mach_voucher_attr_raw_recipe_array_t)&recipe,
                                                  sizeof recipe, &kv);
     uint32_t adopt_any = 0;
     mach_voucher_attr_content_size_t sz = sizeof adopt_any;
-    kern_return_t kr2 = kv ? mach_voucher_attr_command(kv, MACH_VOUCHER_ATTR_KEY_BANK, 4 /*BANK_PERSONA_ADOPT_ANY*/,
+    kern_return_t kr2 = kv ? mach_voucher_attr_command(kv, MACH_VOUCHER_ATTR_KEY_BANK, 4 ,
                                                        NULL, 0, (mach_voucher_attr_content_t)&adopt_any, &sz)
                            : KERN_FAILURE;
     int ok = (kr1 == KERN_SUCCESS && kv != MACH_VOUCHER_NULL && kr2 == KERN_SUCCESS && sz == 4 && adopt_any == 1);
@@ -128,7 +115,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 4. setiopolicy_np / getiopolicy_np (process & thread scopes).
   {
     int sp = setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE);
     int gp = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS);
@@ -140,7 +126,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 5. setrlimit(RLIMIT_NOFILE, 512) must not break fileport_makeport.
   {
     struct rlimit rl = {512, 512}, got = {};
     int sr = setrlimit(RLIMIT_NOFILE, &rl);
@@ -158,7 +143,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 6. mach_thread_self() send-right refcount balanced by mach_port_deallocate().
   {
     for (int i = 0; i < 16; ++i) {
       mach_port_t th = mach_thread_self();
@@ -177,7 +161,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 7. mach_port_set_context / mach_port_get_context round-trip.
   {
     mach_port_t p = MACH_PORT_NULL;
     kern_return_t kr1 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p);
@@ -190,7 +173,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 8. IOKit Root entry OSKernelCPUType / OSKernelCPUSubtype.
   {
     io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
     CFTypeRef ct = root ? IORegistryEntryCreateCFProperty(root, CFSTR("OSKernelCPUType"), kCFAllocatorDefault, 0) : NULL;
@@ -206,7 +188,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 9. fsync validates fd (no-op on open fd, EBADF on invalid fd) and sync returns cleanly.
   {
     char tmpl[] = "/tmp/idroid_fsync_XXXXXX";
     int fd = mkstemp(tmpl);
@@ -221,7 +202,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 10. Immutable system path stat / fstat / getattrlist fast-path (uid=0, gid=0, flags=0).
   {
     const char* p = "/System/Library/CoreServices/SystemVersion.plist";
     struct stat st1 = {}, st2 = {};
@@ -242,7 +222,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 11. Repeated posix_spawn exercises shared-cache RO reuse + IPC task slot reuse.
   {
     extern char** environ;
     char* argv[] = {"/usr/local/bin/hello", NULL};
@@ -260,11 +239,8 @@ int main(void) {
     bad += !ok;
   }
 
-  // 12. P0-2 IPC regression: LIFO port reuse, single-lock port_construct/move_member,
-  //     out-of-lock OOL copyout+dealloc, and dead-name notifications (inline & >8 overflow).
   {
     int ok = 1;
-    // 12a. port_construct + port_move_member + LIFO reuse cycle.
     mach_port_t pset = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &pset) != KERN_SUCCESS) ok = 0;
     for (int i = 0; i < 200 && ok; ++i) {
@@ -280,7 +256,6 @@ int main(void) {
     }
     if (pset != MACH_PORT_NULL) mach_port_mod_refs(mach_task_self(), pset, MACH_PORT_RIGHT_PORT_SET, -1);
 
-    // 12b. Out-of-lock OOL copyout + deferred sender dealloc.
     if (ok) {
       mach_port_t q = MACH_PORT_NULL;
       mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &q);
@@ -326,12 +301,10 @@ int main(void) {
       mach_port_destruct(mach_task_self(), q, -1, 0);
     }
 
-    // 12c. Dead-name notifications across 10 tasks (exercises ref_tasks inline AND >8 overflow).
     if (ok) {
       mach_port_t target = MACH_PORT_NULL;
       mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &target);
       mach_port_insert_right(mach_task_self(), target, target, MACH_MSG_TYPE_MAKE_SEND);
-      // Pass target via task special port (TASK_BOOTSTRAP_PORT = 4) inherited across fork.
       mach_port_t old_boot = MACH_PORT_NULL;
       task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &old_boot);
       task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, target);
@@ -372,14 +345,12 @@ int main(void) {
         if (waitpid(kids[i], &st, 0) == kids[i] && WIFEXITED(st) && WEXITSTATUS(st) == 0) ++got_dn;
       }
       if (armed != kKids || got_dn != kKids) ok = 0;
-      // 12d: Stale send-once right must NOT hit a newly allocated port (no immediate LIFO ABA).
       {
         mach_port_t pa = MACH_PORT_NULL, pb = MACH_PORT_NULL, carrier = MACH_PORT_NULL;
         if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &pa) != KERN_SUCCESS ||
             mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &carrier) != KERN_SUCCESS) {
           ok = 0;
         } else {
-          // Send a message carrying MAKE_SEND_ONCE for pa, then receive it to get a separate send-once name.
           mach_msg_header_t sm = {
             .msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE),
             .msgh_size = sizeof(mach_msg_header_t),
@@ -393,7 +364,6 @@ int main(void) {
             ok = 0;
           } else {
             mach_port_t so_name = rm.h.msgh_remote_port;
-            // Destroy pa, immediately allocate pb, then deallocate stale send-once right.
             mach_port_destruct(mach_task_self(), pa, 0, 0);
             if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &pb) != KERN_SUCCESS) {
               ok = 0;
@@ -402,7 +372,7 @@ int main(void) {
               struct { mach_msg_header_t h; mach_msg_trailer_t t; } chk = {};
               kern_return_t r = mach_msg(&chk.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(chk),
                                          pb, 0, MACH_PORT_NULL);
-              if (r != MACH_RCV_TIMED_OUT) ok = 0;  // pb must NOT receive bogus MACH_NOTIFY_SEND_ONCE!
+              if (r != MACH_RCV_TIMED_OUT) ok = 0;
               mach_port_destruct(mach_task_self(), pb, 0, 0);
             }
           }
@@ -416,8 +386,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 13. IOPMrootDomain kPMRequestIdleSleepRevert (selector 17) returns 1 (awake)
-  //     and wake-time sysctls succeed so SWSystemActivityAssertion / BKBootUIPresenter activate.
   {
     io_service_t pm = IORegistryEntryFromPath(kIOMainPortDefault, "IOPower:/IOPowerConnection/IOPMrootDomain");
     io_connect_t conn = IO_OBJECT_NULL;
@@ -449,21 +417,16 @@ int main(void) {
     bad += !ok;
   }
 
-  // 14. Fast-svc trampoline & TPIDR_EL0 hiding:
-  //     - guest `mrs xN, tpidr_el0` reads 0 (never exposes ThreadHost*);
-  //     - direct inline `svc #0x80` still succeeds via seccomp/SIGSYS fallback;
-  //     - fast-svc preserves SIMD/NEON registers and sets BSD carry flag on error.
   {
     uint64_t tp = 0xdeadbeefULL;
     asm volatile("mrs %0, tpidr_el0" : "=r"(tp));
 
     register uint64_t r0 asm("x0") = 0;
-    register uint64_t r16 asm("x16") = 20;  // SYS_getpid
+    register uint64_t r16 asm("x16") = 20;
     asm volatile("svc #0x80" : "+r"(r0) : "r"(r16) : "cc", "memory");
     pid_t raw_pid = (pid_t)r0;
     pid_t lib_pid = getpid();
 
-    // Verify NEON d0/d8/d16 and BSD error carry-flag (open ENOENT) survive fast-svc.
     double v0 = 3.141592653589793, v8 = -2.718281828459045;
     errno = 0;
     int bad_fd = open("/nonexistent_fast_svc_probe_path", O_RDONLY);
@@ -480,10 +443,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 15. Zero-copy CoW mach_vm_copy + mach_make_memory_entry_64(VM_COPY):
-  //     - repeated vm_copy + VM_COPY entries share snapshot without corrupting across writes;
-  //     - host read() syscall into a write-protected CoW page transparently unprotects & succeeds;
-  //     - VM_SHARE mutable entries still propagate writes across mappings.
   {
     const mach_vm_size_t kSz = 256 * 1024;
     mach_vm_address_t src = 0, dst1 = 0, dst2 = 0, dst3 = 0, dst4 = 0;
@@ -513,7 +472,6 @@ int main(void) {
                              VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_COPY) != KERN_SUCCESS)) {
         ok = 0;
       }
-      // Verify initial snapshot bytes, then mutate src (CoW fault!) and v1 (client isolation!).
       if (ok) {
         uint8_t* ps = (uint8_t*)src;
         uint8_t* p1 = (uint8_t*)v1;
@@ -522,9 +480,7 @@ int main(void) {
         ps[0] = 0xBB;
         ps[200000] = 0xBB;
         p1[0] = 0xCC;
-        // v2 must still see original 0xAA (isolated from both src and v1 writes!).
         if (p2[0] != 0xAA || p2[200000] != 0xAA || ps[0] != 0xBB || p1[0] != 0xCC) ok = 0;
-        // Fresh copy after src mutation must see 0xBB.
         if (mach_vm_copy(mach_task_self(), src, kSz, dst3) != KERN_SUCCESS ||
             mach_make_memory_entry_64(mach_task_self(), &sz3, dst3, kVmCopyRW, &e3, MACH_PORT_NULL) != KERN_SUCCESS ||
             mach_vm_map(mach_task_self(), &v3, kSz, 0, VM_FLAGS_ANYWHERE, e3, 0, FALSE,
@@ -534,7 +490,6 @@ int main(void) {
           uint8_t* p3 = (uint8_t*)v3;
           if (p3[0] != 0xBB || p3[200000] != 0xBB || p3[1] != 0xAA) ok = 0;
         }
-        // Host read() syscall into write-protected CoW page dst4 must unprotect & succeed.
         int pfd[2] = {-1, -1};
         if (ok && mach_vm_copy(mach_task_self(), src, kSz, dst4) == KERN_SUCCESS && pipe(pfd) == 0) {
           (void)write(pfd[1], "HELLO_COW", 9);
@@ -547,12 +502,11 @@ int main(void) {
         }
       }
     }
-    // Verify mutable VM_SHARE still propagates writes across mappings.
     if (ok && mach_vm_allocate(mach_task_self(), &sh_src, 64 * 1024, VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
       memset((void*)sh_src, 0x11, 64 * 1024);
       memory_object_size_t sh_sz = 64 * 1024;
       if (mach_make_memory_entry_64(mach_task_self(), &sh_sz, sh_src,
-                                    VM_PROT_READ | VM_PROT_WRITE | 0x400000 /*VM_SHARE*/, &esh,
+                                    VM_PROT_READ | VM_PROT_WRITE | 0x400000 , &esh,
                                     MACH_PORT_NULL) != KERN_SUCCESS ||
           mach_vm_map(mach_task_self(), &sh_view, 64 * 1024, 0, VM_FLAGS_ANYWHERE, esh, 0, FALSE,
                       VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_SHARE) != KERN_SUCCESS) {
@@ -582,8 +536,6 @@ int main(void) {
     bad += !ok;
   }
 
-  // 14. pipe2(2) and dup3(2) (Darwin 27 syscalls 148 and 149): flag translation,
-  //     register-return pipe2 ABI, and EINVAL validation.
   {
     int ok = 1;
     int pfd[2] = {-1, -1};

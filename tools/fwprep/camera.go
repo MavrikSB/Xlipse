@@ -152,8 +152,6 @@ func writeCameraFile(path string, data []byte) error {
 	return writeFileAtomic(path, data)
 }
 
-// The D27 software capture path can encode JPEG. Only seed the default when
-// the guest user has not already selected a capture format.
 func defaultCameraEncoding(root string) error {
 	path := filepath.Join(root, "private/var/mobile/Library/Preferences/com.apple.camera.plist")
 	prefs := map[string]any{}
@@ -169,8 +167,6 @@ func defaultCameraEncoding(root string) error {
 		return nil
 	}
 	prefs["CAMUserPreferenceCaptureEncodingBehavior"] = 1
-	// CameraUI otherwise migrates Most Compatible back to High Efficiency
-	// on first launch, requesting a file type the software encoder lacks.
 	prefs["CAMUserPreferenceDidPerformSpatialOverCaptureHighEfficiencyUpgrade"] = true
 	out, err := plist.Marshal(prefs, plist.BinaryFormat)
 	if err != nil {

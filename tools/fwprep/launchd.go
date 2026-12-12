@@ -13,29 +13,14 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-// Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
-// launchdCoreKeepLabels changes so existing roots automatically re-prune from
-// launchd.plist.orig on the next `fwprep data`.
 const launchdPruneVersion = "p1-2-v9\n"
 
-// Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
-// from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
-// Apple Watch/Vision companion services, always-crashing daemons, background telemetry /
-// proactive / Duet schedulers, and non-essential system services (HomeKit, Siri/AI,
-// cellular/telephony, iCloud/Apple ID/Store/Wallet, Find My/Health, Screen Time/MDM,
-// Continuity/AirDrop, widgets/Spotlight) that no foreground iOS app depends on.
-//
-// Daemons whose live clients retry-loop on bootstrap_look_up or break Home Screen boot
-// (bluetoothd, wifid, WirelessRadioManager, PerfPowerServices, seld, aonsensed,
-// biometrickitd.pearl, mobileactivationd, manageddeviced, sleepd) are intentionally NOT here.
 var launchdDisabledLabels = []string{
-	// Absent SEP DRM, IOWatchdog, NVMe panic dump, CoreDevice TCP pairing.
 	"com.apple.fairplayd.H2",
 	"com.apple.watchdogd",
 	"com.apple.DumpPanic",
 	"com.apple.dt.remotepairingdeviced",
 
-	// Apple Watch / Vision / companion sync (includes crash-looping replicatord).
 	"com.apple.nanoprefsyncd.2",
 	"com.apple.wcd",
 	"com.apple.pairedsyncd",
@@ -49,13 +34,8 @@ var launchdDisabledLabels = []string{
 	"com.apple.watchpresenced",
 	"com.apple.visioncompaniond",
 
-	// Hearing accessibility (Live Listen, hearing modes of AirPods and hearing devices): heard
-	// talks to audioaccessoryd's com.apple.HearingModeService (cloudpaird, pruned below, which
-	// without Bluetooth spins itself), reconnecting without pause while it is missing, and holds
-	// launchd and itself busy and the interface stalled.
 	"com.apple.accessibility.heard",
 
-	// Hardware / firmware / accessory / UWB / NFC / camera ISP updaters absent on Android.
 	"com.apple.iomfb_bics_daemon",
 	"com.apple.iomfb_fdr_loader",
 	"com.apple.mtmergeprops",
@@ -84,13 +64,11 @@ var launchdDisabledLabels = []string{
 	"com.apple.dockaccessoryd",
 	"com.apple.nfcd",
 
-	// OTA / crash reporters / daemons that immediately brk on unsupported host features.
 	"com.apple.OTACrashCopier",
 	"com.apple.mobile.softwareupdated",
 	"com.apple.DumpBasebandCrash",
 	"com.apple.terminusd",
 
-	// Pure telemetry, analytics, and diagnostic uploaders.
 	"com.apple.osanalytics.osanalyticshelper",
 	"com.apple.osanalytics.osanalyticshelper.agent",
 	"com.apple.analyticsagent",
@@ -113,7 +91,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.Maps.geocorrectiond",
 	"com.apple.ap.adprivacyd",
 
-	// Background Duet / proactive / AI / Fitness+ schedulers that trigger boot storms.
 	"com.apple.biomed",
 	"com.apple.contextstored",
 	"com.apple.coreduetd",
@@ -132,11 +109,9 @@ var launchdDisabledLabels = []string{
 	"com.apple.activityawardsd",
 	"com.apple.activitysharingd",
 
-	// HomeKit / Thread.
 	"com.apple.homed",
 	"com.apple.ThreadCommissionerService",
 
-	// Siri / Speech / AI / MicroLocation / AppIntents.
 	"com.apple.sirittsd",
 	"com.apple.corespeechd",
 	"com.apple.generativeexperiencesd",
@@ -146,7 +121,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.milod",
 	"com.apple.linkd",
 
-	// Cellular / Telephony / FaceTime / iMessage / Voicemail.
 	"com.apple.CommCenter",
 	"com.apple.CommCenterMobileHelper",
 	"com.apple.telephonyutilities.callservicesd",
@@ -159,7 +133,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.sociallayerd",
 	"com.apple.cmfsyncagent",
 
-	// iCloud / Push / Apple ID / Store / TV / Books / GameCenter / Wallet / Finance.
 	"com.apple.cloudd",
 	"com.apple.apsd",
 	"com.apple.syncdefaultsd",
@@ -188,7 +161,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.seserviced",
 	"com.apple.frauddefensed",
 
-	// Routine / Find My / Maps Push / Health.
 	"com.apple.routined",
 	"com.apple.Maps.mapspushd",
 	"com.apple.findmy.findmylocated",
@@ -196,7 +168,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.icloud.searchpartyd",
 	"com.apple.healthd",
 
-	// Screen Time / Family Controls / MDM / Device Configuration.
 	"com.apple.ScreenTimeAgent",
 	"com.apple.ScreenTimeSettingsAgent",
 	"com.apple.UsageTrackingAgent",
@@ -209,7 +180,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.DeviceConfigurationAgent",
 	"com.apple.appmanagedfeaturesd",
 
-	// Continuity / AirDrop / CarPlay / External Accessories / OTA Assets / Telemetry / Indexers.
 	"com.apple.rapportd",
 	"com.apple.sharingd",
 	"com.apple.cloudpaird",
@@ -235,7 +205,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.mediaanalysisd",
 	"com.apple.photoanalysisd",
 
-	// Widgets / Spotlight / Accessibility / Background indexers.
 	"com.apple.searchd",
 	"com.apple.AccessibilityUIServer",
 	"com.apple.accessibility.axassetsd",
@@ -248,35 +217,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.assetsd.nebulad",
 }
 
-// Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them
-// out of disabled.plist again on roots that have them there.
-//
-//	com.apple.videocodecd: VideoToolbox's decompression sessions. Without it mediaplaybackd
-//	crashes at its first video (FigXPCRemoteClientCreateSecondaryConnection on the missing
-//	com.apple.coremedia.videocodecd.decompressionsession.xpc) and launchd restarts it every
-//	10 s, so an app playing a video through AVPlayer waits on it: Sneaky Sasquatch's two intro
-//	videos kept the screen black for about 25 s.
-//	com.apple.nanoregistryd, com.apple.nanoregistrylaunchd: NanoRegistry. On the first boot of
-//	a Data volume profiled sets TCC overrides while SpringBoard waits for its migration, and
-//	tccd asks NanoRegistry for the paired devices: with the daemon gone tccd never answers,
-//	and the boot stays on the Apple logo (issue #43).
-//	com.apple.dasd: the Duet activity scheduler. PosterBoard makes its poster store (and with it
-//	the Home Screen's wallpaper) in a task dasd runs: without it a new Data volume has no
-//	wallpaper, ever.
-//	com.apple.assistantd: Siri's daemon. Without it the Spotlight app is told again and again
-//	that dictation's availability changed, and asks again each time: a processor kept busy
-//	for as long as iOS runs.
-//	com.apple.chronod: WidgetKit's timelines. Without it no widget has an entry to draw, and
-//	the Home Screen's and Today View's widgets stay blank (the GPU is not the cause: SwiftUI's
-//	RenderBox draws them on the CPU, RB_DISABLE_GPU=1). It keeps its eager RunAtLoad: see
-//	launchdEagerLabels.
-//	com.apple.locationd: CoreMotion's daemon. It serves apps' device motion (from the
-//	device motion HID service) and tells backboardd's orientation manager which way up the
-//	phone is held (from the device orientation one): without it the screen never turns with
-//	the phone and the Level does not move.
-//	com.apple.mobile.lockdown: lockdownd keeps the device's name (DeviceName in its
-//	data_ark.plist); Settings' About > Name sets it over /var/run/lockdown.sock, the local
-//	socket launchd makes for it, and without it a new name is not kept.
 var launchdReenabledLabels = []string{
 	"com.apple.videocodecd",
 	"com.apple.nanoregistryd",
@@ -288,13 +228,6 @@ var launchdReenabledLabels = []string{
 	"com.apple.mobile.lockdown",
 }
 
-// Poster (wallpaper) AppExtensions removed from launchd.plist's AppExtensions table:
-// PosterBoard starts one process per provider at boot, chosen or not, and on an 8 GB phone
-// that burst is a measurable share of the memory the boot ends with. MercuryPosterExtension
-// (the default) and the Legacy/Loading/Null fallbacks stay, as does whichever poster's
-// extension the Data volume has chosen (chosenPosterKeeps): with that one's extension gone
-// from the table the Home Screen would have no wallpaper (and a folder's backdrop, drawn from
-// it, blank). The auto-removable proxy apps stay aside (data.go).
 var launchdDisabledAppExtensions = []string{
 	"/System/Library/ExtensionKit/Extensions/AmbientPhotoFramePosterProvider.appex",
 	"/System/Library/ExtensionKit/Extensions/AvatarPosterExtension.appex",
@@ -308,24 +241,10 @@ var launchdDisabledAppExtensions = []string{
 	"/System/Library/PrivateFrameworks/ClockPoster.framework/PlugIns/ClockPosterExtension.appex",
 }
 
-// Daemons that keep their eager RunAtLoad through the prune. A client that asks for a Mach
-// service launchd only starts on demand gets an answer only if launchd can start it then;
-// the ones here are asked for before anything else is running that could.
-//
-//	com.apple.chronod: CHSIntentReference, which every Control widget builds while SpringBoard
-//	asks for its first entry (WidgetKit/ControlAction.swift:58). With chronod on demand, the
-//	initializer returns nil with no error to carry - "Can't create CHSIntentReference from
-//	StartTimerControlIntent: nilError" - and the widget traps at the same pc as the others:
-//	CalculatorWidget, BarcodeScannerWidgetExtension, WorldClockWidget and
-//	LauncherControlExtension, three rounds of four, and the Home Screen never gets an entry
-//	(issue #342, a Xiaomi 15 and a Galaxy S23 Ultra with the same twelve traps).
 var launchdEagerLabels = map[string]bool{
 	"com.apple.chronod": true,
 }
 
-// Core system daemons whose launchd.plist definitions stay completely untouched (eager
-// RunAtLoad/KeepAlive/LaunchEvents preserved). Includes hardware-adjacent daemons whose
-// clients spin-loop or stall backboardd if disabled or deferred.
 var launchdCoreKeepLabels = map[string]bool{
 	"com.apple.SpringBoard":                    true,
 	"com.apple.backboardd":                     true,
@@ -369,11 +288,6 @@ var launchdCoreKeepLabels = map[string]bool{
 	"dev.idroid.installd":                      true,
 }
 
-// pruneLaunchdCache rewrites /System/Library/xpc/launchd.plist (the firmware's sole job
-// cache) from a preserved .orig copy: core daemons stay untouched, disabled daemons are
-// removed from LaunchDaemons (so launchd never registers their MachServices or spawns them
-// on demand), and all other daemons lose eager RunAtLoad/KeepAlive/LaunchEvents while
-// keeping their MachServices intact so they still launch on demand.
 func pruneLaunchdCache(root string) error {
 	xpcDir := filepath.Join(root, "System/Library/xpc")
 	cachePath := filepath.Join(xpcDir, "launchd.plist")
@@ -384,9 +298,6 @@ func pruneLaunchdCache(root string) error {
 		return nil
 	}
 	if _, err := os.Stat(origPath); err == nil {
-		// No stamp shortcut here: the poster selection can change after the stamp was
-		// written, and the consistency check below (cache vs. current selection) is what
-		// decides whether the cache stands. See pruneLaunchdCache's body.
 	} else if os.IsNotExist(err) {
 		origBytes, err := os.ReadFile(cachePath)
 		if err != nil {
@@ -415,17 +326,11 @@ func pruneLaunchdCache(root string) error {
 
 	watch := isWatch(root)
 	keep := chosenPosterKeeps(root, doc)
-	// The cache stands only if it is this prune version's and still holds exactly the
-	// poster extensions the current selection keeps: when the user picks a different
-	// wallpaper after the cache was made, the next boot (fwprep job) remakes it from
-	// .orig with the new choice kept, instead of leaving the chosen poster pruned.
 	if b, err := os.ReadFile(stampPath); err == nil && string(b) == launchdPruneVersion &&
 		posterCacheConsistent(cachePath, keep) {
 		return nil
 	}
 	pruneLaunchdDocFor(doc, watch, keep)
-	// iDroid's own jobs go into the same write: a cache made again from .orig never stands
-	// without them, whatever happens after this. (They are built for the phone's system.)
 	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok && !watch {
 		ownJobs(root, lds)
 	}
@@ -440,8 +345,6 @@ func pruneLaunchdCache(root string) error {
 	return writeFileAtomic(stampPath, []byte(launchdPruneVersion))
 }
 
-// On a watch the system application is Carousel, and the daemons that keep a phone in
-// touch with its watch are the watch's own: they stay.
 var watchKeepLabels = map[string]bool{
 	"com.apple.Carousel": true,
 }
@@ -456,15 +359,11 @@ var watchOwnLabels = map[string]bool{
 	"com.apple.watchpresenced":             true,
 }
 
-// Disabled on a watch only: healthlited asserts the Mach timebase is the Apple chips' 125/3,
-// and here the guest reads the host's counter, whose rate is the host's. locationd: a watch's
-// registry has no motion sensors to serve (registry.go), and it was never run there.
 var watchDisabledLabels = []string{
 	"com.apple.healthlited",
 	"com.apple.locationd",
 }
 
-// isWatch says whether the root's firmware is watchOS (SystemVersion.plist's ProductName).
 func isWatch(root string) bool {
 	b, err := os.ReadFile(filepath.Join(root, "System/Library/CoreServices/SystemVersion.plist"))
 	if err != nil {
@@ -477,7 +376,6 @@ func isWatch(root string) bool {
 	return sv.ProductName == "Watch OS"
 }
 
-// disabledLabels are the labels disabled on the root's kind of device.
 func disabledLabels(watch bool) []string {
 	if !watch {
 		return launchdDisabledLabels
@@ -493,16 +391,6 @@ func disabledLabels(watch bool) []string {
 
 func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocFor(doc, false, nil) }
 
-// chosenPosterKeeps says which of the prunable poster extensions the Data volume has chosen
-// as its wallpaper (PosterBoard's preferences name the poster's extension by bundle
-// identifier or executable path, inside whatever structure it keeps them in): those stay in
-// the table, so the chosen wallpaper still draws.
-//
-// Fail-safe: a volume whose PosterBoard preferences exist but name no extension we recognize
-// (unreadable, or a selection recorded in a form the matcher does not know) keeps every
-// prunable provider — an unrecognized choice must not lose its wallpaper to this prune.
-// Only a volume with no PosterBoard preferences at all (fresh: the default
-// MercuryPosterExtension, not prunable, will be chosen) prunes the whole list.
 func chosenPosterKeeps(root string, doc map[string]any) map[string]bool {
 	keepAll := map[string]bool{}
 	for _, key := range launchdDisabledAppExtensions {
@@ -527,7 +415,7 @@ func chosenPosterKeeps(root string, doc map[string]any) map[string]bool {
 		}
 	}
 	if !anyFile {
-		return nil // fresh Data volume: nothing chosen yet, prune the list
+		return nil
 	}
 	if !anyParsed || len(prefs) == 0 {
 		return keepAll
@@ -546,13 +434,11 @@ func chosenPosterKeeps(root string, doc map[string]any) map[string]bool {
 		}
 	}
 	if len(keep) == 0 {
-		return keepAll // preferences exist, selection unrecognized: keep everything
+		return keepAll
 	}
 	return keep
 }
 
-// posterCacheConsistent says whether the cache at cachePath still holds exactly the prunable
-// poster extensions keep names (and nothing else of the prune list).
 func posterCacheConsistent(cachePath string, keep map[string]bool) bool {
 	raw, err := os.ReadFile(cachePath)
 	if err != nil {
@@ -609,7 +495,6 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]boo
 				delete(lds, key)
 				continue
 			}
-			// Keep MachServices (and all other attributes) so user-facing daemons start on demand.
 			delete(job, "RunAtLoad")
 			delete(job, "KeepAlive")
 			delete(job, "LaunchEvents")
@@ -624,7 +509,6 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]boo
 	}
 }
 
-// GuestFiles installs the bundled daemons in /usr/libexec before launchd starts.
 const installerJobKey = "/System/Library/LaunchDaemons/dev.idroid.installd.plist"
 const dnsJobKey = "/System/Library/LaunchDaemons/dev.idroid.dns.plist"
 const mdnsJobKey = "/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist"
@@ -640,12 +524,9 @@ func installerJob() map[string]any {
 	}
 }
 
-// ensureOwnJobs puts iDroid's daemons into /System/Library/xpc/launchd.plist where they are
-// missing or differ (`fwprep data`, and `fwprep job`, which the app runs before each boot).
-// pruneLaunchdCache puts them in too when it makes the cache again from the firmware's.
 func ensureOwnJobs(root string) error {
 	if isWatch(root) {
-		return nil // iDroid's daemons are built for the phone's system
+		return nil
 	}
 	cachePath := filepath.Join(root, "System/Library/xpc/launchd.plist")
 	raw, err := os.ReadFile(cachePath)
@@ -676,9 +557,6 @@ func ensureOwnJobs(root string) error {
 	return nil
 }
 
-// ownJobs puts iDroid's jobs into a cache's LaunchDaemons: the installer always, the DNS
-// stand-in where its binary is (and mDNSResponder then gives up its service). Says whether
-// anything changed.
 func ownJobs(root string, lds map[string]any) bool {
 	want := installerJob()
 	changed := !reflect.DeepEqual(lds[installerJobKey], want)
@@ -712,10 +590,6 @@ func jobCmd(args []string) error {
 	if *root == "" || fl.NArg() != 0 {
 		usage()
 	}
-	// A root prepared by an older fwprep gets this one's daemon lists without a firmware
-	// install. The disabled overrides first, then the cache, which is made again from .orig
-	// with iDroid's jobs in it and stamped only once written (pruneLaunchdCache does nothing
-	// where the stamp is this version): a step that fails leaves the next run to finish it.
 	if err := disableDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root)); err != nil {
 		return err
 	}

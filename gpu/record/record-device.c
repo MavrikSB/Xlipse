@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/* Records what a guest's driver reads of reims-vgpu's graphics device before it opens a
- * context, on the host this runs on: the registers a driver's start reads and the device info
- * the host wrote into the region. ikernel answers a guest's Metal bundle from the record where
- * no host is attached (kernel/gpu.cpp).
- *
- *   record-device OUT_FILE
- *
- * The driver takes none of the features the host offers from bit 3 (DRIVER_FEATURES stays 0),
- * as an ikernel that carries none of them out. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,15 +12,13 @@ static void raised(void *ctx, uint32_t vector) {
     (void)vector;
 }
 
-/* The record, little-endian: this header, then the RgfxDeviceInfo and the RgfxVideoCaps as the
- * region holds them at RGFX_DEVICE_INFO_OFFSET. */
 typedef struct {
-    uint32_t magic; /* "IGDV" */
+    uint32_t magic;
     uint32_t wire_version;
     uint64_t region_size;
-    uint64_t features;     /* FEATURES_LO, _HI as offered */
-    uint64_t taken;        /* DRIVER_FEATURES_LO, _HI as read back after DRIVER_READY */
-    uint32_t features_ext; /* FEATURES_EXT as offered */
+    uint64_t features;
+    uint64_t taken;
+    uint32_t features_ext;
     uint32_t device_info_size;
     uint32_t video_caps_size;
     uint32_t reserved;
@@ -71,7 +60,6 @@ int main(int argc, char **argv) {
     r.features = (uint64_t)rvg_graphics_device_mmio_read(d, RGFX_REG_FEATURES_HI) << 32 |
                  rvg_graphics_device_mmio_read(d, RGFX_REG_FEATURES_LO);
     r.features_ext = rvg_graphics_device_mmio_read(d, RGFX_REG_FEATURES_EXT);
-    /* The driver's start: reset, no feature taken, ready. */
     rvg_graphics_device_mmio_write_taking(d, RGFX_REG_STATUS, RGFX_STATUS_RESET);
     rvg_graphics_device_mmio_write_taking(d, RGFX_REG_STATUS, RGFX_STATUS_DRIVER_READY);
     if (rvg_graphics_device_mmio_read(d, RGFX_REG_STATUS) != RGFX_STATUS_DRIVER_READY) {

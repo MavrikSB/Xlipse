@@ -1,29 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The ABI tests (tests/abi): programs that record what the kernel answered, run on XNU and
-# under ikernel, whose records have to be the same. XNU's are kept in tests/abi/expected,
-# written on a Mac (the same sources built for macOS: its kernel is XNU as the firmware's
-# is); where ikernel means to differ, tests/abi/deviations.txt says so and why.
-# Needs scripts/build-guest.sh to have run (and scripts/build.sh, to run under ikernel).
-#   scripts/test-abi.sh [test...]          under ikernel (scripts/run.sh: ANDROID_SERIAL,
-#                                          IDROID_TARGET), against the kept records
-#   scripts/test-abi.sh xnu [test...]      on this Mac's XNU, against the kept records: what
-#                                          says they still hold (another macOS may differ)
-#   scripts/test-abi.sh record [test...]   on this Mac's XNU, writing the kept records
 cd "$(dirname "$0")/.."
 mode=ikernel
 case "$1" in xnu|record) mode=$1; shift ;; esac
 TESTS="$*"
 ALL=
 if [ -z "$TESTS" ]; then
-  ALL=--all  # every test there is: a deviation of none of them is one left behind
+  ALL=--all
   for src in tests/abi/*.c; do TESTS="$TESTS $(basename "${src%.c}")"; done
 fi
-# A test's records: its lines that begin with "@ ", without that.
 records() { tr -d '\r' | sed -n 's/^@ //p'; }
-# A test that did not end well has no record that counts, whatever it wrote before: its
-# file gets a last line that is no record of XNU's, and the comparison fails on it.
 ended() { [ "$1" = 0 ] || echo "exit status: $1" >> "$2"; }
 
 if [ "$mode" != ikernel ]; then
@@ -34,7 +21,6 @@ if [ "$mode" != ikernel ]; then
   for t in $TESTS; do
     [ -x "build/abi/xnu/$t" ] || { echo "no build/abi/xnu/$t (scripts/build-guest.sh)" >&2; exit 1; }
     if [ "$mode" = record ]; then
-      # The kept record is replaced only by a whole one: a test that ends early leaves it.
       "build/abi/xnu/$t" > "$out/$t.txt.new" 2>&1; status=$?
       records < "$out/$t.txt.new" > "$out/$t.txt.records"
       rm -f "$out/$t.txt.new"

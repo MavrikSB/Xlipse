@@ -34,10 +34,6 @@ namespace {
 
 struct CacheMapping { uint64_t addr, size, file_off; uint32_t max_prot, init_prot; };
 
-// Pre-parsed shared cache layout captured during the first full map_shared_cache() and
-// inherited across fork(). Read-only/RX subcache segments + the read-only dynamic region
-// stay mapped across exec_image(); only the writable segments (3 .dylddata files on iOS
-// 27) are remapped fresh per process.
 constexpr int kMaxWrFiles = 64;
 constexpr int kMaxWrMaps = 256;
 constexpr int kMaxRoRanges = 256;
@@ -50,7 +46,6 @@ struct WrMap {
 
 char g_cache_dir[256];
 
-// The cache's main file as the guest names it: in g_cache_dir, wherever that is.
 const char* cache_guest_path() {
   static char p[320];
   snprintf(p, sizeof p, "%s/dyld_shared_cache_arm64e", g_cache_dir);
@@ -105,9 +100,6 @@ void map_cache_file(const char* host_path, bool first) {
     CacheMapping cm{rd<uint64_t>(m), rd<uint64_t>(m + 8), rd<uint64_t>(m + 16),
                     rd<uint32_t>(m + 24), rd<uint32_t>(m + 28)};
     if (!vm::range_in_guest(cm.addr, cm.size)) fatal("cache mapping %#llx outside the guest", (unsigned long long)cm.addr);
-    // __TPRO_CONST and __DATA_CONST start read-only; dyld makes them writable with
-    // mprotect when it must. TPRO hardware is not there: dyld is told so (no
-    // dyld_hw_tpro in apple[]).
     void* r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, to_host_prot(cm.init_prot),
                    MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(cm.file_off));
     if (r == MAP_FAILED) fatal("map %s @%#llx: %s", host_path, (unsigned long long)cm.addr, strerror(errno));
@@ -141,25 +133,19 @@ void map_cache_file(const char* host_path, bool first) {
   }
   if (first) {
     memcpy(g_cache.uuid, hdr + 0x58, 16);
-    // dyldInCacheMH / dyldInCacheEntry (dyld_cache_header offsets 0x78/0x80, dyld-1378)
     g_cache.dyld_mh = rd<uint64_t>(hdr + 0x78);
     g_cache.dyld_entry = rd<uint64_t>(hdr + 0x80);
-    g_cache.size = rd<uint64_t>(hdr + 0xE8);  // sharedRegionSize
+    g_cache.size = rd<uint64_t>(hdr + 0xE8);
     g_cache.dynamic_offset = rd<uint64_t>(hdr + 0x1F0);
     g_cache.dynamic_size = rd<uint64_t>(hdr + 0x1F8);
     struct stat st;
     fstat(fd, &st);
-    // As the guest's stat reports it: dyld compares the two.
     g_cache.dev = static_cast<uint32_t>(trap::volume_dev(host_path));
     g_cache.ino = st.st_ino;
   }
   close(fd);
 }
 
-// The cache's dynamic region: on iOS launchd's dyld builds it and the kernel copies it
-// next to the cache. Layout (dyld-1378 DynamicRegion, v3): magic[16], FileIdTuple
-// {fsid_t, fsobj_id_t}, u32 osCryptexPathOffset, u32 cachePathOffset, u64 pad,
-// u128 systemWideFunctionVariantFlags, u128 processorFunctionVariantFlags; strings after.
 void make_dynamic_region(const char* guest_dir) {
   if (!g_cache.dynamic_offset || !g_cache.dynamic_size) return;
   uint64_t addr = g_cache.base + g_cache.dynamic_offset;
@@ -174,7 +160,6 @@ void make_dynamic_region(const char* guest_dir) {
   uint32_t objid[2] = {static_cast<uint32_t>(g_cache.ino), static_cast<uint32_t>(g_cache.ino >> 32)};
   memcpy(p + 16, fsid, 8);
   memcpy(p + 24, objid, 8);
-  // The OS cryptex's path is empty where the cache is on the System volume (watchOS).
   static const char kCryptex[] = "/System/Cryptexes/OS";
   bool cryptex = strncmp(guest_dir, kCryptex, sizeof kCryptex - 1) == 0;
   uint32_t cryptex_off = 80;
@@ -187,17 +172,12 @@ void make_dynamic_region(const char* guest_dir) {
   register_file(g_cache.dev, g_cache.ino, cache_guest_path());
 }
 
-// Where there is a GPU, the window server composites with Metal as it does on a phone:
-// the two functions of QuartzCore that fwprep turned to the CPU renderer in the cache's
-// file (codePatches in tools/fwprep/cache.go) get their first instructions back, in this
-// process's copy of the pages. A word that is neither the patch's nor the original's is
-// another cache: left alone.
 void restore_metal_compositor() {
   struct Word { uint64_t addr; uint32_t patched, original; };
   static const Word kWords[] = {
-      {0x184301BB4, 0x140DBE09, 0xD503237F},  // AccelServer::renderer: b sw_renderer / pacibsp
-      {0x1846BA540, 0xD2800000, 0xD503237F},  // CAMetalContextCreate: mov x0, #0 / pacibsp
-      {0x1846BA544, 0xD65F03C0, 0xA9BE4FF4},  //   ret / stp x20, x19, [sp, #-0x20]!
+      {0x184301BB4, 0x140DBE09, 0xD503237F},
+      {0x1846BA540, 0xD2800000, 0xD503237F},
+      {0x1846BA544, 0xD65F03C0, 0xA9BE4FF4},
   };
   for (const Word& w : kWords) {
     auto* p = reinterpret_cast<uint32_t*>(w.addr);
@@ -211,15 +191,6 @@ void restore_metal_compositor() {
       fatal("cache code at %#llx: %s", (unsigned long long)w.addr, strerror(errno));
 }
 
-// The same for a cache whose patches fwprep keeps a list of its own for (a watch's: the
-// window server's two, and the face gallery left empty): fwprep wrote what its patches
-// replaced into a file beside the cache when it prepared this firmware (restoreFile in
-// tools/fwprep/cache.go: "uuid HEX", then "ADDRESS WORD" a line), and those words go back, in
-// this process's copy of the pages. Nothing of the firmware is in ikernel for it. The file
-// must be this cache's, by the UUID in the cache's header; a root without one (prepared
-// before fwprep kept it) stays as it is, drawn on the CPU. Where the window server is kept
-// from the GPU (--gpu-not backboardd: a GPU that draws for the apps alone), the words are
-// those of fwprep's second file, which has all but the window server's (appsRestoreFile).
 void restore_replaced_words(const char* host_dir) {
   char p[path::kMax];
   snprintf(p, sizeof p, "%s/%s", host_dir,
@@ -271,46 +242,35 @@ void restore_replaced_words(const char* host_dir) {
   logf("ikernel: %d words of the cache restored for the GPU (%s)", count, p);
 }
 
-// Every iPhone's counter runs at 24 MHz, and the firmware's audio libraries were built
-// knowing it: they turn mach_absolute_time() into seconds with a constant, 1/24000000, where
-// other code asks mach_timebase_info. Where the guest's clock has another rate (the host's
-// counter: 13, 19.2, 24, 38.4 or 1000 MHz) the two disagree. The haptic synthesizer takes its own
-// time from the constant and an event's from the timebase: at 13 MHz every event is in its
-// future, and none ever plays. The constants, literals each library keeps one of, get the
-// clock's rate, in this process's copy of the pages (its children inherit it). The addresses
-// are the known cache's, the literals of these values that the code next to them converts a
-// time with; where one holds another value the cache is another, and none is touched. Not a
-// patch of fwprep's (codePatches): the value is the device's that runs the system, and a
-// cache may be prepared on another machine.
 void set_counter_rate() {
   constexpr double kPhoneRate = 24000000.0;
   const double rate = static_cast<double>(commpage::frequency());
   if (rate == kPhoneRate) return;
   static const uint64_t kSecondsPerTick[] = {
-      0x19F1C62F0,  // AudioToolboxCore
-      0x1B2551B70,  // AudioToolbox (the haptic server and its synthesizer)
-      0x1C1260F88,  // AVFAudio
-      0x206EEF170,  // libAudioDSP
-      0x20DB734B0,  // PHASE
-      0x2265294A8,  // libEmbeddedSystemAUs
-      0x22BEA84B8,  // CoreAudio
-      0x22C2318F8,  // VoiceProcessor
-      0x22C306EC0,  // CoreHaptics
-      0x24BC61C90,  // CoreMIDI
-      0x2833A3D10,  // GameControllerServer
-      0x2C69B7320,  // libAudioDSPCore
+      0x19F1C62F0,
+      0x1B2551B70,
+      0x1C1260F88,
+      0x206EEF170,
+      0x20DB734B0,
+      0x2265294A8,
+      0x22BEA84B8,
+      0x22C2318F8,
+      0x22C306EC0,
+      0x24BC61C90,
+      0x2833A3D10,
+      0x2C69B7320,
   };
   static const uint64_t kTicksPerSecond[] = {
-      0x19F1C5EF0,  // AudioToolboxCore
-      0x1B2551A20,  // AudioToolbox
-      0x1C1260F90,  // AVFAudio
-      0x206EEFDD0,  // libAudioDSP
-      0x2070822E8,  // AudioDSPGraph
-      0x20DB73500,  // PHASE
-      0x226528FE8,  // libEmbeddedSystemAUs
-      0x22BEA82F8,  // CoreAudio
-      0x22C231B98,  // VoiceProcessor
-      0x2C0DB7CD8,  // caulk
+      0x19F1C5EF0,
+      0x1B2551A20,
+      0x1C1260F90,
+      0x206EEFDD0,
+      0x2070822E8,
+      0x20DB73500,
+      0x226528FE8,
+      0x22BEA82F8,
+      0x22C231B98,
+      0x2C0DB7CD8,
   };
   auto holds = [](uint64_t addr, double v) {
     return vm::range_in_guest(addr, sizeof v) && !vm::is_free(addr, sizeof v) &&
@@ -331,10 +291,10 @@ void set_counter_rate() {
   for (uint64_t a : kTicksPerSecond) put(a, rate);
 }
 
-constexpr uint32_t kSvcInsn = 0xD4001001u;           // svc #0x80
+constexpr uint32_t kSvcInsn = 0xD4001001u;
 constexpr uint32_t kMrsTpidrMask = 0xFFFFFFE0u;
-constexpr uint32_t kMrsTpidrEl0 = 0xD53BD040u;       // mrs xN, tpidr_el0
-constexpr uint32_t kMovFromXzr = 0xAA1F03E0u;        // mov xN, xzr
+constexpr uint32_t kMrsTpidrEl0 = 0xD53BD040u;
+constexpr uint32_t kMovFromXzr = 0xAA1F03E0u;
 
 bool encode_b(uint64_t from, uint64_t to, uint32_t* out) {
   int64_t delta = static_cast<int64_t>(to - from);
@@ -346,17 +306,15 @@ bool encode_b(uint64_t from, uint64_t to, uint32_t* out) {
 }
 
 bool is_safe_svc_next(uint32_t next) {
-  return next == 0xD65F03C0u ||                      // ret
-         next == 0xD65F0FFFu ||                      // retab
-         next == 0xD65F0BFFu ||                      // retaa
-         (next & 0xFF00001Fu) == 0x54000003u ||      // b.lo
-         (next & 0xFF00001Fu) == 0x54000002u;        // b.hs
+  return next == 0xD65F03C0u ||
+         next == 0xD65F0FFFu ||
+         next == 0xD65F0BFFu ||
+         (next & 0xFF00001Fu) == 0x54000003u ||
+         (next & 0xFF00001Fu) == 0x54000002u;
 }
 
-// Finds a free guest range of `len` bytes in the shared region within ARM64 `b` range
-// (±120 MiB) of every address in [lo, hi).
 uint64_t alloc_trampoline_near(uint64_t lo, uint64_t hi, uint64_t len) {
-  constexpr uint64_t kMaxSpan = 0x07800000ull;  // 120 MiB (< 128 MiB B limit)
+  constexpr uint64_t kMaxSpan = 0x07800000ull;
   uint64_t up_start = vm::round_up(hi);
   uint64_t up_end = lo + kMaxSpan;
   if (up_start < vm::kSharedRegionBase) up_start = vm::kSharedRegionBase;
@@ -375,12 +333,6 @@ uint64_t alloc_trampoline_near(uint64_t lo, uint64_t hi, uint64_t len) {
   return 0;
 }
 
-// Builds a userspace fast-svc trampoline page at `tramp` (size `tramp_len`) for `sites`.
-// Layout:
-//   +0x00..+0x17: shared 6-insn dispatcher (saves x15, loads pc_table[i] into fast_uc.pc, br host)
-//   +0x18..+0x1F: .quad &idroid_fast_svc_entry
-//   +0x20..      : N * 16-byte per-site thunks (mrs x17,tpidr_el0; str x16,[x17,#72]; movz x16,#i; b +0)
-//   +pc_table_off: N * 8-byte return PCs (sites[i] + 4)
 bool emit_svc_trampoline(uint64_t tramp, uint64_t tramp_len, const std::vector<uint64_t>& sites) {
   if (sites.empty() || sites.size() > 65535) return false;
   uint64_t pc_table_off = 0x20 + sites.size() * 16;
@@ -398,21 +350,21 @@ bool emit_svc_trampoline(uint64_t tramp, uint64_t tramp_len, const std::vector<u
                                                         __builtin_offsetof(ucontext_t, uc_mcontext) +
                                                         __builtin_offsetof(mcontext_t, pc));
   uint32_t imm_adr = static_cast<uint32_t>(pc_table_off - 4);
-  w[0] = 0xF9000000u | ((kOffTmp15 / 8) << 10) | (17u << 5) | 15u;  // str x15, [x17, #TH_TMP15]
-  w[1] = 0x10000000u | ((imm_adr & 3u) << 29) | (((imm_adr >> 2) & 0x7FFFFu) << 5) | 15u;  // adr x15, pc_table
-  w[2] = 0xF87079F0u;  // ldr x16, [x15, x16, lsl #3]
-  w[3] = 0xF9000000u | ((kOffFastPc / 8) << 10) | (17u << 5) | 16u;  // str x16, [x17, #TH_FAST_PC]
-  w[4] = 0x58000000u | (2u << 5) | 16u;  // ldr x16, [pc, #8] (+0x18)
-  w[5] = 0xD61F0200u;  // br x16
+  w[0] = 0xF9000000u | ((kOffTmp15 / 8) << 10) | (17u << 5) | 15u;
+  w[1] = 0x10000000u | ((imm_adr & 3u) << 29) | (((imm_adr >> 2) & 0x7FFFFu) << 5) | 15u;
+  w[2] = 0xF87079F0u;
+  w[3] = 0xF9000000u | ((kOffFastPc / 8) << 10) | (17u << 5) | 16u;
+  w[4] = 0x58000000u | (2u << 5) | 16u;
+  w[5] = 0xD61F0200u;
   uint64_t host_entry = reinterpret_cast<uint64_t>(&idroid_fast_svc_entry);
   memcpy(reinterpret_cast<void*>(tramp + 0x18), &host_entry, 8);
 
   for (size_t i = 0; i < sites.size(); ++i) {
     uint64_t t_addr = tramp + 0x20 + i * 16;
     uint32_t* tw = reinterpret_cast<uint32_t*>(t_addr);
-    tw[0] = kMrsTpidrEl0 | 17u;  // mrs x17, tpidr_el0
-    tw[1] = 0xF9000000u | ((kOffTmp16 / 8) << 10) | (17u << 5) | 16u;  // str x16, [x17, #TH_TMP16]
-    tw[2] = 0xD2800000u | (static_cast<uint32_t>(i) << 5) | 16u;  // movz x16, #i
+    tw[0] = kMrsTpidrEl0 | 17u;
+    tw[1] = 0xF9000000u | ((kOffTmp16 / 8) << 10) | (17u << 5) | 16u;
+    tw[2] = 0xD2800000u | (static_cast<uint32_t>(i) << 5) | 16u;
     if (!encode_b(t_addr + 12, tramp, &tw[3])) {
       munmap(mem, tramp_len);
       return false;
@@ -449,13 +401,10 @@ void patch_pages_words(std::vector<std::pair<uint64_t, uint32_t>>& patches) {
   }
 }
 
-// Rewrites `mrs xN, tpidr_el0` -> `mov xN, xzr` (so TPIDR_EL0 can hold ThreadHost* in
-// guest mode) and redirects `svc #0x80` in libsystem_kernel.dylib and in-cache dyld to
-// userspace trampolines, bypassing seccomp/SIGSYS on >99% of guest traps.
 void patch_shared_cache_fast_svc() {
   const uint64_t base = g_cache.base;
   if (!base) return;
-  uint32_t images[2];  // imagesOffset, imagesCount
+  uint32_t images[2];
   memcpy(images, reinterpret_cast<const void*>(base + 0x1c0), sizeof images);
   if (images[1] > 20000) return;
 
@@ -483,7 +432,7 @@ void patch_shared_cache_fast_svc() {
     for (uint32_t at = 0, k = 0; k < mh[4] && at + 8 <= mh[5]; ++k) {
       uint32_t cmd = rd<uint32_t>(cmds + at), len = rd<uint32_t>(cmds + at + 4);
       if (len < 8 || len > mh[5] - at) break;
-      if (cmd == 0x19 && len >= 72) {  // LC_SEGMENT_64
+      if (cmd == 0x19 && len >= 72) {
         uint32_t initprot = rd<uint32_t>(cmds + at + 60);
         uint32_t nsects = rd<uint32_t>(cmds + at + 64);
         if (initprot & 4) {
@@ -534,13 +483,13 @@ void patch_shared_cache_fast_svc() {
   ILOG(kLoad, "fast-svc: patched %zu svc + %zu tpidr_el0 sites in shared cache", total_svc, total_tpidr);
 }
 
-}  // namespace
+}
 
 namespace {
 struct KnownFile { uint64_t dev, ino; char path[256]; };
 KnownFile g_known[16];
 int g_nknown;
-}  // namespace
+}
 
 void register_file(uint64_t dev, uint64_t ino, const char* guest_path) {
   if (g_nknown < 16) {
@@ -558,7 +507,6 @@ const char* known_path(uint64_t dev, uint64_t ino) {
 }
 
 const char* shared_cache_dir() {
-  // iOS keeps the cache in the OS cryptex; watchOS has none and keeps it on the System volume.
   static const char* const kDirs[] = {"/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
                                       "/System/Library/Caches/com.apple.dyld"};
   static const char* found = nullptr;
@@ -670,8 +618,6 @@ void reset_and_map_shared_cache(const char* guest_dir) {
 }
 
 void rewrite_tpidrro(uint64_t addr, uint64_t len) {
-  // mrs xN, tpidrro_el0 -> mov xN, x18 (guest thread pointer lives in x18);
-  // mrs xN, tpidr_el0   -> mov xN, xzr (guest CPU 0; TPIDR_EL0 holds ThreadHost*).
   auto* w = reinterpret_cast<uint32_t*>(addr);
   uint64_t n = len / 4, hits = 0;
   for (uint64_t i = 0; i < n; ++i) {
@@ -700,14 +646,13 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   if (pread(fd, hdr, 32, 0) != 32 || rd<uint32_t>(hdr) != 0xFEEDFACF ||
       rd<uint32_t>(hdr + 4) != 0x0100000C || rd<uint32_t>(hdr + 12) != filetype) {
     close(fd);
-    return 8;  // ENOEXEC
+    return 8;
   }
   uint32_t ncmds = rd<uint32_t>(hdr + 16), sizeofcmds = rd<uint32_t>(hdr + 20);
   uint8_t* cmds = static_cast<uint8_t*>(alloca(sizeofcmds));
   if (pread(fd, cmds, sizeofcmds, 32) != static_cast<ssize_t>(sizeofcmds)) { close(fd); return 8; }
   uint64_t mh = 0, entry = 0;
   const long host_page = sysconf(_SC_PAGESIZE);
-  // dyld is linked at 0: slide it to a free range above the executable, as XNU does.
   uint64_t slide = 0, dyld_tramp = 0;
   if (filetype == 7) {
     uint64_t total = 0;
@@ -725,10 +670,10 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   }
   for (uint32_t i = 0, off = 0; i < ncmds; ++i) {
     uint32_t cmd = rd<uint32_t>(cmds + off), size = rd<uint32_t>(cmds + off + 4);
-    if (cmd == 0x5 /* LC_UNIXTHREAD */ && rd<uint32_t>(cmds + off + 8) == 6 /* ARM_THREAD_STATE64 */) {
-      entry = rd<uint64_t>(cmds + off + 16 + 32 * 8) + slide;  // pc after x0..x28, fp, lr, sp
+    if (cmd == 0x5 && rd<uint32_t>(cmds + off + 8) == 6 ) {
+      entry = rd<uint64_t>(cmds + off + 16 + 32 * 8) + slide;
     }
-    if (cmd == 0x19 /* LC_SEGMENT_64 */) {
+    if (cmd == 0x19 ) {
       const uint8_t* c = cmds + off;
       char name[17] = {};
       memcpy(name, c + 8, 16);
@@ -748,7 +693,6 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
           if (initprot & 4) {
             rewrite_tpidrro(vmaddr, filesize);
             if (filetype == 7 && dyld_tramp) {
-              // Rewrite standalone /usr/lib/dyld's svc #0x80 sites to the adjacent trampoline page.
               auto* w = reinterpret_cast<uint32_t*>(vmaddr);
               uint64_t nw = filesize / 4;
               std::vector<uint64_t> sites;
@@ -768,7 +712,7 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
                                         reinterpret_cast<char*>(vmaddr + filesize));
                 ILOG(kLoad, "fast-svc: patched %zu svc sites in dyld @%#llx", sites.size(),
                      (unsigned long long)dyld_tramp);
-                dyld_tramp = 0;  // consumed
+                dyld_tramp = 0;
               }
             }
           }
@@ -803,12 +747,11 @@ int map_dylinker(const char* guest_path, Image* out) { return map_macho(guest_pa
 
 uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const char* const* argv,
                      const char* const* envp, uint64_t* stack_lo, uint64_t* stack_hi, uint32_t main_thread_port) {
-  // iOS: a 1 MiB main stack just below the shared region's neighbourhood; we take 8 MiB.
   constexpr uint64_t kSize = 8 << 20;
   constexpr uint64_t kTop = 0x170000000ull;
   uint64_t lo = kTop - kSize;
   if (!vm::is_free(lo - vm::kPage, kSize + vm::kPage)) fatal("stack range taken");
-  vm::mark(lo - vm::kPage, kSize + vm::kPage, true);  // guard page stays PROT_NONE
+  vm::mark(lo - vm::kPage, kSize + vm::kPage, true);
   if (mmap(reinterpret_cast<void*>(lo), kSize, PROT_READ | PROT_WRITE,
            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
     fatal("stack: %s", strerror(errno));
@@ -838,7 +781,6 @@ uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const c
   int nenv = 0;
   while (envp && envp[nenv]) ++nenv;
 
-  // Strings at the top, then the pointer block below them.
   uint64_t sp = kTop;
   auto push_str = [&](const char* s) {
     size_t n = strlen(s) + 1;
@@ -863,4 +805,4 @@ uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const c
   return sp;
 }
 
-}  // namespace idroid::loader
+}

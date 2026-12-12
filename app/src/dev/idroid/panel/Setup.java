@@ -21,32 +21,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * What the first-run guide (SetupActivity) checks, and what it remembers: whether this
- * device can run iOS at all, whether Android would stop iOS's processes, and whether the
- * guide has been gone through.
- */
 final class Setup {
     private static final String PREFS = "setup";
     private static final String DONE = "done", PHANTOM_ADB = "phantom-adb";
 
-    /**
-     * Free storage the whole installation needs, measured where the firmware goes: the
-     * download, the images it holds and the files unpacked from them, at the most at once.
-     */
     static long storageNeededWhole(Context c) {
         return Device.current(c).storageNeeded;
     }
 
-    /** From an IPSW already on the phone: the same, less the download, which is read in place. */
     static long storageNeededLocal(Context c) {
         return storageNeededWhole(c) - FirmwareDownload.total(c);
     }
-    /** Less memory than an 8 GB device reports (part of it is the kernel's and the GPU's). */
     static final long MEMORY_RECOMMENDED = 7L << 30;
-    /** The processor's features ikernel needs (README): LSE atomics. */
     private static final String[] CPU_REQUIRED = {"atomics"};
-    /** Those it can do without: rewritten in the shared cache, the rest done in software. */
     private static final String[] CPU_EMULATED = {"lrcpc", "jscvt", "paca", "pacg"};
 
     private Setup() { }
@@ -55,11 +42,6 @@ final class Setup {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /**
-     * Should the app open the guide instead of booting? Not where a computer set the device
-     * up (scripts/demo.sh, which leaves `setup-by-script` beside the root): it did what the
-     * guide does, and the scripts that open the app expect iOS.
-     */
     static boolean needed(Context c) {
         if (!Kernel.hasFirmware(c)) return true;
         if (new File(Kernel.home(c), "setup-by-script").exists()) return false;
@@ -70,23 +52,14 @@ final class Setup {
         prefs(c).edit().putBoolean(DONE, true).apply();
     }
 
-    /**
-     * The first boot of a Data volume builds the LaunchServices database and Home Screen
-     * layout. SpringBoard writes IconState.plist once it reaches the Home Screen.
-     */
     static boolean firstBoot(Context c) {
-        if (Device.current(c) != Device.PHONE) return false;  // no SpringBoard, and no such wait
+        if (Device.current(c) != Device.PHONE) return false;
         return !new File(Kernel.home(c), "root/private/var/mobile/Library/SpringBoard/IconState.plist").exists();
     }
 
-    // ---- the device ----
-
     static final class CpuCheck {
-        /** null where every required feature is there; else the missing ones, or "" for a processor not 64-bit ARM. */
         final String missingRequired;
-        /** The features done without, or null. */
         final String emulated;
-        /** Pointer authentication: its keys need Linux 5.13. null where it cannot be read. */
         final Boolean pauth;
 
         CpuCheck(String missingRequired, String emulated, Boolean pauth) {
@@ -108,7 +81,7 @@ final class Setup {
                 break;
             }
         } catch (IOException e) {
-            return new CpuCheck(null, null, null);  // unknown: do not assume PAuth
+            return new CpuCheck(null, null, null);
         }
         if (have.isEmpty()) return new CpuCheck(null, null, null);
         return new CpuCheck(missingFeatures(have, CPU_REQUIRED), missingFeatures(have, CPU_EMULATED),
@@ -122,31 +95,61 @@ final class Setup {
         return missing.length() > 0 ? missing.toString() : null;
     }
 
+    static synchronized String xclipse() {
+        if (xclipseKnown) return xclipseGpu;
+        xclipseKnown = true;
+        String soc = Build.VERSION.SDK_INT >= 31 ? Build.SOC_MANUFACTURER : "";
+        String hw = Build.HARDWARE == null ? "" : Build.HARDWARE.toLowerCase(Locale.ROOT);
+        boolean exynos = "samsung".equalsIgnoreCase(soc) || hw.startsWith("s5e") || hw.startsWith("exynos");
+        if (!exynos) return null;
+        String gpu = glRenderer();
+        xclipseGpu = gpu != null && gpu.toLowerCase(Locale.ROOT).contains("xclipse") ? gpu : null;
+        return xclipseGpu;
+    }
+
+    private static boolean xclipseKnown;
+    private static String xclipseGpu;
+
+    private static String glRenderer() {
+        android.opengl.EGLDisplay d = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+        if (d == android.opengl.EGL14.EGL_NO_DISPLAY || !android.opengl.EGL14.eglInitialize(d, null, 0, null, 0)) return null;
+        android.opengl.EGLContext ctx = android.opengl.EGL14.EGL_NO_CONTEXT;
+        android.opengl.EGLSurface surf = android.opengl.EGL14.EGL_NO_SURFACE;
+        try {
+            int[] attrs = {android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                    android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT, android.opengl.EGL14.EGL_NONE};
+            android.opengl.EGLConfig[] cfg = new android.opengl.EGLConfig[1];
+            int[] n = new int[1];
+            if (!android.opengl.EGL14.eglChooseConfig(d, attrs, 0, cfg, 0, 1, n, 0) || n[0] < 1) return null;
+            ctx = android.opengl.EGL14.eglCreateContext(d, cfg[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                    new int[] {android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE}, 0);
+            surf = android.opengl.EGL14.eglCreatePbufferSurface(d, cfg[0],
+                    new int[] {android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE}, 0);
+            if (ctx == android.opengl.EGL14.EGL_NO_CONTEXT || surf == android.opengl.EGL14.EGL_NO_SURFACE
+                    || !android.opengl.EGL14.eglMakeCurrent(d, surf, surf, ctx)) return null;
+            return android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+        } finally {
+            android.opengl.EGL14.eglMakeCurrent(d, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE,
+                    android.opengl.EGL14.EGL_NO_CONTEXT);
+            if (surf != android.opengl.EGL14.EGL_NO_SURFACE) android.opengl.EGL14.eglDestroySurface(d, surf);
+            if (ctx != android.opengl.EGL14.EGL_NO_CONTEXT) android.opengl.EGL14.eglDestroyContext(d, ctx);
+        }
+    }
+
     static String kernelRelease() {
         return Os.uname().release;
     }
 
-    /**
-     * The Linux release ikernel needs, as 5.x: 5.13 where the processor has pointer
-     * authentication (PR_PAC_SET_ENABLED_KEYS turns its keys off), 5.10 otherwise: what else
-     * ikernel uses is older (pidfd_getfd, 5.6, with a fallback). Unknown counts as 5.13:
-     * that is the version the fallback below needs. Not tried below 6.1.
-     */
     static int kernelMinor(Boolean pauth) {
         return Boolean.FALSE.equals(pauth) ? 10 : 13;
     }
 
     static boolean kernelOk(Boolean pauth) {
         if (Boolean.FALSE.equals(pauth)) return kernelVersionOk(kernelMinor(false));
-        // 5.13+, or a kernel with the prctl backported (Android 5.10 GKI). No key is
-        // selected, so this process's key state does not change.
         try {
-            Os.prctl(60 /* PR_PAC_SET_ENABLED_KEYS */, 0, 0, 0, 0);
+            Os.prctl(60 , 0, 0, 0, 0);
             return true;
         } catch (ErrnoException e) {
-            // Where the features could not be read, a failed probe is not proof of a PAuth
-            // CPU: a non-PAuth 5.13 kernel passes this probe with EINVAL too. Keep the
-            // version fallback there; a known-PAuth CPU with no prctl is a real failure.
             return pauth == null && kernelVersionOk(kernelMinor(true));
         }
     }
@@ -171,21 +174,15 @@ final class Setup {
         return new StatFs(Kernel.home(c).getPath()).getAvailableBytes();
     }
 
-    /**
-     * Free storage still needed to download and install the firmware: storageNeededWhole less
-     * what is already in the firmware directory, floored at storageNeededLocal for unpacking.
-     */
     static long storageNeeded(Context c) {
         long have = Math.max(0L, Math.min(FirmwareDownload.have(c), FirmwareDownload.total(c)));
         return storageNeededWhole(c) - have;
     }
 
-    /** For testing the guide on a device without the room: a file `setup-ignore-space` beside the root. */
     static boolean storageOk(Context c) {
         return storageOk(c, storageNeeded(c));
     }
 
-    /** Room to install from an IPSW on the phone (storageNeededLocal). */
     static boolean storageOkLocal(Context c) {
         return storageOk(c, storageNeededLocal(c));
     }
@@ -195,26 +192,13 @@ final class Setup {
                 || new File(Kernel.home(c), "setup-ignore-space").exists();
     }
 
-    // ---- what would stop iOS ----
-
     enum Phantom {
-        /** Android before 12: no limit. */
         NONE,
-        /** The limit's monitor is off (Developer options, or `settings put`). */
         OFF,
-        /** The user lifted the limit with ADB (device_config, which an app cannot read). */
         ADB,
         ON
     }
 
-    /**
-     * Android 12 on stops an app's child processes beyond 32 ("phantom processes"), while its
-     * feature flag settings_enable_monitor_phantom_procs is on. The flag is read as Android's
-     * FeatureFlagUtils reads it: the global setting, else the property Developer options'
-     * switch ("Disable child process restrictions", Android 14) writes, else on. The limit
-     * itself (device_config activity_manager max_phantom_processes, what scripts/demo.sh
-     * raises) cannot be read by an app: the user tells.
-     */
     static Phantom phantom(Context c) {
         if (Build.VERSION.SDK_INT < 31) return Phantom.NONE;
         final String flag = "settings_enable_monitor_phantom_procs";
@@ -222,18 +206,12 @@ final class Setup {
         try {
             v = Settings.Global.getString(c.getContentResolver(), flag);
         } catch (RuntimeException e) {
-            // not readable by this app
         }
         if (v == null || v.isEmpty()) v = property("persist.sys.fflag.override." + flag);
         if (!flagOn(v)) return Phantom.OFF;
         return prefs(c).getBoolean(PHANTOM_ADB, false) ? Phantom.ADB : Phantom.ON;
     }
 
-    /**
-     * A feature flag as Android's FeatureFlagUtils reads it: set, it is on only if it says
-     * "true" (any case); unset, it is the flag's default, and the phantom monitor's is on.
-     * So "0" - which some ROMs' settings and ADB recipes write - is off, as Android takes it.
-     */
     private static boolean flagOn(String v) {
         return v == null || v.isEmpty() || Boolean.parseBoolean(v);
     }
@@ -242,13 +220,11 @@ final class Setup {
         prefs(c).edit().putBoolean(PHANTOM_ADB, true).apply();
     }
 
-    /** What the user runs on a computer to lift the limit (scripts/demo.sh does the same). */
     static final String PHANTOM_ADB_COMMANDS =
             "adb shell device_config set_sync_disabled_for_tests persistent\n"
             + "adb shell device_config put activity_manager max_phantom_processes 2147483647\n"
             + "adb shell settings put global settings_enable_monitor_phantom_procs false";
 
-    /** Developer options are on (the switch to lift the limit is among them). */
     static boolean developerOptions(Context c) {
         return Settings.Global.getInt(c.getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0;
     }
@@ -271,9 +247,6 @@ final class Setup {
         }
     }
 
-    // ---- words ----
-
-    /** In decimal units, as Android's own storage settings count. */
     static String bytes(long n) {
         if (n >= 1_000_000_000L) return String.format(Locale.ROOT, "%.1f GB", n / 1e9);
         if (n >= 1_000_000L) return String.format(Locale.ROOT, "%.0f MB", n / 1e6);

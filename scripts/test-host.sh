@@ -1,10 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Builds and runs the host-side tests (tests/host) on the device, or on this machine with
-# IDROID_TARGET=local (scripts/device.sh). Only there may a build/host/ binary brought from
-# another machine's build be run, where there is no NDK (it has none for arm64 Linux).
-#   scripts/test-host.sh [build]    build: only builds (for another machine to run)
 set -e
 cd "$(dirname "$0")/.."
 export ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"
@@ -34,7 +30,6 @@ elif [ ! -f build/host/locktest ] || [ ! -f build/host/pathtest ] || [ ! -f buil
   echo "test-host.sh: no NDK ($NDK) and no build/host binaries from another machine" >&2
   exit 1
 fi
-# fdtest and xattrtest need nothing of Android: without the NDK, this machine builds them.
 if [ "$TARGET" = local ] && [ ! -x build/host/fdtest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
     tests/host/fdtest.cpp kernel/bsd_fd.cpp kernel/darwin.cpp kernel/path.cpp -o build/host/fdtest

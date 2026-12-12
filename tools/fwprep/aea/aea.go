@@ -1,6 +1,4 @@
 // Package aea is pkg/aea of github.com/blacktop/ipsw v3.1.758 (MIT, LICENSE here), cut to
-// what fwprep uses: the archive key from Apple's key server, decryption to a file and a
-// random-access reader.
 package aea
 
 import (
@@ -57,9 +55,6 @@ var (
 )
 
 func fetchFCSKey(keyURL string) ([]byte, error) {
-	// Try the system default (dual-stack) first, then fall back to IPv4 when a broken
-	// IPv6 path resets the connection after TCP connect (which Go's Happy Eyeballs does
-	// not fall back from), and finally retry dual-stack for IPv6-only networks.
 	networks := []string{"tcp", "tcp4", "tcp"}
 	var lastErr error
 	for i, network := range networks {
@@ -109,8 +104,6 @@ func fetchFCSKey(keyURL string) ([]byte, error) {
 	return nil, lastErr
 }
 
-// GetPrivateKey fetches the archive's private key from the URL its metadata names (Apple's
-// key server), or takes `data` (a PEM key) when given.
 func (md Metadata) GetPrivateKey(data []byte) (map[string]PrivateKey, error) {
 	out := make(map[string]PrivateKey)
 	if len(data) > 0 {
@@ -159,12 +152,10 @@ func (md Metadata) DecryptFCS(pemData []byte) ([]byte, error) {
 		}
 	}
 
-	// TODO: write my own HPKE implementation
 	if len(privKey) > 32 {
 		return nil, fmt.Errorf("private key must be 32 bytes")
 	} else if len(privKey) < 32 {
 		delta := 32 - len(privKey)
-		// prepend zeros to make 32 bytes
 		privKey = append(bytes.Repeat([]byte{0}, delta), privKey...)
 	}
 
@@ -183,8 +174,6 @@ func (md Metadata) DecryptFCS(pemData []byte) ([]byte, error) {
 	return recv.Open(nil, wrappedKeyData)
 }
 
-// SymmetricKey resolves the archive key from metadata: an embedded key if
-// present, otherwise the HPKE-wrapped FCS key.
 func (md Metadata) SymmetricKey(pemData []byte) ([]byte, error) {
 	if encKey, ok := md["encryption_key"]; ok {
 		key, err := hex.DecodeString(string(encKey))
@@ -213,10 +202,7 @@ func Info(in string) (Metadata, error) {
 	return ReadMetadata(f, info.Size())
 }
 
-// ReadMetadata reads bounded AEA metadata without reading the encrypted payload.
 func ReadMetadata(source io.ReaderAt, size int64) (Metadata, error) {
-	// Structured metadata is small. Opaque auth data can be larger and is
-	// streamed by decryption when an explicit symmetric key is provided.
 	const maxMetadataSize = 16 << 20
 	f := io.NewSectionReader(source, 0, size)
 
@@ -238,7 +224,6 @@ func ReadMetadata(source io.ReaderAt, size int64) (Metadata, error) {
 	metadata := make(Metadata)
 	mdr := io.NewSectionReader(f, int64(binary.Size(hdr)), int64(hdr.AuthDataLength))
 
-	// parse key-value pairs
 	for remaining := hdr.AuthDataLength; remaining > 0; {
 		if remaining < 4 {
 			return nil, fmt.Errorf("truncated AEA metadata length: %w", io.ErrUnexpectedEOF)

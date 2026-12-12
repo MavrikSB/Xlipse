@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Darwin Internet sockets and Network.framework's network path queries.
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <fcntl.h>
@@ -43,8 +42,6 @@ Sys host(long r) { return r < 0 ? Sys::fail(d::err(errno)) : Sys::ok(static_cast
 constexpr uint32_t kInterfaceIndex = 4;
 constexpr int kIpOutIf = 0x25e0;
 
-// Tracks inert PF_SYSTEM control socketpairs so blocking sends cannot hang if their
-// unread peer buffer fills.
 constexpr int kInertBits = 1024;
 std::atomic<uint64_t> g_inert_ctl[kInertBits / 64];
 
@@ -60,11 +57,6 @@ bool is_inert_ctl(int fd) {
          (g_inert_ctl[fd >> 6].load(std::memory_order_relaxed) & (1ull << (fd & 63))) != 0;
 }
 
-// Local datagram sockets. Darwin puts a datagram straight into its receiver's buffer: where
-// that is full, the send fails at once with ENOBUFS, blocking socket or not (the datagram is
-// dropped); Linux's blocks. launchd logs into the syslog socket it holds for logd before
-// logd runs: on Linux it would wait there for ever. Asked of the socket itself, as a
-// descriptor can be duplicated, passed or replaced in ways a table here would miss.
 bool local_dgram(int fd) {
   int v = 0;
   socklen_t n = sizeof v;
@@ -73,7 +65,6 @@ bool local_dgram(int fd) {
   return getsockopt(fd, SOL_SOCKET, SO_TYPE, &v, &n) == 0 && v == SOCK_DGRAM;
 }
 
-// A send's result: a full local datagram receiver is ENOBUFS (local_dgram()).
 Sys sent(bool dgram, long r) {
   if (r < 0 && errno == EAGAIN && dgram) return Sys::fail(d::err(ENOBUFS));
   return host(r);
@@ -95,18 +86,14 @@ bool fill_random(uint8_t* dst, size_t n) {
   return true;
 }
 
-// Darwin's sockaddr_un: length and family bytes, then a path of up to 104 bytes.
 constexpr uint32_t kDarwinUnixPath = 104;
 constexpr uint32_t kDarwinUnixSize = 2 + kDarwinUnixPath;
-// The largest address a guest buffer receives (sockaddr_un; sockaddr_in6 is 28 bytes).
 constexpr uint32_t kAddressMax = kDarwinUnixSize;
 
-// IPv4 and IPv6 have the same layout after Darwin's length and family bytes. A local
-// (AF_UNIX) address names a guest path, which is the host path under the root.
 struct Address {
   sockaddr_storage storage{};
   socklen_t len = sizeof storage;
-  int dir = -1;  // a local address's directory, where its host path is too long (read_local)
+  int dir = -1;
 
   Address() = default;
   Address(const Address&) = delete;
@@ -117,7 +104,6 @@ struct Address {
 
   sockaddr* ptr() { return reinterpret_cast<sockaddr*>(&storage); }
 
-  // for_bind: the address a socket is bound to (a last symbolic link is not followed).
   int read(uint64_t addr, uint32_t size, bool for_bind = false) {
     if (size < 2) return d::EINVAL_;
     if (!vm::range_in_guest(addr, size)) return d::EFAULT_;
@@ -132,17 +118,12 @@ struct Address {
     return 0;
   }
 
-  // The guest path, resolved inside the root (symbolic links included; unlike other paths,
-  // never to one of the host's device nodes): connect and send follow a last link to the
-  // socket, bind does not, as Darwin's. Where the host path does not fit Linux's sun_path
-  // (108 bytes, of which the root takes its share), the address names the socket through
-  // its directory, held open while the address lives: /proc/self/fd/N/name.
   int read_local(const char* guest, uint32_t room, bool for_bind) {
     auto& un = reinterpret_cast<sockaddr_un&>(storage);
     un.sun_family = AF_UNIX;
     room = std::min(room, kDarwinUnixPath);
     size_t n = strnlen(guest, room);
-    if (n == 0) {  // unnamed
+    if (n == 0) {
       len = offsetof(sockaddr_un, sun_path);
       return 0;
     }
@@ -183,8 +164,6 @@ struct Address {
     *size = len;
   }
 
-  // The guest's name for a host path under the root; outside it, unnamed, or named through
-  // its directory (read_local), no path.
   void write_local(void* dst, uint32_t* size) {
     const auto& un = reinterpret_cast<const sockaddr_un&>(storage);
     uint8_t out[kDarwinUnixSize] = {};
@@ -213,17 +192,11 @@ int message_flags(uint32_t flags) {
          ((flags & 0x80) ? MSG_DONTWAIT : 0);
 }
 
-// Control messages: Darwin's header is 32-bit length, level, type (data at 12, each
-// message 4-byte aligned); Linux's has a size_t length (data at 16, 8-byte aligned). Of
-// them only descriptors (SOL_SOCKET 0xffff, SCM_RIGHTS 1) pass, as host descriptors are
-// the guest's.
 constexpr int kDarwinSolSocket = 0xffff;
 constexpr uint32_t kDarwinCmsgHeader = 12;
-constexpr uint32_t kMaxPassedFds = 253;  // Linux's SCM_MAX_FD
+constexpr uint32_t kMaxPassedFds = 253;
 constexpr uint32_t darwin_cmsg_align(uint32_t n) { return (n + 3) & ~3u; }
 
-// The guest's control messages as Linux's, into `out` (room for kMaxPassedFds). Returns
-// 0 or a Darwin errno.
 int control_to_host(uint64_t addr, uint32_t len, std::vector<uint8_t>& out) {
   if (!vm::range_in_guest(addr, len)) return d::EFAULT_;
   const uint8_t* p = gp<uint8_t>(addr);
@@ -256,8 +229,6 @@ int control_to_host(uint64_t addr, uint32_t len, std::vector<uint8_t>& out) {
   return 0;
 }
 
-// Linux's received control messages into the guest's buffer as Darwin's; descriptors
-// that do not fit are closed and the message marked truncated. Returns the bytes written.
 uint32_t control_to_guest(msghdr& msg, uint8_t* dst, uint32_t room, bool* truncated) {
   uint32_t at = 0;
   for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
@@ -282,8 +253,6 @@ uint32_t control_to_guest(msghdr& msg, uint8_t* dst, uint32_t room, bool* trunca
   return at;
 }
 
-// Darwin's msghdr has 32-bit vector and control lengths. The iovec array
-// itself has the native arm64 layout.
 Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
   struct Header {
     uint64_t name;
@@ -371,7 +340,6 @@ Sys open_socket(int domain, int type, int protocol) {
     if (fd >= 0) set_inert_ctl(fd, false);
     return host(fd);
   }
-  // Local sockets: their addresses are paths under the root (Address).
   if (domain == 1) {
     if (type != SOCK_STREAM && type != SOCK_DGRAM && type != SOCK_SEQPACKET)
       return Sys::fail(d::err(EPROTOTYPE));
@@ -380,14 +348,12 @@ Sys open_socket(int domain, int type, int protocol) {
     if (fd >= 0) set_inert_ctl(fd, false);
     return host(fd);
   }
-  // PF_SYSTEM: configd needs an event socket even when no events arrive.
   if (domain == 32 && protocol == 1) {
     int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (fd >= 0) set_inert_ctl(fd, false);
     return host(fd);
   }
   if (domain == 32 && protocol == 2) {
-    // Keep the other end of the inert kernel control socket outside the guest's fd range.
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, pair)) return Sys::fail(d::err(errno));
     int keep = fcntl(pair[1], F_DUPFD_CLOEXEC, 900);
@@ -400,8 +366,6 @@ Sys open_socket(int domain, int type, int protocol) {
   return Sys::fail(d::EAFNOSUPPORT_);
 }
 
-// Whether a connection's peer is this device itself: 127.0.0.0/8, ::1, or the former mapped
-// into IPv6.
 bool loopback(const sockaddr_storage& ss) {
   if (ss.ss_family == AF_INET)
     return (ntohl(reinterpret_cast<const sockaddr_in&>(ss).sin_addr.s_addr) >> 24) == 127;
@@ -409,14 +373,9 @@ bool loopback(const sockaddr_storage& ss) {
     const in6_addr& a6 = reinterpret_cast<const sockaddr_in6&>(ss).sin6_addr;
     return IN6_IS_ADDR_LOOPBACK(&a6) || (IN6_IS_ADDR_V4MAPPED(&a6) && a6.s6_addr[12] == 127);
   }
-  return true;  // not an Internet socket: nothing arrives from outside
+  return true;
 }
 
-// Listening sockets take connections from inside the device only. The firmware's launchd
-// listens for lockdownd (62078) and remote pairing on every interface; on the Android device
-// that would put them on its Wi-Fi. Bound to the loopback interface where the host allows it
-// (unprivileged since Linux 5.7), so that nothing from outside is even queued; accept_socket
-// turns away what arrives where it does not.
 Sys listen_socket(int fd, int backlog) {
   int domain = 0;
   socklen_t len = sizeof domain;
@@ -426,14 +385,12 @@ Sys listen_socket(int fd, int backlog) {
   return host(listen(fd, backlog));
 }
 
-// (fd, sockaddr* peer, socklen_t* len)
 Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
   if (dst && (!vm::range_in_guest(len, 4) || !vm::range_in_guest(dst, std::min(*gp<uint32_t>(len), kAddressMax))))
     return Sys::fail(d::EFAULT_);
   Address peer;
   int conn = accept(fd, peer.ptr(), &peer.len);
   if (conn < 0) return Sys::fail(d::err(errno));
-  // Through the loopback interface everything is the device's own, whatever address it used.
   char dev[16] = {};
   socklen_t dev_len = sizeof dev;
   bool local = !getsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, dev, &dev_len) && !strcmp(dev, "lo");
@@ -442,7 +399,6 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
     return Sys::fail(d::err(ECONNABORTED));
   }
   set_inert_ctl(conn, false);
-  // Darwin's new socket has the listener's O_NONBLOCK; Linux's starts without.
   int flags = fcntl(fd, F_GETFL);
   if (flags >= 0 && (flags & O_NONBLOCK)) fcntl(conn, F_SETFL, fcntl(conn, F_GETFL) | O_NONBLOCK);
   if (dst) peer.write(gp<void>(dst), gp<uint32_t>(len));
@@ -461,7 +417,6 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   socklen_t domain_len = sizeof domain;
   if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &domain_len) < 0) {
     if (errno == EBADF) return Sys::fail(d::EBADF_);
-    // Non-socket descriptors (e.g. eventfd for PF_SYSTEM): advisory options.
     if (get && a[3] && a[4]) {
       if (!vm::range_in_guest(a[4], sizeof(uint32_t))) return Sys::fail(d::EFAULT_);
       uint32_t n = std::min(*gp<uint32_t>(a[4]), 4096u);
@@ -471,7 +426,6 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
     return Sys::ok();
   }
   if (domain != AF_INET && domain != AF_INET6) {
-    // Local socket pairs and inert control sockets have advisory options.
     if (get && a[3] && a[4]) {
       if (!vm::range_in_guest(a[4], sizeof(uint32_t))) return Sys::fail(d::EFAULT_);
       uint32_t n = std::min(*gp<uint32_t>(a[4]), 4096u);
@@ -482,7 +436,7 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   }
   const bool out_if = get && level == IPPROTO_IP && opt == kIpOutIf;
   bool nosigpipe = false;
-  bool policy = false;  // advisory Darwin options: set is accepted, get answers 0
+  bool policy = false;
   bool is_timeval = false;
   if (level == 0xffff) {
     level = SOL_SOCKET;
@@ -498,12 +452,9 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case 0x1007: opt = SO_ERROR; break;
       case 0x1008: opt = SO_TYPE; break;
       case 0x1022:
-        if (!get) return Sys::ok();  // send uses MSG_NOSIGNAL
+        if (!get) return Sys::ok();
         nosigpipe = true;
         break;
-      // SO_RESTRICTIONS (interfaces a socket may not use) and SO_OPPORTUNISTIC (traffic
-      // that yields to others): Darwin's network policy, which the one interface here has
-      // nothing to apply to. lockdownd closes its listener where SO_RESTRICTIONS fails.
       case 0x1081: case 0x1102:
         if (!get) return Sys::ok();
         policy = true;
@@ -519,7 +470,6 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   } else if (!out_if) {
     return Sys::fail(d::ENOPROTOOPT_);
   }
-  // Darwin arm64 struct timeval has 32-bit tv_usec + 4-byte padding; Linux uses 64-bit tv_usec.
   struct DarwinTimeval { int64_t sec; int32_t usec; int32_t pad; };
   static_assert(sizeof(DarwinTimeval) == 16);
   if (is_timeval) {
@@ -559,7 +509,6 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
     } else if (policy) {
       value = 0;
     } else if (out_if) {
-      // Network.framework associates a connected socket with its NECP path.
       sockaddr_storage peer{};
       socklen_t size = sizeof peer;
       if (!getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &size)) value = kInterfaceIndex;
@@ -575,7 +524,6 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   return host(getsockopt(fd, level, opt, gp<void>(a[3]), len));
 }
 
-// A UDP connect selects a route without sending any packets.
 bool ipv4_route() {
   int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return false;
@@ -595,7 +543,7 @@ Sys necp_action(const uint64_t* a) {
   size_t size = a[5];
   if (a[3] && !vm::range_in_guest(a[2], a[3])) return Sys::fail(d::EFAULT_);
   if (size && !vm::range_in_guest(a[4], size)) return Sys::fail(d::EFAULT_);
-  if (a[1] == 9) {  // COPY_INTERFACE
+  if (a[1] == 9) {
     struct Interface {
       char name[16];
       uint32_t index, generation, type, delegate, flags, mtu;
@@ -613,7 +561,7 @@ Sys necp_action(const uint64_t* a) {
   }
   if (a[3] != 16) return Sys::fail(d::EINVAL_);
   switch (a[1]) {
-    case 1:  // ADD
+    case 1:
       if (!fill_random(id, 16)) return Sys::fail(d::EIO_);
       id[9] &= ~1;
       return Sys::ok();
@@ -621,7 +569,6 @@ Sys necp_action(const uint64_t* a) {
     case 4: case 16: case 26: {
       static constexpr uint8_t empty[16]{};
       if (!memcmp(id, empty, 16)) return Sys::fail(d::ENOENT_);
-      // NECP results use packed TLVs with a one-byte type and a native 32-bit length.
       struct __attribute__((packed)) Field { uint8_t type; uint32_t length, value; };
       bool up = ipv4_route();
       Field result[] = {{7, 4, up ? 0x24u : 0u}, {2, 4, 1}, {5, 4, kInterfaceIndex}, {10, 4, 1500}};
@@ -629,7 +576,7 @@ Sys necp_action(const uint64_t* a) {
       memcpy(buf, result, sizeof result);
       return Sys::ok(sizeof result);
     }
-    case 17:  // ADD_FLOW
+    case 17:
       if (size < 36) return Sys::fail(d::EINVAL_);
       if (!fill_random(buf + 16, 16)) return Sys::fail(d::EIO_);
       buf[25] |= 1;
@@ -637,8 +584,6 @@ Sys necp_action(const uint64_t* a) {
     default: return Sys::fail(d::ENOTSUP_);
   }
 }
-// Minimal RFC 1035 IPv4 A-record resolver against /etc/resolv.conf for plain Linux hosts
-// (where Android's /dev/socket/dnsproxyd does not exist and static glibc NSS is unavailable).
 void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t cap, size_t* len) {
   if (cap < 4 || name_len == 0 || name_len > 253) return;
   char host[256];
@@ -702,8 +647,8 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
   memset(pkt, 0, 12);
   pkt[0] = static_cast<uint8_t>(txid >> 8);
   pkt[1] = static_cast<uint8_t>(txid & 0xff);
-  pkt[2] = 0x01;  // RD = 1
-  pkt[5] = 0x01;  // QDCOUNT = 1
+  pkt[2] = 0x01;
+  pkt[5] = 0x01;
   size_t qlen = 12;
   const char* p = host;
   while (*p) {
@@ -718,8 +663,8 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
     p = dot + 1;
   }
   pkt[qlen++] = 0;
-  pkt[qlen++] = 0; pkt[qlen++] = 1;  // QTYPE = A
-  pkt[qlen++] = 0; pkt[qlen++] = 1;  // QCLASS = IN
+  pkt[qlen++] = 0; pkt[qlen++] = 1;
+  pkt[qlen++] = 0; pkt[qlen++] = 1;
 
   auto skip_name = [](const uint8_t* buf, size_t blen, size_t off) -> size_t {
     for (int hops = 0; hops < 64 && off < blen; ++hops) {
@@ -733,7 +678,6 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
 
   auto question_matches = [&](const uint8_t* resp, size_t rlen) -> bool {
     if (rlen < qlen) return false;
-    // Compare QNAME labels case-insensitively and QTYPE/QCLASS exactly.
     size_t off = 12;
     while (off < qlen - 4) {
       uint8_t lbl = pkt[off];
@@ -767,10 +711,10 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
     if (r < 12) continue;
     size_t rlen = static_cast<size_t>(r);
     if (resp[0] != pkt[0] || resp[1] != pkt[1]) continue;
-    if ((resp[2] & 0x80) == 0) continue;  // QR must be response (1)
-    if ((resp[2] & 0x78) != 0) continue;  // OPCODE must be QUERY (0)
-    if ((resp[2] & 0x02) != 0) continue;  // TC truncated
-    if ((resp[3] & 0x0f) != 0) continue;  // RCODE != NOERROR
+    if ((resp[2] & 0x80) == 0) continue;
+    if ((resp[2] & 0x78) != 0) continue;
+    if ((resp[2] & 0x02) != 0) continue;
+    if ((resp[3] & 0x0f) != 0) continue;
     uint16_t qd = static_cast<uint16_t>((resp[4] << 8) | resp[5]);
     uint16_t an = static_cast<uint16_t>((resp[6] << 8) | resp[7]);
     if (qd != 1 || !question_matches(resp, rlen)) continue;
@@ -791,13 +735,10 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
     }
   }
 }
-}  // namespace
+}
 
 void net_fd_closed(int fd) { set_inert_ctl(fd, false); }
 
-// The static NDK resolver cannot query this phone's DNS. Use Android's resolver
-// socket for AF_INET / SOCK_STREAM results, with the app's default network,
-// falling back to /etc/resolv.conf UDP DNS queries on standard Linux hosts.
 Sys resolve4(const uint64_t* a) {
   if (!a[5] || a[5] > 254) return Sys::fail(d::EINVAL_);
   if (!vm::range_in_guest(a[4], a[5]) || !vm::range_in_guest(a[3], sizeof(size_t)))
@@ -824,8 +765,6 @@ Sys resolve4(const uint64_t* a) {
     used_android_dns = true;
     if (send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
         !memcmp(status, "222", 4)) {
-      // Presence, flags, family, type, protocol and address length are big-endian.
-      // The sockaddr itself is native. No canonical name was requested.
       uint32_t present;
       struct Result { uint32_t header[5]; sockaddr_in addr; uint32_t canon_len; } result;
       static_assert(sizeof(Result) == 40);
@@ -877,8 +816,6 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       if ((ep.srcif && ep.srcif != kInterfaceIndex) || a[5]) { *out = Sys::fail(d::ENOTSUP_); return true; }
       Address dst, src;
       int e = dst.read(ep.dst, ep.dst_len);
-      // WebKit retries QUIC path migration indefinitely without NECP flow
-      // registrations. Let its TCP candidate win before it starts migrating.
       if (!e && dst.storage.ss_family == AF_INET &&
           reinterpret_cast<sockaddr_in*>(dst.ptr())->sin_port == htons(443) &&
           std::string_view(g_exe_path).ends_with("/com.apple.WebKit.Networking")) {
@@ -902,7 +839,7 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       Address addr;
       int e = addr.read(a[1], a[2], n == B_bind);
       if (e == d::EAFNOSUPPORT_ && n != B_bind && gp<uint8_t>(a[1])[1] == 32)
-        *out = Sys::ok();  // PF_SYSTEM control socket
+        *out = Sys::ok();
       else if (e) *out = Sys::fail(e);
       else *out = n == B_bind ? host(bind(fd, addr.ptr(), addr.len)) : connect_socket(fd, addr);
       return true;
@@ -955,4 +892,4 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
     default: return false;
   }
 }
-}  // namespace idroid::trap
+}

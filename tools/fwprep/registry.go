@@ -16,17 +16,6 @@ import (
 	"github.com/blacktop/lzfse-cgo"
 )
 
-// The IOKit registry ikernel serves (System/Library/Caches/idroid/registry.bin): the
-// device's own DeviceTree, as iBoot hands it to XNU with placeholders filled in, in the
-// IODeviceTree plane, and the IOService plane's services the system looks up (AMFI,
-// IOResources, power, storage, input, the display). ikernel reads it (kernel/iokit.cpp).
-//
-// Output: OSSerializeBinary of a node tree; each node is a dictionary
-//   {"name", "class", "chain" (classes, most derived first), "id",
-//    "planes" (1 IOService, 2 IODeviceTree), "props", "children"}
-
-// ---- values: what OSSerializeBinary has, in an order that is kept ----
-
 type kv struct {
 	k string
 	v value
@@ -37,8 +26,8 @@ type value interface{}
 type (
 	vStr   string
 	vData  []byte
-	vNum   uint64 // 64-bit
-	vU32   uint64 // 32-bit
+	vNum   uint64
+	vU32   uint64
 	vBool  bool
 	vArray []value
 	vDict  []kv
@@ -53,7 +42,6 @@ func (d vDict) get(k string) (value, int) {
 	return nil, -1
 }
 
-// set replaces a key where it is (as a Python dict does) or appends it.
 func (d *vDict) set(k string, v value) {
 	if _, i := d.get(k); i >= 0 {
 		(*d)[i].v = v
@@ -67,8 +55,6 @@ func (d *vDict) del(k string) {
 		*d = append((*d)[:i], (*d)[i+1:]...)
 	}
 }
-
-// ---- the DeviceTree (flattened, as in XNU's pexpert/DeviceTree) ----
 
 type dtProp struct {
 	name        string
@@ -127,10 +113,7 @@ func parseDT(b []byte) (*dtNode, error) {
 	return n, err
 }
 
-// im4pPayload is the payload of an IM4P (DER), LZFSE-decompressed where it is compressed.
 func im4pPayload(b []byte) ([]byte, error) {
-	// SEQUENCE { IA5String "IM4P", IA5String type, IA5String description, OCTET STRING
-	// payload, [SEQUENCE { INTEGER algorithm, INTEGER size }] }
 	header := func(p int) (tag byte, start, end int, err error) {
 		if p+2 > len(b) {
 			return 0, 0, 0, fmt.Errorf("short IM4P")
@@ -182,8 +165,6 @@ func im4pPayload(b []byte) ([]byte, error) {
 	return payload, nil
 }
 
-// ---- the registry ----
-
 type regNode struct {
 	name, class string
 	chain       []string
@@ -193,7 +174,6 @@ type regNode struct {
 	children    []*regNode
 }
 
-// Values iBoot would fill in from syscfg; anything else left as a placeholder is dropped.
 var fills = map[string][]byte{
 	"serial-number":           []byte("F2LXJ0NN0D27\x00"),
 	"mlb-serial-number":       []byte("C07D27000000000AB\x00"),
@@ -210,26 +190,15 @@ var fills = map[string][]byte{
 	"local-mac-address":       {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01},
 }
 
-// Properties XNU adds to device tree nodes at boot.
 var added = map[string][]kv{
 	"sep": {{"sepfw-loaded", vData(u32(1))}},
 	"chosen": {
-		// iBoot writes the panel's UI scale here (3: @3x, 390 x 844 points on this panel);
-		// MobileGestalt's main-screen-scale and with it every UIKit size come from it.
 		{"display-scale", vData(u32(3))},
 	},
 }
 
-// The phone's alone, set by buildRegistry for the phone's tree.
 var phoneAdded = map[string][]kv{
 	"chosen": {
-		// The fuse state iBoot reports. The template has zeros; this is a production-fused
-		// device that has been demoted (certificate production/secure, effective AP
-		// production status 0). It is the closest real state to this environment, where
-		// nothing enforces the secure boot chain, and it is the one in which the firmware
-		// itself skips activation (mobileactivationd "hactivates"): there is no SEP identity
-		// or baseband to activate, and without it SpringBoard treats the device as bricked
-		// and stays in Setup.
 		{"certificate-production-status", vData(u32(1))},
 		{"certificate-security-mode", vData(u32(1))},
 		{"effective-production-status-ap", vData(u32(0))},
@@ -239,11 +208,6 @@ var phoneAdded = map[string][]kv{
 	},
 }
 
-// What differs on a watch (Watch7,1: S9, board 8): the chip, and a panel at @2x. Set by
-// buildRegistry for the tree it is given. The watch's tree keeps the fuse state its template has:
-// the phone's stands in for an activation a phone needs before SpringBoard shows its Home Screen,
-// and nothing of a watch's boot here was found to need one (its setup is pairing, which the
-// firmware's own ForceNoBuddy leaves out: data.go).
 var watchFills = map[string][]byte{
 	"chip-id":                 u32(0x8310),
 	"board-id":                u32(0x08),
@@ -255,8 +219,6 @@ var watchAdded = map[string][]kv{
 var deviceFills map[string][]byte
 var deviceAdded map[string][]kv
 
-// Nodes left out: hardware whose absence the system handles (xART: no gigalocker, no SEP
-// object storage).
 var removed = map[string]bool{"xART": true}
 
 func u32(v uint32) []byte { return binary.LittleEndian.AppendUint32(nil, v) }
@@ -324,7 +286,6 @@ func strs(s ...string) vArray {
 	return a
 }
 
-// volumeUUID stands for a volume's UUID: made from the BSD name, the same every time.
 func volumeUUID(bsd string) string {
 	h := fnv.New32a()
 	h.Write([]byte(bsd))
@@ -365,15 +326,13 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		deviceFills, deviceAdded = watchFills, watchAdded
 	}
 	tree := dtToNodes(dt, id)
-	// Only services the kernel implements (or that are harmless when present) are published:
-	// a published service sends its clients down the hardware path.
 	services := []*regNode{
 		service("IOResources", "IOResources", base, vDict{{"IOKit", vBool(true)}, {"IOBSD", vBool(true)},
 			{"IOConsoleUsers", vBool(true)}}, id),
 		service("AppleMobileFileIntegrity", "AppleMobileFileIntegrity", base, nil, id),
 		service("IOPMrootDomain", "IOPMrootDomain", base,
 			vDict{{"SleepSupported", vBool(false)}, {"System Capabilities", vNum(0x1f)}}, id),
-		service("IOCoreSurfaceRoot", "IOSurfaceRoot", base, nil, id), // IOSurface matches it by this name
+		service("IOCoreSurfaceRoot", "IOSurfaceRoot", base, nil, id),
 		service("AppleSEPManager", "AppleSEPManager", base, nil, id),
 		service("AppleKeyStore", "AppleKeyStore", base, nil, id),
 	}
@@ -384,7 +343,6 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),
 		service("IOUserServer", "IOUserServer", base, nil, id),
 	)
-	// Storage: the NVMe-backed APFS container and its volumes, as the boot sees them.
 	media := []string{"IOMedia", "IOStorage", "IOService", "IORegistryEntry", "OSObject"}
 	const apfsContent = "41504653-0000-11AA-AA11-00306543ECAC"
 	roleValues := map[string]uint64{"System": 0x1, "User": 0x2, "Recovery": 0x4, "VM": 0x8, "Preboot": 0x10,
@@ -436,15 +394,8 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		children: []*regNode{container}}}
 	services = append(services, physical)
 
-	// Input. Touch: the panel's sensor as a generic HID digitizer (an IOHIDEventService the
-	// HID event system in backboardd opens through IOHIDEventServicePlugin). On the phone
-	// the sensor is AppleMultitouchSPI, whose frames a user-space plug-in turns into events
-	// with firmware and calibration that are not here; a touch screen that reports
-	// finished digitizer events is what the host's touches amount to. Buttons: the side
-	// and volume buttons, keys of the consumer page.
 	services = append(services, hidService(id, "touchscreen", "Touchscreen", 0x0D, 0x04, vDict{{"DisplayIntegrated", vBool(true)}}))
 	services = append(services, hidService(id, "buttons", "Buttons", 0x0C, 0x01, nil))
-	// The motion sensors: the phone's (a watch's are not fed by anything yet).
 	if !watch {
 		services = append(services, motionServices(id)...)
 		services = append(services, ringerService(id))
@@ -464,9 +415,6 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		}
 		return nil
 	}
-	// One Data volume holds everything here: without the separate User volume (and the
-	// sessions restore binds to it) the tree must not announce the split layout, or
-	// usermanagerd refuses to boot with no user sessions.
 	if fs := find(tree, "filesystems"); fs != nil {
 		fs.props.del("e-apfs")
 	}
@@ -483,24 +431,14 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 			drop(c, name)
 		}
 	}
-	// No Wi-Fi chip is emulated: with the tree's wlan node launchd loads wifid, which then
-	// never gets as far as serving its clients, and they wait for it forever. Without the
-	// node the job is not loaded and lookups of its services fail at once.
 	drop(tree, "wlan")
-	// No modem either: without the baseband node launchd loads CommCenter's non-cellular
-	// job and the telephony stack answers as on a Wi-Fi-only device, instead of waiting
-	// for a baseband that never boots.
 	drop(tree, "baseband")
-	// Display: the framebuffer service sits on the DeviceTree's display pipe (disp0), where
-	// IOMobileFramebuffer.framework looks for device_type and the panel properties.
 	if disp0 := find(tree, "disp0"); disp0 != nil {
 		disp0.children = append(disp0.children, &regNode{name: "disp0", class: "IOMobileFramebufferShim",
 			chain: append([]string{"IOMobileFramebufferShim", "IOMobileFramebuffer"}, base...), planes: 1, id: id.take(),
 			props: vDict{{"IOClass", vStr("IOMobileFramebufferShim")}, {"IOProviderClass", vStr("AppleARMIODevice")},
 				{"IOUserClientClass", vStr("IOMobileFramebufferUserClient")}, {"IOMFBDisplayExternal", vBool(false)}}})
 	}
-	// The platform expert is named after the board and carries the device tree root's model
-	// and compatible; a tree without them is taken for the phone's.
 	model, compatible, board := []byte("iPhone14,7\x00"), []byte("D27AP\x00iPhone14,7\x00AppleARM\x00"), "D27AP"
 	if m, ok := dt.prop("model"); ok && len(m) > 1 {
 		model = m
@@ -522,8 +460,6 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		children: []*regNode{platform, tree}}
 }
 
-// powerd matches this IOPMPowerSource. The kernel overlays one host reading per
-// request. Capacities are in mAh, except CurrentCapacity and MaxCapacity (percent).
 func batteryService(id *ids) *regNode {
 	return service("AppleSmartBattery", "AppleSmartBattery", cat(base, "IOPMPowerSource"),
 		vDict{{"IOUserClientClass", vStr("AppleSmartBatteryManagerUserClient")},
@@ -539,11 +475,8 @@ func batteryService(id *ids) *regNode {
 				{"FullAvailableCapacity", vNum(3279)}, {"AppleRawMaxCapacity", vNum(3279)},
 				{"AppleRawCurrentCapacity", vNum(0)}, {"StateOfCharge", vNum(0)},
 				{"Voltage", vNum(0)}, {"CycleCount", vNum(0)}}},
-			// Stable synthetic serial: Android's gauge does not report a battery serial.
 			{"Serial", vStr("IDROIDBATTERY001")}}, id)
 }
-
-// ---- OSSerializeBinary ----
 
 const (
 	sDict, sArray, sNumber, sSymbol, sString, sData, sBool = 0x01000000, 0x02000000, 0x04000000, 0x08000000, 0x09000000, 0x0A000000, 0x0B000000
@@ -569,11 +502,6 @@ func hidService(id *ids, name, product string, page, usage uint64, extra vDict) 
 		planes: 1, id: id.take(), props: props}
 }
 
-// Motion: the AOP's sensors with the usage pairs the DeviceTree gives them (device-usage-page,
-// device-usage of aop/iop-aop-nub/accel, gyro, compass), and what the AOP works out from them
-// itself, as locationd looks it up: device motion on Apple's motion page (whose latest sample
-// locationd reads through IOHIDLib's FastPath) and the sensor page's device orientation. All
-// fed by the host's sensors.
 func motionServices(id *ids) []*regNode {
 	return []*regNode{hidService(id, "accel", "Accelerometer", 0xFF00, 0x03, nil),
 		hidService(id, "gyro", "Gyro", 0xFF00, 0x09, nil),
@@ -583,10 +511,6 @@ func motionServices(id *ids) []*regNode {
 		hidService(id, "orientation", "Device Orientation", 0x20, 0x8A, nil)}
 }
 
-// The ring/silent switch: a telephony device whose Ringer key (0x2E) is down at ring. At start
-// backboardd asks the built-in telephony device for the key, and without one it takes the
-// switch for at silent: the ringer's HUD showed silent mode, on every boot. The kernel
-// answers with the host's ringer mode.
 func ringerService(id *ids) *regNode {
 	return hidService(id, "ringer", "Ringer", 0x0B, 0x01, nil)
 }
@@ -604,7 +528,7 @@ func (s *ser) value(v value, last bool) {
 		e = sEnd
 	}
 	switch x := v.(type) {
-	case vStr: // OSString: length without the NUL
+	case vStr:
 		s.word(sString | e | uint32(len(x)))
 		s.bytes([]byte(x))
 	case vData:
@@ -673,7 +597,6 @@ func readDeviceTree(path string) (*dtNode, []byte, error) {
 	return dt, raw, err
 }
 
-// makeRegistry turns the phone's DeviceTree (an IM4P, or its payload) into registry.bin.
 func makeRegistry(devicetree, out string, camera bool) error {
 	dt, _, err := readDeviceTree(devicetree)
 	if err != nil {
@@ -682,16 +605,10 @@ func makeRegistry(devicetree, out string, camera bool) error {
 	return os.WriteFile(out, serializeRegistry(nodeValue(buildRegistry(dt, camera))), 0o644)
 }
 
-// Bump whenever what buildRegistry makes changes: a root made before is made again at its
-// next boot (refreshRegistry).
 const registryVersion = "6\n"
 
-// The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
-// the watches' registries again and leaves the phones' (which keep no tree to make one from
-// where an older fwprep installed them).
 const watchRegistryVersion = "3.1\n"
 
-// stampFor is the version a registry made from this tree is stamped with.
 func stampFor(dt *dtNode) string {
 	if m, _ := dt.prop("model"); strings.HasPrefix(cstr(m), "Watch") {
 		return watchRegistryVersion
@@ -699,8 +616,6 @@ func stampFor(dt *dtNode) string {
 	return registryVersion
 }
 
-// Where a root keeps its registry, the stamp of the version that made it, and the device
-// tree it was made from.
 const (
 	registryDir   = "System/Library/Caches/idroid"
 	registryFile  = "registry.bin"
@@ -708,8 +623,6 @@ const (
 	registryTree  = "DeviceTree"
 )
 
-// refreshRegistry makes the root's registry again when an older fwprep made it: from the
-// kept device tree, from a downloaded tree, or by updating the battery service in place.
 func refreshRegistry(root, tree string) (bool, error) {
 	dir := filepath.Join(root, registryDir)
 	stamp, err := os.ReadFile(filepath.Join(dir, registryStamp))
@@ -740,8 +653,6 @@ func refreshRegistry(root, tree string) (bool, error) {
 	}
 }
 
-// installRegistry makes the root's registry from the device tree, and keeps the tree and
-// the version beside it.
 func installRegistry(root, tree string) error {
 	dt, raw, err := readDeviceTree(tree)
 	if err != nil {

@@ -36,14 +36,14 @@ static void check_pointer_auth(void) {
 int main(void) {
   check_conversion(0x4045000000000000ull, 42, 1, 0);
   check_conversion(0xc045c00000000000ull, 0xffffffd5u, 0, 1 << 4);
-  check_conversion(0x8000000000000000ull, 0, 0, 0);  // Negative zero.
-  check_conversion(0x41f0000000300000ull, 3, 0, 1);  // Wraps past 2^32.
-  check_conversion(0x7ff8000000000000ull, 0, 0, 1);  // NaN.
+  check_conversion(0x8000000000000000ull, 0, 0, 0);
+  check_conversion(0x41f0000000300000ull, 3, 0, 1);
+  check_conversion(0x7ff8000000000000ull, 0, 0, 1);
 
   uint64_t fpcr;
   asm volatile("mrs %0, fpcr" : "=r"(fpcr));
   asm volatile("msr fpcr, %0" : : "r"(fpcr | (1ull << 24)));
-  check_conversion(1, 0, 0, 1 << 7);  // Flush a subnormal input to zero.
+  check_conversion(1, 0, 0, 1 << 7);
   asm volatile("msr fpcr, %0" : : "r"(fpcr));
 
   check_pointer_auth();

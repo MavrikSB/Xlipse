@@ -22,10 +22,10 @@ namespace idroid::vm {
 namespace {
 
 constexpr uint64_t kPages = (kGuestHi - kGuestLo) / kPage;
-uint64_t g_bits[kPages / 64];  // 1 = used
+uint64_t g_bits[kPages / 64];
 std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
-uint64_t g_alloc_cur = 0;  // next-fit page cursor for kAllocHint
-uint64_t g_heap_cur = 0;   // next-fit page cursor for kHeapRangeLo
+uint64_t g_alloc_cur = 0;
+uint64_t g_heap_cur = 0;
 
 constexpr int kMaxRoRanges = 256;
 Range g_ro_ranges[kMaxRoRanges];
@@ -73,7 +73,6 @@ struct Guard {
   ~Guard() { g_lock.clear(std::memory_order_release); }
 };
 
-// Returns the first used page index in [p, p + n), or UINT64_MAX if all n pages are free.
 uint64_t first_used_in_range(uint64_t p, uint64_t n) {
   uint64_t end = p + n;
   uint64_t w = p >> 6, w_end = end >> 6;
@@ -127,8 +126,6 @@ void set_range_bits(uint64_t p, uint64_t n, bool v) {
 
 void set_range(uint64_t p, uint64_t n, bool v) { set_range_bits(p, n, v); }
 
-// Clears allocator bits in [lo, hi) while leaving [kNestingStart, kNestingEnd) marked used,
-// keeping the nesting range's bitmap pages untouched and shared across forks.
 void clear_outside_nesting(uint64_t lo, uint64_t hi) {
   if (lo < kNestingStart) {
     uint64_t end = hi < kNestingStart ? hi : kNestingStart;
@@ -140,7 +137,7 @@ void clear_outside_nesting(uint64_t lo, uint64_t hi) {
   }
 }
 
-}  // namespace
+}
 
 void reserve_all() {
   void* r = mmap(reinterpret_cast<void*>(kGuestLo), kGuestHi - kGuestLo, PROT_NONE,
@@ -148,7 +145,6 @@ void reserve_all() {
   if (r != reinterpret_cast<void*>(kGuestLo))
     fatal("cannot reserve the guest range %#llx..%#llx: %s", (unsigned long long)kGuestLo,
           (unsigned long long)kGuestHi, strerror(errno));
-  // Keep the commpage nesting area out of the allocator.
   set_range((kNestingStart - kGuestLo) / kPage, (kNestingEnd - kNestingStart) / kPage, true);
 }
 
@@ -156,7 +152,6 @@ void reset() {
   memobj::reset_local();
   mmap(reinterpret_cast<void*>(kGuestLo), kGuestHi - kGuestLo, PROT_NONE,
        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-  // (Not memset: untouched pages of the map stay shared with the parent.)
   clear_outside_nesting(kGuestLo, kGuestHi);
   set_range((kNestingStart - kGuestLo) / kPage, (kNestingEnd - kNestingStart) / kPage, true);
   g_alloc_cur = 0;
@@ -259,8 +254,6 @@ uint64_t allocate(uint64_t len, uint64_t hint, uint64_t align) {
   uint64_t h = hint < kGuestLo ? 0 : (round_down(hint) - kGuestLo) / kPage;
   uint64_t top = kPages;
   uint64_t* cur = hint == kAllocHint ? &g_alloc_cur : (hint == kHeapRangeLo ? &g_heap_cur : nullptr);
-  // Keep default-range allocations in [kAllocHint, kDefaultRangeEnd) before spilling above,
-  // and heap-range allocations in [kHeapRangeLo, kHeapRangeHi) before spilling.
   uint64_t pref_hi = hint == kAllocHint ? (kDefaultRangeEnd - kGuestLo) / kPage
                    : (hint == kHeapRangeLo ? (kHeapRangeHi - kGuestLo) / kPage : top);
   uint64_t r = UINT64_MAX;
@@ -305,22 +298,22 @@ bool is_heap_tag(uint32_t tag) {
 
 int map_anon(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, int prot) {
   uint64_t len = round_up(size);
-  if (!len) return 4;  // KERN_INVALID_ARGUMENT
+  if (!len) return 4;
   uint64_t addr = *addr_io;
   uint64_t align = kPage;
   if (mask >= kPage) align = mask + 1;
-  if (flags & 1) {  // VM_FLAGS_ANYWHERE
+  if (flags & 1) {
     bool heap = is_heap_tag(flags >> 24);
     uint64_t lo = heap ? kHeapRangeLo : kGuestLo, hi = heap ? kHeapRangeHi : kDefaultRangeEnd;
     uint64_t hint = (addr >= lo && addr < hi) ? addr : (heap ? kHeapRangeLo : kAllocHint);
     addr = allocate(len, hint, align);
-    if (addr && (addr < lo || addr + len > hi)) {  // spilled out of its range
+    if (addr && (addr < lo || addr + len > hi)) {
       mark(addr, len, false);
       addr = 0;
     }
-    if (!addr) return 3;  // KERN_NO_SPACE
+    if (!addr) return 3;
   } else if (!range_in_guest(addr, len) || (addr & (kPage - 1))) {
-    return 1;  // KERN_INVALID_ADDRESS
+    return 1;
   } else if (!(flags & 0x4000) && !is_free(addr, len)) {
     return 3;
   }
@@ -341,7 +334,7 @@ int protect(uint64_t a, uint64_t size, int prot) {
   if (!range_in_guest(addr, len)) return 1;
   if (prot & PROT_WRITE) note_ro_cache_write(addr, len);
   memobj::on_protect(addr, len, prot);
-  return mprotect(reinterpret_cast<void*>(addr), len, prot) == 0 ? 0 : 2;  // KERN_PROTECTION_FAILURE
+  return mprotect(reinterpret_cast<void*>(addr), len, prot) == 0 ? 0 : 2;
 }
 
 int deallocate(uint64_t a, uint64_t size) {
@@ -373,15 +366,11 @@ bool write_code(uint64_t addr, const void* bytes, size_t n) {
   return true;
 }
 
-// ---- memory mapped twice -------------------------------------------------------------------------
-
 namespace {
 
-// The range whose writers make_shareable holds, and when it let them go: a write fault
-// taken while it held may reach its handler after.
-std::mutex g_share_lock;  // one make_shareable at a time
+std::mutex g_share_lock;
 std::atomic<uint64_t> g_held_lo{0}, g_held_hi{0};
-std::atomic<uint32_t> g_holding{0};  // 1 while the range is held
+std::atomic<uint32_t> g_holding{0};
 std::atomic<int64_t> g_released_ns{0};
 
 int64_t monotonic_ns() {
@@ -390,12 +379,12 @@ int64_t monotonic_ns() {
   return ts.tv_sec * 1000000000ll + ts.tv_nsec;
 }
 
-}  // namespace
+}
 
 bool make_shareable(uint64_t addr, uint64_t len, int prot) {
   memobj::prepare_write(addr, len);
   note_ro_cache_write(addr, len);
-  int fd = static_cast<int>(syscall(SYS_memfd_create, "ikernel-twice", 1 /*MFD_CLOEXEC*/));
+  int fd = static_cast<int>(syscall(SYS_memfd_create, "ikernel-twice", 1 ));
   if (fd < 0) return false;
   if (ftruncate(fd, static_cast<off_t>(len)) != 0) {
     close(fd);
@@ -406,11 +395,8 @@ bool make_shareable(uint64_t addr, uint64_t len, int prot) {
   g_held_lo = addr;
   g_held_hi = addr + len;
   g_holding = 1;
-  // Read-only while its bytes move, so they are the same in the file as in the memory it
-  // replaces.
   mprotect(at, len, PROT_READ);
   if (pwrite(fd, at, len, 0) != static_cast<ssize_t>(len)) {
-    // Some of it cannot be read: page by page, and such a page stays zero.
     for (uint64_t o = 0; o < len; o += kPage)
       (void)!pwrite(fd, reinterpret_cast<void*>(addr + o), kPage, static_cast<off_t>(o));
   }
@@ -426,7 +412,6 @@ bool make_shareable(uint64_t addr, uint64_t len, int prot) {
 bool share_at(uint64_t src, uint64_t len, uint64_t dst) {
   memobj::on_unmap(dst, len);
   note_ro_cache_write(dst, len);
-  // An old size of 0 maps a shared mapping's pages again and leaves the mapping where it is.
   return mremap(reinterpret_cast<void*>(src), 0, len, MREMAP_MAYMOVE | MREMAP_FIXED,
                 reinterpret_cast<void*>(dst)) != MAP_FAILED;
 }
@@ -434,8 +419,7 @@ bool share_at(uint64_t src, uint64_t len, uint64_t dst) {
 bool write_held(uint64_t addr) {
   if (addr < g_held_lo.load() || addr >= g_held_hi.load()) return false;
   while (g_holding.load() == 1) shm::wait(&g_holding, 1, 100 * 1000000ll);
-  // One taken while the range was held; a fault there long after it is another matter.
   return monotonic_ns() - g_released_ns.load() < 2 * 1000000000ll;
 }
 
-}  // namespace idroid::vm
+}

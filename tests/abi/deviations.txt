@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-#
-# The records of the ABI tests in which ikernel means to differ from XNU, a line each:
-#   test | key | ikernel's value | why
-# A line is for a difference that has a reason, not for one still to be fixed: the list is
-# checked both ways (scripts/abi-compare.py), so a line whose record is XNU's again fails.
 
 sockopt | NOSIGPIPE of a new socket | r=0 len=4 value=1 | a guest's socket is the host's, and ikernel keeps nothing of its own per socket: no send ever raises SIGPIPE (MSG_NOSIGNAL), which the option then says of every socket
 sockopt | NOSIGPIPE after 0 | r=0 len=4 value=1 | as above: clearing it is accepted and changes nothing

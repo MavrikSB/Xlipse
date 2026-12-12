@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// mach_vm_copy from a file's mapping that reaches past the end of the file: the copy's
-// answer, and what a read of each part of the destination meets.
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <stdint.h>
@@ -11,7 +9,6 @@
 
 #include "abi.h"
 
-// The iOS SDK's mach_vm.h declares nothing.
 extern kern_return_t mach_vm_copy(vm_map_t task, uint64_t source, uint64_t size, uint64_t dest);
 
 enum { kSize = 256 * 1024, kHalf = kSize / 2 };
@@ -41,7 +38,6 @@ int main(void) {
   abi_child("read the copy past the end", read_copy_tail);
   abi_child("write the copy past the end", write_copy_tail);
 
-  // The file grows afterwards.
   REC("file grown to the whole", "r=%d", ftruncate(fd, kSize));
   abi_child("read the source's second half now", read_source_tail);
   abi_child("read the copy's second half now", read_copy_tail);

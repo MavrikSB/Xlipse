@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Lightweight interactive web viewer for ikernel's panel link (port 27042)."""
 
 import argparse
 import io
@@ -101,7 +100,6 @@ async function flushQueue() {
 }
 
 function post(path, body) {
-  // Coalesce consecutive move events already queued while keeping down/up/cancel strictly ordered.
   if (
     path === '/api/touch' &&
     body.phase === 1 &&
@@ -216,7 +214,6 @@ class PanelBridge:
                     if magic == FRAME:
                         rgba = recv_exact(s, a * b * 4)
                         img = Image.frombytes("RGBA", (a, b), rgba).convert("RGB")
-                        # Scale down slightly if huge to keep MJPEG responsive
                         if a > 720:
                             nh = int(b * 720 / a)
                             img = img.resize((720, nh), Image.Resampling.BILINEAR)

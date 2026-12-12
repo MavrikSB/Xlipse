@@ -31,7 +31,6 @@ func TestCameraInstallAndUpgrade(t *testing.T) {
 	if err := installRegistry(root, tree); err != nil {
 		t.Fatal(err)
 	}
-	// Older local IPSW installs retain only the generated registry.
 	if err := os.Remove(filepath.Join(root, registryDir, registryTree)); err != nil {
 		t.Fatal(err)
 	}

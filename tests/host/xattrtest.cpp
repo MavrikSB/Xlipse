@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Host test of set_owner and set_guest_flags (kernel/darwin.cpp) on special files: Linux
-// forbids user.* extended attributes (EPERM) on anything other than regular files and
-// directories (Unix domain sockets, FIFOs, symbolic links). Callers that forward helper
-// errors (such as setattrlist() with ATTR_CMN_OWNERID/GRPID/FLAGS and chflags()/fchflags())
-// otherwise fail with EPERM on special files.
-//   scripts/test-host.sh
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -38,7 +32,7 @@ void logf(const char* fmt, ...) {
   fputc(10, stderr);
   abort();
 }
-}  // namespace idroid
+}
 
 using namespace idroid;
 
@@ -81,7 +75,6 @@ int main() {
     close(rfd);
   }
 
-  // Unix domain socket (fd checks always run; path checks skip only if host SELinux denies bind).
   int sfd = socket(AF_UNIX, SOCK_STREAM, 0);
   check(sfd >= 0, "create Unix socket");
   if (sfd >= 0) {
@@ -118,7 +111,6 @@ int main() {
   check(darwin::set_owner(lnk, -1, 0, 1, false) == 0, "set_owner(nofollow) on symlink");
   check(darwin::set_guest_flags(lnk, -1, 0x20, false) == 0, "set_guest_flags(nofollow) on symlink");
 
-  // Error handling for missing paths and invalid descriptors is preserved.
   check(darwin::set_owner(missing, -1, 0, 1, false) == darwin::ENOENT_, "set_owner ENOENT on missing path");
   check(darwin::set_owner(nullptr, 9999, 0, 1) == darwin::EBADF_, "set_owner EBADF on bad fd");
   check(darwin::set_guest_flags(missing, -1, 0x20, false) == darwin::ENOENT_, "set_guest_flags ENOENT on missing path");

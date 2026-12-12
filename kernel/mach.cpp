@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Mach traps. P1: one process; port names are handed out but messages are not routed
-// yet (P2 brings the shared port space and real IPC).
 #include <sched.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -32,12 +30,11 @@ constexpr uint64_t KERN_INVALID_ARGUMENT = 4;
 constexpr uint64_t KERN_FAILURE = 5;
 constexpr uint64_t KERN_NOT_SUPPORTED = 46;
 
-}  // namespace
-}  // namespace idroid::trap
+}
+}
 namespace idroid::mach {
-// Thread ports and reply ports are allocated by the IPC layer.
 uint32_t new_port_name() { return ipc::port_allocate(1); }
-}  // namespace idroid::mach
+}
 namespace idroid::trap {
 namespace {
 
@@ -60,8 +57,6 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
   ipc::MsgArgs m{};
   uint64_t aux_rcv = 0;
   if (options & 0x100000000ull) {
-    // MACH64_MSG_VECTOR: a[0] -> mach_msg_vector_t[] {data, rcv_addr, send_size, rcv_size};
-    // [0] is the message, [1] auxiliary data (none is ever produced here).
     uint32_t nsend = static_cast<uint32_t>(a[2] >> 32), nrcv = static_cast<uint32_t>(a[6]);
     uint32_t n = nsend > nrcv ? nsend : nrcv;
     uint64_t v0[3];
@@ -76,7 +71,6 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
       if (static_cast<uint32_t>(v1[2] >> 32) < 8) aux_rcv = 0;
     }
     if (v0[1]) {
-      // A separate receive address: send from data, receive there.
       m.options = options & ~2ull;
       m.bits = static_cast<uint32_t>(a[2]);
       m.remote = static_cast<uint32_t>(a[3]);
@@ -107,11 +101,11 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
   m.id = static_cast<uint32_t>(a[4] >> 32);
   m.rcv_name = static_cast<uint32_t>(a[5] >> 32);
   m.timeout_ms = a[7];
-  if (aux_rcv) memset(reinterpret_cast<void*>(aux_rcv), 0, 8);  // no auxiliary data
+  if (aux_rcv) memset(reinterpret_cast<void*>(aux_rcv), 0, 8);
   return ipc::mach_msg(c, m);
 }
 
-}  // namespace
+}
 
 uint64_t mach(Ctx& c, int n, const uint64_t* a) {
   switch (n) {
@@ -120,16 +114,12 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     case M_thread_self_trap: {
       ThreadHost* th = c.th;
       if (!th) return 0;
-      // XNU's thread_self_trap copies out a new send right on every call; callers balance
-      // it with mach_port_deallocate(mach_task_self(), port).
-      if (!th->thread_port || ipc::port_mod_refs(th->thread_port, 0 /*MACH_PORT_RIGHT_SEND*/, 1) != 0)
+      if (!th->thread_port || ipc::port_mod_refs(th->thread_port, 0 , 1) != 0)
         th->thread_port = ipc::kobject_port(mig::Kobj::kThread, 0);
       return th->thread_port;
     }
     case M_mach_reply_port: return ipc::port_allocate(1);
     case M_thread_get_special_reply_port: {
-      // XNU binds a new port each call (the old one stays the caller's to destroy):
-      // libdispatch asks again after destroying it when a sync wait fails.
       uint32_t n = ipc::port_allocate(1);
       if (c.th) c.th->reply_port = n;
       return n;
@@ -140,16 +130,16 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       put<uint32_t>(a[2], n);
       return KERN_SUCCESS;
     }
-    case M__kernelrpc_mach_port_construct_trap:  // (task, options*, context, name*)
+    case M__kernelrpc_mach_port_construct_trap:
       put<uint32_t>(a[3], ipc::port_construct(a[1], a[2]));
       return KERN_SUCCESS;
-    case M__kernelrpc_mach_port_destruct_trap:   // (task, name, srdelta, guard)
+    case M__kernelrpc_mach_port_destruct_trap:
       return static_cast<uint64_t>(ipc::port_destruct(static_cast<uint32_t>(a[1]), static_cast<int32_t>(a[2]), a[3]));
     case M__kernelrpc_mach_port_deallocate_trap:
       return static_cast<uint64_t>(ipc::port_deallocate(static_cast<uint32_t>(a[1])));
-    case M__kernelrpc_mach_port_mod_refs_trap:   // (task, name, right, delta)
+    case M__kernelrpc_mach_port_mod_refs_trap:
       return static_cast<uint64_t>(ipc::port_mod_refs(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2]), static_cast<int32_t>(a[3])));
-    case M__kernelrpc_mach_port_insert_right_trap:  // (task, name, poly, disposition)
+    case M__kernelrpc_mach_port_insert_right_trap:
       return static_cast<uint64_t>(ipc::port_insert_right(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2]), static_cast<uint32_t>(a[3])));
     case M__kernelrpc_mach_port_move_member_trap:
       return static_cast<uint64_t>(ipc::port_move_member(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2])));
@@ -157,12 +147,11 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       return static_cast<uint64_t>(ipc::port_insert_member(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2])));
     case M__kernelrpc_mach_port_extract_member_trap:
       return static_cast<uint64_t>(ipc::port_extract_member(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2])));
-    case M__kernelrpc_mach_port_guard_trap:  // (task, name, guard, strict): the guard is the context
+    case M__kernelrpc_mach_port_guard_trap:
       return static_cast<uint64_t>(ipc::port_set_context(static_cast<uint32_t>(a[1]), a[2]));
-    case M__kernelrpc_mach_port_unguard_trap:  // (task, name, guard)
+    case M__kernelrpc_mach_port_unguard_trap:
       return static_cast<uint64_t>(ipc::port_set_context(static_cast<uint32_t>(a[1]), 0));
     case M__kernelrpc_mach_port_request_notification_trap: {
-      // (task, name, msgid, sync, notify, notifyPoly, previous*)
       uint32_t prev = 0;
       uint64_t kr = static_cast<uint64_t>(ipc::port_request_notification(
           static_cast<uint32_t>(a[1]), static_cast<int32_t>(a[2]), static_cast<uint32_t>(a[3]),
@@ -176,12 +165,12 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       if (!kr) put<uint32_t>(a[2], t);
       return kr;
     }
-    case M__kernelrpc_mach_port_get_attributes_trap:  // (task, name, flavor, info, count*)
+    case M__kernelrpc_mach_port_get_attributes_trap:
       return static_cast<uint64_t>(ipc::port_get_attributes(static_cast<uint32_t>(a[1]), static_cast<int32_t>(a[2]), a[3], a[4]));
     case M_mk_timer_create_trap: return ipc::mk_timer_create();
     case M_mk_timer_destroy_trap: return static_cast<uint64_t>(ipc::mk_timer_destroy(static_cast<uint32_t>(a[0])));
     case M_mk_timer_arm_trap: return static_cast<uint64_t>(ipc::mk_timer_arm(static_cast<uint32_t>(a[0]), a[1]));
-    case M_mk_timer_arm_leeway_trap:  // (name, flags, deadline, leeway)
+    case M_mk_timer_arm_leeway_trap:
       return static_cast<uint64_t>(ipc::mk_timer_arm(static_cast<uint32_t>(a[0]), a[2]));
     case M_mk_timer_cancel_trap: {
       uint64_t t = 0;
@@ -193,12 +182,11 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     case M__kernelrpc_mach_vm_allocate_trap:
       return vm_allocate(a[1], a[2], a[3], 0, PROT_READ | PROT_WRITE);
     case M__kernelrpc_mach_vm_map_trap:
-      // (target, address*, size, mask, flags, cur_protection)
       return vm_allocate(a[1], a[2], a[4], a[3], host_prot(a[5]));
     case M__kernelrpc_mach_vm_deallocate_trap:
       return static_cast<uint64_t>(vm::deallocate(a[1], a[2]));
     case M__kernelrpc_mach_vm_protect_trap:
-      if (a[3]) return KERN_SUCCESS;  // set_maximum: no maximum protections kept
+      if (a[3]) return KERN_SUCCESS;
       return static_cast<uint64_t>(vm::protect(a[1], a[2], host_prot(a[4])));
     case M__kernelrpc_mach_vm_purgable_control_trap:
       if (a[3]) put<int32_t>(a[3], 0);
@@ -206,7 +194,6 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
 
     case M_mach_msg2_trap: return mach_msg2(c, a);
     case M_mach_msg_trap: case M_mach_msg_overwrite_trap: {
-      // mach_msg(msg, option, send_size, rcv_size, rcv_name, timeout, notify)
       ipc::MsgArgs m{};
       m.options = static_cast<uint32_t>(a[1]);
       m.bits = get<uint32_t>(a[0]);
@@ -253,7 +240,6 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       sched_yield();
       return KERN_SUCCESS;
     case M_pid_for_task: {
-      // (task, int* pid)
       uint64_t t = 0;
       if (static_cast<uint32_t>(a[0]) == ipc::kTaskName) {
         put<int32_t>(a[1], proc::self_pid());
@@ -267,7 +253,6 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     }
     case M_task_for_pid:
     case M_task_name_for_pid: {
-      // (target_tport, pid, mach_port_name_t* t): launchd watches its jobs through these
       int32_t pid = static_cast<int32_t>(a[1]);
       int t = proc::task_of_pid(pid);
       uint32_t name = t >= 0 ? ipc::task_port_name(t) : 0;
@@ -280,12 +265,6 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       return KERN_SUCCESS;
     }
     case M_host_create_mach_voucher_trap: {
-      // host_create_mach_voucher(host, recipes, size, voucher*). Of a voucher's attributes
-      // this kernel keeps one, the bank attribute's persona: how a thread acts as another
-      // persona (libdispatch asks the adopted voucher for it). A voucher without a bank
-      // attribute is the null voucher, which every client takes for "nothing to carry".
-      // Vouchers do not travel in messages here (msgh_voucher_port is not carried).
-      // Recipes: {u32 key, command, previous_voucher, content_size; content}.
       constexpr uint32_t kKeyAll = ~0u, kKeyBank = 3, kCopy = 1, kRemove = 2, kSendPreprocess = 5, kRedeem = 10,
                          kBankCreate = 610, kModifyPersona = 611;
       uint32_t persona = 0;
@@ -302,18 +281,13 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
             persona = static_cast<uint32_t>(data);
             have = true;
           } else if (bank && r[1] == kRedeem) {
-            return 0x14;  // KERN_INVALID_CAPABILITY: nothing to redeem
+            return 0x14;
           }
         } else if (bank && r[1] == kBankCreate) {
-          // The calling task's own bank attribute: its persona (mach_voucher_persona_self;
-          // libdispatch's task voucher).
           persona = proc::persona_of_pid(proc::self_pid());
           have = true;
         } else if (bank && r[1] == kSendPreprocess) {
-          // (made ready to travel in a message: the same attribute)
         } else if (bank && r[1] == kModifyPersona && r[3] >= 4) {
-          // struct persona_modify_info { persona_id; unique_pid }. (XNU asks for the
-          // persona-management entitlement; entitlements are not enforced here.)
           memcpy(&persona, reinterpret_cast<void*>(a[1] + off + 16), 4);
           have = true;
         } else if ((bank || r[0] == kKeyAll) && r[1] == kRemove) {
@@ -336,4 +310,4 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
   }
 }
 
-}  // namespace idroid::trap
+}

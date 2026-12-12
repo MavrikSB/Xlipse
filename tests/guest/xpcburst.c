@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The way a client talks to a daemon over XPC, many times over: a few messages that want
-// no answer, then one that waits for its reply. Every message must be received: after the
-// last one the client sends nothing more, so a message whose arrival goes unnoticed
-// leaves both sides waiting forever. Other threads keep the processors busy meanwhile
-// (the receiver's threads get preempted at any point).
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -78,7 +73,7 @@ int main(int argc, char** argv) {
     ++sent;
     xpc_object_t reply = xpc_connection_send_message_with_reply_sync(client, m);
     if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY || xpc_dictionary_get_int64(reply, "received") != sent) ++wrong;
-    if (r % 7 == 0) usleep(200);  // sometimes the receiver gets to go idle in between
+    if (r % 7 == 0) usleep(200);
   }
   atomic_store(&g_stop, 1);
   printf("%ld rounds, %ld messages, %ld wrong replies\n", rounds, sent, wrong);

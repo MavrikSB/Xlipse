@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The motion sensors' events as the firmware makes them: their type numbers and the bytes
-// of their data (what ikernel puts in a sensor's event queue), and those bytes read back
-// through the path the event system reads a queue with. Also the events of the services of
-// device motion and orientation, as kernel/iokit.cpp lays them out, read back the way
-// locationd reads them.
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,12 +17,12 @@ CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef, uint32_t);
 const uint8_t* IOHIDEventGetDataValue(IOHIDEventRef, uint32_t);
 CFArrayRef IOHIDEventGetChildren(IOHIDEventRef);
 
-struct Header {  // the queue's, before each event
+struct Header {
   uint64_t timestamp, sender;
   uint32_t options, attribute_length, event_count;
 } __attribute__((packed));
 
-struct Vendor {  // a vendor-defined event's data, before its payload
+struct Vendor {
   uint32_t size, type, options;
   uint8_t depth, reserved[3];
   uint16_t usage_page, usage;
@@ -45,8 +40,6 @@ static int check(const char* name, Make make) {
   for (CFIndex i = 0; i < CFDataGetLength(d); ++i) printf("%s%02x", i % 4 ? "" : " ", b[i]);
   printf("\n");
 
-  // What ikernel enqueues: the queue's 28-byte header, then the event's data as laid out
-  // here (size, type, options, depth; x, y, z in 16.16; motion type, subtype, sequence).
   struct {
     uint64_t timestamp, sender;
     uint32_t options, attribute_length, event_count;
@@ -60,9 +53,9 @@ static int check(const char* name, Make make) {
   q.event_count = 1;
   q.size = 40;
   q.type = type;
-  q.x = 0x4000;    // 0.25
-  q.y = -0x8000;   // -0.5
-  q.z = -0x10000;  // -1
+  q.x = 0x4000;
+  q.y = -0x8000;
+  q.z = -0x10000;
   q.sequence = 7;
   IOHIDEventRef r = IOHIDEventCreateWithBytesInternal(NULL, (const uint8_t*)&q, sizeof q);
   if (!r) {
@@ -77,9 +70,6 @@ static int check(const char* name, Make make) {
   return IOHIDEventGetType(r) != type || x != 0.25 || y != -0.5 || z != -1.0;
 }
 
-// Which way up: an orientation event (type 10) whose orientation type 1 makes its first word
-// the device orientation usage (100 + UIDeviceOrientation), with a child carrying the time of
-// the sample (vendor-defined, page 0xFF15 usage 2, a u64).
 static int orientation(void) {
   struct {
     struct Header h;
@@ -123,8 +113,6 @@ static int orientation(void) {
          IOHIDEventGetIntegerValue(c, 0x10000) != 0xFF15 || IOHIDEventGetIntegerValue(c, 0x10001) != 2 || t != 0x123456789;
 }
 
-// Device motion: a vendor-defined event of Apple's motion page, usage 5, with CoreMotion's
-// 60-byte report (version 3 first).
 static int device_motion(void) {
   struct {
     struct Header h;

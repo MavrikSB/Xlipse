@@ -21,20 +21,17 @@
 namespace idroid::shm {
 namespace {
 
-// Arena: a header, then memory handed out in size classes (powers of two from 32 bytes to
-// 1 MiB, each with a free list) and, above that, whole runs of pages from a bump pointer
-// (large blocks are kept on their own free list by exact page count).
-constexpr uint64_t kArenaSize = 8ull << 30;  // virtual; pages are allocated on touch
-constexpr int kClasses = 16;                 // 32 << 0 .. 32 << 15 (1 MiB)
+constexpr uint64_t kArenaSize = 8ull << 30;
+constexpr int kClasses = 16;
 
-struct Block {  // header in front of every allocation
-  uint64_t size;  // class size or page-run size
-  Block* next;    // free list link
+struct Block {
+  uint64_t size;
+  Block* next;
 };
 
 struct Header {
   Lock lock;
-  uint64_t bump;  // offset of the first unused byte
+  uint64_t bump;
   Block* free_class[kClasses];
   Block* free_large;
 };
@@ -49,14 +46,13 @@ int class_of(size_t n) {
   return -1;
 }
 
-}  // namespace
+}
 
 namespace {
 
 constexpr uint32_t kWaiters = FUTEX_WAITERS, kTid = FUTEX_TID_MASK;
-// How long a locker sleeps before it looks whether the owner still exists.
 constexpr long kOwnerCheckNs = 100 * 1000 * 1000;
-constexpr uint64_t kLookUs = 4;  // brief spin for short critical sections without starving preempted holders
+constexpr uint64_t kLookUs = 4;
 
 inline uint64_t ticks() {
   uint64_t t;
@@ -69,13 +65,11 @@ inline uint64_t tick_rate() {
   return f;
 }
 
-// Does thread `tid` (of any process) still run? /proc/<tid>/stat: "pid (comm) state ...";
-// a zombie (a main thread that ended, a process nobody has reaped yet) holds nothing.
 bool thread_alive(uint32_t tid) {
   char path[40], buf[256];
   snprintf(path, sizeof path, "/proc/%u/stat", tid);
   int fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return errno != ENOENT && errno != ESRCH;  // cannot tell: assume it runs
+  if (fd < 0) return errno != ENOENT && errno != ESRCH;
   ssize_t n = read(fd, buf, sizeof buf - 1);
   close(fd);
   if (n <= 0) return false;
@@ -84,7 +78,7 @@ bool thread_alive(uint32_t tid) {
   return !(paren && paren[1] == ' ' && (paren[2] == 'Z' || paren[2] == 'X'));
 }
 
-}  // namespace
+}
 
 void Lock::lock() {
   uint32_t tid = static_cast<uint32_t>(gettid());
@@ -92,14 +86,11 @@ void Lock::lock() {
   while (true) {
     uint32_t v = s_.load(std::memory_order_relaxed);
     if ((v & kTid) == 0) {
-      // Free: take it. After a wait keep the waiters bit, others may still sleep on it.
       uint32_t nv = tid | (waited || (v & kWaiters) ? kWaiters : 0);
       if (s_.compare_exchange_weak(v, nv, std::memory_order_acquire)) return;
       continue;
     }
     if (!looked) {
-      // Short spin for uncontended-microsecond critical sections; sleep quickly if the
-      // holder is preempted or doing heavier work.
       looked = true;
       static const uint64_t kLimit = [] {
         uint64_t l = tick_rate() * kLookUs / 1000000;
@@ -120,8 +111,6 @@ void Lock::lock() {
     long r = syscall(SYS_futex, &s_, FUTEX_WAIT, v, &ts, nullptr, 0);
     waited = true;
     if (r < 0 && errno == ETIMEDOUT && !thread_alive(v & kTid)) {
-      // The owner died holding it (SIGKILL from launchd, a crash inside the kernel):
-      // whoever replaces the dead owner's word has the lock.
       if (s_.compare_exchange_strong(v, tid | kWaiters, std::memory_order_acquire)) {
         logf("ikernel: recovered a lock whose owner (thread %u) died", v & kTid);
         return;
@@ -159,7 +148,7 @@ bool wait(std::atomic<uint32_t>* w, uint32_t expect, int64_t timeout_ns) {
 }
 
 void init() {
-  int fd = static_cast<int>(syscall(SYS_memfd_create, "ikernel-shared", 1 /*MFD_CLOEXEC*/));
+  int fd = static_cast<int>(syscall(SYS_memfd_create, "ikernel-shared", 1 ));
   if (fd < 0 || ftruncate(fd, static_cast<off_t>(kArenaSize)) != 0) fatal("shared arena: memfd");
   void* p = mmap(nullptr, kArenaSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_NORESERVE, fd, 0);
   if (p == MAP_FAILED) fatal("shared arena: mmap");
@@ -173,7 +162,7 @@ void init() {
 void* alloc(size_t n) {
   int c = class_of(n + sizeof(Block));
   Block* b;
-  bool fresh = false;  // fresh arena memory is already zero (memfd pages)
+  bool fresh = false;
   {
     Hold h(g_hdr->lock);
     if (c >= 0) {
@@ -202,8 +191,6 @@ void* alloc(size_t n) {
       b->size = size;
     }
   }
-  // The block is the caller's alone by now: cleared without the arena's lock, which every
-  // message of every process takes.
   b->next = nullptr;
   void* r = b + 1;
   if (!fresh) memset(r, 0, b->size - sizeof(Block));
@@ -225,8 +212,6 @@ void free(void* p) {
   Block* b = static_cast<Block*>(p) - 1;
   int c = class_of(b->size);
   const bool small = c >= 0 && (32ull << c) == b->size;
-  // Give a large block's pages back to the memfd (before the lock: it is still the
-  // caller's alone); the block stays reusable.
   if (!small) madvise(reinterpret_cast<uint8_t*>(b) + 4096, b->size > 4096 ? b->size - 4096 : 0, MADV_REMOVE);
   Hold h(g_hdr->lock);
   if (small) {
@@ -238,4 +223,4 @@ void free(void* p) {
   }
 }
 
-}  // namespace idroid::shm
+}

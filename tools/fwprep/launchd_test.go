@@ -42,7 +42,6 @@ func TestEnsureOwnJobs(t *testing.T) {
 		t.Errorf("firmware job changed: %#v", lds["/System/Library/LaunchDaemons/com.apple.lsd.plist"])
 	}
 
-	// Once there, the cache is left as it is.
 	st, _ := os.Stat(cache)
 	if err := os.Chtimes(cache, st.ModTime().Add(-3600e9), st.ModTime().Add(-3600e9)); err != nil {
 		t.Fatal(err)
@@ -110,16 +109,12 @@ func TestDNSJob(t *testing.T) {
 	}
 }
 
-// `fwprep job` on a root an older fwprep pruned, stamped or not: chronod and the posters come
-// back, without a firmware install. v7 is the stamp an installed root carries today, the one
-// the eager chronod job has to reach.
 func TestJobRepruneOldRoot(t *testing.T) {
 	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", ""} {
 		repruneOldRoot(t, stamp)
 	}
 }
 
-// pruneLaunchdCache alone, as a failure after it would leave the cache: iDroid's jobs are in it.
 func TestPruneKeepsOwnJobs(t *testing.T) {
 	root := t.TempDir()
 	xpc := filepath.Join(root, "System/Library/xpc")
@@ -163,7 +158,6 @@ func repruneOldRoot(t *testing.T, stamp string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// As the older prune left it.
 	if err := writePlist(cache, map[string]any{"LaunchDaemons": map[string]any{}, "AppExtensions": map[string]any{}}); err != nil {
 		t.Fatal(err)
 	}
@@ -190,8 +184,6 @@ func repruneOldRoot(t *testing.T, stamp string) {
 	if doc["LaunchDaemons"].(map[string]any)[installerJobKey] == nil {
 		t.Error("installer job missing")
 	}
-	// No poster is chosen in this root, so the re-prune takes the unused poster extensions
-	// out again (chosenPosterKeeps keeps the chosen one; see TestPruneLaunchdCache).
 	if _, ok := doc["AppExtensions"].(map[string]any)[poster]; ok {
 		t.Error("unused poster extension kept in AppExtensions")
 	}
@@ -208,7 +200,6 @@ func repruneOldRoot(t *testing.T, stamp string) {
 	}
 }
 
-// disableDaemons writes via temp+rename, so a failing update leaves existing overrides intact.
 func TestDisableDaemonsPreservesExistingOnFailure(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory write permissions")
@@ -248,8 +239,6 @@ func TestDisableDaemonsPreservesExistingOnFailure(t *testing.T) {
 	}
 }
 
-// A watch's root gets its cache's patches of this version once; a phone's root is left alone,
-// and so is a watch's root that has no cache yet.
 func TestWatchCachePatchesAreRefreshedOnce(t *testing.T) {
 	mk := func(product string, cache bool) string {
 		root := t.TempDir()
@@ -269,7 +258,6 @@ func TestWatchCachePatchesAreRefreshedOnce(t *testing.T) {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			// Not a cache's header: patchCache leaves such a file alone.
 			if err := os.WriteFile(filepath.Join(dir, "dyld_shared_cache_arm64e"), make([]byte, 4096), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -301,8 +289,6 @@ func TestWatchCachePatchesAreRefreshedOnce(t *testing.T) {
 	}
 }
 
-// What a cache's patches replaced is kept beside it, for the cache it was taken from; a word
-// kept by an earlier run stays, and a cache without a list of its own keeps nothing.
 func TestReplacedWordsAreKeptBesideTheCache(t *testing.T) {
 	dir := t.TempDir()
 	set := func(uuid string, words map[uint64]uint32) {
@@ -327,7 +313,6 @@ func TestReplacedWordsAreKeptBesideTheCache(t *testing.T) {
 	if got, want := read(), "uuid aa\n1000 00000011\n2000 00000022\n"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	// A later run that patches one more place, and finds 0x1000 already patched by itself.
 	set("aa", map[uint64]uint32{0x3000: 0x33})
 	if err := saveReplaced(dir); err != nil {
 		t.Fatal(err)
@@ -335,7 +320,6 @@ func TestReplacedWordsAreKeptBesideTheCache(t *testing.T) {
 	if got, want := read(), "uuid aa\n1000 00000011\n2000 00000022\n3000 00000033\n"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	// The same address again: the file's word is the firmware's and stays.
 	set("aa", map[uint64]uint32{0x1000: 0x99})
 	if err := saveReplaced(dir); err != nil {
 		t.Fatal(err)
@@ -343,7 +327,6 @@ func TestReplacedWordsAreKeptBesideTheCache(t *testing.T) {
 	if got, want := read(), "uuid aa\n1000 00000011\n2000 00000022\n3000 00000033\n"; got != want {
 		t.Fatalf("the kept word was replaced: %q", got)
 	}
-	// Another cache in the same place: its words alone.
 	set("bb", map[uint64]uint32{0x1000: 0x44})
 	if err := saveReplaced(dir); err != nil {
 		t.Fatal(err)
@@ -353,9 +336,6 @@ func TestReplacedWordsAreKeptBesideTheCache(t *testing.T) {
 	}
 }
 
-// The second file has the replaced words that are not the window server's, for a GPU that
-// draws for the apps alone; a cache without a list of its own, or without the first file,
-// gets none.
 func TestTheAppsRestoreFileLeavesOutTheWindowServer(t *testing.T) {
 	dir := t.TempDir()
 	read := func() string {
@@ -388,8 +368,6 @@ func TestTheAppsRestoreFileLeavesOutTheWindowServer(t *testing.T) {
 	}
 }
 
-// What a fresh preparation and a run of the patches alone both end with: the words this run
-// replaced go to the first file, and the second is made from it in the same step.
 func TestBothRestoreFilesAreWrittenTogether(t *testing.T) {
 	const uuid = "5d2c3c24243038ad87c8de1e45cab89c"
 	if _, ok := patchesByCache[uuid]; !ok {
@@ -418,7 +396,6 @@ func TestBothRestoreFilesAreWrittenTogether(t *testing.T) {
 	}
 }
 
-// locationd, back on for the phone's motion sensors, stays off on a watch, which has none.
 func TestLocationdIsThePhonesAlone(t *testing.T) {
 	for _, watch := range []bool{false, true} {
 		db := filepath.Join(t.TempDir(), "com.apple.xpc.launchd")

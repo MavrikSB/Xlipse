@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# On the device: ikernel's own guest tests with and without a GPU's host beside them, and the
-# Metal device test with no GPU and with the record.
-#   scripts/test-gpu.sh --script gpu/tests/regress.sh
-# (which gives T, IK, HOST, ROOT, SOCKET, host_start and host_stop, and the test programs)
 host_start
 mkdir -p s1
 for t in foundation spawn fork xpcreply xpcburst workloops killed mementry portchurn; do

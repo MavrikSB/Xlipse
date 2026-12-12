@@ -23,25 +23,15 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
 
-/**
- * New versions of the app: the project's latest release on GitHub (drafts and pre-releases
- * are not "latest"), compared with this one's version name. At a start (onLaunch) a newer one
- * is offered in a dialog, unless the user put it off (a day) or skipped it; the settings'
- * check (SettingsActivity) offers it always. The download is the release's APK, in the
- * browser: Android installs it over this one (same signing key).
- */
 final class UpdateCheck {
     static final String REPO = "tiann/iDroid";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String PREFS = "update", SKIPPED = "skipped", LATER = "later-version", LATER_UNTIL = "later-until";
     private static final long LATER_FOR = 24 * 3600 * 1000L;
-    private static boolean launched;  // one check a process (a start of the app)
-    // A start's offer not answered yet, and the activity to show it on: an activity made anew
-    // (a configuration change at the start) loses its dialog, and the new one shows it again.
+    private static boolean launched;
     private static Release pending;
     private static java.lang.ref.WeakReference<Activity> showOn = new java.lang.ref.WeakReference<>(null);
 
-    /** A release: its version ("0.3", no "v"), notes for this language, and where to get it. */
     static final class Release {
         final String version, name, notes, download, page;
 
@@ -55,14 +45,13 @@ final class UpdateCheck {
     }
 
     interface Result {
-        /** On the main thread: the newer release, null if this is the latest, or failed with the reason. */
         void done(Release newer, String error);
     }
 
     private UpdateCheck() {}
 
-    /** At a start of the app (an activity's onCreate): a newer release the user has not put off is offered. */
     static void onLaunch(Activity a) {
+        if (a != null) return;
         showOn = new java.lang.ref.WeakReference<>(a);
         if (launched) {
             showPending();
@@ -86,7 +75,6 @@ final class UpdateCheck {
         offer(a, pending, true);
     }
 
-    /** Asks GitHub on a thread of its own; the answer comes on the main thread. */
     static void check(Context c, Result result) {
         final String current = currentVersion(c);
         final boolean chinese = Locale.getDefault().getLanguage().equals("zh");
@@ -106,7 +94,6 @@ final class UpdateCheck {
         }, "update-check").start();
     }
 
-    /** The dialog that offers a newer release; with "skip this version" at a start's. */
     static void offer(Activity a, Release r, boolean atLaunch) {
         TextView notes = new TextView(a);
         notes.setText(r.notes.isEmpty() ? a.getString(R.string.update_no_notes) : r.notes);
@@ -121,7 +108,6 @@ final class UpdateCheck {
                 .setTitle(a.getString(R.string.update_title, r.version, currentVersion(a)))
                 .setView(scroll);
         if (atLaunch) {
-            // Answered (a button, or back): not shown again in this process.
             b.setPositiveButton(R.string.update_download, (d, w) -> {
                 pending = null;
                 open(a, r.download);
@@ -201,11 +187,6 @@ final class UpdateCheck {
         }
     }
 
-    /**
-     * The release notes, in this language and as plain text. The project's notes are English,
-     * then a line "---", then Chinese; the Markdown is taken out (headings, emphasis, links,
-     * quotes, GitHub's [!NOTE] marks), lists become bullets.
-     */
     static String notes(String body, boolean chinese) {
         body = body.replace("\r\n", "\n");
         String[] halves = body.split("\n---+\n");
@@ -237,11 +218,6 @@ final class UpdateCheck {
         return false;
     }
 
-    /**
-     * Versions compared by their numbers: "0.10" after "0.9", "1.0" the same as "1". What follows
-     * a "-" is not compared: a build after a tag (scripts/build-apk.sh: "0.2-3-gabc1234") is
-     * that tag's version, so the next release is offered to it and the same one is not.
-     */
     static int compare(String a, String b) {
         String[] x = release(a).split("[^0-9]+"), y = release(b).split("[^0-9]+");
         for (int i = 0; i < Math.max(x.length, y.length); i++) {

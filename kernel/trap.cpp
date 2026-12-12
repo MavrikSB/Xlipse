@@ -19,8 +19,6 @@
 namespace idroid::trap {
 namespace {
 
-// The guest's return addresses: lr, then the frame-pointer chain (frames are in guest
-// memory, which is this process's memory).
 void log_frames(int tid, const ucontext_t* uc) {
   char buf[1024];
   int n = snprintf(buf, sizeof buf, "[%d]   from %#llx lr %#llx", tid, (unsigned long long)uc->uc_mcontext.pc,
@@ -37,7 +35,7 @@ void log_frames(int tid, const ucontext_t* uc) {
   logf("%s", buf);
 }
 
-}  // namespace
+}
 
 const char* bsd_name(int n) {
   if (n >= 0 && n < static_cast<int>(sizeof gen::kBsd / sizeof gen::kBsd[0]) && gen::kBsd[n].name)
@@ -51,21 +49,18 @@ const char* mach_name(int n) {
 }
 
 void dispatch(ucontext_t* uc) {
-  // Probes go in once the program is past its start (dyld maps over the cache's pages).
   probe_tick();
   Ctx c{uc, current_thread()};
   uint64_t* x = c.x();
   uint64_t num = x[16];
-  // The ARM time traps use a 32-bit call number in w16. The guest never sleeps.
-  // XNU osfmk/mach/arm/traps.h: MACH_ARM_TRAP_ABSTIME and MACH_ARM_TRAP_CONTTIME.
   constexpr int32_t kArmAbsTime = -3, kArmContTime = -4;
   if (static_cast<int32_t>(num) == kArmAbsTime || static_cast<int32_t>(num) == kArmContTime) {
     x[0] = commpage::absolute_time();
     return;
   }
-  if (num == 0x80000000ull) {  // platform call
+  if (num == 0x80000000ull) {
     switch (static_cast<uint32_t>(x[3])) {
-      case 2:  // set cthread: the guest's TPIDRRO_EL0, which its code reads from x18
+      case 2:
         if (c.th) c.th->tsd = x[0];
         x[18] = x[0];
         break;
@@ -125,8 +120,8 @@ void guest_crashed(int sig) {
   logf("ikernel: guest process ends on signal %d", sig);
   proc::on_exit(proc::linux_signal_to_darwin(sig));
   signal(sig, SIG_DFL);
-  raise(sig);  // the parent's wait sees the signal
+  raise(sig);
   _exit(128 + sig);
 }
 
-}  // namespace idroid::trap
+}

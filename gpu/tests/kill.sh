@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# On the device: the triangle test killed at seven points of its run, then one run to its end:
-# the host outlives each and closes what the killed ones held.
-#   scripts/test-gpu.sh --script gpu/tests/kill.sh
-# (which gives T, IK, HOST, ROOT, SOCKET, host_start and host_stop, and the test programs)
 host_start
 mkdir -p s1 s2
 for d in 0.01 0.02 0.03 0.04 0.05 0.06 0.08; do

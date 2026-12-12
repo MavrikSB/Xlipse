@@ -37,11 +37,9 @@ fpsimd_context* fp_context(mcontext_t& m) {
   return nullptr;
 }
 
-// FJCVTZS truncates toward zero modulo 2^32. The Z flag records whether the
-// signed conversion was exact, with negative zero treated as inexact.
 bool jscvt(mcontext_t& m, uint32_t insn) {
   auto* fp = fp_context(m);
-  if (!fp || (fp->fpcr & 3)) return false;  // Alternate FP modes (AH/FIZ).
+  if (!fp || (fp->fpcr & 3)) return false;
   const uint64_t bits = fp->vregs[(insn >> 5) & 31];
   const unsigned exponent = (bits >> 52) & 0x7ff;
   const uint64_t fraction = bits & ((1ull << 52) - 1);
@@ -72,7 +70,7 @@ bool jscvt(mcontext_t& m, uint32_t insn) {
     exception = !in_range ? kInvalid : !integral ? kInexact : 0;
     exact = exception == 0;
   }
-  if (fp->fpcr & (exception << 8)) return false;  // Trapping FP exceptions.
+  if (fp->fpcr & (exception << 8)) return false;
   fp->fpsr |= exception;
   if ((insn & 31) != 31) m.regs[insn & 31] = result;
   m.pstate = (m.pstate & ~0xf0000000ull) | (exact ? 1ull << 30 : 0);
@@ -80,15 +78,12 @@ bool jscvt(mcontext_t& m, uint32_t insn) {
   return true;
 }
 
-// Software PACGA yields a keyed 32-bit code in the upper half of the result.
-// Keep the key across guest forks so related processes compute the same code.
 uint64_t generic_code(uint64_t pointer, uint64_t modifier) {
   const auto [k0, k1] = g_generic_key;
   uint64_t v0 = 0x736f6d6570736575ull ^ k0;
   uint64_t v1 = 0x646f72616e646f6dull ^ k1;
   uint64_t v2 = 0x6c7967656e657261ull ^ k0;
   uint64_t v3 = 0x7465646279746573ull ^ k1;
-  // SipHash-2-4 over the two 64-bit operands.
   const auto round = [&] {
     v0 += v1;
     v1 = std::rotl(v1, 13) ^ v0;
@@ -112,18 +107,12 @@ uint64_t generic_code(uint64_t pointer, uint64_t modifier) {
   return (v0 ^ v1 ^ v2 ^ v3) & 0xffffffff00000000ull;
 }
 
-// The cache already contains unsigned addresses and ikernel disables guest
-// address-authentication keys on hosts that implement them. The shared cache's
-// authenticated branches, PAC/AUT, XPACD and most LDRAA are rewritten to plain forms when
-// it is prepared, and XPACI and the stubs' BRAA where fwprep ran on a host without PAuth
-// (tools/fwprep/cache.go: rewriteCode); what reaches here is the LDRAA whose offset no LDR
-// takes, corecrypto, and code outside the cache (dyld, the programs).
 bool address_pac(mcontext_t& m, uint32_t insn) {
   const uint32_t op = insn & 0xffffe000u;
   const uint32_t unary = insn & 0xffffffe0u;
   if (op == 0xdac10000u || (op == 0xdac12000u && ((insn >> 5) & 31) == 31) ||
       unary == 0xdac143e0u || unary == 0xdac147e0u) {
-    m.pc += 4;  // PAC/AUT, their zero-modifier variants, and XPAC.
+    m.pc += 4;
     return true;
   }
 
@@ -141,7 +130,7 @@ bool address_pac(mcontext_t& m, uint32_t insn) {
     return true;
   }
 
-  if ((insn & 0xff200400u) != 0xf8200400u) return false;  // LDRAA/LDRAB.
+  if ((insn & 0xff200400u) != 0xf8200400u) return false;
   const unsigned rn = (insn >> 5) & 31;
   const unsigned rt = insn & 31;
   const bool write_back = insn & (1u << 11);
@@ -153,7 +142,6 @@ bool address_pac(mcontext_t& m, uint32_t insn) {
   if (!vm::range_in_guest(addr, sizeof value)) return false;
   iovec local{&value, sizeof value};
   iovec remote{reinterpret_cast<void*>(addr), sizeof value};
-  // A bad guest operand should fail without faulting in the host signal handler.
   const int saved_errno = errno;
   const auto bytes = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
   errno = saved_errno;
@@ -167,16 +155,11 @@ bool address_pac(mcontext_t& m, uint32_t insn) {
   return true;
 }
 
-// LDAPR{B,H}: a load-acquire, done as LDAR's stronger one. The shared cache's are LDAR
-// already where fwprep ran on a host without RCpc (tools/fwprep/cache.go); this is for the
-// rest (corecrypto, dyld, the programs).
 bool ldapr(mcontext_t& m, uint32_t insn) {
   const unsigned size = 1u << (insn >> 30);
   const unsigned rn = (insn >> 5) & 31;
   const unsigned rt = insn & 31;
   const uint64_t addr = rn == 31 ? m.sp : m.regs[rn];
-  // What the hardware would fault on faults here too: unaligned, or not readable (looked at
-  // without touching it, so as not to fault in the signal handler).
   if ((addr & (size - 1)) || !vm::range_in_guest(addr, size)) return false;
   uint64_t probe;
   iovec local{&probe, size};
@@ -197,7 +180,7 @@ bool ldapr(mcontext_t& m, uint32_t insn) {
   return true;
 }
 
-}  // namespace
+}
 
 void init() {
   const unsigned long hwcap = getauxval(AT_HWCAP);
@@ -212,10 +195,6 @@ void init() {
          g_address_pac ? " address PAuth" : "", g_generic_pac ? " PACGA" : "", g_rcpc ? " RCpc" : "");
 }
 
-// The host lets a guest read these counters only where its kernel enables them at EL0 (CNTKCTL_EL1),
-// and Android leaves the physical counter off: a guest that times its frames reads CNTPCT_EL0 and
-// takes SIGILL. Both counters count the same ticks at the same rate, so the physical one answers
-// with the virtual one's reading, and CNTFRQ_EL0 with the host's rate.
 static uint64_t host_counter() {
   uint64_t v;
   asm volatile("isb; mrs %0, cntvct_el0" : "=r"(v));
@@ -232,11 +211,10 @@ bool emulate(ucontext_t* uc) {
   auto& m = uc->uc_mcontext;
   uint32_t insn;
   memcpy(&insn, reinterpret_cast<void*>(m.pc), sizeof insn);
-  // Before the feature flags: a host that has all of JSCVT, PAuth and RCpc still traps these.
   const uint32_t op = insn & 0xffffffe0u;
-  if (op == 0xd53be000u ||  // mrs xN, CNTFRQ_EL0
-      op == 0xd53be020u ||  // mrs xN, CNTPCT_EL0
-      op == 0xd53be040u) {  // mrs xN, CNTVCT_EL0
+  if (op == 0xd53be000u ||
+      op == 0xd53be020u ||
+      op == 0xd53be040u) {
     const unsigned rt = insn & 31;
     if (rt != 31) m.regs[rt] = op == 0xd53be000u ? host_frequency() : host_counter();
     m.pc += 4;
@@ -258,4 +236,4 @@ bool emulate(ucontext_t* uc) {
   return g_address_pac && address_pac(m, insn);
 }
 
-}  // namespace idroid::isa_compat
+}

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A child that is killed (SIGKILL: it never runs again) must be noticed: its parent's
-// kqueue gets NOTE_EXIT and wait4 reports the signal.
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -25,7 +23,6 @@ int main(int argc, char** argv) {
   char* args[] = {argv[0], "child", NULL};
   if (posix_spawn(&pid, argv[0], NULL, NULL, args, environ) != 0) { printf("spawn failed\nFAILED\n"); return 0; }
 
-  // (Among many children: launchd has hundreds.)
   enum { kOthers = 150 };
   static pid_t others[kOthers];
   for (int i = 0; i < kOthers; ++i) posix_spawn(&others[i], argv[0], NULL, NULL, args, environ);

@@ -1,10 +1,6 @@
 #!/system/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Runs each test LIST names in a process of its own, as nextest does, on the device.
-#   (lib-tests.sh pushes and runs it) BIN CRATE_DIR LIST OUT [TIMEOUT_SECONDS]
-# OUT/results.txt gets a line "<exit status> <seconds> <test>" per test; OUT/logs keeps the
-# output of each test that did not exit 0.
 BIN=$1; DIR=$2; LIST=$3; OUT=$4; LIMIT=${5:-180}
 ROOT=${BIN%/bin/*}
 mkdir -p "$OUT/logs" "$ROOT/tmp" "$ROOT/home"

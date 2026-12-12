@@ -13,9 +13,6 @@
 
 namespace idroid {
 
-// Silent by default (pass --log missing,trap,... to enable): unbuffered kMissing writes
-// otherwise emit hundreds of thousands of lines per boot. Fatal/crash/dump logf() lines
-// are unconditional.
 uint32_t g_log_mask = 0;
 char g_log_only[256];
 namespace {
@@ -41,8 +38,6 @@ void log_program(const char* base) {
 }
 
 void log_init() {
-  // Its own open file description in append mode when stderr is a file: guests share
-  // stdout/stderr's offset and may seek it (or write over the kernel's lines).
   char link[64], path[512];
   snprintf(link, sizeof link, "/proc/self/fd/2");
   ssize_t n = readlink(link, path, sizeof path - 1);
@@ -92,4 +87,4 @@ void fatal(const char* fmt, ...) {
   _exit(134);
 }
 
-}  // namespace idroid
+}

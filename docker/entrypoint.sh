@@ -29,7 +29,6 @@ if [ ! -f "$ROOT_DIR/.system-volume" ] || [ ! -f "$ROOT_DIR/private/var/.data-vo
   fi
 fi
 
-# Install optional guest components if mounted under /opt/idroid/guest
 REFRESH_JOBS=0
 if [ -f /opt/idroid/guest/idroid-dns ]; then
   mkdir -p "$ROOT_DIR/usr/libexec"
@@ -70,5 +69,4 @@ if [ "$#" -gt 0 ]; then
   exec ikernel --root "$ROOT_DIR" --panel-port "$PANEL_PORT" --refresh "$REFRESH" "$@"
 fi
 
-# shellcheck disable=SC2086
 exec ikernel --root "$ROOT_DIR" --panel-port "$PANEL_PORT" --refresh "$REFRESH" ${IDROID_ARGS:-} /sbin/launchd

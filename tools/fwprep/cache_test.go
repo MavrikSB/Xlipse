@@ -11,7 +11,6 @@ import (
 	"testing"
 )
 
-// Encodings from the assembler (clang -arch arm64e).
 var pauthCases = []struct {
 	name     string
 	in, want uint32
@@ -52,8 +51,6 @@ func TestPlainPauth(t *testing.T) {
 	}
 }
 
-// One image in an executable mapping, named name (LC_ID_DYLIB): a retab and a pacia in its
-// __text, data that looks like a pacia in its __const.
 func pauthImage(name string) ([]byte, mapping) {
 	const base, foff = 0x180000000, 0x4000
 	b := make([]byte, foff+0x3000)
@@ -63,13 +60,13 @@ func pauthImage(name string) ([]byte, mapping) {
 	h := uint64(foff)
 	put(h, machMagic64)
 	put(h+4, cpuTypeArm64)
-	put(h+16, 2) // ncmds
+	put(h+16, 2)
 	put(h+20, segSize+idSize)
 	lc := h + 32
 	put(lc, lcSegment64)
 	put(lc+4, segSize)
 	copy(b[lc+8:], "__TEXT")
-	put(lc+64, 2) // nsects
+	put(lc+64, 2)
 	sect := func(s uint64, name string, addr, size uint64, flags uint32) {
 		copy(b[s:], name)
 		copy(b[s+16:], "__TEXT")
@@ -82,11 +79,11 @@ func pauthImage(name string) ([]byte, mapping) {
 	id := lc + segSize
 	put(id, lcIDDylib)
 	put(id+4, idSize)
-	put(id+8, 24) // the name's offset
+	put(id+8, 24)
 	copy(b[id+24:], name)
-	put(foff+0x1000, 0xD65F0FFF) // retab
-	put(foff+0x1004, 0xDAC101A9) // pacia
-	put(foff+0x2000, 0xDAC101A9) // data that looks like pacia
+	put(foff+0x1000, 0xD65F0FFF)
+	put(foff+0x1004, 0xDAC101A9)
+	put(foff+0x2000, 0xDAC101A9)
 	return b, mapping{addr: base, size: 0x3000, foff: foff, initp: 5}
 }
 
@@ -112,15 +109,14 @@ func TestRewritePauthSections(t *testing.T) {
 	}
 }
 
-// A mapping with no image holds the cache's stubs: only a stub's own branch changes.
 func TestRewriteStubs(t *testing.T) {
 	const foff = 0x4000
 	b := make([]byte, foff+0x1000)
 	for i, w := range []uint32{
-		0xB02CF191, 0x9139A231, stubLoad, stubBranch, // adrp x17; add x17; ldr x16, [x17]; braa x16, x17
-		stubBranch,             // the branch's bits alone: data
-		0xDAC143F1, 0xD65F0FFF, // xpaci, retab: not a stub's
-		stubLoad, 0xD61F0200, // rewritten already
+		0xB02CF191, 0x9139A231, stubLoad, stubBranch,
+		stubBranch,
+		0xDAC143F1, 0xD65F0FFF,
+		stubLoad, 0xD61F0200,
 	} {
 		binary.LittleEndian.PutUint32(b[foff+0x800+i*4:], w)
 	}
@@ -142,19 +138,18 @@ func TestRewriteStubs(t *testing.T) {
 	}
 	stubs := slices.Clone(want)
 	want[3] = stubBranch
-	check(rewriteCode(b, m, Options{}), 0) // a host with PAuth: as it is
+	check(rewriteCode(b, m, Options{}), 0)
 	check(rewriteCode(b, m, Options{Ldar: true}), 0)
 	want = stubs
 	check(rewriteCode(b, m, Options{NoPauth: true}), 1)
 	check(rewriteCode(b, m, Options{NoPauth: true}), 0)
 }
 
-// XPACI becomes a NOP only with Options.NoPauth; XPACLRI is a hint and stays.
 func TestRewriteCodeXpaci(t *testing.T) {
 	for _, o := range []Options{{}, {NoPauth: true}} {
 		b, m := pauthImage("/usr/lib/libobjc.A.dylib")
-		binary.LittleEndian.PutUint32(b[m.foff+0x1000:], 0xDAC143F1) // xpaci x17
-		binary.LittleEndian.PutUint32(b[m.foff+0x1004:], 0xD50320FF) // xpaclri
+		binary.LittleEndian.PutUint32(b[m.foff+0x1000:], 0xDAC143F1)
+		binary.LittleEndian.PutUint32(b[m.foff+0x1004:], 0xD50320FF)
 		rewriteCode(b, m, o)
 		want := []uint32{0xDAC143F1, 0xD50320FF}
 		if o.NoPauth {
@@ -166,7 +161,6 @@ func TestRewriteCodeXpaci(t *testing.T) {
 	}
 }
 
-// A mapping with an image is rewritten by its sections alone, stubs' bits in its data or not.
 func TestRewriteStubsNotInImages(t *testing.T) {
 	b, m := pauthImage("/usr/lib/libobjc.A.dylib")
 	binary.LittleEndian.PutUint32(b[m.foff+0x2000:], stubLoad)
@@ -198,11 +192,10 @@ func TestPlainLdapr(t *testing.T) {
 	}
 }
 
-// LDAPR becomes LDAR only with Options.Ldar.
 func TestRewriteCodeLdar(t *testing.T) {
 	for _, o := range []Options{{}, {Ldar: true}} {
 		b, m := pauthImage("/usr/lib/libobjc.A.dylib")
-		binary.LittleEndian.PutUint32(b[m.foff+0x1004:], 0xF8BFC020) // ldapr x0, [x1]
+		binary.LittleEndian.PutUint32(b[m.foff+0x1004:], 0xF8BFC020)
 		rewriteCode(b, m, o)
 		want := uint32(0xF8BFC020)
 		if o.Ldar {
@@ -221,9 +214,6 @@ func TestRewritePauthKeepsCorecrypto(t *testing.T) {
 	}
 }
 
-// A cache file's header fields are the file's: a mapping table, a mapping or a
-// rebase chain past its end is an error naming the file, not a slice-bounds panic
-// (or a silently accepted mapping).
 func TestMalformedCacheHeader(t *testing.T) {
 	build := func(mutate func(b []byte)) []byte {
 		b := make([]byte, 0x200)
@@ -246,26 +236,26 @@ func TestMalformedCacheHeader(t *testing.T) {
 		{"mapping out of the file", func(b []byte) {
 			le.PutUint32(b[0x10:], 0x40)
 			le.PutUint32(b[0x14:], 1)
-			le.PutUint64(b[0x40+8:], 0x1000)  // size
-			le.PutUint64(b[0x40+16:], 0x1000) // file offset
+			le.PutUint64(b[0x40+8:], 0x1000)
+			le.PutUint64(b[0x40+16:], 0x1000)
 		}},
 		{"slide info out of the file", func(b []byte) {
 			le.PutUint32(b[0x138:], 0x40)
 			le.PutUint32(b[0x13c:], 1)
-			le.PutUint64(b[0x40+24:], 0x2000) // slide info offset
-			le.PutUint64(b[0x40+32:], 0x100)  // slide info size
+			le.PutUint64(b[0x40+24:], 0x2000)
+			le.PutUint64(b[0x40+32:], 0x100)
 		}},
 		{"rebase chain out of the file", func(b []byte) {
 			le.PutUint32(b[0x138:], 0x80)
 			le.PutUint32(b[0x13c:], 1)
-			le.PutUint64(b[0x80+8:], 0x100)   // mapping size
-			le.PutUint64(b[0x80+24:], 0x180)  // slide info offset
-			le.PutUint64(b[0x80+32:], 0x40)   // slide info size
-			le.PutUint32(b[0x180:], 5)        // version
-			le.PutUint32(b[0x180+4:], 0x1000) // page size
-			le.PutUint32(b[0x180+8:], 1)      // pages
-			le.PutUint16(b[0x180+24:], 0x1F8) // a chain entry with 8 bytes...
-			le.PutUint64(b[0x1F8:], 1<<52)    // ...whose next is 8 bytes past the file
+			le.PutUint64(b[0x80+8:], 0x100)
+			le.PutUint64(b[0x80+24:], 0x180)
+			le.PutUint64(b[0x80+32:], 0x40)
+			le.PutUint32(b[0x180:], 5)
+			le.PutUint32(b[0x180+4:], 0x1000)
+			le.PutUint32(b[0x180+8:], 1)
+			le.PutUint16(b[0x180+24:], 0x1F8)
+			le.PutUint64(b[0x1F8:], 1<<52)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -288,8 +278,6 @@ func TestMalformedCacheHeader(t *testing.T) {
 	}
 }
 
-// patchCacheFile is a cache file with the two mappings the patches below live in, and
-// the firmware's words at each patch's address; the second mapping is secondSize bytes.
 func patchCacheFile(secondSize uint64) []byte {
 	b := make([]byte, 0x2000+secondSize)
 	copy(b, "dyld_v1  arm64e")
@@ -338,8 +326,6 @@ func TestApplyCodePatches(t *testing.T) {
 		t.Errorf("a second run: %d, %v", n, err)
 	}
 
-	// A patch that does not fit in the file: the ones before it are not made either, and
-	// no word of them is recorded to restore (the next run would find them made already).
 	reset("5d2c3c24243038ad87c8de1e45cab89c")
 	b = patchCacheFile(0x44)
 	if _, err := applyCodePatches(b); err == nil {
@@ -355,7 +341,6 @@ func TestApplyCodePatches(t *testing.T) {
 		t.Errorf("%d words of a failed run would be restored", n)
 	}
 
-	// A patch whose expect is not there: nothing is made.
 	reset("")
 	b = patchCacheFile(0x48)
 	le.PutUint32(b[0x2044:], 0x44444444)
@@ -366,7 +351,6 @@ func TestApplyCodePatches(t *testing.T) {
 		t.Errorf("the first patch was made before the second failed: %#08x", got)
 	}
 
-	// What a cache with a list of its own replaced, for ikernel to put back for a GPU.
 	reset("5d2c3c24243038ad87c8de1e45cab89c")
 	b = patchCacheFile(0x48)
 	if _, err := applyCodePatches(b); err != nil {

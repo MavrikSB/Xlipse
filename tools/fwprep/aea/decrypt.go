@@ -71,7 +71,7 @@ const (
 )
 
 type Header struct {
-	Magic                    [4]byte // AEA1
+	Magic                    [4]byte
 	ProfileAndScryptStrength uint32
 	AuthDataLength           uint32
 }
@@ -101,7 +101,7 @@ type RootHeader struct {
 	SegmentsPerCluster uint32
 	Compression        compressionType
 	Checksum           checksumType
-	_                  [22]byte // padding
+	_                  [22]byte
 }
 
 type headerKey struct {
@@ -126,7 +126,6 @@ func cryptCTR(data, key, iv []byte) ([]byte, error) {
 	return result, nil
 }
 
-// decryptCTRInPlace decrypts ciphertext in-place, modifying the input slice
 func decryptCTRInPlace(data, key, iv []byte) error {
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -171,7 +170,6 @@ func getRootHeaderHMAC(key, data []byte, clusterMAC HMAC, authData io.Reader, au
 	return HMAC(mac.Sum(nil)), nil
 }
 
-// AEA uses MurmurHash2's 64-bit variant, not MurmurHash3.
 func murmur64(data []byte) uint64 {
 	const multiplier uint64 = 0xc6a4a7935bd1e995
 	h := uint64(0xE2236FDC26A5F6D2) ^ uint64(len(data))*multiplier
@@ -194,8 +192,6 @@ func murmur64(data []byte) uint64 {
 	return h ^ (h >> 47)
 }
 
-// The LZBITMAP wrapper discards out_len. Chunk headers carry the same output
-// lengths that the C decoder sums, so validate them before reusing a buffer.
 func validateLZBitmapSize(data []byte, remaining int) error {
 	if len(data) < 4 || binary.LittleEndian.Uint32(data) != 0x094d425a {
 		return fmt.Errorf("invalid LZBITMAP magic")
@@ -220,7 +216,6 @@ func validateLZBitmapSize(data []byte, remaining int) error {
 }
 
 const (
-	// Limits exposed by Apple's AEAContext setters.
 	maxAEASegmentSize        = 256 << 20
 	maxAEASegmentsPerCluster = 256 << 10
 	decryptMemoryBudget      = 32 << 20
@@ -272,8 +267,6 @@ func (d *segmentDecoder) decrypt(r io.ReaderAt, job decryptSegment, compression 
 	plain := data
 	if job.header.CompressedSize != job.header.DecompressedSize {
 		size := int(job.header.DecompressedSize)
-		// Buffer decoders may report a full destination after truncating an
-		// overlong stream. One extra byte makes that distinguishable.
 		if cap(d.decoded) < size+1 {
 			d.decoded = make([]byte, size+1)
 		}
@@ -372,9 +365,6 @@ func verifyPadding(ctx context.Context, r io.ReaderAt, offset, size int64, mainK
 	return nil
 }
 
-// walkSegments authenticates the cluster header chain starting at offset and
-// passes every segment to emit in order, without reading segment payloads. It
-// returns the offset and expected HMAC of the trailing padding.
 func walkSegments(ctx context.Context, r io.ReaderAt, offset, archiveSize int64, mainKey []byte, clusterMAC HMAC, root RootHeader, checksumBytes uint32, emit func(decryptSegment) error) (int64, HMAC, error) {
 	entrySize := int(checksumBytes) + 8
 	headersSize := entrySize * int(root.SegmentsPerCluster)
@@ -436,7 +426,6 @@ func walkSegments(ctx context.Context, r io.ReaderAt, offset, archiveSize int64,
 	return offset, clusterMAC, nil
 }
 
-// validateRoot bounds an authenticated root header against the archive size.
 func validateRoot(root RootHeader, archiveSize int64) (uint32, error) {
 	checksumBytes, ok := checksumSize[root.Checksum]
 	if !ok {
@@ -464,8 +453,6 @@ func decryptClusters(ctx context.Context, r io.ReaderAt, archiveSize, offset int
 		return verifyPadding(ctx, r, offset, archiveSize-offset, mainKey, clusterMAC)
 	}
 
-	// Larger valid AppleArchive blocks may exceed the budget for one worker.
-	// Limit concurrency rather than rejecting those archives.
 	workerBytes := 2*uint64(root.SegmentSize) + 1 + uint64(lzfse.DecodeScratchSize())
 	workers := min(runtime.GOMAXPROCS(0), maxDecryptWorkers, max(1, int(decryptMemoryBudget/workerBytes)))
 	workers = int(min(uint64(workers), (root.FileSize-1)/uint64(root.SegmentSize)+1))
@@ -549,9 +536,6 @@ func decryptClusters(ctx context.Context, r io.ReaderAt, archiveSize, offset int
 	return group.Wait()
 }
 
-// readPrologue authenticates the root header of a symmetric archive. It returns
-// the main key, the root header, and the offset and expected HMAC of the first
-// cluster header.
 func readPrologue(r io.ReaderAt, size int64, symmetricKey []byte) (mainKey []byte, root RootHeader, clusterMAC HMAC, offset int64, err error) {
 	f := io.NewSectionReader(r, 0, size)
 	var hdr Header
@@ -582,7 +566,6 @@ func readPrologue(r io.ReaderAt, size int64, symmetricKey []byte) (mainKey []byt
 		return nil, root, clusterMAC, 0, fmt.Errorf("failed to read main salt: %v", err)
 	}
 
-	/* main key */
 	mainKey, err = deriveKey(
 		symmetricKey,
 		mainSalt,
@@ -599,7 +582,6 @@ func readPrologue(r io.ReaderAt, size int64, symmetricKey []byte) (mainKey []byt
 		return nil, root, clusterMAC, 0, fmt.Errorf("failed to read encrypted root header: %v", err)
 	}
 
-	/* root header */
 	var rootHdrKey headerKey
 	if err := binary.Read(
 		hkdf.New(sha256.New, mainKey, []byte{}, []byte(RootHeaderEncryptedKeyInfo)),
@@ -608,7 +590,6 @@ func readPrologue(r io.ReaderAt, size int64, symmetricKey []byte) (mainKey []byt
 	); err != nil {
 		return nil, root, clusterMAC, 0, fmt.Errorf("failed to derive root header key: %v", err)
 	}
-	// verify root header HMAC
 	rhmac, err := getRootHeaderHMAC(rootHdrKey.MAC[:], encRootHdr.Data[:], encRootHdr.ClusterHmac, authData, hdr.AuthDataLength)
 	if err != nil {
 		return nil, root, clusterMAC, 0, fmt.Errorf("failed to get encrypted root header HMAC: %v", err)
@@ -663,14 +644,11 @@ func decrypt(in, out string, symmetricKey []byte) (string, error) {
 	return out, nil
 }
 
-// Decrypt writes the plain contents of the archive `in` to `out`. key is the symmetric key
-// (Metadata.SymmetricKey).
 func Decrypt(in, out string, key []byte) error {
 	_, err := decrypt(in, out, key)
 	return err
 }
 
-// clusterKeyMaterial is from the package's encrypt.go.
 func clusterKeyMaterial(mainKey []byte, index uint32) ([]byte, headerKey, error) {
 	key, err := deriveKey(mainKey, nil, binary.LittleEndian.AppendUint32([]byte(ClusterKeyInfo), index))
 	if err != nil {

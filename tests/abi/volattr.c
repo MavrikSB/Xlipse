@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// getattrlist of a volume's attributes: which ones the call knows, the size of each one,
-// and the order they are packed in, which is not the order of their bits. The order is
-// found from pairs: each attribute's bytes when asked alone are looked for at both places
-// of the two, so no value has to be the same on two machines.
 #include <errno.h>
 #include <string.h>
 #include <sys/attr.h>
@@ -13,7 +9,6 @@
 static const char* const kPath = "/private/var";
 static unsigned char g_buf[4096];
 
-// The call's answer for `vol`: the buffer's length, or -errno.
 static int ask(attrgroup_t vol) {
   struct attrlist al = {0};
   al.bitmapcount = ATTR_BIT_MAP_COUNT;
@@ -27,7 +22,6 @@ static int ask(attrgroup_t vol) {
 
 static int is_name(int bit) { return bit == 12 || bit == 13 || bit == 15 || bit == 20; }
 
-// Whether a reference to the string `want` is at `off` of the buffer.
 static int reference_to(unsigned off, unsigned len, const char* want) {
   attrreference_t r;
   if (off + sizeof r > len) return 0;
@@ -38,13 +32,10 @@ static int reference_to(unsigned off, unsigned len, const char* want) {
   return start + n <= len && memcmp(g_buf + start, want, n) == 0;
 }
 
-// The fixed part's bytes of attribute `bit` asked alone, and its string when it is a name.
 static unsigned char g_alone[31][64];
 static char g_string[31][256];
 static int g_size[31];
 
-// Whether `x` is packed before `y` when both are asked for: 1, 0, or -1 when their values
-// do not tell (the same bytes in both, or a value that changed between the calls).
 static int before(int x, int y) {
   for (int tries = 0; tries < 3; ++tries) {
     int len = ask((1u << x) | (1u << y));
@@ -52,16 +43,12 @@ static int before(int x, int y) {
     const unsigned char *first = g_buf + 4, *second_xy = g_buf + 4 + g_size[x], *second_yx = g_buf + 4 + g_size[y];
     int xy, yx;
     if (is_name(x) && is_name(y)) {
-      // Two references: the first one's string says whose it is.
       attrreference_t r;
       memcpy(&r, first, sizeof r);
       const char* s = (const char*)first + r.attr_dataoffset;
       xy = strcmp(s, g_string[x]) == 0;
       yx = strcmp(s, g_string[y]) == 0;
     } else if (is_name(x) || is_name(y)) {
-      // A name and a fixed one: by where the name's reference is, the one to its own
-      // string. No value of the fixed one is looked at (the space left moves with every
-      // write to the disk).
       int name = is_name(x) ? x : y, fixed = is_name(x) ? y : x;
       int name_first = reference_to(4, (unsigned)len, g_string[name]);
       int name_second = reference_to(4 + (unsigned)g_size[fixed], (unsigned)len, g_string[name]);
@@ -72,8 +59,7 @@ static int before(int x, int y) {
       yx = !memcmp(first, g_alone[y], (size_t)g_size[y]) && !memcmp(second_yx, g_alone[x], (size_t)g_size[x]);
     }
     if (xy != yx) return xy;
-    if (xy) return -1;  // the same bytes either way
-    // Neither: a value moved (free space does). Read the two alone again.
+    if (xy) return -1;
     for (int k = 0; k < 2; ++k) {
       int b = k ? y : x;
       if (ask(1u << b) >= 4 + g_size[b]) memcpy(g_alone[b], g_buf + 4, (size_t)g_size[b]);
@@ -82,8 +68,6 @@ static int before(int x, int y) {
   return -1;
 }
 
-// Whether `steady`, a fixed attribute whose value stays, is packed before `other`, a fixed
-// one whose value may change at any time: 1, 0, or -1 when its bytes are at both places.
 static int steady_first(int steady, int other) {
   if (ask((1u << steady) | (1u << other)) < 0) return -1;
   int first = memcmp(g_buf + 4, g_alone[steady], (size_t)g_size[steady]) == 0;
@@ -92,7 +76,6 @@ static int steady_first(int steady, int other) {
 }
 
 int main(void) {
-  // Each attribute alone: whether the call knows it, and its fixed part's size.
   char key[64];
   for (int b = 0; b < 31; ++b) {
     int len = ask(1u << b);
@@ -112,8 +95,6 @@ int main(void) {
       REC(key, "%d bytes", g_size[b]);
     }
   }
-  // Where each one is packed among the names when asked for together. A name against any
-  // other can always be told (a reference is never the other's bytes).
   for (int n = 0; n < 31; ++n) {
     if (!is_name(n) || !g_size[n]) continue;
     char first[128] = "", untold[128] = "";
@@ -128,11 +109,6 @@ int main(void) {
     snprintf(key, sizeof key, "packed before bit %d", n);
     REC(key, "%s; not told:%s", first, untold[0] ? untold : " none");
   }
-  // Two fixed ones can be told apart only by their values. The one out of its bit's place
-  // among the first, the space used (23), is placed by two that do not change while this
-  // runs, the volume's size (2) and its allocation unit (5): only their bytes are looked
-  // for, so neither the space used nor what is written to the disk meanwhile matters. (The
-  // others between two names are not recorded: equal values, zeroes mostly, say nothing.)
   REC("bit 2 before bit 23", "%d", steady_first(2, 23));
   REC("bit 5 before bit 23", "%d", steady_first(5, 23));
   ABI_END();

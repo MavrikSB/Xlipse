@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// pthread read-write locks under contention: lockers that have to wait do it in the kernel
-// (psynch_rw_rdlock, psynch_rw_wrlock) and the last holder to leave wakes them
-// (psynch_rw_unlock). Writers keep a counter that only they change, in two steps a reader
-// must never see between; readers hold the lock together.
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -54,7 +50,6 @@ int main(void) {
   if (torn) { printf("a reader and a writer held the lock together\n"); bad = 1; }
   if (most < 2) { printf("readers never held the lock together\n"); bad = 1; }
 
-  // A writer waits out a reader that holds the lock, and a try does not wait.
   pthread_rwlock_rdlock(&lock);
   if (pthread_rwlock_trywrlock(&lock) == 0) { printf("trywrlock took a read-held lock\n"); bad = 1; }
   pthread_rwlock_unlock(&lock);

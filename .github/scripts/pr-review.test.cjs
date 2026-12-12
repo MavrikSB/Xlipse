@@ -243,7 +243,6 @@ test('skips identical inputs but reviews a description edit on the same head', a
     assert.equal(revised.pull.head_sha, initial.pull.head_sha);
     assert.equal(revised.previous_review.id, 1);
     assert.equal(h.state.outputs.should_review, 'true');
-    // Text clarification can unlock a full review without any code push.
     await h.publish(result());
     assert.match(h.state.posts[0].body, /follow-up after context changes/);
 });
@@ -415,7 +414,6 @@ test('reads the fixed head against its merge base, including spaces, Unicode, re
     fs.renameSync(path.join(temporary, 'old.ts'), path.join(temporary, 'new.ts'));
     fs.unlinkSync(path.join(temporary, 'deleted.ts'));
     for (const name of ['space name.ts', '中文.ts', 'new.ts']) {
-        // Diff-like source content must not be mistaken for a file header.
         fs.writeFileSync(path.join(temporary, name), `file: ${name === 'new.ts' ? 'old.ts' : name}\n++ source text\nthree\nfour\nfive\n`);
     }
     git('add', '.');
@@ -604,7 +602,6 @@ test('discoverReviews sweeps eligible PRs, skips ineligible/error/reviewed ones,
 
     assert.deepEqual(found.prs, [106, 107]);
     assert.equal(h.state.outputs.prs, '[106,107]');
-    // Ineligible PRs and PRs beyond the cap must not query listReviews.
     assert.deepEqual(h.state.reviewCalls, [100, 106, 107]);
 });
 

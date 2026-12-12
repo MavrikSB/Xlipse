@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// BSD system calls.
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -69,7 +68,6 @@ const char* gstr(uint64_t addr) { return reinterpret_cast<const char*>(addr); }
 Sys host(long r) { return r < 0 ? Sys::fail(d::err(errno)) : Sys::ok(static_cast<uint64_t>(r)); }
 
 
-// Guest path of an open directory fd (for *at calls): the host path minus the root.
 bool fd_guest_path(int fd, char* out) {
   char proc[64], host[path::kMax];
   snprintf(proc, sizeof proc, "/proc/self/fd/%d", fd);
@@ -82,21 +80,15 @@ bool fd_guest_path(int fd, char* out) {
   return true;
 }
 
-// devfs disk nodes. A disk IOKit publishes has a block node (/dev/disk0s1) and a raw one
-// (/dev/rdisk0s1); path::resolve leaves /dev names as they are. What the disk holds is an
-// image file beside the guest root (disks/disk0s1), if there is one: a disk without an
-// image exists but cannot be opened.
 bool disk_node(const char* host_path, bool* raw, uint32_t* rdev, char* image) {
   if (strncmp(host_path, "/dev/", 5) != 0 || !iokit::disk_node(host_path + 5, raw, rdev)) return false;
   if (image) snprintf(image, path::kMax, "%s/../disks/%s", path::root(), host_path + 5 + (*raw ? 1 : 0));
   return true;
 }
 
-// Is host_path an open disk image? Gives the disk's device number.
 bool host_path_is_disk(const char* host, uint32_t* rdev = nullptr) {
   if (!host) return false;
   char dir[path::kMax];
-  // path::root() is absolute and has no trailing slash; its parent holds disks/.
   snprintf(dir, sizeof dir, "%s", path::root());
   char* slash = strrchr(dir, '/');
   if (!slash) return false;
@@ -110,7 +102,6 @@ bool host_path_is_disk(const char* host, uint32_t* rdev = nullptr) {
   return true;
 }
 
-// Is fd an open disk (its image)? Gives the image's stat and the disk's device number.
 bool fd_is_disk(int fd, struct stat* st, uint32_t* rdev = nullptr) {
   char proc[64], host[path::kMax];
   snprintf(proc, sizeof proc, "/proc/self/fd/%d", fd);
@@ -124,12 +115,11 @@ void disk_stat(struct stat* st, bool raw, uint32_t rdev) {
   *st = {};
   st->st_mode = (raw ? S_IFCHR : S_IFBLK) | 0640;
   st->st_nlink = 1;
-  st->st_gid = 5;  // operator
+  st->st_gid = 5;
   st->st_ino = 0x300 + (rdev & 0xff) * 2 + raw;
   st->st_blksize = 4096;
 }
 
-// Resolves (dirfd, path) to a host path.
 int at_path(int64_t dirfd, uint64_t p, bool follow, char* host_out) {
   const char* gpth = gstr(p);
   if (!gpth) return d::EFAULT_;
@@ -174,10 +164,6 @@ Sys open_camera(int flags, uint8_t stream) {
   return host(fd);
 }
 
-// The actuator (guest/audio): the waveform of iOS's haptics, to the app that has a motor to
-// play it on. The app listens while it is on the screen, and the driver opens this each time
-// iOS starts the actuator: with no app there the haptics go nowhere. Each write is one IO
-// cycle of 16-bit samples, 48000 a second in one channel, taken whole or not at all.
 Sys open_haptic(int flags) {
   if (strcmp(g_exe_path, "/usr/libexec/audiomxd") || (flags & O_ACCMODE) != O_WRONLY)
     return Sys::fail(d::EACCES_);
@@ -186,7 +172,6 @@ Sys open_haptic(int flags) {
   if (snprintf(address.sun_path, sizeof address.sun_path, "%s/../haptic.sock", path::root()) >=
       static_cast<int>(sizeof address.sun_path))
     return Sys::fail(d::ENAMETOOLONG_);
-  // Never waits, the connection included: the caller holds up the audio server.
   int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | ((flags & O_CLOEXEC) ? SOCK_CLOEXEC : 0), 0);
   if (fd < 0) return host(fd);
   ucred peer{};
@@ -200,8 +185,6 @@ Sys open_haptic(int flags) {
     close(fd);
     return Sys::fail(d::err(err));
   }
-  // The app leaves with the connection open, and a write to it then is EPIPE: the driver has
-  // asked for that (signal(SIGPIPE, SIG_IGN)), but the guest's sigaction records nothing yet.
   signal(SIGPIPE, SIG_IGN);
   return host(fd);
 }
@@ -231,8 +214,6 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
   if (!strcmp(host_path, "/dev/idroid-camera-front-stream")) return open_camera(lflags, 7);
   if (!strcmp(host_path, "/dev/idroid-haptic")) return open_haptic(lflags);
   if (!strcmp(host_path, hostlink::kAudioDevice)) {
-    // The speaker is the audio server's alone: the volume link's owner is whoever holds it,
-    // so nothing else may hold it first.
     if (strcmp(g_exe_path, "/usr/libexec/audiomxd")) return Sys::fail(d::EPERM_);
     return host(hostlink::audio_open(lflags & O_CLOEXEC));
   }
@@ -252,7 +233,7 @@ Sys do_stat(const char* host_path, bool follow, uint64_t out) {
   if (r != 0 && errno == ENOENT && disk_node(host_path, &raw, &rdev, nullptr)) {
     disk_stat(&st, raw, rdev);
     d::stat_from_linux(st, gp<d::stat64_>(out));
-    gp<d::stat64_>(out)->rdev = static_cast<int32_t>(rdev);  // Darwin's already (iokit)
+    gp<d::stat64_>(out)->rdev = static_cast<int32_t>(rdev);
     return Sys::ok();
   }
   if (r != 0) return Sys::fail(d::err(errno));
@@ -281,19 +262,11 @@ Sys do_mmap(const uint64_t* a) {
     addr = vm::allocate(len, heap ? vm::kHeapRangeLo : (addr ? addr : vm::kAllocHint));
     if (!addr) return Sys::fail(d::ENOMEM_);
   }
-  // JavaScriptCore remaps MAP_JIT pages into a writable alias. A private
-  // executable mapping would be copied by remap, leaving the code view empty.
   bool shared = (flags & d::MAP_SHARED_) || (anon && (flags & d::MAP_JIT_));
   int lflags = MAP_FIXED | (shared ? MAP_SHARED : MAP_PRIVATE);
   if (anon) lflags |= MAP_ANONYMOUS;
   if (flags & d::MAP_NORESERVE_) lflags |= MAP_NORESERVE;
   memobj::on_unmap(addr, len);
-  // Code dyld maps from a file (an app's own frameworks and dylibs: everything not in the shared
-  // cache or the executable, which the loader rewrites) gets the loader's rewrite too: its inline
-  // TSD accesses (`mrs xN, tpidrro_el0`) read the guest thread pointer from x18, as the host's
-  // TPIDRRO_EL0 is 0. Unity's UnityFramework wrote its TSD slot through it at start (Sneaky
-  // Sasquatch: SIGSEGV at 0x860). Mapped writable for the rewrite, which copies only the pages it
-  // changes, then given the asked protection; only the file's own bytes are scanned.
   const bool code = !anon && !(flags & d::MAP_SHARED_) && (prot & PROT_EXEC);
   void* r = mmap(reinterpret_cast<void*>(addr), len, code ? prot | PROT_WRITE : prot, lflags,
                  anon ? -1 : fd, anon ? 0 : off);
@@ -316,7 +289,6 @@ Sys do_mmap(const uint64_t* a) {
   return Sys::ok(addr);
 }
 
-// Darwin rlimit resource numbers -> Linux.
 int rlimit_resource(uint64_t r) {
   switch (r & 0xFFF) {
     case 0: return RLIMIT_CPU;
@@ -353,36 +325,34 @@ Sys do_fcntl(const uint64_t* a) {
       return r < 0 ? host(r) : Sys::ok(fcntl_flags_from_linux(r));
     }
     case 4: return host(fcntl(fd, F_SETFL, d::open_flags_to_linux(static_cast<int>(arg)) & (O_NONBLOCK | O_APPEND)));
-    case 50:    // F_GETPATH
-    case 102: { // F_GETPATH_NOFIRMLINK
+    case 50:
+    case 102: {
       char guest[path::kMax];
       if (!fd_guest_path(fd, guest)) return Sys::fail(d::EBADF_);
       strncpy(gp<char>(arg), guest, 1024);
       return Sys::ok();
     }
-    case 48:   // F_NOCACHE
-    case 44:   // F_RDADVISE
-    case 45:   // F_RDAHEAD
-    case 51:   // F_FULLFSYNC
-    case 85:   // F_BARRIERFSYNC
-    case 101:  // F_SPECULATIVE_READ
+    case 48:
+    case 44:
+    case 45:
+    case 51:
+    case 85:
+    case 101:
       return Sys::ok();
-    case 59:   // F_ADDSIGS
-    case 61:   // F_ADDFILESIGS
-    case 97:   // F_ADDFILESIGS_RETURN (dyld: code signature registered; nothing to check)
-    case 98:   // F_CHECK_LV
-    case 83:   // F_ADDFILESIGS_FOR_DYLD_SIM
-    case 104:  // F_ADDFILESUPPL
+    case 59:
+    case 61:
+    case 97:
+    case 98:
+    case 83:
+    case 104:
       if (cmd == 97 && arg) {
-        // fsignatures_t.fs_file_start <- end of the signed range: say the whole file
         struct stat st;
         if (fstat(fd, &st) == 0) memcpy(gp<uint8_t>(arg), &st.st_size, 8);
       }
       return Sys::ok();
-    case 7: case 8: case 9:      // F_GETLK, F_SETLK, F_SETLKW
-    case 10: case 93:            // F_SETLKWTIMEOUT, F_OFD_SETLKWTIMEOUT
-    case 90: case 91: case 92: { // F_OFD_SETLK, F_OFD_SETLKW, F_OFD_GETLK
-      // Darwin's struct flock: start, len, pid, type (1 read, 2 unlock, 3 write), whence.
+    case 7: case 8: case 9:
+    case 10: case 93:
+    case 90: case 91: case 92: {
       struct DFlock { int64_t start, len; int32_t pid; int16_t type, whence; } df;
       if (!vm::range_in_guest(arg, sizeof df)) return Sys::fail(d::EFAULT_);
       memcpy(&df, gp<uint8_t>(arg), sizeof df);
@@ -397,8 +367,6 @@ Sys do_fcntl(const uint64_t* a) {
                : cmd == 90 ? F_OFD_SETLK : cmd == 91 ? F_OFD_SETLKW : F_OFD_GETLK;
       (void)ofd;
       if (cmd == 10 || cmd == 93) {
-        // struct flocktimeout: the flock, then a timespec. Linux has no timed lock wait:
-        // try, and try again every 5 ms until the time is up.
         struct { int64_t sec, nsec; } to;
         if (!vm::range_in_guest(arg + sizeof df, sizeof to)) return Sys::fail(d::EFAULT_);
         memcpy(&to, gp<uint8_t>(arg + sizeof df), sizeof to);
@@ -423,16 +391,16 @@ Sys do_fcntl(const uint64_t* a) {
       }
       return Sys::ok();
     }
-    case 95:   // F_SETCONFINED: the fd stays in this process (no effect here)
+    case 95:
       return Sys::ok();
-    case 96:   // F_GETCONFINED
+    case 96:
       return Sys::ok(0);
-    case 63:   // F_GETPROTECTIONCLASS
-      return Sys::ok(4);  // NSFileProtectionNone... class D
-    case 64:   // F_SETPROTECTIONCLASS
+    case 63:
+      return Sys::ok(4);
+    case 64:
       return Sys::ok();
-    case 53:   // F_FREEZE_FS: writes to the file system wait until F_THAW_FS (a live fsck
-    case 54:   // reads the disk meanwhile). Nothing writes to a disk's image, so nothing waits.
+    case 53:
+    case 54:
       return Sys::ok();
     default:
       ILOG(kMissing, "fcntl cmd %d", cmd);
@@ -450,10 +418,6 @@ Sys do_getdirentries64(const uint64_t* a) {
   return Sys::ok(static_cast<uint64_t>(n));
 }
 
-// ulock: the low byte of op is the type (XNU: 1 COMPARE_AND_WAIT, 2 UNFAIR_LOCK,
-// 3 COMPARE_AND_WAIT_SHARED, 4 UNFAIR_LOCK64_SHARED, 5 COMPARE_AND_WAIT64,
-// 6 COMPARE_AND_WAIT64_SHARED); ULF_* flags above it. With ULF_NO_ERRNO (0x01000000) an
-// error is the negative return value, not errno.
 bool ulock_shared(uint32_t type) { return type == 3 || type == 4 || type == 6; }
 bool ulock_64(uint32_t type) { return type == 4 || type == 5 || type == 6; }
 
@@ -463,11 +427,6 @@ Sys ulock_result(uint32_t op, int err, uint64_t value = 0) {
   return Sys::fail(err);
 }
 
-// psynch condition variables (pthread condvars over non-ulock mutexes). The userspace
-// side keeps the L/S/U sequence words; an ordinary signaller advances U before calling in. A
-// waiter sleeps on U (a shared futex: process-shared condvars live in shared memory)
-// for the value it saw, so a signal that came first is never lost, and returns EINTR:
-// libpthread treats that as a wakeup and settles S itself (one waiter fewer).
 uint32_t* cv_useq(uint64_t cv) {
   uint32_t bits;
   memcpy(&bits, reinterpret_cast<void*>(cv + 12), 4);
@@ -478,14 +437,11 @@ uint32_t* cv_useq(uint64_t cv) {
 Sys psynch_mutexdrop(uint64_t m);
 
 Sys psynch_cvwait(const uint64_t* a) {
-  // (cv, cvlsgen, cvugen, mutex, mugen, flags, sec, nsec)
   uint32_t* u = cv_useq(a[0]);
   uint32_t seen = static_cast<uint32_t>(a[2]);
   int64_t sec = static_cast<int64_t>(a[6]);
   int32_t nsec = static_cast<int32_t>(a[7]);
   struct timespec ts{static_cast<time_t>(sec), nsec}, *tp = (sec || nsec) ? &ts : nullptr;
-  // A mutex passed in had waiters when libpthread released it: the kernel hands it on
-  // (XNU's mutexdrop) before the waiter sleeps.
   if (a[3]) psynch_mutexdrop(a[3]);
   long r = syscall(SYS_futex, u, FUTEX_WAIT, seen, tp, nullptr, 0);
   if (r != 0 && errno == ETIMEDOUT) return Sys::fail(d::ETIMEDOUT_);
@@ -500,10 +456,6 @@ Sys psynch_cvwake(uint64_t cv, bool all) {
 Sys psynch_cvsignal(const uint64_t* a) {
   if (!a[3]) return psynch_cvwake(a[0], false);
 
-  // We deliver directed signals as broadcasts. Unlike pthread_cond_broadcast,
-  // pthread_cond_signal_thread_np does not advance U before entering the kernel.
-  // Publish the signaller's L before waking: a waiter may have released its
-  // mutex and sampled U without having reached FUTEX_WAIT yet.
   if (!vm::range_in_guest(a[0], 48)) return Sys::fail(d::EFAULT_);
   uint32_t bits = 0;
   iovec local{&bits, sizeof bits}, remote{reinterpret_cast<void*>(a[0] + 12), sizeof bits};
@@ -518,8 +470,6 @@ Sys psynch_cvsignal(const uint64_t* a) {
     int r = idroid_guest_cas32(u, &seen, limit);
     if (r > 0) break;
     if (r < 0) {
-      // Retry briefly in case another thread concurrently restored a CoW snapshot page
-      // right before our fault reached memobj::on_write_fault().
       if (++faults >= 3) return Sys::fail(d::EFAULT_);
       sched_yield();
     }
@@ -528,11 +478,6 @@ Sys psynch_cvsignal(const uint64_t* a) {
   return Sys::ok(0);
 }
 
-// psynch mutexes (fairshare and firstfit policies, chosen per mutex). The userspace side
-// keeps the sequence words; the kernel only parks lockers and hands the lock on. Here a
-// mutex's handoffs are counted (a drop that comes before its waiter is not lost): a
-// waiter takes one and returns, and libpthread then takes the lock or, if another
-// thread got it first (firstfit), waits again.
 struct MutexGrant {
   std::atomic<uint64_t> addr{0};
   std::atomic<uint32_t> grants{0};
@@ -554,18 +499,6 @@ MutexGrant* mutex_slot(uint64_t m) {
   return nullptr;
 }
 
-// psynch read-write locks. libpthread keeps the lock's L/S/U sequence words and comes here
-// only when a locker has to wait (psynch_rw_rdlock, psynch_rw_wrlock) or when the last
-// holder leaves a lock that has waiters (psynch_rw_unlock: U has reached S and L carries
-// K, E or W). What XNU's kern_synch.c does is done here: lockers queue by their sequence
-// number; an unlock that finds all of them (L - U) queued grants the lowest, one writer or
-// every reader below the lowest writer, and answers the bits libpthread folds into L and S;
-// an unlock that came before its lockers is kept (a prepost) and granted by the locker
-// that completes the count. After readers were granted with no writer behind them, a reader
-// that still saw the K bit is let through at once (the overlap).
-//
-// A lock is known by its address in this process: one that processes share is not carried
-// across them.
 constexpr uint32_t kRwInc = 0x100, kRwCount = ~0xffu;
 constexpr uint32_t kRwlK = 0x01, kRwlE = 0x02, kRwlW = 0x04, kRwlM = 0x40, kRwlI = 0x80;
 constexpr uint32_t kRwsS = 0x01, kRwsSave = 0x04;
@@ -580,7 +513,6 @@ bool rw_higher(uint32_t x, uint32_t y) {
 }
 bool rw_same(uint32_t x, uint32_t y) { return (x & kRwCount) == (y & kRwCount); }
 
-// How many lockers lie between two sequence words.
 uint32_t rw_diff(uint32_t upto, uint32_t lowest) {
   upto &= kRwCount, lowest &= kRwCount;
   if (upto == lowest) return 0;
@@ -592,19 +524,19 @@ uint32_t rw_diff(uint32_t upto, uint32_t lowest) {
 struct RwWaiter {
   RwWaiter* next = nullptr;
   uint32_t seq = 0;
-  uint32_t bits = 0;  // what its call answers
+  uint32_t bits = 0;
   std::atomic<uint32_t> granted{0};
 };
 
 struct RwQueue {
   uint64_t addr = 0;
-  RwWaiter* first[2] = {nullptr, nullptr};  // readers, writers: by sequence number
+  RwWaiter* first[2] = {nullptr, nullptr};
   uint32_t count[2] = {0, 0};
-  bool init_cleared = false;   // the lock was seen reset (I bit) and what was kept is dropped
-  bool overlap_guard = false;  // readers were granted and no writer waits
+  bool init_cleared = false;
+  bool overlap_guard = false;
   uint32_t next_seq = kRwsS, last_seq = kRwsS, last_unlock_seq = kRwlI;
   uint32_t prepost_count = 0, prepost_lseq = 0, prepost_sseq = kRwsS;
-  int64_t used_at = 0;  // seconds
+  int64_t used_at = 0;
 
   bool in_use() const { return count[0] || count[1] || prepost_count; }
   void clear() {
@@ -614,7 +546,7 @@ struct RwQueue {
   }
 };
 constexpr int kRwQueues = 512;
-constexpr int64_t kRwIdleSeconds = 10;  // XNU frees a queue nobody used for this long
+constexpr int64_t kRwIdleSeconds = 10;
 RwQueue g_rw_queues[kRwQueues];
 std::atomic<int> g_rw_lock{0};
 
@@ -623,14 +555,12 @@ void rw_table_lock() {
 }
 void rw_table_unlock() { g_rw_lock.store(0, std::memory_order_release); }
 
-// The lock's queue, made if it has none. Null when every queue has waiters.
 RwQueue* rw_queue(uint64_t addr) {
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   RwQueue* spare = nullptr;
   for (auto& q : g_rw_queues) {
     if (q.addr == addr) {
-      // Left alone this long, it is the kernel's freed one: the lock starts over.
       if (!q.in_use() && now.tv_sec - q.used_at >= kRwIdleSeconds) {
         q.clear();
         q.init_cleared = false;
@@ -639,7 +569,6 @@ RwQueue* rw_queue(uint64_t addr) {
       return &q;
     }
     if (q.in_use()) continue;
-    // One never used, or else the one left alone the longest.
     if (!spare || (spare->addr && (!q.addr || q.used_at < spare->used_at))) spare = &q;
   }
   if (!spare) return nullptr;
@@ -658,7 +587,6 @@ void rw_enqueue(RwQueue& q, int kind, RwWaiter* w) {
   ++q.count[kind];
 }
 
-// The first waiter of a kind leaves with `bits`.
 void rw_wake_first(RwQueue& q, int kind, uint32_t bits) {
   RwWaiter* w = q.first[kind];
   q.first[kind] = w->next;
@@ -668,7 +596,6 @@ void rw_wake_first(RwQueue& q, int kind, uint32_t bits) {
   syscall(SYS_futex, &w->granted, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
 }
 
-// Waiters of a kind up to a sequence number.
 uint32_t rw_count_to(const RwQueue& q, int kind, uint32_t upto) {
   if (!q.count[kind] || rw_higher(q.first[kind]->seq, upto)) return 0;
   uint32_t n = 0;
@@ -680,7 +607,6 @@ uint32_t rw_count_to(const RwQueue& q, int kind, uint32_t upto) {
   return n;
 }
 
-// The lock was reset in userspace (I bit): the first call to notice drops what was kept.
 bool rw_check_init(RwQueue& q, uint32_t lgen) {
   if (!(lgen & kRwlI)) return false;
   if (!q.init_cleared) {
@@ -690,9 +616,6 @@ bool rw_check_init(RwQueue& q, uint32_t lgen) {
   return true;
 }
 
-// An unlock's grants (XNU: kwq_handle_unlock). `self` is -1 for an unlock; for a locker
-// that completes a prepost it is its kind (0 reader, 1 writer) and `self_seq` its sequence
-// number, and `self_granted` says whether it is among those granted. The update bits.
 uint32_t rw_grant(RwQueue& q, uint32_t rw_wc, int self, uint32_t self_seq, bool* self_granted) {
   q.last_seq = rw_wc;
   q.last_unlock_seq = rw_wc & kRwCount;
@@ -711,7 +634,6 @@ uint32_t rw_grant(RwQueue& q, uint32_t rw_wc, int self, uint32_t self_seq, bool*
 
   uint32_t bits = 0;
   if (present[0] && !(present[1] && rw_lower(low[1], low[0]))) {
-    // Readers: all of them, or those below the lowest writer.
     uint32_t n;
     bool mine = false;
     if (present[1]) {
@@ -729,7 +651,6 @@ uint32_t rw_grant(RwQueue& q, uint32_t rw_wc, int self, uint32_t self_seq, bool*
     if (mine && self_granted) *self_granted = true;
     while (q.count[0] && (!present[1] || rw_lower(q.first[0]->seq, low[1]))) rw_wake_first(q, 0, bits);
   } else {
-    // One writer.
     bits = kRwInc | kRwlK | kRwlE;
     if (self == 1 && low[1] == (self_seq & kRwCount)) {
       if (q.count[1]) bits |= kRwlW;
@@ -744,7 +665,6 @@ uint32_t rw_grant(RwQueue& q, uint32_t rw_wc, int self, uint32_t self_seq, bool*
 }
 
 Sys psynch_rw_lock(int kind, const uint64_t* a) {
-  // (rwlock, lgenval, ugenval, rw_wc, flags)
   uint32_t lgen = static_cast<uint32_t>(a[1]), rw_wc = static_cast<uint32_t>(a[3]);
   uint32_t seq = lgen & kRwCount;
   RwWaiter self;
@@ -759,7 +679,6 @@ Sys psynch_rw_lock(int kind, const uint64_t* a) {
   }
   rw_check_init(*q, lgen);
 
-  // A reader after readers were granted with no writer behind them: through at once.
   if (kind == 0 && q->overlap_guard && !(rw_wc & kRwsSave) && !(lgen & kRwlW) &&
       (rw_lower(rw_wc, q->next_seq) || rw_same(rw_wc, q->next_seq) ||
        rw_higher(q->last_seq, rw_wc) || rw_same(q->last_seq, rw_wc))) {
@@ -769,7 +688,6 @@ Sys psynch_rw_lock(int kind, const uint64_t* a) {
     return Sys::ok(bits);
   }
 
-  // An unlock came before its lockers: the one that completes their count grants.
   if (q->prepost_count && (rw_lower(seq, q->prepost_lseq) || rw_same(seq, q->prepost_lseq))) {
     if (--q->prepost_count == 0) {
       uint32_t sseq = q->prepost_sseq;
@@ -792,7 +710,6 @@ Sys psynch_rw_lock(int kind, const uint64_t* a) {
 }
 
 Sys psynch_rw_unlock(const uint64_t* a) {
-  // (rwlock, lgenval, ugenval, rw_wc, flags)
   uint32_t lgen = static_cast<uint32_t>(a[1]), ugen = static_cast<uint32_t>(a[2]);
   uint32_t rw_wc = static_cast<uint32_t>(a[3]);
   uint32_t seq = lgen & kRwCount;
@@ -806,13 +723,11 @@ Sys psynch_rw_unlock(const uint64_t* a) {
   }
   bool init = rw_check_init(*q, lgen);
   uint32_t bits = 0;
-  // Older than the last unlock handled: a spurious one.
   if (q->last_unlock_seq == kRwlI || !rw_lower(ugen, q->last_unlock_seq)) {
     uint32_t want = rw_diff(lgen, ugen);
     uint32_t have = rw_count_to(*q, 0, seq);
     if (have < want) have += rw_count_to(*q, 1, seq);
     if (have == 0 || have < want) {
-      // Lockers still on their way in: kept for them.
       if ((q->prepost_sseq & kRwsS) || rw_higher(rw_wc, q->prepost_sseq) || rw_same(rw_wc, q->prepost_sseq)) {
         q->prepost_count = want - have;
         q->prepost_lseq = seq;
@@ -829,9 +744,6 @@ Sys psynch_rw_unlock(const uint64_t* a) {
   return Sys::ok(bits);
 }
 
-// Waiters per unfair-lock address in this process. XNU returns how many waiters remain
-// after this one leaves: libplatform keeps the lock's "waiters" bit from it (its unlock
-// then wakes the next one), and pthread_dependency_wait_np accepts only 0.
 struct UlockWaiters {
   uint64_t addr;
   int32_t n;
@@ -840,7 +752,7 @@ constexpr int kUlockSlots = 512;
 UlockWaiters g_ulock_waiters[kUlockSlots];
 std::atomic<int> g_ulock_waiters_lock{0};
 
-}  // namespace
+}
 
 void reset_sync_after_fork() {
   memobj::reset_lock_after_fork();
@@ -897,7 +809,6 @@ void ulock_waiter_enter(uint64_t addr) {
   ulock_waiters_unlock();
 }
 
-// Leaves and returns the waiters that remain.
 int ulock_waiter_leave(uint64_t addr) {
   ulock_waiters_lock();
   int left = 0;
@@ -925,8 +836,6 @@ Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_n
     ts.tv_nsec = static_cast<long>(timeout_ns % 1000000000ull);
     tp = &ts;
   }
-  // Unfair locks report the waiters that remain (process-private ones are counted here;
-  // a shared one across processes reports one, which costs at most a needless wake).
   bool unfair = type == 2 || type == 4;
   if (type == 2) ulock_waiter_enter(addr);
   long r = syscall(SYS_futex, addr, shared ? FUTEX_WAIT : FUTEX_WAIT_PRIVATE,
@@ -936,13 +845,13 @@ Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_n
   if (err == ETIMEDOUT) return ulock_result(op, d::ETIMEDOUT_);
   if (err == EINTR) return ulock_result(op, d::EINTR_);
   if (err && err != EAGAIN) return ulock_result(op, d::err(err));
-  return unfair ? Sys::ok(left) : ulock_result(op, 0);  // EAGAIN: the value changed
+  return unfair ? Sys::ok(left) : ulock_result(op, 0);
 }
 
 Sys do_ulock_wake(uint32_t op, uint64_t addr) {
   uint32_t type = op & 0xFF;
   bool shared = ulock_shared(type);
-  bool all = op & 0x100;  // ULF_WAKE_ALL
+  bool all = op & 0x100;
   long r = syscall(SYS_futex, addr, shared ? FUTEX_WAKE : FUTEX_WAKE_PRIVATE, all ? 0x7fffffff : 1, 0, 0, 0);
   if (r < 0) return ulock_result(op, d::err(errno));
   if (r == 0) return ulock_result(op, d::ENOENT_);
@@ -955,14 +864,10 @@ Sys do_ulock_wake(uint32_t op, uint64_t addr) {
   _exit(status);
 }
 
-// The eventlink traps answer as libsystem_kernel unpacks them: the count in the low 56
-// bits, the kern_return_t in the high 8 (and never an errno).
 Sys eventlink_result(uint64_t kr, uint64_t count) {
   return Sys::ok(kr << 56 | (count & 0x00FFFFFFFFFFFFFFull));
 }
 
-// (port, wait count, [signal count,] deadline, clock id, option): a deadline in mach
-// absolute time, 0 for none; MELSW_OPTION_NO_WAIT (1) does not wait at all.
 Sys eventlink_wait_trap(const uint64_t* a, bool signal) {
   const uint64_t deadline = a[signal ? 3 : 2], option = a[signal ? 5 : 4];
   int64_t timeout_ns = -1;
@@ -983,7 +888,7 @@ Sys eventlink_wait_trap(const uint64_t* a, bool signal) {
   return eventlink_result(kr, count);
 }
 
-}  // namespace
+}
 
 Sys bsd(Ctx& c, int n, const uint64_t* a) {
   switch (n) {
@@ -1005,7 +910,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       }
       long r = write(static_cast<int>(a[0]), gp<void>(a[1]), a[2]);
       if (r < 0 && errno == EBADF && (a[0] == 1 || a[0] == 2)) {
-        // stdout/stderr closed by the guest's setup: keep the text in the kernel log.
         logf("[pid %d fd %d] %.*s", proc::self_pid(), static_cast<int>(a[0]),
              static_cast<int>(a[2] > 900 ? 900 : a[2]), gp<char>(a[1]));
       }
@@ -1020,7 +924,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_pwrite: case B_pwrite_nocancel: return host(pwrite(static_cast<int>(a[0]), gp<void>(a[1]), a[2], static_cast<off_t>(a[3])));
     case B_pwritev: case B_pwritev_nocancel:
       return host(pwritev(static_cast<int>(a[0]), gp<iovec>(a[1]), static_cast<int>(a[2]), static_cast<off_t>(a[3])));
-    // Guarded variants (fd, guard*, ...): the guard only makes misuse of the fd fatal.
     case B_guarded_write_np: return host(write(static_cast<int>(a[0]), gp<void>(a[2]), a[3]));
     case B_guarded_pwrite_np: return host(pwrite(static_cast<int>(a[0]), gp<void>(a[2]), a[3], static_cast<off_t>(a[4])));
     case B_guarded_writev_np: return host(writev(static_cast<int>(a[0]), gp<iovec>(a[2]), static_cast<int>(a[3])));
@@ -1061,17 +964,13 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return host(close(fd));
     }
     case B_lseek: return host(lseek(static_cast<int>(a[0]), static_cast<off_t>(a[1]), static_cast<int>(a[2])));
-    // Guarded descriptors (path, guard*, guardflags, flags, mode): the guard only makes
-    // misuse of the fd fatal, so they are plain descriptors here.
     case B_change_fdguard_np: {
-      // (fd, guard*, guardflags, nguard*, nguardflags, fdflagsp*): guards are not enforced
-      // here, but preserve XNU's FD_CLOEXEC transition and return the previous fd flags.
       int fd = static_cast<int>(a[0]);
       if (a[5] && !vm::range_in_guest(a[5], sizeof(int))) return Sys::fail(d::EFAULT_);
       int old_flags = fcntl(fd, F_GETFD);
       if (old_flags < 0) return Sys::fail(d::err(errno));
       int new_flags = old_flags;
-      if (a[3] && (a[4] & 2 /*GUARD_DUP*/)) {
+      if (a[3] && (a[4] & 2 )) {
         new_flags = FD_CLOEXEC;
       } else if (!a[3]) {
         new_flags = a[5] ? (*gp<int>(a[5]) & FD_CLOEXEC) : 0;
@@ -1083,8 +982,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_guarded_open_np: return do_open(d::AT_FDCWD_, a[0], static_cast<int>(a[3]), static_cast<int>(a[4]));
     case B_guarded_open_dprotected_np: return do_open(d::AT_FDCWD_, a[0], static_cast<int>(a[3]), static_cast<int>(a[6]));
     case B_open: case B_open_nocancel: return do_open(d::AT_FDCWD_, a[0], static_cast<int>(a[1]), static_cast<int>(a[2]));
-    // (path, flags, class, dpflags, mode) / (fd, path, flags, class, dpflags, mode): data
-    // protection classes do not exist here; the file is opened as usual.
     case B_open_dprotected_np: return do_open(d::AT_FDCWD_, a[0], static_cast<int>(a[1]), static_cast<int>(a[4]));
     case B_openat_dprotected_np: return do_open(static_cast<int64_t>(a[0]), a[1], static_cast<int>(a[2]), static_cast<int>(a[5]));
     case B_openat: case B_openat_nocancel: return do_open(static_cast<int64_t>(a[0]), a[1], static_cast<int>(a[2]), static_cast<int>(a[3]));
@@ -1113,8 +1010,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       int fd = static_cast<int>(a[0]);
       struct stat st;
       if (fstat(fd, &st) != 0) return Sys::fail(d::err(errno));
-      // Resolve the fd's host path once: reused for disk detection, immutable-system
-      // xattr skipping, default_owner, and volume_dev (instead of three readlinks).
       char hp_buf[path::kMax];
       const char* hp = nullptr;
       if (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) {
@@ -1123,12 +1018,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         ssize_t n = readlink(proc, hp_buf, sizeof hp_buf - 1);
         if (n > 0) { hp_buf[n] = 0; hp = hp_buf; }
       }
-      // (Whether it was opened by its block or its raw name is not kept: raw.)
       uint32_t rdev;
       if (S_ISREG(st.st_mode) && host_path_is_disk(hp, &rdev)) {
         disk_stat(&st, true, rdev);
         d::stat_from_linux(st, gp<d::stat64_>(a[1]));
-        gp<d::stat64_>(a[1])->rdev = static_cast<int32_t>(rdev);  // Darwin's already (iokit)
+        gp<d::stat64_>(a[1])->rdev = static_cast<int32_t>(rdev);
         return Sys::ok();
       }
       d::apply_guest_mode(st, hp, fd);
@@ -1141,8 +1035,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return Sys::ok();
     }
     case B_stat64: case B_lstat64: case B_stat64_extended: case B_lstat64_extended: {
-      // _extended: (path, stat*, xsecurity*, size_t* xsecurity_size) also gives the
-      // file's ACL. No file here has one: its size comes back 0.
       char hp[path::kMax];
       bool follow = n == B_stat64 || n == B_stat64_extended;
       if (int e = path::resolve(gstr(a[0]), follow, hp)) return Sys::fail(e);
@@ -1173,9 +1065,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return host(access(hp, static_cast<int>(n == B_access ? a[1] : a[2]) & 7));
     }
     case B_access_extended: {
-      // (accessx_descriptor* entries, size, int* results, uid): descriptors {name offset,
-      // flags, pad[2]} then the names; an offset of 0 reuses the previous name. Each
-      // result is an errno. The extended rights (delete, append, ...) map onto W_OK.
       const uint8_t* base = gp<uint8_t>(a[0]);
       uint32_t first;
       memcpy(&first, base, 4);
@@ -1212,68 +1101,66 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_getdirentries64: return do_getdirentries64(a);
     case B_fcntl: case B_fcntl_nocancel: return do_fcntl(a);
     case B_ioctl: {
-      // isatty(): TIOCGETA. Answer "not a tty" except for real terminals.
       if (static_cast<uint32_t>(a[1]) == 0x40487413u)
         return isatty(static_cast<int>(a[0])) ? Sys::ok() : Sys::fail(d::ENOTTY_);
-      if (static_cast<uint32_t>(a[1]) == 0x40087468u) {  // TIOCGWINSZ
+      if (static_cast<uint32_t>(a[1]) == 0x40087468u) {
         return host(ioctl(static_cast<int>(a[0]), 0x5413, gp<void>(a[2])));
       }
       switch (static_cast<uint32_t>(a[1])) {
-        case 0x800c6502u:  // SIOCSKEVFILT: the kernel event socket's filter
+        case 0x800c6502u:
           return Sys::ok();
-        case 0xc0644e03u:  // CTLIOCGINFO (struct ctl_info: id, name[96]): any name has id 1
+        case 0xc0644e03u:
           if (a[2]) { uint32_t id = 1; memcpy(gp<void>(a[2]), &id, 4); }
           return Sys::ok();
-        case 0x8004667eu: {  // FIONBIO
+        case 0x8004667eu: {
           int fd = static_cast<int>(a[0]), on = 0;
           memcpy(&on, gp<void>(a[2]), 4);
           int fl = fcntl(fd, F_GETFL);
           if (fl < 0) return Sys::fail(d::err(errno));
           return host(fcntl(fd, F_SETFL, on ? fl | O_NONBLOCK : fl & ~O_NONBLOCK));
         }
-        case 0x4004667fu:  // FIONREAD
+        case 0x4004667fu:
           return host(ioctl(static_cast<int>(a[0]), 0x541B, gp<void>(a[2])));
-        case 0x20006601u:  // FIOCLEX
+        case 0x20006601u:
           return host(fcntl(static_cast<int>(a[0]), F_SETFD, FD_CLOEXEC));
-        case 0x20006602u:  // FIONCLEX
+        case 0x20006602u:
           return host(fcntl(static_cast<int>(a[0]), F_SETFD, 0));
-        case 0x40046501u:  // SIOCGKEVID: the id of the last event
+        case 0x40046501u:
           if (a[2]) memset(gp<void>(a[2]), 0, 4);
           return Sys::ok();
       }
       if (struct stat img; (static_cast<uint32_t>(a[1]) & 0xff00) == ('d' << 8) &&
                            fd_is_disk(static_cast<int>(a[0]), &img)) {
-        // <sys/disk.h>: the disk has 4096-byte blocks.
         constexpr uint32_t kBlock = 4096;
         switch (static_cast<uint32_t>(a[1])) {
-          case 0x40046418u:  // DKIOCGETBLOCKSIZE
-          case 0x4004644du:  // DKIOCGETPHYSICALBLOCKSIZE
+          case 0x40046418u:
+          case 0x4004644du:
             memcpy(gp<void>(a[2]), &kBlock, 4);
             return Sys::ok();
-          case 0x40086419u: {  // DKIOCGETBLOCKCOUNT
+          case 0x40086419u: {
             uint64_t count = static_cast<uint64_t>(img.st_size) / kBlock;
             memcpy(gp<void>(a[2]), &count, 8);
             return Sys::ok();
           }
-          case 0x20006416u:  // DKIOCSYNCHRONIZECACHE
+          case 0x20006416u:
             return host(fsync(static_cast<int>(a[0])));
-          case 0x4004644cu: {  // DKIOCGETFEATURES: DK_FEATURE_UNMAP
+          case 0x4004644cu: {
             uint32_t features = 0x10;
             memcpy(gp<void>(a[2]), &features, 4);
             return Sys::ok();
           }
-          case 0x4004644fu: {  // DKIOCISSOLIDSTATE
+          case 0x4004644fu: {
             uint32_t yes = 1;
             memcpy(gp<void>(a[2]), &yes, 4);
             return Sys::ok();
           }
-          case 0x8010641fu: {  // DKIOCUNMAP(dk_unmap_t: extents*, count): the blocks read as zeros
+          case 0x8010641fu: {
             uint64_t extents;
             uint32_t count;
             memcpy(&extents, gp<void>(a[2]), 8);
             memcpy(&count, gp<uint8_t>(a[2]) + 8, 4);
             for (uint32_t k = 0; k < count; ++k) {
-              uint64_t ext[2];  // offset, length
+              uint64_t ext[2];
               memcpy(ext, gp<uint8_t>(extents) + 16ull * k, 16);
               if (fallocate(static_cast<int>(a[0]), FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
                             static_cast<off_t>(ext[0]), static_cast<off_t>(ext[1])) != 0)
@@ -1303,21 +1190,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return host(mprotect(reinterpret_cast<void*>(addr), len, prot));
     }
     case B_mincore: {
-      // mincore(addr, len, vec): a byte per (16 KiB) page: MINCORE_INCORE (1) when the page
-      // is in memory (any of the host's pages in it: touching one faults the guest's page).
-      // As XNU (tests/abi/mincore.c): no address is refused, not even one no process can
-      // have; a page nothing is mapped at reads as MINCORE_ANONYMOUS (0x80) alone.
-      // (libsqlite3 checks callers' function pointers this way before it calls them.)
-      // A range whose end wraps, by its length or by the end's rounding to a page, is
-      // EINVAL; a vector that cannot be written is EFAULT, wherever the range is.
       if (!a[1]) return Sys::ok();
       uint64_t end = a[0] + a[1];
       uint64_t lo = vm::round_down(a[0]), hi = vm::round_up(end);
       if (end < a[0] || hi < end) return Sys::fail(d::EINVAL_);
       uint64_t pages = (hi - lo) / vm::kPage;
-      // The bytes go out as XNU's copyout would write them: memory of the guest's that is
-      // not there, or not writable, is the caller's EFAULT and no fault of ikernel's (a
-      // copy-on-write snapshot is write-protected until written: memobj::prepare_write).
       auto copy_out = [](uint64_t dst, const uint8_t* src, size_t n) {
         if (!vm::range_in_guest(dst, n)) return false;
         iovec local{const_cast<uint8_t*>(src), n}, remote{reinterpret_cast<void*>(dst), n};
@@ -1328,16 +1205,12 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       size_t filled = 0;
       uint64_t written = 0;
       long host_page = sysconf(_SC_PAGESIZE);
-      uint64_t per = vm::kPage / static_cast<uint64_t>(host_page);  // host pages in a guest page
+      uint64_t per = vm::kPage / static_cast<uint64_t>(host_page);
       for (uint64_t i = 0; i < pages; ++i) {
         unsigned char hv[16] = {};
         bool in = false, mapped = false;
-        // The allocator says whether the guest has anything there (the host has the whole of
-        // the guest's address space reserved, so it knows no hole).
-        // Each page by itself: a range may begin inside the guest's space and end past it.
         uint64_t page = lo + i * vm::kPage;
         if (per <= sizeof hv && vm::range_in_guest(page, vm::kPage) && !vm::is_free(page, vm::kPage)) {
-          // The host refuses a range with a hole in it: one of its pages at a time.
           for (uint64_t k = 0; k < per; ++k) {
             void* at = reinterpret_cast<void*>(page + k * static_cast<uint64_t>(host_page));
             if (::mincore(at, static_cast<size_t>(host_page), hv + k) == 0) {
@@ -1356,9 +1229,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return Sys::ok();
     }
     case B_madvise: {
-      // MADV_ZERO (11): exactly [addr, addr+len) reads as zeroes afterwards (xzm relies
-      // on it). Whole host pages inside the range are dropped (anonymous private memory
-      // comes back zero); the rest is cleared by hand.
       if (a[2] == 11 && a[1]) {
         uint64_t lo = a[0], hi = a[0] + a[1];
         if (!vm::range_in_guest(lo, a[1])) return Sys::fail(d::EINVAL_);
@@ -1374,13 +1244,9 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
           memset(reinterpret_cast<void*>(lo), 0, a[1]);
         }
       }
-      // MADV_FREE (5), MADV_FREE_REUSABLE (7): the contents are not needed any more (how
-      // malloc gives freed pages back). Linux's MADV_FREE is the same promise: the pages
-      // are dropped when memory is short, and a write before that keeps them. It takes
-      // private anonymous memory only, which is the only kind this is safe for.
       if ((a[2] == 5 || a[2] == 7) && a[1] && vm::range_in_guest(a[0], a[1])) {
         uint64_t plo = (a[0] + 4095) & ~4095ull, phi = (a[0] + a[1]) & ~4095ull;
-        if (plo < phi) madvise(reinterpret_cast<void*>(plo), phi - plo, 8 /*MADV_FREE*/);
+        if (plo < phi) madvise(reinterpret_cast<void*>(plo), phi - plo, 8 );
       }
       return Sys::ok();
     }
@@ -1420,9 +1286,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       int r = rlimit_resource(a[0]);
       if (r < 0) return Sys::fail(d::EINVAL_);
       struct rlimit rl;
-      // Keep the host's RLIMIT_NOFILE intact: ikernel places internal descriptors (log,
-      // inert control sockets, fileports) at high numbers (>= 900, 2000+), and lowering
-      // the hard limit in an unprivileged process would permanently break them.
       static std::atomic<uint64_t> g_nofile_cur{~0ull}, g_nofile_max{~0ull};
       if (n == B_setrlimit) {
         memcpy(&rl, gp<uint8_t>(a[1]), 16);
@@ -1431,7 +1294,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
           g_nofile_max.store(rl.rlim_max, std::memory_order_relaxed);
           return Sys::ok();
         }
-        setrlimit(r, &rl);  // best effort
+        setrlimit(r, &rl);
         return Sys::ok();
       }
       if (r == RLIMIT_NOFILE) {
@@ -1448,13 +1311,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return Sys::ok();
     }
     case B_sigsuspend: case B_sigsuspend_nocancel: {
-      // No guest signals are delivered yet: the thread waits for good (dispatch_main).
       static uint32_t never = 0;
       while (true) syscall(SYS_futex, &never, FUTEX_WAIT_PRIVATE, 0, nullptr, nullptr, 0);
     }
     case B_sigaction: case B_sigprocmask: case B_sigaltstack: case B___pthread_sigmask:
     case B___sigwait:
-      // Guest signal delivery is not there yet; record nothing, succeed.
       if (n == B_sigaction && a[2]) memset(gp<uint8_t>(a[2]), 0, 16);
       if ((n == B_sigprocmask || n == B___pthread_sigmask) && a[2]) memset(gp<uint8_t>(a[2]), 0, 4);
       return Sys::ok();
@@ -1464,7 +1325,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return Sys::ok();
 
     case B_shared_region_check_np:
-      // -1 (DYLD_VM_END_MWL): dyld is done with map_with_linking_np.
       if (a[0] == ~0ull) return Sys::ok();
       if (!vm::range_in_guest(a[0], 8)) return Sys::fail(d::EFAULT_);
       memcpy(gp<uint8_t>(a[0]), &loader::g_cache.base, 8);
@@ -1474,7 +1334,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       const char* policy = gstr(a[0]);
       uint32_t call = static_cast<uint32_t>(a[1]);
       if (policy && strcmp(policy, "AMFI") == 0 && call == 90) {
-        // amfi_check_dyld_policy_self: allow everything (paths, interposing, printing).
         struct { uint64_t in; uint64_t out_ptr; } args;
         memcpy(&args, gp<uint8_t>(a[2]), 16);
         uint64_t out = 0x3FF;
@@ -1482,9 +1341,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         return Sys::ok();
       }
       if (policy && strcmp(policy, "AMFI") == 0 && call == 102) {
-        // amfi_launch_constraint_matches_process(audit token, lwcr, size, result): every
-        // process satisfies every constraint. The result (0x404 bytes) starts with the code,
-        // 0 for a match.
         uint64_t result;
         memcpy(&result, gp<uint8_t>(a[2]) + 0x30, 8);
         if (!vm::range_in_guest(result, 4)) return Sys::fail(d::EFAULT_);
@@ -1492,9 +1348,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         return Sys::ok();
       }
       if (policy && strcmp(policy, "Sandbox") == 0 && call == 4) {
-        // sandbox_container_path_for_pid / _for_audit_token: {pid, pidversion, buffer, size,
-        // is_audit_token}. Real XNU returns ENOTSUP when the process has no container, and
-        // writes the container path + returns 0 when it does.
         uint64_t args[4];
         if (!vm::range_in_guest(a[2], sizeof args)) return Sys::fail(d::EFAULT_);
         memcpy(args, gp<uint8_t>(a[2]), sizeof args);
@@ -1508,7 +1361,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         return Sys::ok();
       }
       if (policy && strcmp(policy, "Sandbox") == 0 && call == 0x42) {
-        // sandbox_set_container_path_for_audit_token: {pid, pidversion, path_ptr}.
         uint64_t args[3];
         if (!vm::range_in_guest(a[2], sizeof args)) return Sys::fail(d::EFAULT_);
         memcpy(args, gp<uint8_t>(a[2]), sizeof args);
@@ -1517,15 +1369,10 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         return Sys::ok();
       }
       if (policy && strcmp(policy, "Sandbox") == 0 && (call == 0 || call == 1 || call == 0x1e)) {
-        // sandbox_apply_bytecode, sandbox_init_with_parameters, sandbox_init_from_pid: the
-        // process enters a sandbox. The profile is not evaluated (nothing is denied).
         proc::set_sandboxed();
         return Sys::ok();
       }
       if (policy && strcmp(policy, "Sandbox") == 0 && call == 2) {
-        // sandbox_check: {result*, pid, operation, type, ...}. The answer goes to result
-        // (the caller presets 0): nonzero for "denied", or, with no operation, for "is
-        // sandboxed".
         uint64_t args[3];
         if (!vm::range_in_guest(a[2], sizeof args)) return Sys::fail(d::EFAULT_);
         memcpy(args, gp<uint8_t>(a[2]), sizeof args);
@@ -1535,8 +1382,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         return Sys::ok();
       }
       if (policy && strcmp(policy, "Sandbox") == 0 && call == 0x105) {
-        // rootless_set_storage_class: {int64_t fd, const char* storage_class}. Writes the
-        // com.apple.rootless extended attribute checked by rootless_check_datavault_flag.
         uint64_t args[2];
         if (!vm::range_in_guest(a[2], sizeof args)) return Sys::fail(d::EFAULT_);
         memcpy(args, gp<uint8_t>(a[2]), sizeof args);
@@ -1561,22 +1406,16 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         uint8_t* data = gp<uint8_t>(a[3]);
         memcpy(&threads::g_reg.tsd_offset, data + 24, 4);
         memcpy(&threads::g_reg.mach_thread_self_offset, data + 32, 4);
-        // main_qos: the main thread's QoS as a pthread priority. A thread without one is
-        // given the legacy class when it registers (qos_class_main() is then
-        // QOS_CLASS_DEFAULT, never unspecified). XNU starts an app's main thread at
-        // user-interactive instead; spawn's process type is not kept here to tell.
         uint64_t main_qos = 1u << (8 + 4 - 1) | 0xff, hint = 0x16f000000ull;
         memcpy(data + 16, &main_qos, 8);
-        memcpy(data + 40, &hint, 8);   // stack_addr_hint
-        uint32_t policy = 0x100 | 0;   // ulock-based mutexes, first-fit
+        memcpy(data + 40, &hint, 8);
+        uint32_t policy = 0x100 | 0;
         memcpy(data + 48, &policy, 4);
       }
-      // FINEPRIO | BSDTHREADCTL | SETSELF | QOS_MAINTENANCE | DISPATCHFUNC | KEVENT |
-      // QOS_DEFAULT (no WORKLOOP: libdispatch then delivers events with kevent threads)
-      return Sys::ok(0x400000DF);  // + WORKLOOP
+      return Sys::ok(0x400000DF);
     }
     case B_kqueue: return kevent::kqueue_create();
-    case B_guarded_kqueue_np: return kevent::kqueue_create();  // (guard*, guardflags)
+    case B_guarded_kqueue_np: return kevent::kqueue_create();
     case B_kevent: return kevent::kevent(c, 363, a);
     case B_kevent64: return kevent::kevent(c, 369, a);
     case B_kevent_qos: return kevent::kevent(c, 374, a);
@@ -1589,19 +1428,13 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_bsdthread_ctl: {
       uint32_t cmd = static_cast<uint32_t>(a[0]);
       uint32_t qos = 0;
-      // BSDTHREAD_CTL_SET_SELF (0x100) and WORKQ_SET_SELF_QOS_FLAG (0x1) per
-      // XNU bsd/pthread/pthread_shims.h and libpthread/src/qos.c.
       if (cmd == 0x100 && (a[3] & 0x1)) {
         qos = cpu_topo::qos_from_pthread_priority(a[1]);
       }
-      // The obsolete BSDTHREAD_CTL_SET_QOS (0x10) is not honored: no current guest
-      // issues it, and dereferencing its pointer could fault the guest process.
       if (qos) cpu_topo::apply_qos(qos);
       return Sys::ok();
     }
     case B___semwait_signal: case B___semwait_signal_nocancel: {
-      // (cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec): nanosleep and the
-      // legacy condition variables.
       uint32_t cond = static_cast<uint32_t>(a[0]), mutex = static_cast<uint32_t>(a[1]);
       if (mutex) ipc::semaphore_signal(mutex, false);
       int64_t ns = -1;
@@ -1627,7 +1460,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return Sys::fail(d::ETIMEDOUT_);
     }
     case B_gettid: {
-      // gettid(uid*, gid*): per-thread credentials; none set
       if (a[0]) { int32_t m = -1; memcpy(gp<uint8_t>(a[0]), &m, 4); }
       if (a[1]) { int32_t m = -1; memcpy(gp<uint8_t>(a[1]), &m, 4); }
       return Sys::fail(d::ESRCH_);
@@ -1650,11 +1482,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_kdebug_trace64: case B_kdebug_trace: case B_kdebug_trace_string: return Sys::ok();
     case B_kdebug_typefilter: return Sys::fail(d::EINVAL_);
     case B_terminate_with_payload: case B_abort_with_payload: {
-      // abort_with_payload(reason_namespace, reason_code, payload, size, reason_string, flags)
       uint64_t str = n == B_abort_with_payload ? a[4] : a[5];
       if (n == B_terminate_with_payload && static_cast<int32_t>(a[0]) != proc::self_pid()) {
-        // terminate_with_payload(pid, namespace, code, payload, size, reason_string, flags):
-        // another process (RunningBoard ending an app or extension): SIGKILL with a reason.
         ILOG(kMissing, "terminate_with_payload: pid %d ends pid %d: %s", proc::self_pid(),
              static_cast<int32_t>(a[0]), str ? gstr(str) : "");
         const uint64_t k[3] = {a[0], 9, 0};
@@ -1669,12 +1498,9 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       _exit(134);
     }
     case B_fsgetpath: {
-      // fsgetpath(buf, size, fsid_t*, objid)
       uint32_t fsid[2];
       memcpy(fsid, gp<uint8_t>(a[2]), 8);
       const char* known = loader::known_path(fsid[0], a[3]);
-      // Object 2 is a volume's root directory (Foundation finds the volume of a file
-      // this way before replacing it atomically).
       if (!known && a[3] == 2) known = mount_point(static_cast<int32_t>(fsid[0]));
       if (!known) {
         ILOG(kMissing, "fsgetpath dev %#x ino %llu", fsid[0], (unsigned long long)a[3]);
@@ -1687,8 +1513,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     }
     case B_crossarch_trap: return Sys::fail(d::ENOTSUP_);
     case B_fsctl: case B_ffsctl: {
-      // (path or fd, request, data, options): file-system private requests (APFS 'J'
-      // group, ...). Reads answer zeroes: no snapshot, sealed state or device status.
       uint32_t req = static_cast<uint32_t>(a[1]);
       uint32_t len = (req >> 16) & 0x1FFF;
       ILOG(kMissing, "%s request %#x ('%c' %u, %u bytes): zeroes", bsd_name(n), req,
@@ -1709,4 +1533,4 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
   }
 }
 
-}  // namespace idroid::trap
+}

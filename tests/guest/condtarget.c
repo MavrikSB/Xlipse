@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SwiftUI hands a render lock between two threads with directed condition signals.
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,7 +64,6 @@ int main(void) {
   check(pthread_mutexattr_destroy(&attr));
   run_handoffs(kRounds);
 
-  // Also exercise directed signals while another waiter is already queued on the condvar.
   pthread_t extra;
   check(pthread_create(&extra, NULL, bystander, NULL));
   check(pthread_mutex_lock(&lock));

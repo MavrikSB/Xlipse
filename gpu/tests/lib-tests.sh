@@ -1,15 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Runs the library's own tests, built for Android, on a device, one process per test (as
-# nextest runs them).
-#   gpu/tests/lib-tests.sh SERIAL BUILD_JSON OUT_DIR [JOBS] [ONLY_BINARY_PREFIX]
-# BUILD_JSON is the output of the test build, in the reims-vgpu working copy after
-# `. gpu/env.sh`:
-#   cargo test --no-run --target aarch64-linux-android -p reims-vgpu-vulkan \
-#     -p reims-vgpu-graphics -p reims-vgpu -p reims-vgpu-c -p reims-vgpu-window \
-#     --features reims-vgpu-vulkan/testkit,reims-vgpu/testkit,reims-vgpu/vulkan,reims-vgpu-c/vulkan \
-#     --message-format=json-render-diagnostics > build.json
 set -eu
 SERIAL=$1; JSON=$2; OUT=$3; JOBS=${4:-4}; ONLY=${5:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -19,7 +10,6 @@ A="adb -s $SERIAL"
 mkdir -p "$OUT"
 $A shell "mkdir -p $D/bin $D/src $D/run"
 $A push "$HERE/lib-tests-device.sh" "$D/run-list.sh" > /dev/null
-# The sources the tests read at run time (CARGO_MANIFEST_DIR): the crates and the tests' shaders.
 tar -C "$RVG" -cf - crates tests | $A shell "tar -C $D/src -xf -"
 python3 -I - "$JSON" > "$OUT/binaries.txt" <<'PY'
 import json, sys
@@ -48,7 +38,6 @@ while read -r exe crate target kind; do
     echo "$id: $total tests ($(wc -l < "$run/ignored.txt" | tr -d ' ') ignored)"
     [ "$total" -gt 0 ] || continue
     $A shell "rm -rf $D/run/$id && mkdir -p $D/run/$id"
-    # JOBS lists, each run by a loop of its own on the device.
     for j in $(seq 0 $((JOBS - 1))); do
         awk -v j="$j" -v n="$JOBS" 'NR % n == j' "$run/list.txt" > "$run/list.$j.txt"
         $A push "$run/list.$j.txt" "$D/run/$id/list.$j.txt" > /dev/null

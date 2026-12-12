@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Talks to ikernel's panel link (kernel/hostlink.h) from the development machine.
+USAGE = """Talks to ikernel's panel link (kernel/hostlink.h) from the development machine.
 
   adb forward tcp:27042 tcp:27042
-  tools/panel.py shot out.png              # the current frame
-  tools/panel.py tap 0.5 0.5               # coordinates are 0..1 across the panel
+  tools/panel.py shot out.png              the current frame
+  tools/panel.py tap 0.5 0.5               coordinates are 0..1 across the panel
   tools/panel.py swipe 0.5 0.98 0.5 0.4 [seconds]
-  tools/panel.py key power|volup|voldown|home   # press and release a button (home: a watch's crown)
-  tools/panel.py crown 200                 # turn a watch's Digital Crown (negative: the other way)
-  tools/panel.py wake                      # press the side button if the panel is off
-  tools/panel.py watch DIR [seconds]       # saves every frame received meanwhile
-  tools/panel.py rec swipe ... save DIR 5  # every 5th frame presented during the actions
-  tools/panel.py listen out.wav [seconds]  # the speaker (the audio link, port 27043), for 5 s
+  tools/panel.py key power|volup|voldown|home   press and release a button (home: a watch's crown)
+  tools/panel.py crown 200                 turn a watch's Digital Crown (negative: the other way)
+  tools/panel.py wake                      press the side button if the panel is off
+  tools/panel.py watch DIR [seconds]       saves every frame received meanwhile
+  tools/panel.py rec swipe ... save DIR 5  every 5th frame presented during the actions
+  tools/panel.py listen out.wav [seconds]  the speaker (the audio link, port 27043), for 5 s
 
 IDROID_PANEL_PORT names another port than 27042 (a second system's panel link).
 
@@ -45,8 +45,6 @@ def recv_exact(s, n):
 
 
 def read_message(s):
-    """('frame', (w, h, seq, rgba)) or ('power', on). Motion sensor rates (this has no
-    sensors to send samples of) are passed over."""
     magic, a, b, c = struct.unpack("<4I", recv_exact(s, 16))
     while magic == SENSOR_RATE:
         magic, a, b, c = struct.unpack("<4I", recv_exact(s, 16))
@@ -57,8 +55,6 @@ def read_message(s):
 
 
 class Frames(threading.Thread):
-    """Reads every frame the link sends; keeps the newest."""
-
     def __init__(self, sock):
         super().__init__(daemon=True)
         self.sock, self.cond = sock, threading.Condition()
@@ -85,8 +81,6 @@ class Frames(threading.Thread):
                 self.cond.notify_all()
 
     def settled(self, quiet):
-        """The newest frame once none has arrived for `quiet` seconds, or after twice that
-        if the screen keeps animating."""
         with self.cond:
             while self.last is None and not self.closed:
                 self.cond.wait()
@@ -112,8 +106,6 @@ def touch(s, phase, x, y, finger=0):
 
 
 def listen(path, seconds):
-    """Writes what the speaker plays in the next `seconds` to a WAV file (silence where
-    nothing plays, as the link sends samples only while there is sound)."""
     import wave
 
     s = socket.create_connection(("127.0.0.1", 27043))
@@ -126,7 +118,7 @@ def listen(path, seconds):
     out = bytearray()
     pending = b""
     heard = 0
-    last = None  # when samples last arrived
+    last = None
     while True:
         try:
             chunk = s.recv(1 << 16)
@@ -136,8 +128,6 @@ def listen(path, seconds):
             chunk = b""
         elapsed = time.time() - start
         if chunk:
-            # Sound after a pause starts where the clock says; sound that goes on follows
-            # what came before it, however unevenly it arrives.
             if last is None or elapsed - last > 0.3:
                 gap = int(elapsed * rate) * frame - len(out)
                 if gap > 0:
@@ -201,7 +191,7 @@ def main(argv):
                 touch(s, 1, x1 + (x2 - x1) * k / steps, y1 + (y2 - y1) * k / steps)
             touch(s, 2, x2, y2)
             acted = True
-        elif cmd == "wake":  # the side button, if the panel is off
+        elif cmd == "wake":
             with frames.cond:
                 while frames.on is None and not frames.closed:
                     frames.cond.wait()
@@ -223,7 +213,7 @@ def main(argv):
             s.sendall(struct.pack("<5I", KEY, 0x0C, usage, 0, 0))
             acted = True
             i += 2
-        elif cmd == "crown":  # a watch's Digital Crown, turned: so far in all, in small steps
+        elif cmd == "crown":
             total, steps = float(argv[i + 1]), 20
             for _ in range(steps):
                 s.sendall(struct.pack("<If3I", WHEEL, total / steps, 0, 0, 0))
@@ -245,11 +235,11 @@ def main(argv):
             for w, h, seq, px in kept:
                 write_png(f"{out}/frame-{seq:05d}.png", w, h, px)
             print(f"{out}: {len(kept)} frames")
-        elif cmd == "rec":  # keep the frames from here on, for `save`
+        elif cmd == "rec":
             with frames.cond:
                 frames.keep = []
             i += 1
-        elif cmd == "save":  # save DIR [every]: every Nth frame kept since `rec`
+        elif cmd == "save":
             out = argv[i + 1]
             i += 2
             every = 1
@@ -265,7 +255,7 @@ def main(argv):
             time.sleep(float(argv[i + 1]))
             i += 2
         else:
-            sys.exit(__doc__)
+            sys.exit(USAGE)
     time.sleep(0.05)
 
 

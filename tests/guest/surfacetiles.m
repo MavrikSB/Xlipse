@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// IOSurface sizes are in pixels. Each element of a tiled plane can cover multiple pixels.
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <CoreVideo/CVPixelBuffer.h>

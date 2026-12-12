@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// sysctl: the values an iPhone 14 (iPhone14,7, D27AP, A15) on iOS 27.2.1 (24B156) reports,
-// with host counts for CPUs and memory, and the device and system of the root (identity.h).
 #include <sys/sysinfo.h>
 #include <sys/auxv.h>
 #include "cpu_topo.h"
@@ -40,7 +38,7 @@ using Getter = Value (*)();
 
 struct Entry {
   const char* name;
-  int oid[4];  // CTL_* numbers for the classic MIBs; {0} -> synthetic OID from the index
+  int oid[4];
   Getter get;
 };
 
@@ -92,7 +90,6 @@ const Entry kEntries[] = {
     {"kern.osvariant_status", {0}, [] { return i64(0); }},
     {"kern.dyld_system_flags", {0}, [] { return i64(0); }},
     {"kern.monotonicclock", {0}, [] { return i32(1); }},
-    // The RTC's clock, as CoreTime reads it: microseconds, and its resolution.
     {"kern.monotonicclock_usecs", {0}, [] {
        struct timespec ts;
        clock_gettime(CLOCK_REALTIME, &ts);
@@ -100,7 +97,7 @@ const Entry kEntries[] = {
      }},
     {"kern.monotonicclock_rate_usecs", {0}, [] { return i32(1); }},
     {"kern.tcsm_available", {0}, [] { return i32(0); }},
-    {"kern.exclaves_status", {0}, [] { return i32(0xFF); }},  // EXCLAVES_STATUS_NOT_SUPPORTED
+    {"kern.exclaves_status", {0}, [] { return i32(0xFF); }},
     {"kern.exclaves_relaxed_requirements", {0}, [] { return i32(1); }},
     {"kern.initproc_spawned", {0}, [] { return i32(1); }},
     {"kern.minimalboot", {0}, [] { return i32(0); }},
@@ -201,7 +198,7 @@ const Entry kEntries[] = {
     {"security.mac.sandbox.sentinel", {0}, [] { return str(".sb-00000000"); }},
 };
 constexpr int kCount = sizeof kEntries / sizeof kEntries[0];
-constexpr int kSyntheticBase = 0x1000;  // OIDs {kSyntheticBase + index}
+constexpr int kSyntheticBase = 0x1000;
 
 bool entry_visible(const Entry& e) {
   return cpu_topo::info().heterogeneous || strncmp(e.name, "hw.perflevel1.", 14) != 0;
@@ -240,8 +237,6 @@ Sys read_value(const Entry& e, uint64_t oldp, uint64_t oldlenp) {
   if (!oldlenp) return Sys::ok();
   uint64_t cap;
   memcpy(&cap, reinterpret_cast<void*>(oldlenp), 8);
-  // XNU's sysctl_io_number: a 64-bit number read into an int when it fits in one
-  // (getpagesize reads hw.pagesize that way).
   if (v.type == T::kI64 && oldp && cap == 4 && v.i == static_cast<int64_t>(i32v)) {
     src = &i32v;
     len = 4;
@@ -260,11 +255,9 @@ Sys read_value(const Entry& e, uint64_t oldp, uint64_t oldlenp) {
   return Sys::ok();
 }
 
-// Values the guest sets for names this table does not know (hw.mempath, ...): kept so
-// that a later read returns them.
 struct Dyn { char name[96]; uint8_t val[256]; uint32_t len; bool set; };
-constexpr int kDynBase = 0x2000;  // OIDs {kDynBase + index} for these
-constexpr int kResolve4Oid = 0x1fff;  // net.idroid.resolve4 (bypassing g_dyn)
+constexpr int kDynBase = 0x2000;
+constexpr int kResolve4Oid = 0x1fff;
 constexpr char kResolve4Name[] = "net.idroid.resolve4";
 Dyn g_dyn[64];
 int g_ndyn;
@@ -288,12 +281,8 @@ Sys dyn_read(const Dyn& dv, uint64_t oldp, uint64_t oldlenp) {
   return Sys::ok();
 }
 
-}  // namespace
+}
 
-// The guest's memory as XNU's copyin/copyout reach it: an address not mapped (writable, for
-// a write) is EFAULT for the caller, not a fault in ikernel. A copy-on-write snapshot is
-// write-protected until written (memobj::prepare_write).
-// Only the guest's range counts: ikernel's own memory is mapped in the same process.
 bool copy_in(void* dst, uint64_t src, size_t n) {
   if (!vm::range_in_guest(src, n)) return false;
   iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
@@ -309,11 +298,6 @@ bool copy_out(uint64_t dst, const void* src, size_t n) {
 
 namespace {
 
-// KERN_PROC_PID: struct kinfo_proc (LP64, 648 bytes on arm64).
-// Layout: XNU bsd/sys/sysctl.h (kinfo_proc, eproc) and bsd/sys/proc.h (extern_proc),
-// as used by the Darwin 27.2 (xnu-13432.42.3) guest. Fill the fields programs read:
-// the pid, the name (powerlogd runs only if its parent's is launchd's), the parent, the ids.
-// A pid not in the table reads as no process: length 0.
 Sys kern_proc_pid(int32_t pid, uint64_t oldp, uint64_t oldlenp) {
   if (!oldlenp) return oldp ? Sys::fail(d::EFAULT_) : Sys::ok();
   constexpr size_t kSize = 648;
@@ -329,36 +313,34 @@ Sys kern_proc_pid(int32_t pid, uint64_t oldp, uint64_t oldlenp) {
     }
     uint8_t b[kSize] = {};
     auto put = [&](size_t off, uint32_t v) { memcpy(b + off, &v, 4); };
-    put(32, 0x4);                   // p_flag: P_LP64
-    b[36] = info.exited ? 5 : 2;    // p_stat: SZOMB until its parent reaps it, else SRUN
+    put(32, 0x4);
+    b[36] = info.exited ? 5 : 2;
     put(40, static_cast<uint32_t>(pid));
-    memcpy(b + 243, info.comm, sizeof info.comm);  // p_comm
+    memcpy(b + 243, info.comm, sizeof info.comm);
     const proc::Cred& cr = info.cred;
-    put(392, cr.ruid);  // e_pcred
+    put(392, cr.ruid);
     put(396, cr.svuid);
     put(400, cr.rgid);
     put(404, cr.svgid);
-    put(420, cr.euid);  // e_ucred.cr_uid
+    put(420, cr.euid);
     const uint16_t group_count = 1;
-    memcpy(b + 424, &group_count, sizeof group_count);  // e_ucred.cr_ngroups
-    put(428, cr.egid);  // e_ucred.cr_groups[0]
-    put(560, static_cast<uint32_t>(info.ppid));  // e_ppid
-    put(564, proc::kProcessGroup);              // e_pgid
+    memcpy(b + 424, &group_count, sizeof group_count);
+    put(428, cr.egid);
+    put(560, static_cast<uint32_t>(info.ppid));
+    put(564, proc::kProcessGroup);
     if (!copy_out(oldp, b, kSize)) return Sys::fail(d::EFAULT_);
   }
   if (!copy_out(oldlenp, &len, sizeof len)) return Sys::fail(d::EFAULT_);
   return Sys::ok();
 }
 
-}  // namespace
+}
 
-// sysctl(int* name, u_int namelen, void* oldp, size_t* oldlenp, void* newp, size_t newlen)
 Sys sysctl(Ctx&, const uint64_t* a) {
   if (!g_boottime.sec) g_boottime.sec = time(nullptr) - 60;
   const int* name = reinterpret_cast<const int*>(a[0]);
   unsigned n = static_cast<unsigned>(a[1]);
   if (n >= 2 && name[0] == 0 && name[1] == 3) {
-    // sysctl.name2oid: newp = name, oldp = int[]
     const char* nm = reinterpret_cast<const char*>(a[4]);
     size_t nl = a[5];
     while (nl && nm[nl - 1] == 0) --nl;
@@ -372,7 +354,6 @@ Sys sysctl(Ctx&, const uint64_t* a) {
     const Entry* e = by_name(nm, nl);
     ILOG(kTrap, "  name2oid %.*s", static_cast<int>(nl), nm);
     if (!e && nl < sizeof g_dyn[0].name) {
-      // Unknown: an OID that reads ENOENT until the guest writes a value.
       Dyn* dv = dyn_find(nm, nl);
       if (!dv && g_ndyn < 64) {
         dv = &g_dyn[g_ndyn++];
@@ -415,9 +396,9 @@ Sys sysctl(Ctx&, const uint64_t* a) {
   }
   const Entry* e = by_oid(name, n);
   if (!e) {
-    if (n == 4 && name[0] == 1 && name[1] == 14 && name[2] == 1)  // KERN_PROC, KERN_PROC_PID
+    if (n == 4 && name[0] == 1 && name[1] == 14 && name[2] == 1)
       return kern_proc_pid(name[3], a[2], a[3]);
-    if (n >= 2 && name[0] == 1 && name[1] == 14) {  // KERN_PROC: no process list yet
+    if (n >= 2 && name[0] == 1 && name[1] == 14) {
       ILOG(kMissing, "sysctl kern.proc %d", n > 2 ? name[2] : -1);
       if (a[3]) { uint64_t z = 0; memcpy(reinterpret_cast<void*>(a[3]), &z, 8); }
       return Sys::ok();
@@ -425,11 +406,10 @@ Sys sysctl(Ctx&, const uint64_t* a) {
     ILOG(kMissing, "sysctl oid %d.%d (%u)", n > 0 ? name[0] : -1, n > 1 ? name[1] : -1, n);
     return Sys::fail(d::ENOENT_);
   }
-  if (a[4]) return Sys::ok();  // writes are accepted and ignored
+  if (a[4]) return Sys::ok();
   return read_value(*e, a[2], a[3]);
 }
 
-// sysctlbyname(const char* name, size_t namelen, void* oldp, size_t* oldlenp, void* newp, size_t newlen)
 Sys sysctlbyname(Ctx&, const uint64_t* a) {
   if (!g_boottime.sec) g_boottime.sec = time(nullptr) - 60;
   const char* nm = reinterpret_cast<const char*>(a[0]);
@@ -437,7 +417,7 @@ Sys sysctlbyname(Ctx&, const uint64_t* a) {
   const Entry* e = by_name(nm, a[1]);
   if (!e) {
     Dyn* dv = dyn_find(nm, a[1]);
-    if (a[4] && a[1] < sizeof g_dyn[0].name) {  // a write: remember it
+    if (a[4] && a[1] < sizeof g_dyn[0].name) {
       if (!dv && g_ndyn < 64) {
         dv = &g_dyn[g_ndyn++];
         memcpy(dv->name, nm, a[1]);
@@ -459,4 +439,4 @@ Sys sysctlbyname(Ctx&, const uint64_t* a) {
   return read_value(*e, a[2], a[3]);
 }
 
-}  // namespace idroid::trap
+}

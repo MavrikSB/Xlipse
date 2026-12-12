@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Memory entries come and go: far more are made than the kernel's table holds, each
-// released again (its port deallocated, its mapping removed), and one stays mapped
-// without a port and must keep its contents throughout.
 #include <mach/mach.h>
 
-// (<mach/mach_vm.h> is not in the iOS SDK; the calls are in libSystem.)
 typedef uint64_t mach_vm_address_t;
 typedef uint64_t mach_vm_size_t;
 kern_return_t mach_vm_map(vm_map_t, mach_vm_address_t*, mach_vm_size_t, uint64_t mask, int flags, mem_entry_name_port_t,
@@ -16,7 +12,6 @@ kern_return_t mach_vm_deallocate(vm_map_t, mach_vm_address_t, mach_vm_size_t);
 
 int main(void) {
   mach_port_t self = mach_task_self();
-  // The keeper: mapped, its port released.
   memory_object_size_t ksize = 0x8000;
   mach_port_t kport = MACH_PORT_NULL;
   kern_return_t kr = mach_make_memory_entry_64(self, &ksize, 0, MAP_MEM_NAMED_CREATE | VM_PROT_READ | VM_PROT_WRITE,
@@ -41,7 +36,7 @@ int main(void) {
                      VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE);
     kr |= mach_vm_map(self, &b, size, 0, VM_FLAGS_ANYWHERE, port, 0, FALSE, VM_PROT_READ, VM_PROT_READ, VM_INHERIT_NONE);
     if (kr) { ++failed; mach_port_deallocate(self, port); continue; }
-    *(int*)a = i;                 // two mappings of one object
+    *(int*)a = i;
     if (*(int*)b != i) ++wrong;
     mach_vm_deallocate(self, a, size);
     mach_vm_deallocate(self, b, size);

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// WebKit wakes a renderer in another task using a transferred semaphore.
 #include <mach/mach.h>
 #include <mach/semaphore.h>
 #include <pthread.h>
@@ -35,7 +34,6 @@ int main(void) {
       waitpid(child, &status, 0) != child || status ||
       semaphore_timedwait(sem, (mach_timespec_t){0, 0}) != KERN_OPERATION_TIMED_OUT) return 1;
 
-  // semaphore_signal_all wakes every current waiter without leaving excess count behind.
   pthread_t t1, t2;
   if (pthread_create(&t1, NULL, wait_for_all, (void*)(uintptr_t)sem) ||
       pthread_create(&t2, NULL, wait_for_all, (void*)(uintptr_t)sem)) return 1;
@@ -48,7 +46,6 @@ int main(void) {
       (kern_return_t)(uintptr_t)r2 != KERN_SUCCESS ||
       semaphore_timedwait(sem, (mach_timespec_t){0, 0}) != KERN_OPERATION_TIMED_OUT) return 1;
 
-  // Destroying a semaphore wakes waiting threads with KERN_TERMINATED.
   pthread_t t3;
   if (pthread_create(&t3, NULL, wait_for_destroy, (void*)(uintptr_t)sem)) return 1;
   usleep(50000);

@@ -9,13 +9,6 @@ import (
 	lru "github.com/hashicorp/golang-lru/v2"
 )
 
-// Reader authenticates cluster metadata and decrypts only requested AEA segments.
-// It does not verify unread payloads, archive padding, or an external APFS seal.
-//
-// It is safe for concurrent use, and readers of different segments decrypt them at the
-// same time (fwprep's workers each read files of their own): a segment is decrypted
-// once, by the first reader that wants it, while the others that want it wait for it.
-// (In ipsw the reads were serialized, one segment at a time.)
 type Reader struct {
 	source   io.ReaderAt
 	root     RootHeader
@@ -27,7 +20,6 @@ type Reader struct {
 	decoders sync.Pool
 }
 
-// pending is a segment one reader is decrypting; the others wait for done.
 type pending struct {
 	done chan struct{}
 	data []byte
@@ -36,13 +28,8 @@ type pending struct {
 
 func (r *Reader) Size() int64 { return int64(r.root.FileSize) }
 
-// maxIndexedSegments bounds the in-memory segment index.
 const maxIndexedSegments = 1 << 20
 
-// NewReader opens an AEA1 symmetric archive over a seekable source, which must allow
-// concurrent ReadAt (an *os.File does). cacheBytes bounds the plaintext segments kept
-// (at least one, and decryptMemoryBudget where it is 0). Call ReadMetadata and
-// Metadata.SymmetricKey to resolve a public restore-image key.
 func NewReader(source io.ReaderAt, size int64, key []byte, cacheBytes int) (*Reader, error) {
 	mainKey, root, clusterMAC, offset, err := readPrologue(source, size, key)
 	if err != nil {
@@ -64,8 +51,6 @@ func NewReader(source io.ReaderAt, size int64, key []byte, cacheBytes int) (*Rea
 	if err != nil {
 		return nil, err
 	}
-	// Header HMACs form a chain, so index every cluster header in order; no
-	// segment data is read during indexing.
 	_, _, err = walkSegments(context.Background(), source, offset, size, mainKey, clusterMAC, root, checksumBytes, func(job decryptSegment) error {
 		r.segments = append(r.segments, job)
 		return nil
@@ -76,7 +61,6 @@ func NewReader(source io.ReaderAt, size int64, key []byte, cacheBytes int) (*Rea
 	return r, nil
 }
 
-// segment returns the plaintext of segment index, decrypting it if no one has.
 func (r *Reader) segment(index int) ([]byte, error) {
 	r.mu.Lock()
 	if data, ok := r.cache.Get(index); ok {

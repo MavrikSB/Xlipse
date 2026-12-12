@@ -1,26 +1,12 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# drag.sh [home|settings|flick|ends]: drags between Home Screen pages (or scrolls Settings; flick:
-# flings the pages, a tenth of a second each way with the finger off in between; ends: flings
-# three times one way and three times back, past the last page and the first) and prints
-# what ikernel logged of its swaps meanwhile (--log frames), the frames SurfaceFlinger put on
-# the glass for the panel's layer, and the GPU's clock and load.
-# The drags go through Android's own input, as a finger's do: only then does this vendor's
-# SurfaceFlinger refresh above 60 Hz. That takes root (`su`; adb's shell may not inject
-# input on this phone). The swipes' coordinates are for a 1220 x 2656 screen, the Settings
-# icon's place for the Home Screen as a new Data volume lays it out.
-# IDROID_TARGET (scripts/device.sh) says whose system: the log read is that one's (app: the
-# app's files/ikernel.log, which has the swaps when files/ikernel.args says `--log` and
-# `frames`, as after boot-wait.sh).
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../env.sh"
 gpu_target
 P=$REPO/scripts/panel.sh
 OUT=$GPU_OUT
 mkdir -p "$OUT"
-# The swipes go to whatever is in front: only when that is the panel (the phone's owner
-# may have opened something else meanwhile).
 if ! adb shell 'dumpsys activity activities | grep -a topResumedActivity' | grep -q 'dev.idroid.panel/'; then
   echo "drag.sh: the panel is not in front; nothing sent" >&2
   exit 1

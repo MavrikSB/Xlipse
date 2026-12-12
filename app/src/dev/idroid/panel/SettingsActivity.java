@@ -24,12 +24,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
-/**
- * The app's settings: what the launcher's shortcut opens (a long press on the app's icon,
- * res/xml/shortcuts.xml). Checking for a new version (UpdateCheck), reporting a problem on
- * GitHub, about the app, and the licenses. A task of its
- * own (AndroidManifest.xml), so that opening it leaves iOS's where it is.
- */
 public final class SettingsActivity extends Activity {
     private enum Page { MAIN, ABOUT, LICENSES, TEXT }
 
@@ -39,12 +33,18 @@ public final class SettingsActivity extends Activity {
     static final String SOURCE = "https://github.com/" + UpdateCheck.REPO;
 
     private Page page = Page.MAIN;
-    private String textAsset;  // the TEXT page's: an asset of the APK (the licenses)
+    private String textAsset;
     private TextView back, title;
     private LinearLayout body;
     private ScrollView scroll;
     private TextView updateDetail, logsDetail;
     private boolean checking, collecting;
+
+    @Override
+    protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        InstallActivity.picked(this, request, result, data);
+    }
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -103,7 +103,7 @@ public final class SettingsActivity extends Activity {
 
     @Override
     @SuppressWarnings("deprecation")
-    public void onBackPressed() {  // before Android 13
+    public void onBackPressed() {
         goBack();
     }
 
@@ -132,8 +132,6 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    // ---- the pages ----
-
     private void main() {
         title.setText(R.string.settings_title);
         LinearLayout g = group(null);
@@ -145,12 +143,24 @@ public final class SettingsActivity extends Activity {
             String detail = d.system + " " + d.version + (now ? " · " + getString(R.string.settings_device_current) : "");
             row(g, d.name, detail, v -> { if (!now) switchTo(d); });
         }
+        if (Device.current(this) == Device.PHONE) {
+            row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail), v -> InstallActivity.pick(this));
+        }
         if (Device.current(this) == Device.WATCH) {
-            // On a wrist by default: a watch on its charger shows Nightstand mode when left alone.
             boolean on = BatteryLink.watchOnCharger(this);
             row(g, getString(R.string.settings_watch_charger),
                     getString(on ? R.string.settings_watch_charger_on : R.string.settings_watch_charger_off),
                     v -> { BatteryLink.setWatchOnCharger(this, !on); go(Page.MAIN); });
+        }
+        if (Device.current(this) == Device.PHONE) {
+            boolean camera = GuestFiles.cameraOn(this);
+            row(g, getString(R.string.settings_camera),
+                    getString(camera ? R.string.settings_camera_on : R.string.settings_camera_off),
+                    v -> { GuestFiles.setCameraOn(this, !camera); go(Page.MAIN); });
+            boolean steady = Gpu.steady(this);
+            row(g, getString(R.string.settings_frame_rate),
+                    getString(steady ? R.string.settings_frame_rate_steady : R.string.settings_frame_rate_fastest),
+                    v -> { Gpu.setSteady(this, !steady); go(Page.MAIN); });
         }
         g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
@@ -161,11 +171,6 @@ public final class SettingsActivity extends Activity {
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
     }
 
-    /**
-     * Makes the app the other device: the one that runs is powered off, and the app opens
-     * again as the other, at the guide's firmware step if that one has none yet. Not while a
-     * firmware is downloaded or installed: that is the current device's.
-     */
     private void switchTo(Device d) {
         if (DownloadService.running()) {
             android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
@@ -248,12 +253,6 @@ public final class SettingsActivity extends Activity {
         t.setTextIsSelectable(true);
     }
 
-    /**
-     * A license file's lines, broken for a terminal's 80 columns, made into paragraphs that the
-     * screen breaks: a line goes on the one before it unless it is blank, or indented (a
-     * paragraph's or a section's start), or the one before is blank or a part's heading
-     * ("== name", scripts/build-apk.sh).
-     */
     static String reflow(String text) {
         StringBuilder out = new StringBuilder();
         String before = "";
@@ -266,8 +265,6 @@ public final class SettingsActivity extends Activity {
         }
         return out.toString();
     }
-
-    // ---- what the rows do ----
 
     private void checkUpdate() {
         if (checking) return;
@@ -295,7 +292,6 @@ public final class SettingsActivity extends Activity {
         });
     }
 
-    /** The logs in an archive (LogShare), made on a thread of its own, then the share sheet. */
     private void shareLogs() {
         if (collecting) return;
         collecting = true;
@@ -326,16 +322,10 @@ public final class SettingsActivity extends Activity {
         }, "logs").start();
     }
 
-    /**
-     * GitHub's chooser of what to open: the bug form (ISSUE_TEMPLATE/bug.yml), or Discussions
-     * for a question or an idea. Not issues/new with a text, which opens a blank issue past the
-     * form. The device's facts reach the report in the logs' device.txt.
-     */
     private void feedback() {
         UpdateCheck.open(this, SOURCE + "/issues/new/choose");
     }
 
-    /** This device and app, as a Markdown list: the logs' device.txt. */
     static String device(android.content.Context c) {
         StringBuilder s = new StringBuilder();
         s.append("- iDroid: ").append(UpdateCheck.currentVersion(c)).append('\n');
@@ -360,8 +350,6 @@ public final class SettingsActivity extends Activity {
         return UpdateCheck.currentVersion(this);
     }
 
-    // ---- the pieces ----
-
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
@@ -381,7 +369,6 @@ public final class SettingsActivity extends Activity {
         t.setPadding(dp(4), dp(16), dp(4), 0);
     }
 
-    /** A card of rows, with a heading above it if one is given. */
     private LinearLayout group(String heading) {
         if (heading != null) {
             TextView h = label(body, heading.toUpperCase(java.util.Locale.getDefault()), 13, GREY);
@@ -401,7 +388,6 @@ public final class SettingsActivity extends Activity {
         return g;
     }
 
-    /** A row of a card: its label, a line under it if given (returned, to change), and a chevron. */
     private TextView row(LinearLayout group, String label, String detail, View.OnClickListener click) {
         if (group.getChildCount() > 0) {
             View line = new View(this);

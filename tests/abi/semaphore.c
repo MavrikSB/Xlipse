@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Mach semaphores: the answers of create, wait, signal and destroy, with nobody waiting.
 #include <mach/mach.h>
 #include <mach/semaphore.h>
 
@@ -11,7 +10,6 @@ int main(void) {
   const mach_timespec_t now = {0, 0};
   semaphore_t sem = MACH_PORT_NULL;
   REC("create value -1", "kr=%d", semaphore_create(self, &sem, SYNC_POLICY_FIFO, -1));
-  // Which policies there are.
   static const int policies[] = {1, 2, 3, 4, 5, 6, 7, 8, 16, 99, -1};
   for (unsigned i = 0; i < sizeof policies / sizeof policies[0]; ++i) {
     char key[32];
@@ -27,7 +25,6 @@ int main(void) {
   REC("timedwait at 1", "kr=%d", semaphore_timedwait(sem, now));
   REC("signal_all, nobody waiting", "kr=%d", semaphore_signal_all(sem));
   REC("timedwait after signal_all", "kr=%d", semaphore_timedwait(sem, now));
-  // Names that are no semaphore, by the right they hold.
   REC("signal a port that is no semaphore", "kr=%d", semaphore_signal(self));
   REC("signal_all a port that is no semaphore", "kr=%d", semaphore_signal_all(self));
   REC("timedwait on a port that is no semaphore", "kr=%d", semaphore_timedwait(self, now));
@@ -45,8 +42,6 @@ int main(void) {
   REC("signal a name that is none", "kr=%d", semaphore_signal(0x7fff03));
   REC("timedwait on a name that is none", "kr=%d", semaphore_timedwait(0x7fff03, now));
 
-  // (What a waiter is woken with, by signal_all and by destroy, is not recorded here: nothing
-  // tells this program that a thread has reached its wait. tests/guest/semshare.c checks it.)
   REC("destroy", "kr=%d", semaphore_destroy(self, sem));
   REC("signal a destroyed one", "kr=%d", semaphore_signal(sem));
   REC("destroy again", "kr=%d", semaphore_destroy(self, sem));

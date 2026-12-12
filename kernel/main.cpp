@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// ikernel: runs one iOS program from the firmware root with this process as its kernel.
-//
-//   ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... /guest/path [args...]
 #include <cstdint>
 #include <dirent.h>
 #include <signal.h>
@@ -63,8 +60,6 @@ uint32_t parse_log(const char* s) {
   return m;
 }
 
-// Until the guest's handlers are in place: a system call the host's own seccomp filter
-// rejects (an Android app's processes run under one) would end the process silently.
 void host_rejects_syscall(int, siginfo_t* si, void*) {
   char line[96];
   int n = snprintf(line, sizeof line, "ikernel: the host's seccomp filter rejects system call %d\n", si->si_syscall);
@@ -72,7 +67,7 @@ void host_rejects_syscall(int, siginfo_t* si, void*) {
   _exit(126);
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   {
@@ -120,9 +115,6 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--panel-port") && i + 1 < argc) hostlink::g_port = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--battery-socket") && i + 1 < argc) battery_socket = argv[++i];
     else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {
-      // The panel's refresh rate. The framebuffer here reports no timing, so Core Animation
-      // takes its display's beat from its default (60 a second) or from this variable of its
-      // render server's environment; its clients learn the rate from the server.
       const int hz = atoi(argv[++i]);
       static char beat[40];
       if (hz >= 10 && hz <= 240) {
@@ -147,15 +139,12 @@ int main(int argc, char** argv) {
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
   {
-    // The volume link's socket, beside the root (the app's files directory): a filesystem
-    // socket there is this app's alone, its directory being 0700.
     std::string d(root);
     size_t slash = d.find_last_of('/');
     if (slash != std::string::npos) d.resize(slash);
     hostlink::g_volume_socket = strdup((d + "/volume.sock").c_str());
   }
   {
-    // A boot starts with no POSIX shared memory objects.
     const char* cmd = path::shm_dir();
     if (DIR* d = opendir(cmd)) {
       while (dirent* e = readdir(d)) {
@@ -169,19 +158,16 @@ int main(int argc, char** argv) {
   }
   cpu_topo::init();
   shm::init();
-  battery::init();  // before the first fork: every guest process reads the same report
+  battery::init();
   iokit::init();
   if (battery_socket && hostlink::serve_battery(battery_socket) && !battery::wait_for_report())
     logf("ikernel: battery link: no initial reading");
-  // launchd is pid 1; other first programs (tests) get an ordinary pid, since pid 1
-  // makes dyld point stdin/stdout/stderr at /dev/null.
   if (first_pid < 0) first_pid = strcmp(program, "/sbin/launchd") == 0 ? 1 : 100;
   ipc::init(first_pid);
   proc::init_first(first_pid);
   memobj::init();
   iosurface::init();
   iokit::init_input();
-  // A GPU device recorded on a host: the accelerator Metal finds answers for it.
   if (gpu_host ? !gpu::use_host(gpu_host) : gpu_record && !gpu::use_record(gpu_record)) exit(2);
   vm::reserve_all();
   install_signal_handlers();

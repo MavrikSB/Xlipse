@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Plays a sine tone through the audio server, as an app would (an audio session, then
-// AVAudioEngine's output unit): what comes out of the phone's speaker device.
-//   tone [SECONDS_BEFORE [SECONDS [HZ]]]
-// It has to be a process of a booted system (the audio server is one): started by launchd
-// from a job in /Library/LaunchDaemons, not by scripts/run.sh.
 #import <AVFAudio/AVFAudio.h>
 #import <Foundation/Foundation.h>
 

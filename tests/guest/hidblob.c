@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Prints the serialized form (IOHIDEventCreateData) of digitizer events, the bytes an
-// IOHIDEventService queue carries: one line per variant, to compare.
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 
@@ -29,7 +27,7 @@ static void dump(const char* what, IOHIDEventRef e) {
 
 static IOHIDEventRef make(uint64_t ts, uint32_t pmask, uint32_t idx, uint32_t ident, uint32_t fmask, double x,
                           double y, double pr, int range, int touch, int integrated, uint64_t sender) {
-  IOHIDEventRef hand = IOHIDEventCreateDigitizerEvent(NULL, ts, 3 /*hand*/, 0, 0, pmask, 0, x, y, 0, 0, 0, range, touch, 0);
+  IOHIDEventRef hand = IOHIDEventCreateDigitizerEvent(NULL, ts, 3 , 0, 0, pmask, 0, x, y, 0, 0, 0, range, touch, 0);
   if (integrated) IOHIDEventSetIntegerValue(hand, 0xB0019, 1);
   IOHIDEventRef f = IOHIDEventCreateDigitizerFingerEvent(NULL, ts, idx, ident, fmask, x, y, 0, pr, 0, range, touch, 0);
   IOHIDEventAppendEvent(hand, f, 0);

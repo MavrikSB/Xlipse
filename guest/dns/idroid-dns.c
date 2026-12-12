@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// DNS-SD getaddrinfo requests from Network.framework. The Android resolver uses
-// the active network's DNS settings, including Private DNS.
 #include <dispatch/dispatch.h>
 #include <stdio.h>
 #include <string.h>
@@ -64,8 +62,6 @@ static void answer(xpc_connection_t peer, xpc_object_t request) {
     xpc_release(reply);
   }
   if (!lookup) return;
-  // Run the blocking Android resolver query concurrently so one slow lookup does not
-  // head-of-line block other DNS requests on the same XPC connection.
   struct LookupQuery q;
   memcpy(q.host, host, host_len + 1);
   snprintf(q.name, sizeof q.name, "%s%s", q.host, q.host[host_len - 1] == '.' ? "" : ".");

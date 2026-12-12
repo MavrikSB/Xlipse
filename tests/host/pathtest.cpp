@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Host test of path::resolve (built for Android, run on the device): "." and ".." are
-// looked up inside a directory, as XNU's namei does, so a path prefix that is a file is
-// ENOTDIR and one that is not there ENOENT; symbolic links are resolved before them.
-//   scripts/test-host.sh
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -30,13 +26,12 @@ void logf(const char* fmt, ...) {
   va_end(ap);
   abort();
 }
-}  // namespace idroid
+}
 
 using namespace idroid;
 
 static int failures;
 
-// Resolves path; it has to fail with want (0: succeed), into host_want when given.
 static void expect(const char* path, int want, const char* host_want = nullptr, bool follow = true) {
   char host[path::kMax];
   int e = path::resolve(path, follow, host);
@@ -68,29 +63,23 @@ int main() {
   at("/link", p); symlink("dir", p);
   path::set_root(root);
 
-  // A path through directories: "." and ".." take back what they follow.
   at("/dir/file", want);
   expect("/dir/sub/../file", 0, want);
   at("/dir", want);
   expect("/dir/../dir", 0, want);
   expect("/dir/sub/../../dir", 0, want);
-  // The guest's "/" is the root and a slash: resolve keeps it as root + "/".
   snprintf(want, sizeof want, "%s/", root);
   expect("/..", 0, want);
   expect("/.", 0, want);
 
-  // What ".." follows must be a directory, as XNU's namei checks: a file is ENOTDIR,
-  // and a component that is not there is ENOENT, never skipped over.
   expect("/dir/file/..", darwin::ENOTDIR_);
   expect("/dir/file/.", darwin::ENOTDIR_);
   expect("/dir/file/.", darwin::ENOTDIR_, nullptr, false);
   expect("/missing/../dir", darwin::ENOENT_);
 
-  // A symbolic link is resolved first: ".." is the target's.
   at("/dir/file", want);
   expect("/link/../dir/file", 0, want);
 
-  // Relative paths start from the working directory, which is a directory too.
   if (path::chdir("/dir")) {
     fprintf(stderr, "FAIL chdir /dir\n");
     ++failures;
@@ -101,7 +90,6 @@ int main() {
     expect("..", 0, want);
   }
 
-  // Clean up.
   at("/dir/file", p); unlink(p);
   at("/dir/sub", p); rmdir(p);
   at("/dir", p); rmdir(p);

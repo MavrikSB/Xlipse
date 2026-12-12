@@ -1,6 +1,3 @@
-/* The phone in the hero, made live by phone.js: iDroid's boot animation, then a small iOS 26 to
-   play with. Everything is scoped under .phone / .os so the page's own classes do not leak in. */
-
 .stage { justify-self: center; display: flex; flex-direction: column; align-items: center; }
 .demo-note { margin: 22px 0 0; max-width: 320px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
 .replay {
@@ -9,7 +6,6 @@
 }
 .replay:hover { border-color: var(--green-dim); color: var(--green); }
 
-/* side buttons on the frame */
 .phone .side { position: absolute; width: 4px; padding: 0; border: 0; cursor: pointer; background: linear-gradient(90deg, #1b201c, #39443c); }
 .phone .pwr { right: -4px; top: 168px; height: 66px; border-radius: 0 3px 3px 0; }
 .phone .vup, .phone .vdn { left: -4px; height: 46px; border-radius: 3px 0 0 3px; background: linear-gradient(270deg, #1b201c, #39443c); }
@@ -29,9 +25,6 @@
 .os svg.g .f { fill: currentColor; stroke: none; }
 .os .wall { position: absolute; inset: 0; background: var(--wall); }
 
-/* ---------- Liquid Glass ----------
-   Clear glass over wallpaper or content: a light blur, raised saturation, and light caught on
-   the rims (brighter top-left, softer bottom-right). phone.js adds a lens at the rim in Chromium. */
 .os .gl {
   background: linear-gradient(160deg, rgba(255,255,255,.16), rgba(255,255,255,.04) 45%, rgba(255,255,255,.1));
   -webkit-backdrop-filter: blur(5px) saturate(185%) brightness(1.06);
@@ -43,7 +36,6 @@
     inset 0 0 12px rgba(255,255,255,.07),
     0 6px 22px rgba(0,0,0,.18);
 }
-/* glass over light content: more milk, a hairline and a soft shadow so it still reads */
 .os .gl.lite {
   background: linear-gradient(160deg, rgba(255,255,255,.72), rgba(255,255,255,.5));
   -webkit-backdrop-filter: blur(8px) saturate(180%);
@@ -55,7 +47,6 @@
     0 4px 16px rgba(0,0,0,.1);
 }
 
-/* status bar */
 .os .sb { position: absolute; z-index: 8; top: 0; left: 0; right: 0; height: 36px; padding: 12px 20px 0 26px; display: flex; justify-content: space-between;
   align-items: flex-start; font-size: 12.5px; font-weight: 600; cursor: pointer; touch-action: none; transition: color .25s; }
 .os .sb .tm { min-width: 44px; text-align: center; }
@@ -67,7 +58,6 @@
 .os .bat b { position: absolute; inset: 0; font-size: 7.5px; line-height: 9px; text-align: center; font-weight: 700; }
 .os.ink .sb, .os.ink .hi { color: #000; }
 
-/* ---------- Home Screen ---------- */
 .os .home { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; padding: 46px 15px 0; }
 .os .wdg { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
 .os .wdg button { aspect-ratio: 1; border-radius: 22px; padding: 11px 12px; text-align: left; display: flex; flex-direction: column; overflow: hidden;
@@ -90,7 +80,6 @@
 .os .ic { position: relative; width: 50px; height: 50px; border-radius: 12px; display: grid; place-items: center; overflow: hidden;
   box-shadow: 0 2px 6px rgba(0,0,0,.28); transition: filter .12s, transform .12s; }
 .os .ic > svg { width: 100%; height: 100%; }
-/* iOS 26 icons are glass-edged: a bright rim at the top left and a soft one at the bottom right */
 .os .ic::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   box-shadow: inset 1.3px 1.3px .6px -.5px rgba(255,255,255,.95), inset -1px -1px .6px -.5px rgba(255,255,255,.55), inset 0 0 0 .5px rgba(255,255,255,.22);
   background: linear-gradient(160deg, rgba(255,255,255,.28), rgba(255,255,255,0) 38%); }
@@ -109,12 +98,10 @@
 .os.jiggle .home .wdg button { animation: jig .3s ease-in-out infinite alternate; }
 @keyframes jig { from { transform: rotate(-2.4deg); } to { transform: rotate(2.4deg); } }
 
-/* home indicator */
 .os .hi { position: absolute; z-index: 9; left: 0; right: 0; bottom: 0; height: 22px; display: grid; place-items: center; cursor: pointer; touch-action: none; transition: color .25s; }
 .os .hi i { width: 98px; height: 4px; margin-top: 5px; border-radius: 3px; background: currentColor; opacity: .85; transition: width .15s; }
 .os .hi:hover i { width: 108px; }
 
-/* ---------- lock screen ---------- */
 .os .lock { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; padding-top: 52px;
   background: var(--wall); cursor: pointer; touch-action: none; }
 .os .lk-date { font-size: 13.5px; font-weight: 600; opacity: .9; text-shadow: 0 1px 6px rgba(0,0,0,.15); }
@@ -133,7 +120,6 @@
 .os .lk-hint { font-size: 10px; font-weight: 500; opacity: .8; animation: hint 2.4s ease-in-out infinite; }
 @keyframes hint { 50% { transform: translateY(-3px); opacity: .45; } }
 
-/* ---------- Control Center ---------- */
 .os .cc { position: absolute; inset: 0; z-index: 7; padding: 58px 22px 0; touch-action: none;
   background: rgba(0,0,0,.18); -webkit-backdrop-filter: blur(20px) saturate(140%); backdrop-filter: blur(20px) saturate(140%); }
 .os .ccg { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 50px; gap: 12px;
@@ -162,19 +148,15 @@
 .os .ccg .rot { grid-area: rot; } .os .ccg .sil { grid-area: sil; } .os .sl.bri { grid-area: bri; } .os .sl.vol { grid-area: vol; }
 .phone .os .s { justify-self: center; align-self: center; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; }
 
-/* volume, sleep */
 .os .hud { position: absolute; z-index: 9; left: 7px; top: 128px; width: 11px; height: 96px; border-radius: 6px; overflow: hidden; }
 .os .hud i { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; transition: height .12s; }
 .os .off { position: absolute; inset: 0; z-index: 11; background: #000; cursor: pointer; }
 
-/* boot */
 .phone .cover { position: absolute; inset: 0; z-index: 12; background: #000; display: grid; place-items: center; cursor: pointer; }
-/* The robot is 232 of the picture's 400 units: at 54% it is about a third of the screen's width. */
 .phone .cover .art { width: 54%; }
 .phone .cover svg, .phone .cover img { display: block; width: 100%; height: auto; }
 .phone .cover p { position: absolute; left: 0; right: 0; bottom: 26px; margin: 0; text-align: center; font-size: 10px; color: rgba(255,255,255,.35); }
 
-/* ---------- app windows: a stack of pages, light unless the app is .dark ---------- */
 .os .win { position: absolute; inset: 0; z-index: 4; overflow: hidden; background: #fff; will-change: transform; }
 .os .pg { position: absolute; inset: 0; display: flex; flex-direction: column; padding-top: 38px; background: #fff; color: #000; }
 .os .dark .pg { background: #000; color: #fff; }
@@ -191,7 +173,6 @@
 .os .sf { display: flex; align-items: center; gap: 5px; height: 30px; margin-bottom: 16px; padding: 0 10px; border-radius: 15px; background: rgba(118,118,128,.12); color: #8E8E93; font-size: 11.5px; }
 .os .sf svg.g { width: 12px; height: 12px; stroke-width: 2.4; }
 
-/* floating glass tab bar and segmented control */
 .os .tb { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 24px; height: 48px; padding: 3px; border-radius: 24px; display: flex; color: #1C1C1E; }
 .phone .os .tb button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 21px; font-size: 7.5px; font-weight: 600; transition: background .2s, color .2s; }
 .phone .os .tb button.on { color: #007AFF; background: rgba(0,0,0,.06); }
@@ -200,7 +181,6 @@
 .phone .os .seg button { padding: 7px 16px; border-radius: 17px; font-size: 10.5px; font-weight: 600; transition: background .2s; }
 .phone .os .seg button.on { background: rgba(0,0,0,.08); }
 
-/* grouped lists, switches */
 .os .grp { margin-bottom: 20px; border-radius: 20px; background: #fff; overflow: hidden; }
 .os .grp li { position: relative; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; font-size: 11.5px; }
 .os .grp li + li::before { content: ""; position: absolute; top: 0; right: 0; left: 12px; border-top: .5px solid rgba(60,60,67,.2); }
@@ -229,7 +209,6 @@
 .phone .os .walls button { aspect-ratio: 9 / 16; border-radius: 16px; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color .15s; }
 .phone .os .walls button.sel { outline-color: #007AFF; }
 
-/* ---------- apps ---------- */
 .os .app-calc .bd { display: flex; flex-direction: column; padding: 0 12px 30px; }
 .os .out { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-end; padding: 0 8px 12px; }
 .os .out small { min-height: 16px; font-size: 12px; color: #8E8E93; }

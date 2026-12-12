@@ -1,10 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Builds the app installer's daemon (guest/installer, arm64e, iOS SDK) into
-# build/guest-installer/idroid-installd, ad hoc signed with its entitlements. The app puts it
-# into the root's /usr/libexec at every boot (GuestFiles); scripts/install-installer.sh does
-# from a computer.
 set -e
 cd "$(dirname "$0")/.."
 O=build/guest-installer

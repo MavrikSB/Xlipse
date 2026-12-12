@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A Metal texture over an IOSurface, both ways: what the GPU draws into the surface a CPU
-// reads from the surface's own memory under its lock, and what a CPU writes there under a
-// lock the GPU reads. This is how the render server's pictures reach the display, and how
-// an app's reach the render server.
-//   metalsurf       prints what each step gave; "done" where every value read back is right
-// Its shaders are metaltri's (metaltri.metal), carried in the binary's __DATA,__metallib.
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
@@ -66,7 +60,6 @@ int main(void) {
     const size_t row = IOSurfaceGetBytesPerRow(surface);
     printf("metalsurf: surface %u, %zu x %zu, %zu bytes a row, seed %u\n", IOSurfaceGetID(surface),
            IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), row, IOSurfaceGetSeed(surface));
-    // Something else there first, so pixels the GPU never wrote back show.
     IOSurfaceLock(surface, 0, NULL);
     memset(IOSurfaceGetBaseAddress(surface), 0x33, row * kHeight);
     IOSurfaceUnlock(surface, 0, NULL);
@@ -80,7 +73,6 @@ int main(void) {
     if (!texture) return fail("no texture over the surface", nil);
     printf("metalsurf: texture over the surface made\n");
 
-    // 1. The GPU draws; the CPU reads the surface.
     id<MTLCommandBuffer> cb = [queue commandBuffer];
     MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
     rp.colorAttachments[0].texture = texture;
@@ -98,8 +90,6 @@ int main(void) {
     const uint8_t inside[4] = {64, 128, 255, 255}, outside[4] = {255, 0, 0, 255};
     for (int y = 0; y < kHeight; ++y) {
       for (int x = 0; x < kWidth; ++x) {
-        // The triangle is the half below the diagonal from the top left to the bottom right:
-        // a pixel's centre against x / width = y / height; those near it are the rasteriser's.
         const int side = (2 * x + 1) * kHeight - (2 * y + 1) * kWidth;
         if (side > -2 * kWidth && side < 2 * kWidth) continue;
         const uint8_t* want = side < 0 ? inside : outside;
@@ -114,7 +104,6 @@ int main(void) {
     printf("metalsurf: the GPU's draw read from the surface: %d of %d pixels wrong, seed %u\n", bad, checked,
            IOSurfaceGetSeed(surface));
 
-    // 2. The CPU writes the surface; the GPU reads it. Twice, so a second write is seen too.
     id<MTLBuffer> pixels = [device newBufferWithLength:kWidth * kHeight * 4 options:MTLResourceStorageModeShared];
     int bad_reads = 0;
     for (uint32_t salt = 1; salt <= 2; ++salt) {

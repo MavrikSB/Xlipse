@@ -1,12 +1,5 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Sorts what ended or troubled guest processes in an ikernel.log by kind, most frequent first,
-# so a boot's crashes are read as a table instead of a scroll:
-#   scripts/triage-log.sh ikernel.log
-# Kinds: guest crashes (a fault or a breakpoint: the guest's own code), aborts with a reason
-# (the guest gave up and said why), library messages (uncaught exceptions, libc's abort text),
-# host signal observations (the sender is unknown), and faults that were only reported (os_fault_with_payload: often the cause of a
-# crash that follows).
 set -e
 L="${1:?usage: scripts/triage-log.sh ikernel.log}"
 [ -f "$L" ] && [ -r "$L" ] || { echo "cannot read log: $L" >&2; exit 1; }

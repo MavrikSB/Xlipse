@@ -9,9 +9,7 @@ const VERSION = 2;
 const DEFAULT_MAX_REVIEWS = 5;
 const SEVERITIES = ['Blocker', 'Major', 'Minor', 'Nit'];
 const DECISIONS = ['pass', 'needs_changes', 'needs_clarification'];
-// Minor and Nit findings are advisory; only these keep a PR from passing.
 const BLOCKING_SEVERITIES = ['Blocker', 'Major'];
-// Exactly one of these labels marks the latest review outcome of a PR.
 const VERDICT_LABELS = {
     pass: { name: 'codex-review:pass', color: '0e8a16', description: 'iDroid Bot: all review stages passed, no Blocker/Major findings' },
     needs_changes: { name: 'codex-review:changes', color: 'd93f0b', description: 'iDroid Bot: review requests changes' },
@@ -46,8 +44,6 @@ function snapshotPull(pull) {
 }
 
 function inputId(pull, digest) {
-    // A moving base tip alone does not invalidate a review of a fixed head.
-    // Retargeting the PR does: it changes the intended merge-base comparison.
     return hash([pull.head_sha, pull.base_ref, pull.title, pull.body, digest]);
 }
 
@@ -127,8 +123,6 @@ function skip(core, reason) {
     return { skipped: true, reason };
 }
 
-// Labels carry no commit, so they are reconciled on every review: cleared when
-// new inputs start a review, then set once the outcome for them is known.
 async function syncVerdictLabel(github, request, core, labels, verdictKey) {
     const target = verdictKey ? VERDICT_LABELS[verdictKey] : null;
     const current = new Set((labels || []).map(label => typeof label === 'string' ? label : label.name));
@@ -150,7 +144,6 @@ async function syncVerdictLabel(github, request, core, labels, verdictKey) {
         }
         await github.rest.issues.addLabels({ ...issue, labels: [target.name] });
     } catch (error) {
-        // A label is a convenience view of the review; never fail or mislabel it over this.
         core.warning(`Could not update review verdict label: ${error.message}`);
     }
 }
@@ -242,14 +235,11 @@ async function prepareReview({ github, context, core, env = process.env }) {
     const latest = reviews[0];
     snapshot.mode = !latest ? 'initial'
         : latest.commit_id === snapshot.pull.head_sha ? 'follow_up_context' : 'follow_up_commits';
-    // Legacy reviews remain useful evidence, but cannot satisfy the new input marker.
     snapshot.previous_review = latest ? {
         id: latest.id,
         commit_id: latest.commit_id,
         body: latest.body,
     } : null;
-    // The previous verdict described other inputs; do not leave it standing
-    // while this review runs (or if it is cancelled or fails).
     await syncVerdictLabel(github, request, core, pull.labels, null);
     const contextPath = path.join(env.RUNNER_TEMP, 'idroid-pr-review-context.json');
     fs.writeFileSync(contextPath, JSON.stringify(snapshot, null, 2));
@@ -343,16 +333,12 @@ function verdict(result) {
     return 'pass';
 }
 
-// With zero context, every line in each hunk range is changed. Keep the new
-// filename for renamed files on both sides, matching GitHub review comments.
 function changedLines(diff) {
     const files = new Map();
     let oldPath;
     let newPath;
     let inHunks = false;
     const decodePath = value => {
-        // Git appends a tab to ambiguous unquoted headers (e.g. spaces).
-        // Literal tabs in filenames are C-quoted instead.
         const pathname = value.split('\t', 1)[0];
         const decoded = pathname.startsWith('"') ? JSON.parse(pathname) : pathname;
         return decoded === '/dev/null' ? null : decoded.replace(/^[ab]\//, '');
@@ -482,7 +468,6 @@ async function publishReview({ github, context, core, env = process.env, getDiff
         }
     }
     const payload = renderReview(result, snapshot);
-    // Keep the final freshness check adjacent to the single atomic write.
     const { data: latest } = await github.rest.pulls.get(request);
     const latestReason = staleReason(latest);
     if (latestReason) return skip(core, latestReason);
@@ -496,8 +481,6 @@ async function publishReview({ github, context, core, env = process.env, getDiff
     return review;
 }
 
-// Runs only when a review of these inputs failed. A newer run (new commits or
-// description) owns the label instead, so stale failures leave it alone.
 async function markReviewError({ github, context, core, env = process.env }) {
     const request = requestContext(context, env);
     const snapshot = JSON.parse(fs.readFileSync(env.REVIEW_CONTEXT_PATH, 'utf8'));

@@ -20,7 +20,6 @@ char g_shm[kMax + 32];
 size_t g_root_len;
 char g_cwd[kMax] = "/";
 
-// Appends component c (length n) to the guest path buffer p (length *len).
 bool append(char* p, size_t* len, const char* c, size_t n) {
   if (*len + 1 + n + 1 > kMax) return false;
   if (*len == 0 || p[*len - 1] != '/') p[(*len)++] = '/';
@@ -44,10 +43,9 @@ bool to_host(const char* guest, char* host) {
   return true;
 }
 
-}  // namespace
+}
 
 void set_root(const char* r_in) {
-  // Absolute: host paths read back from /proc/self/fd are matched against it.
   char abs[kMax];
   const char* r = realpath(r_in, abs) ? abs : r_in;
   g_root_len = strlen(r);
@@ -80,7 +78,6 @@ int chdir(const char* guest) {
 
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out,
             const char* base) {
-  // pending: the rest of the path still to walk; out: the resolved guest prefix.
   char pending[kMax], out[kMax], link[kMax], tmp[kMax];
   size_t plen = strlen(guest);
   if (plen >= kMax) return darwin::ENAMETOOLONG_;
@@ -105,8 +102,6 @@ int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out
     bool last = true;
     for (size_t k = end; pending[k]; ++k)
       if (pending[k] != '/') { last = false; break; }
-    // "." and ".." are entries of a directory: what they follow has to be one. A file
-    // before them is ENOTDIR, as XNU's namei answers, and one that is not there ENOENT.
     if ((n == 1 && pending[pos] == '.') || (n == 2 && pending[pos] == '.' && pending[pos + 1] == '.')) {
       if (!to_host(out, tmp)) return darwin::ENAMETOOLONG_;
       struct stat st;
@@ -127,7 +122,6 @@ int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out
     ssize_t ln = readlink(tmp, link, sizeof link - 1);
     if (ln <= 0) continue;
     link[ln] = 0;
-    // New pending = link target + rest of the old pending.
     size_t rest = strlen(pending + pos);
     if (static_cast<size_t>(ln) + rest + 1 >= kMax) return darwin::ENAMETOOLONG_;
     memmove(pending + ln, pending + pos, rest + 1);
@@ -137,7 +131,6 @@ int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out
     else { olen = saved; out[olen] = 0; if (olen == 0) { out[0] = '/'; out[1] = 0; olen = 1; } }
   }
   if (guest_out) memcpy(guest_out, out, olen + 1);
-  // Device nodes are the host's (null, zero, random, urandom, tty, ...).
   if (strncmp(out, "/dev/", 5) == 0 && olen < kMax) {
     memcpy(host_out, out, olen + 1);
     return 0;
@@ -147,4 +140,4 @@ int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out
   return 0;
 }
 
-}  // namespace idroid::path
+}

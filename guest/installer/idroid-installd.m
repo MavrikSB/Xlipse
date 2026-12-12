@@ -1,24 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The app installer: puts the apps the Android side unpacked from IPA files into iOS.
-//
-// The app (app/src/.../Installer.java) unpacks an IPA's Payload/ into the inbox,
-// /private/var/mobile/Media/iDroidInbox/NAME (as NAME.part, renamed when whole), then writes
-// a byte to the FIFO .wake there. This daemon waits on that FIFO and installs every whole
-// entry of the inbox, oldest first; also when it starts, for what came while iOS was not
-// running. An entry is gone afterwards; an app that cannot be installed is said in an alert.
-//
-// How an app is installed: iOS 27's LaunchServices registers apps only for installd, and
-// installd checks the signature an app came with (an IPA's own, or none, does not pass).
-// What does: the bundle goes into a bundle container of containermanagerd's, the app gets
-// its data container, and a rebuild of LaunchServices' database asks installd what is
-// installed: it reports the bundles of its containers, ours too, and they are registered
-// as user apps. Apps encrypted by the App Store (FairPlay) are refused: nothing here can
-// decrypt them.
-//
-// It also tells the app when the Home Screen is up (SpringBoard has finished starting, its
-// Apple logo boot screen gone): it writes kHomeReady, which the app watches (HomeReady.java)
-// to end its boot animation. The app removes the file before it boots iOS.
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
@@ -40,19 +21,14 @@
 @property(readonly) NSURL* url;
 @end
 
-// CFUserNotification is marked unavailable on iOS in the SDK's headers; iOS's CoreFoundation
-// has it (SpringBoard shows the alerts): the same symbol under a name of our own.
 extern SInt32 displayNotice(CFTimeInterval timeout, CFOptionFlags flags, CFURLRef iconURL,
                                                   CFURLRef soundURL, CFURLRef localizationURL, CFStringRef alertHeader,
                                                   CFStringRef alertMessage, CFStringRef defaultButtonTitle)
     __asm__("_CFUserNotificationDisplayNotice");
 
 static NSString* const kInbox = @"/private/var/mobile/Media/iDroidInbox";
-// (Not in /var/run, which the boot makes anew: the app watches the directory.)
 static const char kHomeReady[] = "/private/var/idroid/home-ready";
 
-// kHomeReady once SpringBoard says it has finished starting (written whole: the app sees it
-// appear by its name).
 static void watchHome(void) {
   static int token;
   notify_register_dispatch("com.apple.springboard.finishedstartup", &token,
@@ -71,20 +47,17 @@ static void watchHome(void) {
   });
 }
 
-// An alert on the iOS screen (it does not wait for the OK).
 static void alert(NSString* title, NSString* message) {
   NSLog(@"%@: %@", title, message);
-  displayNotice(0, 0 /* plain alert */, NULL, NULL, NULL, (__bridge CFStringRef)title,
+  displayNotice(0, 0 , NULL, NULL, NULL, (__bridge CFStringRef)title,
                                   (__bridge CFStringRef)message, CFSTR("OK"));
 }
 
-// What is wrong with the app's executable, or nil: no 64-bit ARM code, or code the App
-// Store encrypted (LC_ENCRYPTION_INFO_64 with a cryptid).
 static NSString* executableProblem(NSString* path) {
   NSData* d = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
   if (d.length < sizeof(struct mach_header_64)) return @"Its executable is missing.";
   const uint8_t* base = (const uint8_t*)d.bytes;
-  NSMutableArray<NSNumber*>* slices = [NSMutableArray array];  // offsets of arm64 Mach-Os
+  NSMutableArray<NSNumber*>* slices = [NSMutableArray array];
   uint32_t magic = *(const uint32_t*)base;
   if (magic == FAT_CIGAM) {
     uint32_t n = OSSwapBigToHostInt32(((const struct fat_header*)base)->nfat_arch);
@@ -118,7 +91,6 @@ static NSURL* container(NSString* cls, NSString* bundleID, NSError** err) {
   return [[NSClassFromString(cls) containerWithIdentifier:bundleID createIfNecessary:YES existed:&existed error:err] url];
 }
 
-// Installs the entry (a directory with Payload/X.app). Returns why not, or nil when it did.
 static NSString* installEntry(NSString* entry, NSString** name) {
   NSFileManager* fm = NSFileManager.defaultManager;
   NSString* payload = [entry stringByAppendingPathComponent:@"Payload"];
@@ -127,8 +99,6 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   if (apps.count != 1) return @"The IPA file does not have one app in it.";
   NSString* app = [payload stringByAppendingPathComponent:apps[0]];
   *name = [apps[0] stringByDeletingPathExtension];
-  // Info.plist in either format, binary or XML (what some tools that decrypt an IPA write): the
-  // file's bytes through the parser that takes both, and its own words where it takes neither.
   NSError* why = nil;
   NSData* plist = [NSData dataWithContentsOfFile:[app stringByAppendingPathComponent:@"Info.plist"] options:0 error:&why];
   NSDictionary* info = plist ? [NSPropertyListSerialization propertyListWithData:plist options:NSPropertyListImmutable
@@ -143,7 +113,6 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   if ([shown isKindOfClass:NSString.class]) *name = shown;
   NSString* problem = executableProblem([app stringByAppendingPathComponent:exe]);
   if (problem) return problem;
-  // What the Android side wrote is rw for its owner only: as an install leaves it.
   chmod(app.fileSystemRepresentation, 0755);
   for (NSString* rel in [fm enumeratorAtPath:app]) chmod([app stringByAppendingPathComponent:rel].fileSystemRepresentation, 0755);
 
@@ -151,7 +120,7 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   NSURL* bundle = container(@"MCMAppContainer", bundleID, &err);
   if (!bundle || !container(@"MCMAppDataContainer", bundleID, &err))
     return [NSString stringWithFormat:@"No container for it: %@", err.localizedDescription];
-  for (NSString* old in [fm contentsOfDirectoryAtPath:bundle.path error:nil])  // an update: its data stays
+  for (NSString* old in [fm contentsOfDirectoryAtPath:bundle.path error:nil])
     if ([old.pathExtension isEqualToString:@"app"]) [fm removeItemAtPath:[bundle.path stringByAppendingPathComponent:old] error:nil];
   if (![fm moveItemAtPath:app toPath:[bundle.path stringByAppendingPathComponent:apps[0]] error:&err])
     return err.localizedDescription;
@@ -163,7 +132,6 @@ static NSString* installEntry(NSString* entry, NSString** name) {
   return [ws applicationIsInstalled:bundleID] ? nil : @"LaunchServices did not register it.";
 }
 
-// Installs every whole entry of the inbox, oldest first (names start with the time).
 static void scan(void) {
   NSFileManager* fm = NSFileManager.defaultManager;
   NSArray* names = [[fm contentsOfDirectoryAtPath:kInbox error:nil] sortedArrayUsingSelector:@selector(compare:)];
@@ -180,7 +148,7 @@ static void scan(void) {
 
 int main(void) {
   @autoreleasepool {
-    watchHome();  // first: SpringBoard may finish while the inbox is scanned
+    watchHome();
     dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW);
     [NSFileManager.defaultManager createDirectoryAtPath:kInbox withIntermediateDirectories:YES attributes:nil error:nil];
     NSString* wake = [kInbox stringByAppendingPathComponent:@".wake"];
@@ -189,14 +157,13 @@ int main(void) {
       unlink(wake.fileSystemRepresentation);
       mkfifo(wake.fileSystemRepresentation, 0666);
     }
-    // Read and write: there is always a writer (this), so a read waits instead of ending.
     int fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
     while (true) {
       scan();
       char buf[64];
       if (fd < 0) sleep(10);
-      else if (read(fd, buf, sizeof buf) < 0 && errno != EINTR) return 1;  // launchd starts it again
+      else if (read(fd, buf, sizeof buf) < 0 && errno != EINTR) return 1;
     }
   }
 }

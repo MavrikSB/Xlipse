@@ -17,22 +17,13 @@ import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * This project's own files for iOS's side that the package carries as assets and puts into
- * the root at every boot, so that they are always of the package's build: the speaker's
- * driver (guest/audio, scripts/build-audio.sh), which scripts/install-audio.sh puts there
- * from a computer, the installer and DNS daemons, and the optional camera provider.
- * The app also installs the managed preference for an 8-bit framebuffer.
- */
 final class GuestFiles {
     private static final String TAG = "iDroid";
 
     private GuestFiles() { }
 
     static void install(Context c, File root) {
-        if (Device.current(c) != Device.PHONE) {  // the daemons and the driver are built for iOS
-            // fwprep's part of an update all the same: its daemon lists and the cache's code
-            // patches for a root an older build prepared (iDroid's own jobs it leaves out there).
+        if (Device.current(c) != Device.PHONE) {
             daemonJobs(c, root);
             registry(c, root);
             return;
@@ -43,7 +34,39 @@ final class GuestFiles {
         shallowFramebuffer(root);
         timeZone(root);
         registry(c, root);
-        camera(c, root);
+        if (cameraOn(c)) camera(c, root);
+        else cameraOff(root);
+    }
+
+    static boolean cameraOn(Context c) {
+        return new File(c.getFilesDir(), "ios-camera").exists();
+    }
+
+    static void setCameraOn(Context c, boolean on) {
+        File f = new File(c.getFilesDir(), "ios-camera");
+        try {
+            if (on) f.createNewFile(); else f.delete();
+        } catch (IOException e) {
+            Log.w(TAG, "cannot keep the camera setting", e);
+        }
+    }
+
+    private static void cameraOff(File root) {
+        File provider = new File(root, "System/Library/MediaCapture/ISP.mediacapture");
+        if (provider.exists() && !provider.delete()) Log.w(TAG, "cannot remove iOS's camera provider");
+        File profile = new File(root, "System/Library/PrivateFrameworks/CMCapture.framework/D27/AVCaptureSession.plist");
+        File original = new File(profile.getPath() + ".idroid-original");
+        if (!original.isFile()) return;
+        try {
+            if (java.util.Arrays.equals(java.nio.file.Files.readAllBytes(original.toPath()),
+                    java.nio.file.Files.readAllBytes(profile.toPath()))) return;
+            File next = new File(profile.getPath() + ".xlipse-next");
+            java.nio.file.Files.copy(original.toPath(), next.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            java.nio.file.Files.move(next.toPath(), profile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            Log.w(TAG, "cannot put iOS's camera profile back", e);
+        }
     }
 
     private static void camera(Context c, File root) {
@@ -78,14 +101,6 @@ final class GuestFiles {
         }
     }
 
-    /**
-     * iOS's time zone, Android's: /var/db/timezone/localtime names the zone, as the firmware's
-     * own Settings writes it (a link into /var/db/timezone/zoneinfo, which tzinit points at the
-     * system's zone data). `fwprep data` makes a Data volume with UTC there; without this the
-     * status bar's clock is the phone's less its offset from UTC. Set at every boot, so that a
-     * zone Android changed to while iOS was off holds at the next. A zone the firmware's data
-     * does not have leaves the link as it is.
-     */
     private static void timeZone(File root) {
         String zone = java.util.TimeZone.getDefault().getID();
         if (!zone.matches("[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*")) return;
@@ -98,7 +113,6 @@ final class GuestFiles {
         try {
             if (target.equals(android.system.Os.readlink(link.getPath()))) return;
         } catch (android.system.ErrnoException e) {
-            // No link yet, or not a link: made below.
         }
         try {
             File fresh = new File(link.getPath() + ".new");
@@ -111,11 +125,6 @@ final class GuestFiles {
         }
     }
 
-    /**
-     * The IOKit registry of this build's fwprep: `fwprep registry -root` makes it again when an
-     * older one made it, from the device tree the root keeps, or, in a root installed before
-     * it kept one, from the download's or by updating the existing registry in place.
-     */
     private static void registry(Context c, File root) {
         File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
         if (!fwprep.exists()) return;
@@ -137,15 +146,6 @@ final class GuestFiles {
         }
     }
 
-    /**
-     * Core Animation composites into an 8-bit framebuffer: a managed preference of the user,
-     * CAEnableDeepFramebuffer false, which `fwprep data` writes into a Data volume it makes, and
-     * this into one made before. Without it the firmware's display (extended colour) gets a
-     * deep framebuffer, RGB10A8_2P_XR10 with its alpha in a plane of its own, whose pipelines
-     * read that plane in place, which a GPU without VK_EXT_attachment_feedback_loop_layout
-     * cannot (backboardd aborts), and whose 10-bit words the display shows as 8-bit ones.
-     * A file there with the key is left as it is.
-     */
     private static void shallowFramebuffer(File root) {
         File f = new File(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist");
         String key = "CAEnableDeepFramebuffer";
@@ -166,11 +166,6 @@ final class GuestFiles {
         }
     }
 
-    /**
-     * fwprep owns the job cache, which a firmware install replaces: `fwprep job` decides what
-     * a root needs (an older prune version, a missing stamp, iDroid's jobs, the guest daemons
-     * present) and changes nothing where it is current, so it runs before every boot.
-     */
     private static void daemonJobs(Context c, File root) {
         if (!new File(root, "System/Library/xpc/launchd.plist").exists()) return;
         try {
@@ -192,10 +187,6 @@ final class GuestFiles {
         }
     }
 
-    /**
-     * The package's files under `prefix` into `to`, where they differ; none: nothing.
-     * Returns how many files the package has there (0 also when it cannot be read).
-     */
     private static int copy(Context c, String prefix, File to) {
         int files = 0;
         try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
@@ -211,7 +202,6 @@ final class GuestFiles {
                     bytes = readAll(in);
                 }
                 if (f.exists() && f.length() == bytes.length && Arrays.equals(bytes, readAll(f))) continue;
-                // A new file, not the old one written over: a process that has it mapped keeps its own.
                 File fresh = new File(f.getPath() + ".new");
                 try (OutputStream out = new FileOutputStream(fresh)) {
                     out.write(bytes);

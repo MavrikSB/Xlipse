@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Downloads only the required IPSW members from Apple's CDN using HTTP Range requests.
-
-Mirrors FirmwareDownload.java / Device.java so fwprep install can unpack the rootfs
-inside a headless Linux Docker container without downloading unneeded IPSW payloads.
-"""
 
 import argparse
 import os

@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The display link's relay (kernel/display_link.h): carries the link's packets, with the file
-// descriptors they hold, between a host that cannot connect to the app's socket and the app.
-// The host makes a socket pair and runs this as the app's user with one end inherited:
-//
-//   run-as dev.idroid.panel <this> FD
-//
-// (the app's package carries it as lib/arm64-v8a/libidroidrelay.so, a file any user may run).
-// It connects to the app's socket and ends when either side does.
 #include <errno.h>
 #include <poll.h>
 #include <stddef.h>
@@ -22,7 +14,6 @@
 
 enum { kMaxFds = 64 };
 
-// One packet from `from` to `to`. 0 once either end is gone.
 static int carry(int from, int to) {
   char data[8192];
   char control[CMSG_SPACE(sizeof(int) * kMaxFds)];
@@ -36,7 +27,6 @@ static int carry(int from, int to) {
   do n = recvmsg(from, &msg, MSG_CMSG_CLOEXEC);
   while (n < 0 && errno == EINTR);
   if (n <= 0) return 0;
-  // The control data goes on as it came: the descriptors in it are this process's now.
   iov.iov_len = (size_t)n;
   msg.msg_flags = 0;
   ssize_t sent;
@@ -65,7 +55,7 @@ int main(int argc, char** argv) {
   const size_t n = strlen(IDROID_DISPLAY_LINK_NAME);
   memcpy(sa.sun_path + 1, IDROID_DISPLAY_LINK_NAME, n);
   const socklen_t length = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
-  for (;;) {  // until the app is there, for as long as the host is
+  for (;;) {
     int app = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (app < 0) return 1;
     if (connect(app, (struct sockaddr*)&sa, length) == 0) {
@@ -78,11 +68,10 @@ int main(int argc, char** argv) {
         }
         if (p[1].revents) up = carry(app, host) && !(p[1].revents & (POLLHUP | POLLERR) && !(p[1].revents & POLLIN));
         if (up && p[0].revents) {
-          if (!carry(host, app)) return 0;  // the host is gone, or the app as it was sent to
+          if (!carry(host, app)) return 0;
         }
       }
       close(app);
-      // The app went: the host hears nothing of its frames. It ends this and starts anew.
       return 3;
     }
     const int why = errno;

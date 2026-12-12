@@ -32,8 +32,6 @@ func TestGetPrivateKeyFallsBackToIPv4AfterReset(t *testing.T) {
 	fcsDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		seen = append(seen, network)
 		if network == "tcp" {
-			// Simulate a TCP connection that succeeds then drops/resets on read,
-			// which Go's Happy Eyeballs does not fall back from.
 			c1, c2 := net.Pipe()
 			c2.Close()
 			return c1, nil

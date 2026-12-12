@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Contended dispatch_sync across a hierarchy of serial queues targeting a shared
-// dispatch_workloop_t: exercises iOS 27 libdispatch's intermediate-owner discovery
-// (fflags=0x388) when a waiter blocks on a child queue whose uncontended sync owner is
-// itself blocked in NOTE_WL_SYNC_WAIT on the base workloop. The intermediate owner must
-// never wake prematurely while the base workloop is still held, and no thread may deadlock.
 #include <dispatch/dispatch.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -28,8 +23,6 @@ int main(void) {
     dispatch_semaphore_t release_base = dispatch_semaphore_create(0);
     dispatch_group_t grp = dispatch_group_create();
 
-    // Hold the base workloop from an async servicer while multiple threads queue
-    // dispatch_sync through child queues (forcing child-owner -> base-waiter chains).
     dispatch_async(base, ^{
       if (atomic_fetch_add(&in_base, 1) != 0) atomic_fetch_add(&overlap, 1);
       dispatch_semaphore_signal(base_entered);
@@ -41,9 +34,6 @@ int main(void) {
       return 1;
     }
 
-    // Two concurrent sync waiters per child queue: the first takes the child queue
-    // uncontended and sleeps in NOTE_WL_SYNC_WAIT on `base`; the second sees the first
-    // owning the child queue and emits fflags=0x388 + NOTE_WL_SYNC_WAIT on `base`.
     for (int i = 0; i < kChildren * 2; ++i) {
       dispatch_queue_t cq = children[i % kChildren];
       atomic_fetch_add(&expected, 1);
@@ -57,8 +47,6 @@ int main(void) {
       });
     }
 
-    // Give the waiters time to enter kevent_id and trigger intermediate-owner discovery
-    // while `base` is still held by the async servicer.
     usleep(5000);
     dispatch_semaphore_signal(release_base);
 

@@ -19,9 +19,6 @@ import (
 	"idroid/tools/fwprep/aea"
 )
 
-// image is an APFS image open for reading: a plain one, or an AEA archive of one,
-// decrypted as it is read (with the key from Apple's key server). Its source allows
-// concurrent reads; an apfs.Reader does not, so each goroutine takes one of its own.
 type image struct {
 	path   string
 	file   *os.File
@@ -29,7 +26,6 @@ type image struct {
 	size   int64
 }
 
-// workers is how many files are unpacked at once: one a processor.
 var workers = runtime.NumCPU()
 
 func openImage(path string) (*image, error) {
@@ -83,10 +79,6 @@ func (img *image) Close() error {
 	return nil
 }
 
-// archiveKey is the symmetric key of an AEA archive: unwrapped with the private key that
-// Apple's key server publishes at the URL in the archive's metadata. The private key (a
-// PEM, public like the URL) is kept in keyFile and taken from there when it is: a second
-// try needs no network, nor one that has none (an app in the background on Android).
 func archiveKey(f io.ReaderAt, size int64, keyFile string) ([]byte, error) {
 	md, err := aea.ReadMetadata(f, size)
 	if err != nil {
@@ -106,7 +98,7 @@ func archiveKey(f io.ReaderAt, size int64, keyFile string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		os.WriteFile(keyFile, pem, 0o600) // a cache: without it, the next try fetches again
+		os.WriteFile(keyFile, pem, 0o600)
 		return key, nil
 	}
 	return nil, fmt.Errorf("no private key for the archive")
@@ -148,12 +140,6 @@ func ls(args []string) error {
 	return nil
 }
 
-// Extraction ----------------------------------------------------------------------------
-
-// One goroutine walks the tree (directories, symbolic links, the list of files) and hands
-// the files, in the image's order, to `workers` goroutines that unpack them; hard links
-// and the directories' modes come last, once every file is there.
-
 type fileJob struct {
 	id        uint64
 	path, rel string
@@ -163,9 +149,9 @@ type extractor struct {
 	img   *image
 	skip  func(rel string) bool
 	jobs  chan fileJob
-	first map[uint64]string // a file's first path, for its other names (hard links)
-	links [][2]string       // [first path, other path]
-	dirs  []dirMode         // in walk order: set backwards, children before parents
+	first map[uint64]string
+	links [][2]string
+	dirs  []dirMode
 	files atomic.Int64
 	bytes atomic.Int64
 }
@@ -175,9 +161,6 @@ type dirMode struct {
 	mode fs.FileMode
 }
 
-// extract copies the tree under `from` (a path in the image) into dest, with the files'
-// permission bits, symbolic links and hard links. skip leaves out paths (relative to
-// `from`) it is true for.
 func extract(img *image, from, dest string, skip func(string) bool, progress func(files, bytes int64)) error {
 	walker, err := img.reader()
 	if err != nil {
@@ -228,7 +211,7 @@ func extract(img *image, from, dest string, skip func(string) bool, progress fun
 			for job := range e.jobs {
 				select {
 				case <-stop:
-					continue // drain
+					continue
 				default:
 				}
 				if err := e.file(r, buf, job); err != nil {
@@ -256,7 +239,7 @@ func extract(img *image, from, dest string, skip func(string) bool, progress fun
 func (e *extractor) dir(r *apfs.Reader, id uint64, dest, rel string, stop <-chan struct{}) error {
 	select {
 	case <-stop:
-		return nil // a worker failed: extract reports its error
+		return nil
 	default:
 	}
 	entries, err := r.ReadDirID(id)
@@ -309,7 +292,6 @@ func (e *extractor) dir(r *apfs.Reader, id uint64, dest, rel string, stop <-chan
 				return nil
 			}
 		default:
-			// Devices, sockets, pipes: none belong in a root that is a host directory.
 		}
 	}
 	return nil
@@ -347,9 +329,6 @@ func (e *extractor) file(r *apfs.Reader, buf []byte, job fileJob) error {
 	return nil
 }
 
-// finish makes the hard links (copies where the system refuses them: an app may not make
-// them on Android, SELinux) and gives the directories their modes, after their contents:
-// a directory without write permission is still filled.
 func (e *extractor) finish() error {
 	for _, l := range e.links {
 		os.Remove(l[1])
@@ -367,7 +346,6 @@ func (e *extractor) finish() error {
 	return nil
 }
 
-// unixMode keeps the permission bits; set-id bits mean nothing to the host's file system.
 func unixMode(m fs.FileMode) fs.FileMode {
 	return m.Perm() | (m & fs.ModeSticky)
 }

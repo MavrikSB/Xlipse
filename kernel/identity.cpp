@@ -33,7 +33,7 @@ void apply(const char* k, const char* v) {
   else if (!strcmp(k, "panel_ppi")) g_id.panel_ppi = static_cast<uint32_t>(atoi(v));
 }
 
-}  // namespace
+}
 
 const Identity& get() {
   if (g_loaded) return g_id;
@@ -65,4 +65,4 @@ const Identity& get() {
 
 bool phone() { return strncmp(get().machine, "iPhone", 6) == 0; }
 
-}  // namespace idroid::identity
+}

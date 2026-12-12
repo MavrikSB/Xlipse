@@ -1,21 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// How long one of Core Animation's own compute kernels takes on the GPU, by itself: the
-// kernel is taken from QuartzCore's shader library in the root, given textures of a size and
-// format and zeroed buffers for whatever else it asks, and dispatched as the compositor
-// dispatches it (32 x 32 threads a group over the whole texture).
-//   metalblur [KERNEL [WIDTH HEIGHT [FORMAT [GROUP [ROUNDS [UNIFORMS [WHAT]]]]]]]
-//       KERNEL  narrow_blur_7_compute (default)       FORMAT  an MTLPixelFormat's number (115:
-//       RGBA16Float, the default; 80 BGRA8Unorm; 554 BGR10_XR)      GROUP  the group's side (32)
-//       UNIFORMS  the words of the kernel's first buffer as gpu-host --trace prints the
-//       compositor's ("uniforms of KERNEL at index 0:"): floats, #N for a small integer
-//       WHAT  kernel (default): the kernel alone, one dispatch a command buffer. frame: as the
-//       compositor's frame has it: a render pass into the texture (loaded, stored, a
-//       triangle), the kernel out of it into a second and back, a render pass into it again,
-//       and one into a screen-sized 8-bit target. passes: the frame without its kernels.
-//       kernels: the frame without its passes (the first round's fills the texture).
-// Prints the kernel's arguments, then the GPU's time for each dispatch (the first are a GPU
-// asleep, and a clock that has yet to rise) and "done".
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <mach-o/getsect.h>
@@ -97,7 +81,6 @@ int main(int argc, char** argv) {
 
     const char* what = argc > 8 ? argv[8] : "kernel";
     const BOOL frame = !strcmp(what, "frame"), passes = !strcmp(what, "passes"), kernels = !strcmp(what, "kernels");
-    // The render passes' triangle (metaltri's shaders, carried in the binary).
     unsigned long lib_size = 0;
     const uint8_t* lib = getsectiondata(&_mh_execute_header, "__DATA", "__metallib", &lib_size);
     id<MTLLibrary> own = nil;

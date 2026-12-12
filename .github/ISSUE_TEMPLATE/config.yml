@@ -1,5 +1,3 @@
-# New issues come only from the forms beside this file (bug.yml). Questions, requests for a
-# device and ideas go to Discussions, so the issues stay problems with their logs.
 blank_issues_enabled: false
 contact_links:
   - name: Known issues and requirements

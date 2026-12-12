@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The user references of a name whose port died, with and without a dead-name request on
-// it: the request's notification takes a reference of its own.
 #include <mach/mach.h>
 #include <mach/notify.h>
 
@@ -20,7 +18,6 @@ static mach_port_t receiver(void) {
   return p;
 }
 
-// What is left of `name` once its port is gone.
 static void refs(const char* key, mach_port_t name) {
   mach_port_urefs_t dead = 99, send = 99;
   mach_port_type_t type = 0;
@@ -30,7 +27,6 @@ static void refs(const char* key, mach_port_t name) {
   REC(key, "dead kr=%d refs=%u, send kr=%d refs=%u, type kr=%d %#x", kd, dead, ks, send, kt, type);
 }
 
-// The notification waiting on `port`, if any: its id and whether it names `name`.
 static void notification(const char* key, mach_port_t port, mach_port_t name) {
   struct {
     mach_msg_header_t h;
@@ -62,7 +58,7 @@ int main(void) {
 
   t = target();
   mach_port_t n = receiver();
-  kern_return_t kr = request(t, MACH_NOTIFY_DEAD_NAME, n, &prev);  // before `prev` is read
+  kern_return_t kr = request(t, MACH_NOTIFY_DEAD_NAME, n, &prev);
   REC("request dead-name", "kr=%d prev null %d", kr, prev == MACH_PORT_NULL);
   die(t);
   refs("dead-name request", t);
@@ -81,7 +77,6 @@ int main(void) {
   mach_port_deallocate(self, t);
   mach_port_deallocate(self, t);
 
-  // The port the notification would go to dies first.
   t = target();
   n = receiver();
   request(t, MACH_NOTIFY_DEAD_NAME, n, &prev);
@@ -91,7 +86,6 @@ int main(void) {
   mach_port_deallocate(self, t);
   mach_port_deallocate(self, t);
 
-  // The request is taken back before the port dies.
   t = target();
   n = receiver();
   request(t, MACH_NOTIFY_DEAD_NAME, n, &prev);
@@ -101,7 +95,6 @@ int main(void) {
   refs("cancelled request", t);
   notification("no notification of it", n, t);
 
-  // Taking a request back once the port has died: one that was there, and none.
   t = target();
   n = receiver();
   request(t, MACH_NOTIFY_DEAD_NAME, n, &prev);
@@ -117,8 +110,6 @@ int main(void) {
   REC("cancel send-possible on a dead name", "kr=%d prev null %d", kr, prev == MACH_PORT_NULL);
   refs("dead name after the two", t);
 
-  // A request on a name that is dead already, by kind and by `sync`: what it answers, what
-  // comes of the references, and what its port is sent.
   static const struct { const char* what; int id; int sync; } asks[] = {
       {"dead-name, sync 0", MACH_NOTIFY_DEAD_NAME, 0}, {"dead-name, sync 1", MACH_NOTIFY_DEAD_NAME, 1},
       {"send-possible, sync 0", MACH_NOTIFY_SEND_POSSIBLE, 0}, {"send-possible, sync 1", MACH_NOTIFY_SEND_POSSIBLE, 1}};

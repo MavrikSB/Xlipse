@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// vm_remap without copy: the same pages at two addresses. AttributeGraph grows its table
-// this way (a new region four times the size, the old one remapped at its start) and goes
-// on using pointers into the old region, so a write at either address has to be read at
-// the other, through every growth, and no write made while the table grows may be lost.
 #include <mach/mach.h>
 #include <mach/vm_map.h>
 #include <pthread.h>
@@ -13,7 +9,6 @@
 #include <string.h>
 #include <sys/mman.h>
 
-// A region four times `size` whose first `size` bytes are the pages of `old`.
 static uint8_t* grow(uint8_t* old, size_t size) {
   uint8_t* fresh = mmap(0, size * 4, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
   if (fresh == MAP_FAILED) return NULL;
@@ -32,7 +27,6 @@ enum { kWords = 64 * 1024 / 8 };
 static _Atomic int g_stop;
 static uint64_t g_passes;
 
-// Adds one to every word of its region until told to stop.
 static void* counter(void* arg) {
   volatile uint64_t* words = arg;
   while (!atomic_load(&g_stop)) {
@@ -48,7 +42,6 @@ int main(void) {
   uint8_t* a = mmap(0, k, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
   for (size_t i = 0; i < k; ++i) a[i] = (uint8_t)(i * 7 + 1);
 
-  // One growth: the old bytes, then each side's writes at the other.
   uint8_t* b = grow(a, k);
   if (!b) { printf("FAILED\n"); return 0; }
   bad |= memcmp(a, b, k) != 0;
@@ -56,15 +49,13 @@ int main(void) {
   bad |= b[5] != 0xA5;
   b[70000] = 0x5A;
   bad |= a[70000] != 0x5A;
-  // Past the old size the new region is its own, zero.
   bad |= b[k] != 0 || b[4 * k - 1] != 0;
   b[k + 3] = 9;
 
-  // A second growth, of a region that is part the first one's pages and part its own.
   uint8_t* c = grow(b, 4 * k);
   if (!c) { printf("FAILED\n"); return 0; }
   bad |= memcmp(b, c, 4 * k) != 0 || c[5] != 0xA5 || c[k + 3] != 9;
-  a[9] = 0x77;  // the first region still reaches the third
+  a[9] = 0x77;
   bad |= b[9] != 0x77 || c[9] != 0x77;
   c[k + 100] = 0x33;
   bad |= b[k + 100] != 0x33;
@@ -72,8 +63,6 @@ int main(void) {
   bad |= a[11] != 0x44;
   if (bad) printf("the regions differ\n");
 
-  // JavaScriptCore writes through an alias and executes from the original mapping,
-  // including when the original view is RX and the alias is remapped RW (W^X).
   uint8_t* code = mmap(NULL, k, PROT_READ | PROT_WRITE | PROT_EXEC,
                        MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
   if (code == MAP_FAILED) { printf("FAILED\n"); return 0; }
@@ -83,7 +72,6 @@ int main(void) {
   alias[7] = 0x5A;
   bad |= code[7] != 0x5A;
 
-  // A thread writes the old region while it grows: every one of its writes is in both.
   uint64_t* old = mmap(0, kWords * 8, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
   pthread_t t;
   pthread_create(&t, NULL, counter, old);
@@ -91,7 +79,6 @@ int main(void) {
   for (int round = 0; round < 20 && !bad; ++round) {
     uint64_t* fresh = (uint64_t*)grow((uint8_t*)(grown ? grown : old), kWords * 8);
     if (!fresh) { bad = 1; break; }
-    // Only the first maps the thread's region; the later ones map a region that maps it.
     grown = fresh;
   }
   atomic_store(&g_stop, 1);

@@ -4,7 +4,9 @@ package dev.idroid.panel;
 
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
+import android.os.SystemClock;
 
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -13,13 +15,14 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/**
- * The client end of ikernel's audio link (kernel/hostlink.h): what the phone's speaker
- * plays, played on this device. The link is up once the phone's audio server is, and sends
- * samples only while something plays there. Reconnects for as long as it runs.
- */
 final class AudioLink {
-    private static final int FORMAT = 0x55414449;  // 'IDAU'
+    private static final int FORMAT = 0x55414449;
+    private static final int LOUD = 256;
+    private static final int LATENCY_EVERY_MS = 250;
+
+    static volatile int latencyMs;
+    static volatile boolean sounding;
+    static volatile long heardAt;
 
     private volatile boolean running = true;
     private boolean started;
@@ -54,7 +57,7 @@ final class AudioLink {
         while (running) {
             AudioTrack track = null;
             try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", port), 1000);  // the port after the panel's
+                s.connect(new InetSocketAddress("127.0.0.1", port), 1000);
                 s.setTcpNoDelay(true);
                 synchronized (this) {
                     if (!running) break;
@@ -68,7 +71,7 @@ final class AudioLink {
                     throw new IOException("unexpected format");
                 int frame = channels * 2;
                 int mask = channels == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
-                int tenth = rate / 10 * frame;  // bytes in 100 ms
+                int tenth = rate / 10 * frame;
                 track = new AudioTrack.Builder()
                         .setAudioAttributes(new AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -81,31 +84,36 @@ final class AudioLink {
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build();
                 track.play();
-                byte[] samples = new byte[tenth / 10];  // 10 ms
-                final int target = rate * 8 / 100;      // frames the track should have ahead: 80 ms
-                byte[] cushion = new byte[target * frame];  // that much silence
-                float level = 0;                        // frames it has, averaged over half a second
-                int written = 0;                        // frames given to it (wraps, as its position does)
-                int playing = rate;                     // the rate it plays at
+                byte[] samples = new byte[tenth / 10];
+                final int target = rate * 8 / 100;
+                byte[] cushion = new byte[target * frame];
+                float level = 0;
+                int written = 0;
+                int playing = rate;
+                AudioTimestamp stamp = new AudioTimestamp();
+                long measured = 0;
+                float density = 0;
                 while (running) {
                     in.readFully(samples);
                     int ahead = written - track.getPlaybackHeadPosition();
+                    long at = SystemClock.uptimeMillis();
+                    boolean loud = loud(samples);
+                    if (loud) heardAt = at;
+                    density += ((loud ? 1 : 0) - density) / 20;
+                    if (density >= 0.6f) sounding = true;
+                    else if (density < 0.3f) sounding = false;
+                    if (at - measured >= LATENCY_EVERY_MS) {
+                        latencyMs = latency(track, stamp, written, ahead, rate, playing);
+                        measured = at;
+                    }
                     if (ahead <= 0) {
-                        // Sound starts, or the track ran dry: samples arrive a cycle of the
-                        // phone's mixer at a time and not evenly, so the track gets a head
-                        // start, or it would run dry at every late cycle from here on.
                         written += Math.max(0, track.write(cushion, 0, cushion.length)) / frame;
                         level = target;
                     } else if (ahead * frame + in.available() > 3 * tenth) {
-                        // Far behind (the track was held up): what is over 100 ms is lost,
-                        // rather than the sound staying late.
                         int skip = Math.min(in.available(), ahead * frame + in.available() - tenth);
                         skip -= skip % frame;
                         while (skip > 0) skip -= in.skipBytes(Math.min(skip, samples.length));
                     }
-                    // The phone's clock and this device's are not one (the emulator's differ
-                    // by a thousandth): the track plays up to half a percent slower or
-                    // faster, as it has less or more ahead than it should.
                     level += (ahead - level) / 50;
                     float off = Math.max(-1, Math.min(1, (level - target) / target));
                     int now = rate + Math.round(off * 10) * rate / 2000;
@@ -118,8 +126,8 @@ final class AudioLink {
                     written += w / frame;
                 }
             } catch (IOException | RuntimeException e) {
-                // Not running yet, gone, or no way to play this: try again.
             } finally {
+                sounding = false;
                 synchronized (this) {
                     socket = null;
                 }
@@ -131,5 +139,23 @@ final class AudioLink {
                 return;
             }
         }
+    }
+
+    private static boolean loud(byte[] pcm) {
+        for (int i = 0; i + 1 < pcm.length; i += 2) {
+            int v = (short) (pcm[i] & 0xff | pcm[i + 1] << 8);
+            if (v >= LOUD || v <= -LOUD) return true;
+        }
+        return false;
+    }
+
+    private static int latency(AudioTrack track, AudioTimestamp stamp, int written, int ahead, int rate, int playing) {
+        long queued = -1;
+        if (track.getTimestamp(stamp)) {
+            long presented = stamp.framePosition + (System.nanoTime() - stamp.nanoTime) * playing / 1_000_000_000L;
+            queued = written - (int) presented;
+        }
+        long ms = queued >= 0 ? queued * 1000 / rate : Math.max(0, ahead) * 1000L / rate + 30;
+        return (int) Math.max(0, Math.min(500, ms));
     }
 }

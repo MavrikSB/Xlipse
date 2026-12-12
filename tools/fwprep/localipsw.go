@@ -19,7 +19,7 @@ type localIPSW struct {
 	source  io.ReaderAt
 	size    int64
 	members map[string]*zip.File
-	tree_   string // the device tree's member
+	tree_   string
 }
 
 func openLocalIPSW(f *os.File, fw firmwareSet) (*localIPSW, error) {

@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 )
 
-// Reads the subset of OSSerializeBinary emitted by ser.value. Keeping the ordered
-// values and number widths preserves the original device-tree entries on rewrite.
 type registryReader struct {
 	data []byte
 }
@@ -114,9 +112,6 @@ func maxRegistryID(v value) uint64 {
 	return uint64(maxID)
 }
 
-// Legacy local IPSW installs only have the generated registry. Replace or add the
-// battery service and add the motion sensors' and the ringer's services under AppleARMPE
-// while preserving every other registry entry.
 func migrateRegistry(dir string) error {
 	path := filepath.Join(dir, registryFile)
 	v, err := readRegistry(path)
@@ -156,7 +151,6 @@ func migrateRegistry(dir string) error {
 				services = append(services, nodeValue(n))
 			}
 		}
-		// The children key already exists on the parsed node.
 		platform.set("children", services)
 		return writeRegistryAndStamp(dir, v, registryVersion)
 	}

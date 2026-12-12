@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A message on each of several thousand ports, sent faster than the receiver is told of
-// them: every one must still be heard of (a dispatch source per port counts them). The
-// kernel keeps a bounded list of ports with news for a process; what does not fit in it
-// must not be forgotten.
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
 #include <stdatomic.h>
@@ -28,7 +24,7 @@ int main(void) {
     });
     dispatch_resume(s);
   }
-  usleep(300 * 1000);  // every source is registered
+  usleep(300 * 1000);
   int rounds = 5, sent = 0;
   for (int r = 0; r < rounds; ++r) {
     for (int i = 0; i < kPorts; ++i) {

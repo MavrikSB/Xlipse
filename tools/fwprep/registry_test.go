@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// A device tree of one node: its name.
 func tinyTree() []byte {
 	b := u32(1)
 	b = append(b, u32(0)...)
@@ -29,12 +28,10 @@ func TestRefreshRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A root without a device tree or an existing registry cannot be refreshed.
 	if _, err := refreshRegistry(root, ""); err == nil {
 		t.Fatal("refresh without a device tree succeeded")
 	}
 
-	// A root made before the stamp: made again from the tree given, which it keeps.
 	if made, err := refreshRegistry(root, tree); err != nil || !made {
 		t.Fatalf("first refresh: made %v, err %v", made, err)
 	}
@@ -44,12 +41,10 @@ func TestRefreshRegistry(t *testing.T) {
 		}
 	}
 
-	// Up to date: nothing to do.
 	if made, err := refreshRegistry(root, ""); err != nil || made {
 		t.Fatalf("second refresh: made %v, err %v", made, err)
 	}
 
-	// An older version's: made again from the kept tree.
 	if err := os.WriteFile(filepath.Join(dir, registryStamp), []byte("0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +96,7 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 	for _, tc := range []struct {
 		name, stamp string
 		hasBattery  bool
-		motion      []string // the motion services it has
+		motion      []string
 	}{
 		{name: "local IPSW without a version"},
 		{name: "version 2 without a retained tree", stamp: "2\n", hasBattery: true},
@@ -120,8 +115,6 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 			}
 			legacy := buildRegistry(dt, false)
 			platform := legacy.children[0]
-			// Registries before version 4 have no motion sensors, version 4 no device motion
-			// or orientation.
 			kept := platform.children[:0]
 			for _, service := range platform.children {
 				motion := slices.ContainsFunc(motionServices(&ids{}), func(m *regNode) bool { return m.name == service.name })
@@ -203,8 +196,6 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 	}
 }
 
-// The fuse state that lets a phone's firmware skip its activation is the phone's alone: a
-// watch's tree keeps what its template has.
 func TestFuseStateIsThePhonesAlone(t *testing.T) {
 	tree := func(model string) *dtNode {
 		return &dtNode{
@@ -256,7 +247,6 @@ func TestFuseStateIsThePhonesAlone(t *testing.T) {
 	}
 }
 
-// The motion sensors' services are the phone's: nothing feeds a watch's.
 func TestMotionServicesAreThePhonesAlone(t *testing.T) {
 	tree := func(model string) *dtNode {
 		return &dtNode{props: []dtProp{{name: "model", value: []byte(model + "\x00")}}}

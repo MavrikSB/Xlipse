@@ -37,7 +37,6 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import org.json.JSONException;
 
-/** Foreground Android endpoint for the guest capture service's camera streams. */
 final class CameraLink implements Closeable {
     static final int REQUEST = 71;
     private final Activity activity;
@@ -212,7 +211,6 @@ final class CameraLink implements Closeable {
             w = 1920;
             h = 1080;
         }
-        // Camera2 PREVIEW is bounded by the display and 1080p when paired with maximum YUV.
         return selectSize(sizes, Math.min(1920, Math.max(w, h)),
                           Math.min(1080, Math.min(w, h)));
     }
@@ -227,7 +225,6 @@ final class CameraLink implements Closeable {
         return previewSize(context, sizes);
     }
 
-    // Prefer pixels that survive the guest sensor's 4:3 crop within the stream's budget.
     static Size selectSize(Size[] sizes, int maxLongSide, int maxShortSide) {
         Size best = null;
         long bestUsable = 0, bestArea = Long.MAX_VALUE;
@@ -365,7 +362,6 @@ final class CameraLink implements Closeable {
                 if (current != client || (source != reader && source != stillReader)) return;
                 if (sending && tag == 1) return;
                 try (Image image = tag == 1 ? source.acquireNextImage() : source.acquireLatestImage()) {
-                    // Always drain preview buffers, even while the guest is busy consuming the last frame.
                     if (image == null || sending) return;
                     header.putLong(1, image.getTimestamp());
                     Image.Plane[] planes = image.getPlanes();

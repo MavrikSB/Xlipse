@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Socket options that are read back: SO_NOSIGPIPE, the receive timeout, the type; and a
-// closed descriptor.
 #include <errno.h>
 #include <netinet/in.h>
 #include <string.h>
@@ -39,7 +37,6 @@ int main(void) {
   get_int("TYPE of a datagram socket", fd, SO_TYPE);
   get_int("ERROR of a new socket", fd, SO_ERROR);
 
-  // The timeout as a timeval whose padding is not zero (a time every tick length holds).
   struct timeval tv;
   memset(&tv, 0xaa, sizeof tv);
   tv.tv_sec = 1;

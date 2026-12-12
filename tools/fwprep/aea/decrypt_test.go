@@ -23,8 +23,6 @@ func TestDecryptSegmentLZVN(t *testing.T) {
 	}
 	compressed = compressed[:n]
 
-	// Authenticate an encrypted segment so the test reaches decompression through
-	// the same path as both the random-access reader and full archive decryption.
 	job := decryptSegment{
 		cluster:    1,
 		index:      2,

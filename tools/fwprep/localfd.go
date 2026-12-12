@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// The socket lives inside the app-private directory. No firmware bytes travel over it.
 func receiveFirmwareFD(path string) (*os.File, error) {
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {

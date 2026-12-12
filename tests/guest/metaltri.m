@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A triangle drawn by the Metal device and read back, and a compute kernel's output: the
-// first pixels and words a GPU makes for this process.
-//   metaltri        prints what each step gave; "done" where every value read back is right
-// The triangle is drawn four times, its corners and its colour each from the shader itself or
-// from a buffer, so a failure says which way the data did not go. Its shaders
-// (metaltri.metal) are compiled at build time and carried in the binary's __DATA,__metallib
-// section: no shader compiler runs in the guest.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <mach-o/getsect.h>
@@ -21,18 +14,13 @@ static int fail(const char* what, NSError* error) {
   return 1;
 }
 
-// The pixels of a target the triangle was drawn into, rows top down, BGRA: how many are
-// wrong. Metal's y is up in clip space, so the triangle's corners (-1, -1), (1, -1) and
-// (-1, 1) are the target's bottom left, bottom right and top left, and it covers the pixels
-// below the diagonal from the top left to the bottom right.
 static int check_triangle(const char* name, const uint8_t* p) {
-  const uint8_t inside[4] = {64, 128, 255, 255};  // (1, 0.5, 0.25, 1)
-  const uint8_t outside[4] = {255, 0, 0, 255};    // the clear colour, (0, 0, 1, 1)
+  const uint8_t inside[4] = {64, 128, 255, 255};
+  const uint8_t outside[4] = {255, 0, 0, 255};
   int bad = 0, checked = 0;
   for (int y = 0; y < kSide; ++y) {
     for (int x = 0; x < kSide; ++x) {
       const uint8_t* px = p + (y * kSide + x) * 4;
-      // A pixel whose centre the diagonal crosses is the rasteriser's to decide.
       if (x == y) continue;
       const uint8_t* want = x < y ? inside : outside;
       checked++;
@@ -67,7 +55,6 @@ int main(void) {
     id<MTLCommandQueue> queue = [device newCommandQueue];
     if (!queue) return fail("no command queue", nil);
 
-    // The four triangles: corners and colour, each the shader's own or a buffer's.
     struct { const char* name; NSString* vs; NSString* fs; } kinds[4] = {
         {"own corners, own colour", @"tri_vertex_own", @"tri_fragment_own"},
         {"corners from a buffer", @"tri_vertex_buffer", @"tri_fragment_own"},

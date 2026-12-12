@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Read previews and one still from each Camera2 stream of a foreground iDroid app."""
+USAGE = """Read previews and one still from each Camera2 stream of a foreground iDroid app."""
 import argparse
 import json
 import struct
@@ -44,7 +44,7 @@ def check_stream(run_as, name, mode):
             link.terminate()
 
 
-parser = argparse.ArgumentParser(description=__doc__)
+parser = argparse.ArgumentParser(description=USAGE)
 parser.add_argument("--package", default="dev.idroid.panel")
 args = parser.parse_args()
 run_as = ["adb", "shell", "-T", "run-as", args.package]

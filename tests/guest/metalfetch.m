@@ -1,52 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A fragment function that reads the attachment it draws into (framebuffer fetch), as Core
-// Animation's do, checked pixel by pixel.
-//   metalfetch [WIDTH HEIGHT [FORMAT [CELLS [ROUNDS [HEAP [THREE [SURFACE]]]]]]]
-//       FORMAT  the target's MTLPixelFormat (115, RGBA16Float, Core Animation's; 80, BGRA8Unorm)
-//       CELLS   the target is CELLS by CELLS cells; in each, one after another, a rectangle is
-//               filled with a colour of its own and then drawn again by the function that
-//               reads what is there and raises its red by a quarter
-//       HEAP    1: the target is a heap's texture, as Core Animation's are
-//       THREE   1: the pass has three colour attachments, as Core Animation's do: the target,
-//               which it stores, and two it neither loads nor stores (Memoryless, RGBA16Float
-//               and R32Float). One draw writes all three, then each cell's draws read all
-//               three and write all three, a chain inside the pass
-//       SURFACE 1: the target is a texture over an IOSurface, as Core Animation's framebuffer
-//               is (BGRA8Unorm only)
-//       SHORT   1: with THREE, the pass attaches the first two colours only, while the function
-//               still reads all three, as Core Animation's folder backdrops are drawn
-//       OVERLAP 1: each cell's reading draw is two triangles over each other in one draw, which
-//               Metal runs in primitive order: the fetch reads what the earlier fragment of the
-//               same draw wrote
-//       PLAIN   1: the two scratch attachments are Private textures of their own, as Core
-//               Animation's are, in place of Memoryless ones
-//       MIXED   1: between the reading draws, draws of a pipeline that writes colour 0 alone, as
-//               Core Animation's glass backgrounds do in the same pass
-//       NOSEED  1: with THREE, nothing writes the two scratch attachments first: the reading
-//               draws read what the pass does not load, as Core Animation's first draw does.
-//               The seeding draw writes zeros, so the expected pixels do not change where an
-//               unloaded attachment reads as zero (what an Apple GPU answers)
-//       BLEND   1: the reading pipelines blend, as Core Animation's do where a layer's edge is
-//               anti-aliased: colours 0 and 1 take the source plus the destination times one
-//               minus the source's alpha, and the functions write an alpha of one, so what the
-//               pass leaves does not change while the draw both blends and reads in place
-//       READ0   1: with THREE, the reading draws read colour 0 too and raise its red by a 64th,
-//               and every round after the first loads colour 0 in place of clearing it, as Core
-//               Animation's compositing pass loads its framebuffer: colour 0 carries the earlier
-//               rounds' draws. With OVERLAP, each of those draws is two triangles over each other
-//       TILES   K: with READ0, each reading draw is the target in tiles of 8 by 8 pixels, two
-//               triangles each, all of them K times over in one draw: each pixel is covered by K
-//               small triangles far apart in the draw, as a mesh's overlapping edges cover it
-//       DRAWS   N: with THREE, each cell's reading draws are N, in place of 1 to 3: with CELLS 1,
-//               N draws over the whole target in one pass, each reading what the one before left,
-//               as Core Animation's compositing pass draws its folders
-//       ROUNDED 1: a translucent rounded card in each cell, preserving the background outside
-//               its curved boundary through framebuffer fetch (one attachment, no overlap/blend).
-// One render pass (cleared, stored), the scissor set for each draw. Then the target is copied
-// to a texture the CPU reads. Prints the pixels that are not what Metal leaves; "done" where
-// none is.
-// Its shaders are metaltri's file's, carried in the binary.
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
@@ -69,33 +22,14 @@ int main(int argc, char** argv) {
     const BOOL heaped = argc > 6 && atoi(argv[6]);
     const BOOL three = argc > 7 && atoi(argv[7]);
     const BOOL over_surface = argc > 8 && atoi(argv[8]);
-    // SHORT: the pass attaches the first two colours only, while the function reads all three,
-    // as Core Animation's folder backdrops are drawn.
     const BOOL short_pass = argc > 9 && atoi(argv[9]);
-    // OVERLAP: the fetch is one draw of two triangles over each other, which Metal runs in
-    // primitive order, the second reading what the first wrote.
     const BOOL overlap = argc > 10 && atoi(argv[10]);
-    // PLAIN: the two scratch attachments are Private textures of their own, as Core Animation's
-    // are, in place of Memoryless ones.
     const BOOL plain = argc > 11 && atoi(argv[11]);
-    // MIXED: between the reading draws, draws of a pipeline that writes colour 0 alone, as Core
-    // Animation's glass backgrounds do in the same pass.
     const BOOL mixed = argc > 12 && atoi(argv[12]);
-    // NOSEED: no draw writes the two scratch attachments before the reading draws, so the first
-    // read of each is of an attachment the pass does not load, as Core Animation's first draw
-    // reads them. The seeding draw writes zeros, so what the test expects is the same where an
-    // unloaded attachment reads as zero, which is what an Apple GPU answers.
     const BOOL noseed = argc > 13 && atoi(argv[13]);
-    // BLEND: the reading pipelines blend while they read in place, as Core Animation's do at an
-    // anti-aliased edge. The functions write an alpha of one, so one minus it is zero and what
-    // the pass leaves is the source alone: the expected pixels do not change.
     const BOOL blended = argc > 14 && atoi(argv[14]);
-    // READ0: with THREE, the reading draws read and raise colour 0 as well, which rounds after
-    // the first load, as Core Animation's compositing pass loads its framebuffer.
     const BOOL read0 = three && argc > 15 && atoi(argv[15]);
-    // TILES: with READ0, the reading draws are small tiles, each pixel's K times over in one draw.
     const int tiles = read0 && argc > 16 ? atoi(argv[16]) : 0;
-    // DRAWS: each cell's number of reading draws, in place of 1 to 3.
     const int draws_each = three && argc > 17 ? atoi(argv[17]) : 0;
     const BOOL rounded = argc > 18 && atoi(argv[18]);
     if (rounded && (three || overlap || blended)) return fail("ROUNDED takes one attachment, no overlap or blend", nil);
@@ -122,8 +56,6 @@ int main(int argc, char** argv) {
         d.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
         if (!short_pass) d.colorAttachments[2].pixelFormat = MTLPixelFormatR32Float;
       }
-      // The reading pipelines blend, where the mode asks: colour 2 is one channel, whose alpha
-      // the blend factor would read undefined, so it stays unblended.
       const BOOL reading = [fragment hasPrefix:@"fetch"] || [fragment hasPrefix:@"carry"];
       for (int i = 0; blended && reading && i < (three ? 2 : 1); ++i) {
         d.colorAttachments[i].blendingEnabled = YES;
@@ -143,7 +75,6 @@ int main(int argc, char** argv) {
     id<MTLRenderPipelineState> fetch =
         pipeline(three ? (short_pass ? @"carry_three_short" : read0 ? @"carry_three_read0" : @"carry_three")
                        : rounded ? @"fetch_rounded" : @"fetch_fragment");
-    // Writes colour 0 alone, in a pipeline of the pass's three formats.
     id<MTLRenderPipelineState> only0 = mixed ? pipeline(@"tri_fragment_buffer") : nil;
     if (!fill || !fetch || (mixed && !only0)) return 1;
 
@@ -176,7 +107,6 @@ int main(int argc, char** argv) {
     td.storageMode = MTLStorageModeShared;
     id<MTLTexture> copy = [device newTextureWithDescriptor:td];
     if (!target || !copy) return fail("no texture", nil);
-    // The two the pass neither loads nor stores, of Core Animation's formats.
     id<MTLTexture> scratch[2] = {nil, nil};
     if (three) {
       const MTLPixelFormat formats[2] = {MTLPixelFormatRGBA16Float, MTLPixelFormatR32Float};
@@ -197,9 +127,9 @@ int main(int argc, char** argv) {
     float* colour = colours.contents;
     if (three) memset(colour, 0, 16 * cells * cells);
     for (int i = 0; !three && i < cells * cells; ++i) {
-      colour[i * 4] = 0.25f;                              // red: a half after the fetch
-      colour[i * 4 + 1] = (float)(i % 4) * 0.25f;         // green
-      colour[i * 4 + 2] = (float)(i / 4 % 4) * 0.25f;     // blue
+      colour[i * 4] = 0.25f;
+      colour[i * 4 + 1] = (float)(i % 4) * 0.25f;
+      colour[i * 4 + 2] = (float)(i / 4 % 4) * 0.25f;
       colour[i * 4 + 3] = 1;
     }
     id<MTLCommandQueue> queue = [device newCommandQueue];
@@ -216,8 +146,6 @@ int main(int argc, char** argv) {
       id<MTLCommandBuffer> cb = [queue commandBuffer];
       MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
       rp.colorAttachments[0].texture = target;
-      // READ0: each round after the first loads what the one before left, as Core Animation's
-      // compositing pass loads its framebuffer.
       rp.colorAttachments[0].loadAction = read0 && round > 0 ? MTLLoadActionLoad : MTLLoadActionClear;
       rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
       rp.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -227,19 +155,18 @@ int main(int argc, char** argv) {
         rp.colorAttachments[i + 1].storeAction = MTLStoreActionDontCare;
       }
       id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
-      if (three && !noseed) {  // one draw over the whole target, which writes all three attachments
+      if (three && !noseed) {
         [re setRenderPipelineState:fill];
         [re setFragmentBuffer:colours offset:0 atIndex:0];
         [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
       }
       const NSUInteger cw = width / cells, ch = height / cells;
       for (int i = 0; i < cells * cells; ++i) {
-        // The cell's middle: a margin of an eighth stays the clear colour.
         MTLScissorRect r = {(i % cells) * cw + cw / 8, (i / cells) * ch + ch / 8, cw - cw / 4, ch - ch / 4};
         [re setScissorRect:r];
-        if (three) {  // the cell's own number of draws, each reading what the one before left
+        if (three) {
           for (int d = 0; d < (draws_each ? draws_each : 1 + i % 3); ++d) {
-            if (mixed) {  // a draw that writes colour 0 alone, between the reading ones
+            if (mixed) {
               [re setRenderPipelineState:only0];
               [re setFragmentBuffer:colours offset:16 * i atIndex:0];
               [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -284,7 +211,6 @@ int main(int argc, char** argv) {
           const BOOL inside = ix >= cw / 8 && ix < cw / 8 + cw - cw / 4 && iy >= ch / 8 && iy < ch / 8 + ch - ch / 4;
           const int i = (int)(cy * cells + cx);
           const int draws = draws_each ? draws_each : 1 + i % 3;
-          // Each fetch draw raises red by a quarter: twice where its two triangles overlap.
           const float red = overlap ? 0.75f : 0.5f;
           float want[4] = {inside ? red : 0, inside ? colour[i * 4 + 1] : 0, inside ? colour[i * 4 + 2] : 0, 1};
           if (rounded && inside) {
@@ -302,10 +228,8 @@ int main(int argc, char** argv) {
             want[0] = inside ? draws * 0.125f : 0;
             want[1] = 0;
             want[2] = short_pass ? -1 : inside ? draws * 0.25f : 0;
-            // The colour-0-only draws overwrite colour 0, so only colours 1 and 2 carry the
-            // chain; colour 0 is what the last fetch wrote from them.
             if (mixed) want[0] = inside ? draws * 0.125f : 0;
-            if (read0) {  // colour 0's red carries every round's draws; its green and blue are the chain's
+            if (read0) {
               const float steps = draws * (tiles ? tiles : overlap ? 2 : 1);
               want[0] = inside ? (round + 1) * steps / 64.0f : 0;
               want[1] = inside ? fminf(1, steps * 0.125f) : 0;
@@ -326,7 +250,6 @@ int main(int argc, char** argv) {
             got[0] = p[2] / 255.0f, got[1] = p[1] / 255.0f, got[2] = p[0] / 255.0f, got[3] = p[3] / 255.0f;
           }
           BOOL wrong = NO;
-          // want[c] of -1: a channel the mode leaves undefined.
           for (int c = 0; c < 4; ++c)
             wrong |= want[c] >= 0 && !(got[c] > want[c] - 0.01f && got[c] < want[c] + 0.01f);
           if (!wrong) continue;

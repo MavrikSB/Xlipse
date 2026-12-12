@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Times the kernel's basic operations, to compare places ikernel runs (as adb's shell
-// user, inside the Android app) and builds of it (scripts/bench-compare.py): milliseconds
-// for a fixed count of each.
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -20,8 +17,6 @@ static double now_ms(void) {
   return (double)mach_absolute_time() * tb.numer / tb.denom / 1e6;
 }
 static void* nothing(void* a) { return a; }
-// A workload that fails returns sooner than one that works: no timing is printed for it, and
-// no "done" (scripts/bench-compare.py takes neither for a result).
 static void must(int ok, const char* what, int i) {
   if (ok) return;
   printf("FAILED %s (round %d)\n", what, i);
@@ -29,7 +24,7 @@ static void must(int ok, const char* what, int i) {
 }
 
 int main(int argc, char** argv) {
-  if (argc > 1) {  // bench N: only N kernel entries (to profile the trap path)
+  if (argc > 1) {
     long n = atol(argv[1]);
     double t0 = now_ms();
     for (long i = 0; i < n; ++i) getppid();
@@ -44,8 +39,6 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 50000; ++i) {
     mach_port_t p = MACH_PORT_NULL;
     must(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p) == KERN_SUCCESS, "mach_port_allocate", i);
-    // Not mach_port_destroy: ikernel does not answer that call (MIG 3205) yet, so it timed
-    // an error and left every port behind.
     must(mach_port_destruct(mach_task_self(), p, 0, 0) == KERN_SUCCESS, "mach_port_destruct", i);
   }
   printf("%-26s %10.2f ms\n", "port alloc+destruct x50000", now_ms() - t);

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// P0 probe: what the host lets a fork-per-process, native-execution XNU personality do.
-// Build: $NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android33-clang -O2 -static p0probe.c
 #define _GNU_SOURCE
 #include <errno.h>
 #include <linux/filter.h>
@@ -55,8 +53,7 @@ static void probe_isa(void) {
   PROBE("dotprod sdot", ".arch armv8.2-a+dotprod\n sdot v0.4s, v1.16b, v2.16b" ::: "v0");
   PROBE("tpidrro_el0 read", "mrs %0, tpidrro_el0" : "=r"(w));
   PROBE("cntvct_el0 read", "mrs %0, cntvct_el0" : "=r"(w));
-  // Turn the address keys off (Linux 5.13+): authentication then passes unsigned pointers.
-  int k = prctl(60 /* PR_PAC_SET_ENABLED_KEYS */, 0xf, 0, 0, 0);
+  int k = prctl(60 , 0xf, 0, 0, 0);
   printf("PAC keys disabled: %s\n", k == 0 ? "ok" : strerror(errno));
   if (k == 0) {
     w = (uint64_t)p;
@@ -67,7 +64,6 @@ static void probe_isa(void) {
   }
 }
 
-// seccomp: trap svc issued from [lo, hi) — the guest range — and pass the host's own.
 static volatile int sigsys_seen;
 static volatile long sigsys_nr;
 static void on_sys(int sig, siginfo_t *si, void *uc) {
@@ -75,18 +71,17 @@ static void on_sys(int sig, siginfo_t *si, void *uc) {
   sigsys_seen = 1;
   sigsys_nr = si->si_syscall;
   ucontext_t *u = uc;
-  u->uc_mcontext.regs[0] = 42;  // the "XNU" answer
+  u->uc_mcontext.regs[0] = 42;
 }
 
 static int probe_seccomp(void) {
-  // A guest code page at a fixed iOS-like address.
   void *code = mmap((void *)0x100000000ul, 0x4000, PROT_READ | PROT_WRITE | PROT_EXEC,
                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
   if (code != (void *)0x100000000ul) { printf("  guest code map failed: %s\n", strerror(errno)); return 1; }
   uint32_t *c = code;
-  c[0] = 0xd2800030;  // mov x16, #1   (Darwin: exit; x16 holds the number)
-  c[1] = 0xd4001001;  // svc #0x80
-  c[2] = 0xd65f03c0;  // ret
+  c[0] = 0xd2800030;
+  c[1] = 0xd4001001;
+  c[2] = 0xd65f03c0;
   __builtin___clear_cache((char *)c, (char *)(c + 3));
 
   uint64_t lo = 0x100000000ul, hi = 0x1000000000ul;
@@ -113,17 +108,14 @@ static int probe_seccomp(void) {
 }
 
 static void probe_memory(void) {
-  // Reserve the iOS user range the loader will use (4 GiB .. 64 GiB).
   void *r = mmap((void *)0x200000000ul, 0xE00000000ul, PROT_NONE,
                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
   printf("  reserve 8..64 GiB: %s\n", r == (void *)0x200000000ul ? "ok" : strerror(errno));
   if (r == (void *)0x200000000ul) munmap(r, 0xE00000000ul);
-  // Reserve at the dyld shared cache base.
   void *sc = mmap((void *)0x180000000ul, 0x40000000ul, PROT_NONE,
                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
   printf("  reserve shared cache base 0x180000000: %s\n", sc == (void *)0x180000000ul ? "ok" : strerror(errno));
 
-  // memfd shared across fork, at the same address in both, with a cross-process futex.
   int fd = (int)syscall(SYS_memfd_create, "kernel-arena", 0);
   if (fd < 0) { printf("  memfd_create: %s\n", strerror(errno)); return; }
   ftruncate(fd, 1 << 20);
@@ -133,7 +125,7 @@ static void probe_memory(void) {
   if (pid == 0) {
     a[1] = 0xC0FFEE;
     __atomic_store_n(&a[0], 1, __ATOMIC_RELEASE);
-    syscall(SYS_futex, a, FUTEX_WAKE, 1, 0, 0, 0);  // shared futex (no _PRIVATE)
+    syscall(SYS_futex, a, FUTEX_WAKE, 1, 0, 0, 0);
     _exit(0);
   }
   while (__atomic_load_n(&a[0], __ATOMIC_ACQUIRE) == 0) syscall(SYS_futex, a, FUTEX_WAIT, 0, 0, 0, 0);

@@ -11,22 +11,16 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-// The device ikernel answers as (kernel/identity.h), where the root's firmware is not the
-// phone's: the device tree's model, board and target type, the system version of the root,
-// and the panel. A phone's root has no such file, and ikernel answers as it always has.
 const identityFile = "identity"
 
 const phoneModel = "iPhone14,7"
 
-// The built-in panels, in pixels and pixels an inch, by model (Apple's published sizes).
 var panels = map[string][3]int{
-	"Watch7,1": {352, 430, 326}, "Watch7,3": {352, 430, 326}, // Series 9, 41 mm
-	"Watch7,2": {396, 484, 326}, "Watch7,4": {396, 484, 326}, // Series 9, 45 mm
-	"Watch7,5": {410, 502, 338}, // Ultra 2
+	"Watch7,1": {352, 430, 326}, "Watch7,3": {352, 430, 326},
+	"Watch7,2": {396, 484, 326}, "Watch7,4": {396, 484, 326},
+	"Watch7,5": {410, 502, 338},
 }
 
-// writeIdentity writes or removes the identity beside the registry in dir, which is
-// System/Library/Caches/idroid of a root (or of a directory with nothing else in it).
 func writeIdentity(dir string, dt *dtNode) error {
 	path := filepath.Join(dir, identityFile)
 	m, _ := dt.prop("model")

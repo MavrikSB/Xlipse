@@ -164,9 +164,6 @@
     <string name="settings_frame_rate">iOS 帧率</string>
     <string name="settings_frame_rate_fastest">最快：最高可达本机屏幕刷新率（120 Hz），重度模糊时帧率不稳。下次启动 iOS 时生效</string>
     <string name="settings_frame_rate_steady">稳定 60：帧间隔均匀，GPU 负担减半，发热更少。下次启动 iOS 时生效</string>
-    <string name="settings_fast_link">快速管线链接（实验性）</string>
-    <string name="settings_fast_link_off">关：每个新界面的 GPU 管线完整编译。下次启动 iOS 时生效</string>
-    <string name="settings_fast_link_on">开：新的 GPU 管线由 Xclipse 已编译的着色器片段链接而成，新界面的卡顿更少。如果有内容绘制错误，请关闭。下次启动 iOS 时生效</string>
     <string name="settings_gpu_paths">Xclipse GPU 路径（实验性）</string>
     <string name="settings_gpu_paths_off">关：安全路径，Core Animation 的预编译管线和 SwiftUI 的 GPU 绘制保持关闭。下次启动 iOS 时生效</string>
     <string name="settings_gpu_paths_reverted">iOS 无法在 Xclipse GPU 路径上绘制：已自动关闭，iOS 正在重启</string>

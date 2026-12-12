@@ -200,20 +200,14 @@ and shapes show, but which it writes only as gpu-host ends.
 | --- | --- | --- |
 | gpu-host, with `-v` as the app runs it, has the library write its counts every 10 s (`rvg_write_counts`): surface copies and their bytes, the shapes' copies, the GPU's time a frame and the CPU time of its threads by role | here | A log then shows where a pass's time goes. |
 
-## 0.5-xlipse13
+## 0.5-xlipse13 and 0.5-xlipse14
 
-The 0.5-xlipse12 counters put the stutters on the driver's pipeline creates: 2.2 s of them on a
-boot whose cache was warm (241 pipelines, about 9 ms each, with draws waiting up to 150 ms), and
-7.3 s with the Xclipse GPU paths on (507 pipelines, draws waiting up to 480 ms). The Xclipse 940
-links graphics pipeline libraries fast.
-
-| Change | Source | Why |
-| --- | --- | --- |
-| Settings → Fast pipeline linking (off at first): gpu-host starts with `RVG_FAST_LINK=1`, and the runtime links each render pipeline of dynamic rendering from four libraries it keeps (vertex input, pre-rasterization, fragment shader, fragment output), a stage by the SHA-256 of its words, so a shader compiled for one state is not compiled again for the next. A refused library or link makes the pipeline whole; eight refusals turn it off for the boot | `gpu/patches/metal2vulkan/0040`, `gpu/patches/reims-vgpu/0022` | Fewer and shorter stalls the first time each screen draws. |
-
-Checked on an RTX 3050 (NVIDIA 1.4.357) with the runtime's device tests forced through the
-libraries: every test that made a pipeline drew every texel right, its own target's feedback
-loop read and an output read past the fragment function's inputs among them. Not yet on an S24.
+0.5-xlipse13 added Settings → Fast pipeline linking: metal2vulkan linked render pipelines from
+graphics pipeline libraries (`VK_EXT_graphics_pipeline_library`) to cut the driver's pipeline
+creates. It passed the runtime's device tests on an RTX 3050, but on the S24 (Xclipse 940) it
+froze the phone to a black screen. 0.5-xlipse14 removes it whole: the switch, its strings and
+both GPU patches. The setting's file a 0.5-xlipse13 left behind (`ios-fast-link`) is read by
+nothing now.
 
 ## Build
 

@@ -164,9 +164,6 @@
     <string name="settings_frame_rate">iOS frame rate</string>
     <string name="settings_frame_rate_fastest">Fastest: up to this screen\'s top rate (120 Hz); heavy blurs come unevenly. Applies at iOS\'s next start</string>
     <string name="settings_frame_rate_steady">Steady 60: even frames, half the GPU\'s work, cooler. Applies at iOS\'s next start</string>
-    <string name="settings_fast_link">Fast pipeline linking (experimental)</string>
-    <string name="settings_fast_link_off">Off: each new screen\'s GPU pipelines are compiled whole. Applies at iOS\'s next start</string>
-    <string name="settings_fast_link_on">On: new GPU pipelines are linked from shader pieces the Xclipse already compiled, so new screens stutter less. If anything draws wrong, turn it off. Applies at iOS\'s next start</string>
     <string name="settings_gpu_paths">Xclipse GPU paths (experimental)</string>
     <string name="settings_gpu_paths_off">Off: the safe paths; Core Animation\'s precompiled pipelines and SwiftUI\'s GPU drawing stay off. Applies at iOS\'s next start</string>
     <string name="settings_gpu_paths_reverted">iOS could not draw on the Xclipse GPU paths: they are off now, and iOS restarts</string>

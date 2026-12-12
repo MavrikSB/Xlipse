@@ -1,39 +1,41 @@
-# Xlipse 0.5-xlipse13
+# Xlipse 0.5-xlipse14
 
-An experimental fix for the stutter when a screen opens for the first time.
+A fix for 0.5-xlipse13: its experimental "Fast pipeline linking" switch could freeze the phone. It is gone.
 
 ## What's new
 
-- **New "Fast pipeline linking" switch (experimental, off by default).** Every new screen makes the GPU build drawing pipelines, and on the Xclipse each one took about 9 ms. On a single boot that added up to 2 to 7 seconds of compiling. With the switch on, the GPU links new pipelines from shader pieces it already compiled, so opening new screens stutters less. Turn it on in Settings, start iOS, and if anything draws wrong, turn it off again.
+- **Removed "Fast pipeline linking".** With it on, the S24 could freeze to a black screen. It is removed from Settings and from the GPU code, so it can no longer turn on.
+- Everything else is as in 0.5-xlipse12: Liquid Glass and Motion switches, Steady 60, iPhone-like haptics.
 - **Tip for more speed:** Settings → Display → Interface size 346, and keep Xclipse GPU paths off.
 
 ## Install
 
-1. Download `Xlipse-0.5-xlipse13.apk` below and open it on your phone.
-2. It updates Xlipse in place; iOS and your data stay.
-3. Turn on Settings → Fast pipeline linking, then start iOS.
+1. If your phone is frozen on a black screen, hold the side button and volume down for about 10 seconds to restart it.
+2. Download `Xlipse-0.5-xlipse14.apk` below and install it from your file manager **before** opening Xlipse. Xlipse starts iOS as soon as it opens.
+3. It updates Xlipse in place; iOS and your data stay.
 
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
-Please share your logs from Settings → Share logs after trying it.
+If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.5-xlipse13
+# Xlipse 0.5-xlipse14
 
-针对首次打开界面时卡顿的实验性修复。
+修复 0.5-xlipse13：其实验性的“快速管线链接”开关可能导致手机卡死，现已移除。
 
 ## 新功能
 
-- **新增“快速管线链接”开关（实验性，默认关闭）。** 每个新界面都需要 GPU 构建绘制管线，在 Xclipse 上每条约需 9 毫秒，一次启动累计编译 2 到 7 秒。开启后，GPU 会用已编译的着色器片段链接新管线，打开新界面时卡顿更少。在设置中开启后启动 iOS；如有内容绘制错误，请再次关闭。
+- **移除“快速管线链接”。** 开启后 S24 可能卡死并黑屏。它已从设置和 GPU 代码中移除，不会再被开启。
+- 其他内容与 0.5-xlipse12 相同：液态玻璃和动态效果开关、稳定 60、接近 iPhone 的触感反馈。
 - **提速建议：** 设置 → 显示 → 界面尺寸设为 346，并保持 Xclipse GPU 路径关闭。
 
 ## 安装
 
-1. 下载下方的 `Xlipse-0.5-xlipse13.apk` 并在手机上打开。
-2. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
-3. 开启设置 → 快速管线链接，然后启动 iOS。
+1. 如果手机卡在黑屏，请同时按住侧边键和音量减键约 10 秒重启手机。
+2. 下载下方的 `Xlipse-0.5-xlipse14.apk`，并在打开 Xlipse **之前**通过文件管理器安装。Xlipse 一打开就会启动 iOS。
+3. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
 
 需要搭载 Exynos 芯片和 Xclipse GPU 的三星手机（Exynos 2200、2400/2400e、2500、2600）。在其他手机上 Xlipse 无法启动。
 
-试用后请在设置 → 分享日志中分享你的日志。
+如有问题，请在设置 → 分享日志中分享你的日志。

@@ -28,7 +28,6 @@ final class Gpu {
     private static final String WATCH_BUNDLE = "assets/gpu-watch/reims-graphics.bundle/";
     private static final String MAC_BUNDLE = "assets/gpu-mac/reims-graphics.bundle/";
     static final String HOST = "libgpuhost.so";
-    private static final String FAST_LINK = "ios-fast-link";
     static final String[] PROGRAMS = {HOST, "libreims_vgpu_compile.so", "libidroidrelay.so"};
 
     private Gpu() { }
@@ -131,7 +130,6 @@ final class Gpu {
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
         b.environment().put("HOME", dir.getPath());
         if (small) b.environment().put("M2V_SMALL_FLOOR", "1");
-        if (new File(dir.getParentFile(), FAST_LINK).exists()) b.environment().put("RVG_FAST_LINK", "1");
         b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
         return b.start();
     }
@@ -212,14 +210,6 @@ final class Gpu {
 
     static void setSteady(Context c, boolean on) {
         keep(new File(c.getFilesDir(), "ios-fastest"), !on);
-    }
-
-    static boolean fastLink(Context c) {
-        return new File(c.getFilesDir(), FAST_LINK).exists();
-    }
-
-    static void setFastLink(Context c, boolean on) {
-        keep(new File(c.getFilesDir(), FAST_LINK), on);
     }
 
     static boolean feedbackPaths(Context c) {

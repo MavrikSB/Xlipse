@@ -3,15 +3,10 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
@@ -27,12 +22,13 @@ import java.io.InputStream;
 public final class SettingsActivity extends Activity {
     private enum Page { MAIN, ABOUT, LICENSES, TEXT }
 
-    private static final int WHITE = 0xFFF5F5F7, GREY = 0xFF8E8E93, GREEN = 0xFF3DDC84, RED = 0xFFFF453A,
-            CARD = 0xFF1C1C1E, LINE = 0xFF38383A;
+    private Ui ui;
+    private int WHITE, GREY, GREEN, RED;
     static final String SOURCE = "https://github.com/" + UpdateCheck.REPO;
 
     private Page page = Page.MAIN;
     private String textAsset;
+    private String hint;
     private TextView back, title;
     private LinearLayout body;
     private ScrollView scroll;
@@ -61,9 +57,14 @@ public final class SettingsActivity extends Activity {
         super.onCreate(saved);
         if (UnsupportedActivity.turnAway(this)) return;
         WindowBrightness.apply(this);
+        ui = new Ui(this);
+        WHITE = ui.textPrimary;
+        GREY = ui.textSecondary;
+        GREEN = ui.ok;
+        RED = ui.error;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(ui.bg);
         root.setFitsSystemWindows(true);
 
         LinearLayout bar = new LinearLayout(this);
@@ -74,6 +75,7 @@ public final class SettingsActivity extends Activity {
         back.setTextSize(34);
         back.setTextColor(GREEN);
         back.setPadding(dp(8), 0, dp(12), dp(4));
+        back.setContentDescription(getString(R.string.back));
         back.setOnClickListener(v -> goBack());
         bar.addView(back);
         title = new TextView(this);
@@ -90,6 +92,7 @@ public final class SettingsActivity extends Activity {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16), dp(8), dp(16), dp(24));
         scroll.addView(body);
+        ui.column(body);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
 
@@ -129,6 +132,7 @@ public final class SettingsActivity extends Activity {
 
     private void go(Page p) {
         page = p;
+        hint = null;
         render();
         scroll.scrollTo(0, 0);
     }
@@ -147,15 +151,6 @@ public final class SettingsActivity extends Activity {
     private void main() {
         title.setText(R.string.settings_title);
         LinearLayout g = group(null);
-        if (Device.current(this) == Device.PHONE) {
-            row(g, getString(R.string.nav_title), getString(R.string.nav_detail), v -> {
-                startActivity(new android.content.Intent(this, MainActivity.class)
-                        .setAction(GuestQuickActions.ACTION)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
-            });
-        }
         updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
         if (checking) updateDetail.setText(R.string.update_checking);
         g = group(getString(R.string.settings_device));
@@ -174,14 +169,21 @@ public final class SettingsActivity extends Activity {
         if (current == Device.PHONE && MainActivity.hasPip(this)) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             boolean on = prefs.getBoolean(MainActivity.PIP, false);
-            row(g, getString(R.string.settings_pip), getString(on ? R.string.settings_pip_on : R.string.settings_pip_off),
-                    v -> { prefs.edit().putBoolean(MainActivity.PIP, !on).apply(); render(); });
+            ui.switchRow(g, getString(R.string.settings_pip),
+                    getString(on ? R.string.settings_pip_on : R.string.settings_pip_off, current.words(current.kind)), on,
+                    (button, checked) -> {
+                        prefs.edit().putBoolean(MainActivity.PIP, checked).apply();
+                        button.post(this::render);
+                    });
         }
         if (current == Device.WATCH) {
             boolean on = BatteryLink.watchOnCharger(this);
-            row(g, getString(R.string.settings_watch_charger),
-                    getString(on ? R.string.settings_watch_charger_on : R.string.settings_watch_charger_off),
-                    v -> { BatteryLink.setWatchOnCharger(this, !on); go(Page.MAIN); });
+            ui.switchRow(g, getString(R.string.settings_watch_charger),
+                    getString(on ? R.string.settings_watch_charger_on : R.string.settings_watch_charger_off), on,
+                    (button, checked) -> {
+                        BatteryLink.setWatchOnCharger(this, checked);
+                        button.post(this::render);
+                    });
         }
         if (current == Device.PHONE) {
             boolean camera = GuestFiles.cameraOn(this);
@@ -204,19 +206,31 @@ public final class SettingsActivity extends Activity {
                     v -> chooseDisplay(prefs, display, true));
             row(screen, getString(R.string.phone_quality), display.scale + "× · " + display.mode(),
                     v -> chooseDisplay(prefs, display, false));
+            ui.footer(screen, hint != null ? hint : getString(R.string.display_next_boot));
         }
         g = group(getString(R.string.panel_brightness));
         android.widget.SeekBar brightness = new android.widget.SeekBar(this);
         android.widget.Switch follow = WindowBrightness.controls(this, null, brightness);
-        follow.setTextColor(Color.WHITE);
-        follow.setPadding(dp(16), 0, dp(16), 0);
-        follow.setMinHeight(dp(48));
-        brightness.setMinimumHeight(dp(48));
-        g.addView(follow);
-        g.addView(brightness);
+        follow.setText(null);
+        ui.controlRow(g, getString(R.string.panel_brightness_follow), null, follow, null);
+        LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        bar.leftMargin = bar.rightMargin = dp(16);
+        bar.bottomMargin = dp(12);
+        g.addView(brightness, bar);
+        if (Device.current(this) == Device.PHONE) {
+            LinearLayout guest = group(null);
+            row(guest, getString(R.string.nav_title), getString(R.string.nav_detail), v -> {
+                startActivity(new android.content.Intent(this, MainActivity.class)
+                        .setAction(GuestQuickActions.ACTION)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            });
+            if (GuestClipboard.hasHelper(this))
+                row(guest, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
+        }
         g = group(null);
-        if (Device.current(this) == Device.PHONE && GuestClipboard.hasHelper(this))
-            row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);
@@ -261,15 +275,11 @@ public final class SettingsActivity extends Activity {
             PhoneDisplay mode = zoom ? new PhoneDisplay(n, current.scale) : new PhoneDisplay(current.points, n);
             labels[i] = zoom ? getString(R.string.phone_points, n) : n + "× · " + mode.mode();
         }
-        new android.app.AlertDialog.Builder(this)
-                .setTitle(zoom ? R.string.phone_zoom : R.string.phone_quality)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    prefs.edit().putInt(zoom ? PhoneDisplay.WIDTH : PhoneDisplay.SCALE, choices[which]).apply();
-                    dialog.dismiss();
-                    render();
-                    android.widget.Toast.makeText(this, R.string.phone_next_boot, android.widget.Toast.LENGTH_LONG).show();
-                })
-                .setNegativeButton(android.R.string.cancel, null).show();
+        ui.choose(getString(zoom ? R.string.phone_zoom : R.string.phone_quality), labels, checked, which -> {
+            prefs.edit().putInt(zoom ? PhoneDisplay.WIDTH : PhoneDisplay.SCALE, choices[which]).apply();
+            hint = getString(R.string.phone_next_boot);
+            render();
+        });
     }
 
     private void about() {
@@ -427,75 +437,23 @@ public final class SettingsActivity extends Activity {
     }
 
     private int dp(float v) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+        return ui.dp(v);
     }
 
     private TextView label(LinearLayout parent, CharSequence s, float sp, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(sp);
-        t.setTextColor(color);
-        t.setLineSpacing(0, 1.15f);
-        parent.addView(t);
-        return t;
+        return ui.label(parent, s, sp, color);
     }
 
     private void paragraph(CharSequence s) {
-        TextView t = label(body, s, 14, GREY);
-        t.setPadding(dp(4), dp(16), dp(4), 0);
+        ui.paragraph(body, s);
     }
 
     private LinearLayout group(String heading) {
-        if (heading != null) {
-            TextView h = label(body, heading.toUpperCase(java.util.Locale.getDefault()), 13, GREY);
-            h.setPadding(dp(16), dp(24), dp(16), 0);
-        }
-        LinearLayout g = new LinearLayout(this);
-        g.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
-        bg.setCornerRadius(dp(12));
-        g.setBackground(bg);
-        g.setClipToOutline(true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(heading != null ? 8 : 20);
-        body.addView(g, lp);
-        return g;
+        return ui.card(body, heading);
     }
 
     private TextView row(LinearLayout group, String label, String detail, View.OnClickListener click) {
-        if (group.getChildCount() > 0) {
-            View line = new View(this);
-            line.setBackgroundColor(LINE);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
-            lp.leftMargin = dp(16);
-            group.addView(line, lp);
-        }
-        LinearLayout r = new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(16), dp(12), dp(12), dp(12));
-        r.setMinimumHeight(dp(52));
-        r.setBackground(ripple());
-        r.setOnClickListener(click);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        label(texts, label, 17, WHITE);
-        TextView d = detail != null ? label(texts, detail, 13, GREY) : null;
-        r.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        TextView chevron = new TextView(this);
-        chevron.setText("›");
-        chevron.setTextSize(22);
-        chevron.setTextColor(GREY);
-        chevron.setPadding(dp(8), 0, 0, dp(2));
-        r.addView(chevron);
-        group.addView(r);
-        return d;
-    }
-
-    private Drawable ripple() {
-        return new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null,
-                new android.graphics.drawable.ColorDrawable(Color.WHITE));
+        return ui.row(group, label, detail, click);
     }
 
     private boolean hasAsset(String name) {

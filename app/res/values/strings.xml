@@ -163,11 +163,11 @@
     <string name="settings_gpu_paths_reverted">iOS could not draw on the Xclipse GPU paths: they are off now, and iOS restarts</string>
     <string name="settings_gpu_paths_on">On: Core Animation\'s precompiled pipelines and SwiftUI\'s GPU drawing, through the Xclipse\'s attachment feedback loop. If iOS cannot draw this way, Xlipse turns it off and restarts iOS. Applies at iOS\'s next start</string>
     <string name="settings_pip">Picture-in-picture</string>
-    <string name="settings_pip_on">On: show the iPhone in a small window when you go Home on Android</string>
-    <string name="settings_pip_off">Off: send the iPhone to the background when you go Home on Android</string>
+    <string name="settings_pip_on">Show the %1$s in a small window when you go Home on Android</string>
+    <string name="settings_pip_off">Send the %1$s to the background when you go Home on Android</string>
     <string name="settings_watch_charger">Watch on its charger</string>
-    <string name="settings_watch_charger_on">On: it charges with this phone, and shows Nightstand mode when left alone</string>
-    <string name="settings_watch_charger_off">Off: on the wrist, running on its battery</string>
+    <string name="settings_watch_charger_on">Charges with this phone, and shows Nightstand mode when left alone</string>
+    <string name="settings_watch_charger_off">On the wrist, running on its battery</string>
     <string name="settings_device_busy">A firmware is being downloaded or installed. Pause it or let it finish first.</string>
     <string name="settings_feedback">Report a problem</string>
     <string name="settings_feedback_detail">On GitHub: a bug report, a question or an idea</string>

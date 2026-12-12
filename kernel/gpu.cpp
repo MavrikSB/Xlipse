@@ -81,6 +81,23 @@ int g_nkept = 0;
 Record g_record;
 std::vector<uint8_t> g_info;
 
+constexpr uint32_t kSurfaceRowsLeast = 64;
+constexpr uint32_t kSurfaceRowsMost = 4096;
+constexpr uint32_t kDeviceInfoVersion = 3;
+constexpr size_t kDeviceInfoRowAlignmentAt = 0x454;
+uint32_t g_surface_rows = kSurfaceRowsLeast;
+
+uint32_t row_alignment_of(const std::vector<uint8_t>& info, uint32_t info_size) {
+  uint32_t version = 0, host = 0;
+  if (info_size < kDeviceInfoRowAlignmentAt + sizeof host || info.size() < info_size) return kSurfaceRowsLeast;
+  memcpy(&version, info.data(), sizeof version);
+  memcpy(&host, info.data() + kDeviceInfoRowAlignmentAt, sizeof host);
+  const bool power = host != 0 && (host & (host - 1)) == 0;
+  if (version != kDeviceInfoVersion || !power || host <= kSurfaceRowsLeast || host > kSurfaceRowsMost)
+    return kSurfaceRowsLeast;
+  return host;
+}
+
 struct Table {
   shm::Lock lock;
   int32_t holder[kContexts];
@@ -125,6 +142,10 @@ bool adopt(const char* from, const std::vector<uint8_t>& bytes) {
   g_record = r;
   g_info.assign(bytes.begin() + sizeof r, bytes.end());
   g_present = true;
+  g_surface_rows = row_alignment_of(g_info, r.device_info_size);
+  if (g_surface_rows > kSurfaceRowsLeast)
+    logf("ikernel: IOSurface aligns the bytes per row and plane offsets it works out to %u, as the "
+         "GPU's host takes linear images in place", g_surface_rows);
   return true;
 }
 
@@ -417,6 +438,8 @@ bool use_host(const char* socket_path) {
 }
 
 bool present() { return g_present; }
+
+uint32_t surface_row_alignment() { return g_surface_rows; }
 
 void keep_from(const char* program) {
   if (g_nkept < kMaxKept) snprintf(g_kept[g_nkept++], sizeof g_kept[0], "%s", program);

@@ -1,4 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#000000</color>
+
+    <color name="bg">#FF000000</color>
+    <color name="card">#FF1C1C1E</color>
+    <color name="line">#FF38383A</color>
+    <color name="text_primary">#FFF5F5F7</color>
+    <color name="text_secondary">#FF8E8E93</color>
+    <color name="accent">#FF3DDC84</color>
+    <color name="ok">#FF3DDC84</color>
+    <color name="warn">#FFFFB340</color>
+    <color name="error">#FFFF453A</color>
+
+    <color name="glass_top">#F0434A57</color>
+    <color name="glass_bottom">#F51C1E27</color>
+    <color name="glass_line">#77FFFFFF</color>
 </resources>

@@ -43,6 +43,7 @@ struct Start {
   bool has_base_mask = false;
   cpu_set_t base_mask{};
   int base_nice = 0;
+  uint32_t sigmask = 0;
 };
 void park_until_request(Worker* w);
 bool wq_start_regs(Worker* w, uint32_t flags, GuestRegs* r);
@@ -55,6 +56,7 @@ void* host_thread_main(void* arg) {
     if (!s.worker) cpu_topo::apply_tier(1);
   }
   ThreadHost* th = thread_prepare();
+  guest_signals_set_mask(th, s.sigmask);
   th->thread_port = s.port;
   ILOG(kTrap, "  thread port %#x is host tid %d", s.port, th->host_tid);
   auto set_port_slot = [&](const GuestRegs& r) {
@@ -383,6 +385,7 @@ void kevent_request(bool manager) {
 void spawn(const GuestRegs& r, uint32_t port) {
   auto* s = new Start{r, port};
   s->has_base_mask = cpu_topo::capture_baseline(&s->base_mask, &s->base_nice);
+  if (ThreadHost* cur = current_thread()) s->sigmask = cur->guest_sigmask;
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);

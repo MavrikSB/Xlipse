@@ -455,7 +455,10 @@ void patch_shared_cache_fast_svc() {
                 word_patches.emplace_back(saddr + i * 4, kMovFromXzr | (insn & 31u));
                 ++total_tpidr;
               } else if (do_svc && insn == kSvcInsn && i + 1 < nw && is_safe_svc_next(w[i + 1])) {
-                svc_sites.push_back(saddr + i * 4);
+                uint32_t prev = i > 0 ? w[i - 1] : 0;
+                bool skip_fast = (prev == 0xD2801710u || prev == 0x52801710u ||
+                                  prev == 0xD2800010u || prev == 0x52800010u);
+                if (!skip_fast) svc_sites.push_back(saddr + i * 4);
               }
             }
           }

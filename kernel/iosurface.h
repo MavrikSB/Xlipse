@@ -21,6 +21,8 @@ struct Props {
   Plane planes[4];
 };
 
+bool layout(Props& p);
+
 void init();
 void reset();
 void reset_after_fork();

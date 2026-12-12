@@ -41,5 +41,6 @@ bool present_surface(uint32_t surface, bool* copied = nullptr, uint64_t since_ns
 bool surface_ram(int* fd, uint64_t* size);
 void surface_lock(uint32_t id, bool read_only);
 bool surface_gone(uint32_t id);
+uint32_t surface_row_alignment();
 
 }

@@ -91,6 +91,7 @@ struct Proc {
   int32_t asid;
   bool task_gone;
   bool sandboxed;
+  uint32_t child_exited;
   char container[512];
 };
 
@@ -324,6 +325,7 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   th->call_state = 0;
   th->suspend_count = 0;
   th->stopped = 0;
+  guest_signals_on_exec(th);
 
   uint64_t lo, hi;
   uint64_t sp = loader::build_stack(exe, path_buf, argc, argv, envp, &lo, &hi, th->thread_port);
@@ -352,6 +354,8 @@ void on_exit(int status) {
     shm::Hold h(g->lock);
     self().status = status;
     self().exited = true;
+    if (Proc* parent = by_pid(self().ppid))
+      __atomic_store_n(&parent->child_exited, 1, __ATOMIC_RELEASE);
   }
   shm::wake_all(&g->events);
   torch::on_process_exit();
@@ -462,7 +466,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       memcpy(&spawn_pgroup, reinterpret_cast<uint8_t*>(attr) + 12, 4);
     }
   }
-  (void)sigmask;
   bool setexec = flags & 0x40;
   const bool want_setpgroup = (flags & 0x02) && !(flags & 0x400);
   if (want_setpgroup) {
@@ -527,6 +530,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       snprintf(self().container, sizeof self().container, "%s", spawn_container);
     }
   } else {
+    if (guest_sigchld_autoreap()) reap_auto_reaped_children();
     shm::Hold h(g->lock);
     pslot = -1;
     for (int k = 0; k < kMaxProcs; ++k)
@@ -631,6 +635,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     iosurface::reset_after_fork();
     iokit::reset_after_fork();
     trap::reset_sync_after_fork();
+    guest_signals_on_fork(current_thread());
   }
   bool keep[1025] = {};
   if (fa) {
@@ -674,15 +679,17 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   if (flags & 0x400) (void)proc::setsid();
   else if (want_setpgroup && !setexec) (void)proc::setpgid(0, spawn_pgroup);
   if (flags & 0x04) {
-    for (int dsig : {13 , 18 , 21 , 22 }) {
-      if (sigdefault & (1u << (dsig - 1))) signal(darwin_signal_to_linux(dsig), SIG_DFL);
-    }
+    guest_signals_reset_default(sigdefault);
+  }
+  if (flags & 0x08) {
+    guest_signals_set_mask(current_thread(), sigmask);
   }
   if (setexec) note_exec();
   exec_image(gpath, argv, envp);
 }
 
 trap::Sys fork() {
+  if (guest_sigchld_autoreap()) reap_auto_reaped_children();
   int32_t pid;
   int slot, pslot = -1;
   {
@@ -741,6 +748,7 @@ trap::Sys fork() {
     th->host_tid = static_cast<int32_t>(gettid());
     th->thread_port = ipc::kobject_port(mig::Kobj::kThread, 0);
     th->reply_port = 0;
+    guest_signals_on_fork(th);
   }
   return trap::Sys::ok(static_cast<uint64_t>(pid), 1);
 }
@@ -963,7 +971,51 @@ int32_t guest_pid_of(int32_t host_pid) {
   return p ? p->pid : -1;
 }
 
+int32_t guest_pid_of_signal_safe(int32_t host_pid) {
+  if (!g || host_pid <= 0) return -1;
+  for (int i = 0; i < kMaxProcs; ++i) {
+    if (!__atomic_load_n(&g->procs[i].used, __ATOMIC_ACQUIRE)) continue;
+    if (__atomic_load_n(&g->procs[i].host_pid, __ATOMIC_RELAXED) == host_pid) {
+      int32_t pid = __atomic_load_n(&g->procs[i].pid, __ATOMIC_RELAXED);
+      if (__atomic_load_n(&g->procs[i].used, __ATOMIC_ACQUIRE) &&
+          __atomic_load_n(&g->procs[i].host_pid, __ATOMIC_RELAXED) == host_pid)
+        return pid;
+    }
+  }
+  return -1;
+}
+
+bool take_child_exited() {
+  return g && __atomic_exchange_n(&self().child_exited, 0, __ATOMIC_ACQ_REL) != 0;
+}
+
+void reap_auto_reaped_children() {
+  int st = 0;
+  for (;;) {
+    pid_t r = waitpid(-1, &st, WNOHANG);
+    if (r <= 0) break;
+    int32_t out_pid = 0;
+    int reap_task = -1;
+    {
+      shm::Hold h(g->lock);
+      Proc* p = by_host_pid(r);
+      if (p) {
+        out_pid = p->pid;
+        if (WIFEXITED(st) || WIFSIGNALED(st)) {
+          p->exited = true;
+          p->used = false;
+          reap_task = take_task(*p);
+        }
+      }
+    }
+    if (reap_task >= 0) ipc::task_destroy(reap_task, out_pid);
+    if (WIFEXITED(st) || WIFSIGNALED(st)) torch::release_process(static_cast<int32_t>(r));
+  }
+}
+
 trap::Sys wait4(trap::Ctx& c, const uint64_t* a) {
+  const bool autoreap = guest_sigchld_autoreap();
+  if (autoreap) reap_auto_reaped_children();
   int32_t gpid = static_cast<int32_t>(a[0]);
   pid_t hpid = -1;
   if (gpid > 0) {
@@ -973,33 +1025,38 @@ trap::Sys wait4(trap::Ctx& c, const uint64_t* a) {
     hpid = p->host_pid;
   }
   int options = static_cast<int>(a[2]) & (WNOHANG | WUNTRACED);
-  int st = 0;
-  pid_t r;
-  do {
-    r = waitpid(hpid, &st, options);
-  } while (r < 0 && errno == EINTR);
-  if (r < 0) return trap::Sys::fail(d::err(errno));
-  if (r == 0) return trap::Sys::ok(0);
-  int32_t out_pid = 0;
-  int reap_task = -1;
-  {
-    shm::Hold h(g->lock);
-    Proc* p = by_host_pid(r);
-    if (p) {
-      out_pid = p->pid;
-      if (WIFEXITED(st) || WIFSIGNALED(st)) {
-        p->exited = true;
-        p->used = false;
-        reap_task = take_task(*p);
+  for (;;) {
+    int st = 0;
+    pid_t r;
+    do {
+      r = waitpid(hpid, &st, options);
+      if (r < 0 && errno == EINTR && guest_signal_has_pending(c.th))
+        return trap::Sys::fail(d::EINTR_);
+    } while (r < 0 && errno == EINTR);
+    if (r < 0) return trap::Sys::fail(d::err(errno));
+    if (r == 0) return trap::Sys::ok(0);
+    int32_t out_pid = 0;
+    int reap_task = -1;
+    {
+      shm::Hold h(g->lock);
+      Proc* p = by_host_pid(r);
+      if (p) {
+        out_pid = p->pid;
+        if (WIFEXITED(st) || WIFSIGNALED(st)) {
+          p->exited = true;
+          p->used = false;
+          reap_task = take_task(*p);
+        }
       }
     }
+    if (reap_task >= 0) ipc::task_destroy(reap_task, out_pid);
+    if (WIFEXITED(st) || WIFSIGNALED(st)) torch::release_process(static_cast<int32_t>(r));
+    if (autoreap && (WIFEXITED(st) || WIFSIGNALED(st))) continue;
+    int dst = wait_status_to_darwin(st);
+    if (a[1]) memcpy(reinterpret_cast<void*>(a[1]), &dst, 4);
+    if (a[3]) memset(reinterpret_cast<void*>(a[3]), 0, 144);
+    return trap::Sys::ok(static_cast<uint64_t>(out_pid));
   }
-  if (reap_task >= 0) ipc::task_destroy(reap_task, out_pid);
-  if (WIFEXITED(st) || WIFSIGNALED(st)) torch::release_process(static_cast<int32_t>(r));
-  int dst = wait_status_to_darwin(st);
-  if (a[1]) memcpy(reinterpret_cast<void*>(a[1]), &dst, 4);
-  if (a[3]) memset(reinterpret_cast<void*>(a[3]), 0, 144);
-  return trap::Sys::ok(static_cast<uint64_t>(out_pid));
 }
 
 trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
@@ -1021,7 +1078,8 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
           __atomic_store_n(&p.suspend_count, 0, __ATOMIC_RELEASE);
           shm::wake_all(&p.suspend_seq);
         }
-        if (p.pid == self().pid && sig != 0 && sig != SIGKILL && sig != SIGSTOP && sig != SIGCONT)
+        if (p.pid == self().pid && sig != 0 && sig != SIGKILL && sig != SIGSTOP && sig != SIGCONT &&
+            !guest_signal_is_caught(static_cast<int>(a[1])))
           continue;
         targets[ntargets++] = p.host_pid;
       }
@@ -1056,8 +1114,9 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
       shm::wake_all(&p->suspend_seq);
     }
   }
-  if (gpid == self().pid && sig != SIGKILL && sig != SIGSTOP && sig != SIGCONT) {
-    ILOG(kMissing, "kill(self, %d): guest signal delivery not implemented", static_cast<int>(a[1]));
+  if (gpid == self().pid && sig != SIGKILL && sig != SIGSTOP && sig != SIGCONT &&
+      !guest_signal_is_caught(static_cast<int>(a[1]))) {
+    ILOG(kMissing, "kill(self, %d): guest signal has no handler", static_cast<int>(a[1]));
     return trap::Sys::ok();
   }
   if (::kill(hpid, sig) != 0) return trap::Sys::fail(d::err(errno));

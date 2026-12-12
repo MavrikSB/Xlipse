@@ -7,6 +7,7 @@ DIST=$GPU_OUT/dist
 T=aarch64-linux-android
 
 build_lib() {
+    gpu_check_m2v
     (cd "$RVG" &&
         cargo rustc --release --target $T -p reims-vgpu-c --lib --crate-type cdylib \
             --no-default-features --features vulkan -- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
@@ -234,3 +235,4 @@ for part in "$@"; do
         *) echo "build-gpu.sh: no part '$part' (lib, bundle, host, record, driver)" >&2; exit 2 ;;
     esac
 done
+

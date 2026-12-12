@@ -147,6 +147,15 @@ public final class SettingsActivity extends Activity {
     private void main() {
         title.setText(R.string.settings_title);
         LinearLayout g = group(null);
+        if (Device.current(this) == Device.PHONE) {
+            row(g, getString(R.string.nav_title), getString(R.string.nav_detail), v -> {
+                startActivity(new android.content.Intent(this, MainActivity.class)
+                        .setAction(GuestQuickActions.ACTION)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            });
+        }
         updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
         if (checking) updateDetail.setText(R.string.update_checking);
         g = group(getString(R.string.settings_device));
@@ -187,6 +196,14 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.settings_gpu_paths),
                     getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off),
                     v -> { Gpu.setFeedbackPaths(this, !feedback); go(Page.MAIN); });
+            android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);
+            PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390),
+                    prefs.getInt(PhoneDisplay.SCALE, 3));
+            LinearLayout screen = group(getString(R.string.phone_display));
+            row(screen, getString(R.string.phone_zoom), getString(R.string.phone_points, display.points),
+                    v -> chooseDisplay(prefs, display, true));
+            row(screen, getString(R.string.phone_quality), display.scale + "× · " + display.mode(),
+                    v -> chooseDisplay(prefs, display, false));
         }
         g = group(getString(R.string.panel_brightness));
         android.widget.SeekBar brightness = new android.widget.SeekBar(this);
@@ -203,10 +220,13 @@ public final class SettingsActivity extends Activity {
                     getString(R.string.settings_turnip_detail, getString(mode.label)), v -> chooseTurnipMode(mode));
         }
         g = group(null);
+        if (Device.current(this) == Device.PHONE)
+            row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);
         row(g, getString(R.string.diag_title), null, v -> diagnostics.show(this));
+        row(g, getString(R.string.exit_title), getString(R.string.exit_detail), v -> ExitReport.preview(this));
         g = group(null);
         row(g, getString(R.string.settings_about), null, v -> go(Page.ABOUT));
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
@@ -249,6 +269,27 @@ public final class SettingsActivity extends Activity {
                     }, "switch device").start();
                 })
                 .show();
+    }
+
+    private void chooseDisplay(android.content.SharedPreferences prefs, PhoneDisplay current, boolean zoom) {
+        int[] choices = zoom ? PhoneDisplay.WIDTHS : new int[]{2, 3};
+        String[] labels = new String[choices.length];
+        int checked = 0;
+        for (int i = 0; i < choices.length; i++) {
+            int n = choices[i];
+            if (n == (zoom ? current.points : current.scale)) checked = i;
+            PhoneDisplay mode = zoom ? new PhoneDisplay(n, current.scale) : new PhoneDisplay(current.points, n);
+            labels[i] = zoom ? getString(R.string.phone_points, n) : n + "× · " + mode.mode();
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(zoom ? R.string.phone_zoom : R.string.phone_quality)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    prefs.edit().putInt(zoom ? PhoneDisplay.WIDTH : PhoneDisplay.SCALE, choices[which]).apply();
+                    dialog.dismiss();
+                    render();
+                    android.widget.Toast.makeText(this, R.string.phone_next_boot, android.widget.Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private void about() {

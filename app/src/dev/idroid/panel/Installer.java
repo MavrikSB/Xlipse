@@ -134,6 +134,24 @@ final class Installer {
         else wake(new File(inbox, ".wake"));
     }
 
+    static void installClip(Context context) {
+        Context c = context.getApplicationContext();
+        worker.execute(() -> {
+            File inbox = new InstallJobs(Device.PHONE.home(c)).inbox;
+            File entry = new File(inbox, InstallJobs.newId());
+            File stage = new File(entry + ".part");
+            try {
+                if (GuestFiles.copy(c, "assets/clip/", stage) < 2 || !stage.renameTo(entry))
+                    throw new IOException("Could not stage Clip");
+                wake(new File(inbox, ".wake"));
+                toast(c, c.getString(R.string.clip_pending));
+            } catch (IOException e) {
+                InstallJobs.deletePart(stage);
+                toast(c, c.getString(R.string.clip_failed));
+            }
+        });
+    }
+
     private static int unpack(Context c, Uri uri, File to, InstallJobs store, InstallJobs.Job job) throws IOException {
         try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("no stream");
@@ -177,15 +195,21 @@ final class Installer {
     }
 
     private static void wake(File fifo) {
+        signal(fifo, (byte)'\n');
+    }
+
+    static boolean quickAction(Context c, byte command) {
+        return signal(new File(Device.PHONE.home(c), "quick-actions.fifo"), command);
+    }
+
+    private static boolean signal(File fifo, byte command) {
         try {
-            FileDescriptor fd = Os.open(fifo.getPath(), OsConstants.O_WRONLY | OsConstants.O_NONBLOCK, 0);
-            try {
-                Os.write(fd, new byte[] {'\n'}, 0, 1);
-            } finally {
-                Os.close(fd);
-            }
+            FileDescriptor fd = Os.open(fifo.getPath(), OsConstants.O_WRONLY | OsConstants.O_NONBLOCK | OsConstants.O_NOFOLLOW, 0);
+            try { return OsConstants.S_ISFIFO(Os.fstat(fd).st_mode) && Os.write(fd, new byte[]{command}, 0, 1) == 1; }
+            finally { Os.close(fd); }
         } catch (ErrnoException | IOException e) {
-            Log.i(TAG, "installer not running (" + e.getMessage() + "): it looks when iOS starts");
+            Log.i(TAG, "Guest FIFO unavailable: " + e.getMessage());
+            return false;
         }
     }
 

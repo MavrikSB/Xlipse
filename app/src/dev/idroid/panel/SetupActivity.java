@@ -140,6 +140,7 @@ public final class SetupActivity extends Activity {
         progress = null;
         int n = step.ordinal(), of = Step.values().length - 1;
         stepLabel.setText(n == 0 ? "" : getString(R.string.setup_step, n, of));
+        stepLabel.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
         back.setVisibility(n == 0 ? View.INVISIBLE : View.VISIBLE);
         next.setText(R.string.next);
         next.setEnabled(true);
@@ -157,12 +158,13 @@ public final class SetupActivity extends Activity {
 
     private void welcome() {
         title.setText(words(getText(R.string.welcome_title)));
-        text(body, getString(R.string.welcome_body, Setup.bytes(FirmwareDownload.total(this))), 16, WHITE);
+        text(body, getText(R.string.welcome_body), 16, WHITE);
         next.setText(R.string.welcome_start);
         TextView choose = text(body, getString(R.string.welcome_choose), 13, GREY);
-        choose.setPadding(0, dp(12), 0, 0);
+        choose.setPadding(0, dp(4), 0, 0);
         Device current = Device.current(this);
         for (Device d : Device.listed()) deviceRow(d, d == current);
+        text(body, getText(R.string.welcome_note), 13, GREY);
         next.setEnabled(!switching);
     }
 
@@ -178,13 +180,13 @@ public final class SetupActivity extends Activity {
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         TextView name = new TextView(this);
-        name.setText(d.name);
+        name.setText(d.system + " " + d.version);
         name.setTextColor(WHITE);
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         words.addView(name);
         TextView detail = new TextView(this);
-        detail.setText(d.system + " " + d.version + " · " + (d.installed(this) ? getString(R.string.welcome_installed)
+        detail.setText(d.name + " · " + (d.installed(this) ? getString(R.string.welcome_installed)
                 : getString(R.string.welcome_download, Setup.bytes(d.downloadTotal()))));
         detail.setTextColor(GREY);
         detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -196,7 +198,7 @@ public final class SetupActivity extends Activity {
         mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         mark.setTypeface(Typeface.DEFAULT_BOLD);
         row.addView(mark);
-        row.setContentDescription(d.name + ", " + detail.getText());
+        row.setContentDescription(name.getText() + ", " + detail.getText());
         row.setSelected(chosen);
         if (!chosen && !switching) row.setOnClickListener(v -> choose(d));
         if (switching) row.setAlpha(0.5f);

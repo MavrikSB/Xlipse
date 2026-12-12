@@ -36,6 +36,7 @@ final class Kernel {
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
         if (process != null && process.isAlive()) return State.RUNNING;
+        ExitReport.finish();
         NetworkLink.start(c, home(c));
         panelPort = savedPort(c);
         if (panelAnswers()) return State.RUNNING;
@@ -61,14 +62,27 @@ final class Kernel {
         cmd.add(TorchLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));
         Device device = Device.current(c);
-        if (device == Device.MAC) {
+        PhoneDisplay display = null;
+        if (device == Device.PHONE) {
+            android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
+            try {
+                display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390),
+                        prefs.getInt(PhoneDisplay.SCALE, 3)).effective(extra);
+            } catch (IllegalArgumentException e) {
+                return launchFailed(c, boot, "Invalid phone display option", e);
+            }
+            if (display != null && !extra.contains("--phone-display")) {
+                cmd.add("--phone-display");
+                cmd.add(display.spec());
+            }
+        } else if (device == Device.MAC) {
             int[] geom = Device.macPanelGeometry(c);
             cmd.add("--panel");
             cmd.add(geom[0] + "x" + geom[1] + "@" + geom[2]);
             cmd.add("--touch-rotate");
             cmd.add("0");
         }
-        java.util.List<String> gpu = Gpu.start(c, home);
+        java.util.List<String> gpu = Gpu.start(c, home, display);
         cmd.addAll(gpu);
         if (device.ios() && gpu.isEmpty()) {
             cmd.add("--guest-env");
@@ -93,15 +107,21 @@ final class Kernel {
                 boot.child = process;
                 boot.gpu = requestsGpu;
             }
+            ExitReport.watch(c, process);
             panelPort = port;
             savePort(c, port);
             Log.i(TAG, "booted: " + ikernel);
             return State.RUNNING;
         } catch (IOException e) {
-            synchronized (boot) { boot.failed = true; }
-            Log.e(TAG, "cannot start ikernel", e);
-            return State.FAILED;
+            return launchFailed(c, boot, "cannot start ikernel", e);
         }
+    }
+
+    private static State launchFailed(Context c, BootStats boot, String reason, Exception e) {
+        synchronized (boot) { boot.failed = true; }
+        ExitReport.save(c, 0, 0, 0);
+        Log.e(TAG, reason, e);
+        return State.FAILED;
     }
 
     static boolean started() {
@@ -168,6 +188,7 @@ final class Kernel {
 
     static synchronized void switchTo(Context c, Device d) {
         if (process == null) panelPort = savedPort(c);
+        ExitReport.finish();
         killAll();
         stats = null;
         process = null;
@@ -177,7 +198,14 @@ final class Kernel {
         Device.select(c, d);
     }
 
+    static synchronized void restartPhone(Context c) {
+        if (Device.current(c) != Device.PHONE || !hasFirmware(c)) return;
+        switchTo(c, Device.PHONE);
+        boot(c);
+    }
+
     static synchronized void shutdown() {
+        ExitReport.finish();
         TorchLink.turnOff();
         killAll();
         stats = null;

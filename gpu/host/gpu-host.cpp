@@ -328,6 +328,7 @@ struct SurfaceBlock {
   uint64_t serial = 0;
   uint64_t ram_offset = 0, length = 0;
   std::map<uint64_t, int> holds;
+  bool poster = false;
   bool making = true;
   bool releasing = false;
   uint64_t cpu_gen = 0;
@@ -346,7 +347,9 @@ struct EventPort {
 struct Client {
   uint64_t id = 0;
   uint64_t key = 0;
-  std::string name;
+  std::string name = "?";
+  bool draws_poster = false;
+  bool compositor = false;
   int connections = 0;
   int calls = 0;
   std::atomic<bool> closed{false};
@@ -1070,22 +1073,24 @@ class Host {
     return complete.status;
   }
 
-  static std::string peer_name(int fd) {
+  static void identify_peer(int fd, Client& c) {
     ucred cred = {};
     socklen_t len = sizeof cred;
-    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) return "?";
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) return;
     char path[64], name[64] = "?";
     snprintf(path, sizeof path, "/proc/%d/comm", cred.pid);
     if (FILE* f = fopen(path, "r")) {
       if (fgets(name, sizeof name, f)) name[strcspn(name, "\n")] = 0;
       fclose(f);
     }
-    return std::to_string(cred.pid) + " " + name;
+    c.name = std::to_string(cred.pid) + " " + name;
+    c.draws_poster = !strcmp(name, "MercuryPosterEx");
+    c.compositor = !strcmp(name, "backboardd");
   }
 
   Client* new_client(int peer) {
     auto c = std::make_unique<Client>();
-    c->name = peer_name(peer);
+    identify_peer(peer, *c);
     uint64_t key = 0;
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
@@ -1570,14 +1575,10 @@ class Host {
         }
         std::vector<uint8_t> reply;
         uint64_t seqno = 0;
-        if (type == RGFX_CMD_TEXTURE_FROM_IOSURFACE && size >= sizeof(RgfxTextureFromIOSurface)) {
-          RgfxTextureFromIOSurface texture;
-          memcpy(&texture, struct_in, sizeof texture);
-          constexpr uint32_t kShaderRead = 1;
-          if (texture.desc.usage == kShaderRead)
-            wait_for_surface_writers(c.context, texture.iosurface_id);
-        }
-        int32_t r = post(std::vector<uint8_t>(struct_in, struct_in + size), reply_type, &reply, &seqno, gone);
+        std::vector<uint8_t> message(struct_in, struct_in + size);
+        if (type == RGFX_CMD_TEXTURE_FROM_IOSURFACE && size >= sizeof(RgfxTextureFromIOSurface))
+          prepare_surface_texture(c, message);
+        int32_t r = post(std::move(message), reply_type, &reply, &seqno, gone);
         bool closed_since;
         {
           std::lock_guard<std::mutex> hold(lock_);
@@ -2274,6 +2275,33 @@ class Host {
       for (const Queue& q : c->queues)
         if (q.create.obj_id == queue) return q.completed < seqno;
     return false;
+  }
+
+  void prepare_surface_texture(const Client& c, std::vector<uint8_t>& message) {
+    RgfxTextureFromIOSurface texture;
+    memcpy(&texture, message.data(), sizeof texture);
+    auto& d = texture.desc;
+    constexpr uint32_t kShaderRead = 1, kRenderTarget = 4;
+    if (d.usage == kShaderRead) wait_for_surface_writers(c.context, texture.iosurface_id);
+
+    if (!display_out_ || d.width != display_out_->width() || d.height != display_out_->height()) return;
+    constexpr uint32_t kBgra8 = 80, kBgra8Srgb = 81;
+    constexpr uint32_t kRgba = 0x05040302, kRgbOne = 0x01040302;
+    if (d.swizzle != kRgba) return;
+    if (c.draws_poster && d.usage == kRenderTarget && d.pixel_format == kBgra8Srgb) {
+      std::lock_guard<std::mutex> hold(surface_lock_);
+      auto it = surfaces_.find(texture.iosurface_id);
+      if (it != surfaces_.end()) it->second.poster = true;
+      return;
+    }
+    if (!c.compositor || d.usage != kShaderRead || d.pixel_format != kBgra8) return;
+
+    std::lock_guard<std::mutex> hold(surface_lock_);
+    auto it = surfaces_.find(texture.iosurface_id);
+    if (it == surfaces_.end() || !it->second.poster) return;
+    d.swizzle = kRgbOne;
+    memcpy(message.data(), &texture, sizeof texture);
+    VERBOSE("opaque poster view of surface %u", texture.iosurface_id);
   }
 
   void wait_for_surface_writers(uint32_t context, uint32_t surface) {

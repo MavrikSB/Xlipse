@@ -17,6 +17,9 @@ struct Identity {
   uint32_t panel_width = 1170, panel_height = 2532, panel_ppi = 460;
 };
 
+bool configure_display(const char* spec);
+unsigned display_scale();
+
 const Identity& get();
 bool phone();
 bool watch();

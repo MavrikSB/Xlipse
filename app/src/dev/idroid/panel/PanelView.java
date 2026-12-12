@@ -4,15 +4,20 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.content.Context;
+import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.Gravity;
@@ -30,6 +35,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 final class PanelView extends SurfaceView implements SurfaceHolder.Callback, PanelLink.Listener {
     private volatile int requestedHz;
+    private volatile boolean saverOn;
+    private final ContentObserver saverObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override
+        public void onChange(boolean selfChange, Uri uri) {
+            boolean saver = saverOnNow();
+            if (saver == saverOn) return;
+            saverOn = saver;
+            applyRate(effectiveHz(saver));
+        }
+    };
     private final float defaultAspect;
     private final boolean watch;
     private final boolean mac;
@@ -131,11 +146,27 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             defaultAspect = device.aspect;
         }
         readyAtLatest = watch ? WATCH_READY_MS : mac ? MAC_READY_MS : READY_AT_LATEST_MS;
+        saverOn = saverOnNow();
         zoomButton = device == Device.PAD ? new ZoomButton(context) : null;
         getHolder().addCallback(this);
         textPaint.setColor(Color.LTGRAY);
         textPaint.setTextAlign(Paint.Align.CENTER);
         java.util.Arrays.fill(pointerOfFinger, -1);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getContext().getContentResolver().registerContentObserver(
+                Settings.Global.getUriFor("low_power"), false, saverObserver);
+        int hz = requestedHz;
+        if (hz > 0) onRefreshRate(hz);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        getContext().getContentResolver().unregisterContentObserver(saverObserver);
+        super.onDetachedFromWindow();
     }
 
     void setStatus(String line, String detail) {
@@ -153,6 +184,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     void clearFailure() {
         layerFramesAtBoot = DisplayLink.frames();
+        requestedHz = 0;
         failed = false;
         status = "";
         statusDetail = "";
@@ -162,13 +194,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     void setLink(PanelLink link) {
         synchronized (lock) { this.link = link; }
         onConnection(link, false);
-    }
-
-    @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        int hz = requestedHz;
-        if (hz > 0) onRefreshRate(hz);
     }
 
     @Override
@@ -225,8 +250,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         DisplayLink.surface(this, holder.getSurface());
         placeLayer();
-        int hz = requestedHz;
-        if (hz > 0) onRefreshRate(hz);
+        applyRateNow();
         draw();
         keepMoving();
     }
@@ -622,7 +646,30 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public void onRefreshRate(int hz) {
-        requestedHz = hz;
+        if (hz > requestedHz) requestedHz = hz;
+        applyRateNow();
+    }
+
+    private boolean saverOnNow() {
+        PowerManager pm = getContext().getSystemService(PowerManager.class);
+        return pm != null && pm.isPowerSaveMode();
+    }
+
+    private int effectiveHz(boolean saver) {
+        if (!saver) return requestedHz;
+        int hz = Math.round(Gpu.allowedRate(getContext(), true));
+        if (hz < 10) hz = 60;
+        return requestedHz > 0 ? Math.min(hz, requestedHz) : hz;
+    }
+
+    private void applyRateNow() {
+        boolean saver = saverOnNow();
+        saverOn = saver;
+        applyRate(effectiveHz(saver));
+    }
+
+    private void applyRate(int hz) {
+        if (hz <= 0) return;
         DisplayLink.frameRate(this, hz);
         post(() -> {
             Display display = getDisplay();

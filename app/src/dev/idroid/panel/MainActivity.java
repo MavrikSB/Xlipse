@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
     private float sentVolume = -1;
     private volatile long guestAt;
     private PanelView panel;
+    private GuestQuickActions quickActions;
     private HomeReady homeReady;
     private boolean watch;
     private boolean mac;
@@ -97,14 +98,26 @@ public final class MainActivity extends Activity {
         else if (Build.VERSION.SDK_INT >= 33) takeBack();
         if (!watch) Installer.recover(this);
         if (savedInstanceState == null) Installer.handle(this, getIntent());
+        if (device == Device.PHONE) quickActions = new GuestQuickActions(this);
+        if (savedInstanceState == null) handleQuickActions(getIntent());
         UpdateCheck.onLaunch(this);
     }
 
     @Override
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
+        if (hasWindowFocus()) GuestClipboard.onPanelFocus(this);
         Installer.handle(this, intent);
+        handleQuickActions(intent);
     }
+
+    private void handleQuickActions(android.content.Intent intent) {
+        if (quickActions == null || !GuestQuickActions.ACTION.equals(intent.getAction())) return;
+        if (hasWindowFocus()) quickActions.show();
+        else pendingQuickActions = true;
+    }
+
+    private boolean pendingQuickActions;
 
     private void backWithoutGesture() {
         if (macControls != null && macControls.isKeyboardOpen()) {
@@ -345,14 +358,21 @@ public final class MainActivity extends Activity {
         resumed = false;
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
+        pendingQuickActions = false;
+        if (quickActions != null) quickActions.close();
         super.onPause();
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) GuestClipboard.onPanelFocus(this);
         if (hasFocus) {
             WindowBrightness.apply(this);
+            if (pendingQuickActions) {
+                pendingQuickActions = false;
+                quickActions.show();
+            }
             applyImmersiveMode();
         } else {
             View decor = getWindow().peekDecorView();

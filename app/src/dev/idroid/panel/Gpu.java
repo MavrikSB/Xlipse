@@ -4,6 +4,7 @@ package dev.idroid.panel;
 
 import android.content.Context;
 import android.hardware.display.DisplayManager;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 
@@ -61,7 +62,7 @@ final class Gpu {
         }
     }
 
-    static List<String> start(Context c, File home) {
+    static List<String> start(Context c, File home, PhoneDisplay display) {
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, HOST);
         if (!host.exists() || new File(home, "no-gpu").exists()) return Collections.emptyList();
@@ -90,6 +91,8 @@ final class Gpu {
                 if (device == Device.MAC) {
                     int[] geom = Device.macPanelGeometry(c);
                     Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);
+                } else if (display != null) {
+                    Collections.addAll(cmd, "--mode", display.mode());
                 } else if (device != Device.WATCH) {
                     int[] panel = panel(home);
                     if (panel != null)
@@ -277,10 +280,9 @@ final class Gpu {
         if (!feedback) Collections.addAll(o, "--guest-env", "RB_DISABLE_GPU=1");
         Collections.addAll(o, "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
-        float fastest = 0;
-        Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-        if (d != null) for (Display.Mode m : d.getSupportedModes()) fastest = Math.max(fastest, m.getRefreshRate());
-        if (Math.round(fastest) > 60 && !steady(c)) Collections.addAll(o, "--refresh", String.valueOf(Math.round(fastest)));
+        float allowed = allowedRate(c, false);
+        if (steady(c)) allowed = Math.min(allowed, 60);
+        if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
         return o;
     }
 
@@ -306,6 +308,22 @@ final class Gpu {
         } catch (IOException e) {
             Log.w(TAG, "cannot keep the setting " + f.getName(), e);
         }
+    }
+
+    static float allowedRate(Context c, boolean saver) {
+        float allowed = 0;
+        Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        if (d == null) return 0;
+        float peak = Settings.System.getFloat(c.getContentResolver(), "peak_refresh_rate", 0);
+        if (saver) peak = Math.min(peak == 0 ? 60 : peak, 60);
+        float active = d.getMode().getRefreshRate();
+        for (Display.Mode m : d.getSupportedModes())
+            if (m.getPhysicalWidth() == d.getMode().getPhysicalWidth()
+                    && m.getPhysicalHeight() == d.getMode().getPhysicalHeight()
+                    && (peak == 0 || m.getRefreshRate() <= peak + 1))
+                allowed = Math.max(allowed, m.getRefreshRate());
+        if (allowed == 0) allowed = peak == 0 ? active : Math.min(active, peak);
+        return allowed;
     }
 
     private static boolean installBundle(Context c, String from, File to) throws IOException {

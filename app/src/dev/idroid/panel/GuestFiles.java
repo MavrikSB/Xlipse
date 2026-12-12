@@ -193,7 +193,7 @@ final class GuestFiles {
         }
     }
 
-    private static int copy(Context c, String prefix, File to) {
+    static int copy(Context c, String prefix, File to) {
         int files = 0;
         try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
             for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {

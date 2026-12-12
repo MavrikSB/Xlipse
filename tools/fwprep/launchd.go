@@ -200,7 +200,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.symptomsd",
 	"com.apple.pfd",
 	"com.apple.mediaanalysisd",
-	"com.apple.photoanalysisd",
 
 	"com.apple.searchd",
 	"com.apple.AccessibilityUIServer",
@@ -226,6 +225,7 @@ var launchdReenabledLabels = []string{
 	"com.apple.sharingd",
 	"com.apple.donotdisturbd",
 	"com.apple.liveactivitiesd",
+	"com.apple.photoanalysisd",
 }
 
 var launchdDisabledAppExtensions = []string{

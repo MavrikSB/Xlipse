@@ -140,7 +140,30 @@ jobs:
           sudo dmesg 2>/dev/null | tail -5
           exit 0
 
+  guest-kept:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      hit: ${{ steps.kept.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: key
+        run: |
+          INPUTS=$(git ls-files -s -- tests/guest tests/abi 'guest/installer/*.h' \
+            scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py .github/workflows/test.yml)
+          [ -n "$INPUTS" ]
+          echo "key=guest-$(echo "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: kept
+        with:
+          path: build/guest
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
   guest-build:
+    needs: guest-kept
+    if: needs.guest-kept.outputs.hit != 'true'
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -168,7 +191,10 @@ jobs:
           if-no-files-found: error
 
   guest:
-    needs: [build, guest-build]
+    needs: [build, guest-kept, guest-build]
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.guest-kept.result == 'success'
+      && (needs.guest-build.result == 'success' || needs.guest-build.result == 'skipped')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
@@ -184,10 +210,21 @@ jobs:
         with:
           name: android-arm64
           path: build
+      - uses: actions/cache/restore@v6
+        id: kept
+        with:
+          path: build/guest
+          key: ${{ needs.guest-kept.outputs.key }}
       - uses: actions/download-artifact@v8
+        if: steps.kept.outputs.cache-hit != 'true'
         with:
           name: guest
           path: build/guest
+      - uses: actions/cache/save@v6
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          path: build/guest
+          key: ${{ needs.guest-kept.outputs.key }}
       - name: Room for the firmware
         run: |
           df -h /

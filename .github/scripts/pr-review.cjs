@@ -217,7 +217,7 @@ async function prepareReview({ github, context, core, env = process.env }) {
     core.setOutput('should_review', 'false');
     const request = requestContext(context, env);
     const { data: pull } = await github.rest.pulls.get(request);
-    const reason = skipReason(pull);
+    const reason = skipReason(pull, { skipErrorLabel: env.RETRY_ERROR !== 'true' });
     if (reason) return skip(core, reason);
 
     const digest = policyDigest(env.GITHUB_WORKSPACE);

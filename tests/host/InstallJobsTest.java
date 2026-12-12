@@ -58,11 +58,19 @@ public final class InstallJobsTest {
             store.save(b, "waiting", "");
             File legacy = new File(store.inbox, "20250101-123456-888.part");
             check(legacy.mkdirs() && legacy.setLastModified(10000));
+            File clipPart = new File(store.inbox, InstallJobs.newId() + ".part");
+            File clip = new File(store.inbox, InstallJobs.newId());
+            for (File dir : new File[]{clipPart, clip}) {
+                write(new File(dir, "Payload/Clip.app/Clip"), "helper");
+                check(dir.setLastModified(10000));
+            }
             File unrelated = new File(store.inbox, "other.part");
             check(unrelated.mkdirs() && unrelated.setLastModified(10000));
             store = new InstallJobs(home);
             store.recover();
             check(!part.exists() && !legacy.exists() && unrelated.exists() && pending.exists());
+            check(!clipPart.exists() && new File(clip, "Payload/Clip.app/Clip").isFile());
+            check(store.list().size() == 2);
             InstallJobs pad = new InstallJobs(new File(home, "pad"));
             pad.save(new InstallJobs.Job(second, "Tablet.ipa"), "queued", "");
             pad.recover();

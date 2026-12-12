@@ -22,7 +22,9 @@
     <string name="device_body">iOS 直接在这台设备的处理器上运行，需要：</string>
     <string name="device_chip">芯片</string>
     <string name="device_chip_ok">Exynos，%1$s</string>
-    <string name="device_chip_bad">不是搭载 Xclipse GPU 的 Exynos 芯片。此版本（Xlipse）只支持这类芯片：请在这台手机上使用原版 iDroid。</string>
+    <string name="device_chip_bad">不是搭载 Xclipse GPU 的 Exynos 芯片</string>
+    <string name="unsupported_title">Xlipse 需要 Xclipse GPU</string>
+    <string name="unsupported_body">Xlipse 运行在搭载 Exynos 芯片和 Xclipse GPU 的三星手机上，例如 Exynos 版 Galaxy S22 和 S24。这台手机（%1$s）不符合。</string>
     <string name="device_cpu">处理器</string>
     <string name="device_cpu_ok">64 位 ARM，支持 iOS 用到的指令</string>
     <string name="device_cpu_emulated">缺少 %1$s，由软件代为执行，iOS 启动可能会慢一些。</string>

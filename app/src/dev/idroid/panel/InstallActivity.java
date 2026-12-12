@@ -60,6 +60,10 @@ public final class InstallActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         finish();
+        if (Setup.xclipse() == null) {
+            Toast.makeText(this, R.string.unsupported_title, Toast.LENGTH_LONG).show();
+            return;
+        }
         if (Setup.needed(this)) {
             Toast.makeText(this, R.string.ipa_no_ios, Toast.LENGTH_LONG).show();
             return;

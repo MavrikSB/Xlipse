@@ -22,7 +22,9 @@
     <string name="device_body">iOS runs directly on this device\'s processor. It needs:</string>
     <string name="device_chip">Chip</string>
     <string name="device_chip_ok">Exynos with %1$s</string>
-    <string name="device_chip_bad">Not an Exynos chip with an Xclipse GPU. This build (Xlipse) runs on those alone: use the original iDroid app on this phone.</string>
+    <string name="device_chip_bad">Not an Exynos chip with an Xclipse GPU</string>
+    <string name="unsupported_title">Xlipse needs an Xclipse GPU</string>
+    <string name="unsupported_body">Xlipse runs on Samsung phones with an Exynos chip and an Xclipse GPU, such as the Exynos versions of the Galaxy S22 and S24. This phone (%1$s) does not have one.</string>
     <string name="device_cpu">Processor</string>
     <string name="device_cpu_ok">64-bit ARM with the instructions iOS uses</string>
     <string name="device_cpu_emulated">Without %1$s: done in software. iOS may start more slowly.</string>

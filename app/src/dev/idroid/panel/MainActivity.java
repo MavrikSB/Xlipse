@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (UnsupportedActivity.turnAway(this)) return;
         if (Setup.needed(this)) {
             startActivity(new android.content.Intent(this, SetupActivity.class));
             finish();

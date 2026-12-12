@@ -158,6 +158,7 @@
     <string name="settings_frame_rate_steady">稳定 60：帧间隔均匀，GPU 负担减半，发热更少。下次启动 iOS 时生效</string>
     <string name="settings_gpu_paths">Xclipse GPU 路径（实验性）</string>
     <string name="settings_gpu_paths_off">关：与 iDroid 相同，Core Animation 的预编译管线和 SwiftUI 的 GPU 绘制保持关闭。下次启动 iOS 时生效</string>
+    <string name="settings_gpu_paths_reverted">iOS 无法在 Xclipse GPU 路径上绘制：已自动关闭，iOS 正在重启</string>
     <string name="settings_gpu_paths_on">开：通过 Xclipse 的附件反馈环路启用 Core Animation 的预编译管线和 SwiftUI 的 GPU 绘制。未经测试：如果 iOS 一直黑屏或反复重启，请关闭。下次启动 iOS 时生效</string>
     <string name="settings_pip">画中画</string>
     <string name="settings_pip_on">开：返回安卓桌面时，在小窗中显示 iPhone</string>

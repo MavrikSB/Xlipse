@@ -77,7 +77,7 @@ final class Gpu {
                         && new File(bundleDst, "Contents/MacOS/reims-graphics").exists();
                 if (!hasMacBundle) return Collections.emptyList();
             }
-            log.delete();
+            keepPrevious(log);
             boolean watch = Device.current(c) == Device.WATCH;
             boolean stuck = false;
             for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
@@ -300,6 +300,20 @@ final class Gpu {
 
     static void setFeedbackPaths(Context c, boolean on) {
         keep(new File(c.getFilesDir(), "ios-gpu-feedback"), on);
+    }
+
+    static void keepPrevious(File log) {
+        File prev = new File(log.getParentFile(), log.getName().replace(".log", ".prev.log"));
+        prev.delete();
+        if (log.exists() && !log.renameTo(prev)) log.delete();
+    }
+
+    static boolean feedbackRefused(Context c) {
+        if (!feedbackPaths(c)) return false;
+        int refused = 0;
+        for (String line : Kernel.lines(new File(Kernel.home(c), "gpu-host.log")))
+            if (line.contains("pipeline refused: client") && line.contains(" backboardd,")) refused++;
+        return refused >= 2;
     }
 
     private static void keep(File f, boolean on) {

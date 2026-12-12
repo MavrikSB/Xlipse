@@ -96,6 +96,7 @@ final class Kernel {
         boolean requestsGpu = BootStats.requestsGpu(cmd);
         java.util.List<String> program = lines(new File(home, "ikernel.run"));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
+        Gpu.keepPrevious(new File(home, "ikernel.log"));
         try {
             process = new ProcessBuilder(cmd)
                     .directory(home)

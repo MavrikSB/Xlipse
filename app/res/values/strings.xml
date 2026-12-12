@@ -158,6 +158,7 @@
     <string name="settings_frame_rate_steady">Steady 60: even frames, half the GPU\'s work, cooler. Applies at iOS\'s next start</string>
     <string name="settings_gpu_paths">Xclipse GPU paths (experimental)</string>
     <string name="settings_gpu_paths_off">Off: as iDroid; Core Animation\'s precompiled pipelines and SwiftUI\'s GPU drawing stay off. Applies at iOS\'s next start</string>
+    <string name="settings_gpu_paths_reverted">iOS could not draw on the Xclipse GPU paths: they are off now, and iOS restarts</string>
     <string name="settings_gpu_paths_on">On: Core Animation\'s precompiled pipelines and SwiftUI\'s GPU drawing, through the Xclipse\'s attachment feedback loop. Untested: if iOS\'s screen stays black or keeps restarting, turn this off. Applies at iOS\'s next start</string>
     <string name="settings_pip">Picture-in-picture</string>
     <string name="settings_pip_on">On: show the iPhone in a small window when you go Home on Android</string>

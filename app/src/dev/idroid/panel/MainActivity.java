@@ -436,6 +436,18 @@ public final class MainActivity extends Activity {
         bootWatch = new Thread(() -> {
             for (int i = 0; i < 150; i++) {
                 android.os.SystemClock.sleep(2000);
+                if (Kernel.generation() != boot) return;
+                if (Gpu.feedbackRefused(app)) {
+                    android.util.Log.w("iDroid", "backboardd's pipelines are refused on the Xclipse GPU paths: back to the safe paths");
+                    Gpu.setFeedbackPaths(app, false);
+                    runOnUiThread(() -> android.widget.Toast.makeText(app,
+                            R.string.settings_gpu_paths_reverted, android.widget.Toast.LENGTH_LONG).show());
+                    Kernel.restartPhone(app);
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) recreate();
+                    });
+                    return;
+                }
                 if (!Kernel.ended()) continue;
                 String why = Kernel.why(app);
                 Kernel.report(boot, () -> panel.showFailure(

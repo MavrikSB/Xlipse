@@ -26,6 +26,13 @@ precompiled pipelines and SwiftUI's drawing on the GPU. If iOS cannot draw that 
 phone, Xlipse turns the switch off by itself, shows a notice and restarts iOS: share the logs
 afterwards (the previous boot's logs are in them) so it can be fixed.
 
+## Fast pipeline linking
+
+Settings → **Fast pipeline linking** is off at first. On, the GPU builds each new screen's
+pipelines from shader pieces it already compiled, so new screens stutter less. It is new: if
+anything draws wrong with it on, turn it off and share the logs. The log's
+`metal2vulkan: fast link:` lines say whether the phone took it.
+
 ## How long it takes
 
 Preparing the firmware takes a few minutes after the download. The first boot of a new system

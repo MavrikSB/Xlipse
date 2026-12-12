@@ -206,6 +206,10 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.settings_gpu_paths),
                     getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off),
                     v -> { Gpu.setFeedbackPaths(this, !feedback); go(Page.MAIN); });
+            boolean fastLink = Gpu.fastLink(this);
+            row(g, getString(R.string.settings_fast_link),
+                    getString(fastLink ? R.string.settings_fast_link_on : R.string.settings_fast_link_off),
+                    v -> { Gpu.setFastLink(this, !fastLink); go(Page.MAIN); });
             android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);
             PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, PhoneDisplay.defaultPoints(this)),
                     prefs.getInt(PhoneDisplay.SCALE, 3));

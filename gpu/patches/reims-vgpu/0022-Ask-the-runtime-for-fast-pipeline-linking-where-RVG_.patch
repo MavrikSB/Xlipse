@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Sat, 12 Dec 2026 20:47:33 +0200
+Subject: [PATCH] Ask the runtime for fast pipeline linking where RVG_FAST_LINK
+ is 1
+
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ crates/reims-vgpu-vulkan/src/rt_platform/device.rs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/device.rs b/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
+index e8527d4255754c04a9851f7b389232973e5dafde..f4d4ab7b6611fe33a38df7b59d025e7433612ada 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
+@@ -1860,6 +1860,7 @@ pub(crate) fn shared_options(
+ ) -> (rt::DeviceOptions, Option<&'static std::ffi::CStr>) {
+     let mut options = rt::DeviceOptions::default();
+     options.stage_memory_ceiling = crate::os::compile_helper::Limits::of_host().memory;
++    options.fast_link = std::env::var_os("RVG_FAST_LINK").is_some_and(|value| value == "1");
+     let (_, raw) = instance.raw();
+     // SAFETY: the instance listed the device and is alive.
+     let names =

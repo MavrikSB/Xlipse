@@ -1,7 +1,7 @@
 # Xlipse: iDroid v0.5 for Exynos phones with an Xclipse GPU
 
 Xlipse is iDroid's main branch after v0.5, changed for Samsung Exynos chips with an AMD-based
-Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); 0.5-xclipse7 has iDroid up to ac18456. On any
+Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); 0.5-xlipse10 has iDroid up to bb5e85d (v0.6). On any
 other phone it does not start: it shows what it needs and stops. It installs as its own app (`dev.xlipse.panel`, named "Xlipse"), next to the
 official iDroid, because the trademark rules (TRADEMARKS.md) require a changed build to use its own
 name, package and icon. Every v0.5 feature (sound, haptics, motion sensors, ring switch, Back to
@@ -160,7 +160,10 @@ a panel 1080 wide.
 
 Left out of the merge: iDroid #890, a two-subpass patch for Qualcomm's driver alone.
 
-## 0.5-xclipse10
+## 0.5-xlipse10
+
+From this build the version reads `0.5-xlipseN`, after the app's name; the update check compares
+only the numbers, so 0.5-xclipse9 still finds it.
 
 In the same logs backboardd posts about 10 render passes, 150 draws and 3 compute dispatches a
 frame, and its frames wait on the GPU for most of every second. Most of those passes are iOS's

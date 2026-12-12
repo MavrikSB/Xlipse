@@ -64,7 +64,7 @@ S24 boots:
 - **Logs that survive a restart.** The previous boot's logs are kept and shared with the
   current one's.
 
-Everything iDroid's main branch has is merged in (up to iDroid's commit `ac18456`), and Xlipse installs as
+Everything iDroid's main branch has is merged in (up to iDroid's commit `bb5e85d`, v0.6), and Xlipse installs as
 its own app, next to iDroid if you have it. [XLIPSE.md](XLIPSE.md) lists every change with the
 log or reason behind it.
 

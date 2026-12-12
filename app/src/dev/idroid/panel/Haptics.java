@@ -28,7 +28,7 @@ class Haptics implements HapticDetector.Sink {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
 
     private final Vibrator vibrator;
-    private final boolean amplitude, primitives;
+    private final boolean amplitude, primitives, lowTick;
     private final int[] tapSupport;
     private final int tapMs;
     private long until;
@@ -50,6 +50,8 @@ class Haptics implements HapticDetector.Sink {
         amplitude = vibrator.hasAmplitudeControl();
         primitives = Build.VERSION.SDK_INT >= 30 && vibrator.areAllPrimitivesSupported(
                 VibrationEffect.Composition.PRIMITIVE_CLICK, VibrationEffect.Composition.PRIMITIVE_TICK);
+        lowTick = primitives && Build.VERSION.SDK_INT >= 31
+                && vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK);
         tapSupport = Build.VERSION.SDK_INT >= 30 && amplitude && !primitives
                 ? vibrator.areEffectsSupported(TAP_EFFECTS) : null;
         int ms = TAP_MS;
@@ -114,9 +116,19 @@ class Haptics implements HapticDetector.Sink {
     public void tap(float strength, float hz) {
         boolean sharp = hz >= SHARP_HZ;
         if (primitives) {
-            play(VibrationEffect.startComposition().addPrimitive(sharp && strength < 0.5f
-                    ? VibrationEffect.Composition.PRIMITIVE_TICK : VibrationEffect.Composition.PRIMITIVE_CLICK,
-                    felt(strength)).compose());
+            float scale = felt(strength);
+            VibrationEffect.Composition tap = VibrationEffect.startComposition();
+            if (sharp) {
+                tap.addPrimitive(strength < 0.5f ? VibrationEffect.Composition.PRIMITIVE_TICK
+                        : VibrationEffect.Composition.PRIMITIVE_CLICK, scale);
+            } else if (lowTick && strength < 0.5f) {
+                tap.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale);
+            } else {
+                tap.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, scale);
+                if (lowTick && strength >= 0.75f)
+                    tap.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.8f * scale);
+            }
+            play(tap.compose());
             return;
         }
         if (Build.VERSION.SDK_INT >= 29) {

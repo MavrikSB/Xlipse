@@ -176,6 +176,18 @@ backdrop blurs and glass, copied, blurred and drawn again on each frame they sho
 | On a panel narrower than 1170 pixels, the phone display's zoom is at first the widest that fits at 3×: 346 points, 1038 by 2244, on a 1080-wide panel | here | 21% fewer pixels in every pass, and no downscale in SurfaceFlinger. A zoom chosen in Settings stays as chosen. |
 | "iOS frame rate" is Steady 60 at first | here | Even frames and half the GPU's work; Fastest stays in Settings. |
 
+## 0.5-xlipse11
+
+An S24 log of 0.5-xlipse10: with glass and blurs off, backboardd's GPU time fell from 450 to 800 ms
+a second to 220 to 410, and the median from swap to picture from 20 to 45 ms to 13 to 15; after
+start the window server came at 27 to 55 frames a second. Its frames were still 1170 by 2532: a
+zoom chosen in Settings before stays as chosen.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| "iOS effects" is two switches: "Liquid Glass", on at first, and "Motion", Full at first | here | Light at first took iOS 27's look away. Off, Liquid Glass is iOS's Reduce Transparency, and Reduced motion its Reduce Motion, each a managed preference on its own. |
+| Haptics: a tap of low sharpness plays the motor's low tick, and a strong one a click and a low tick; a sharp one stays a tick or a click | here | iOS gives every tap a sharpness, which the detector reads from the waveform's pitch; every tap was a click or a tick. |
+
 ## Build
 
 ```

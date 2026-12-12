@@ -190,10 +190,14 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.settings_camera),
                     getString(camera ? R.string.settings_camera_on : R.string.settings_camera_off),
                     v -> { GuestFiles.setCameraOn(this, !camera); go(Page.MAIN); });
-            boolean light = GuestFiles.lightEffects(this);
-            row(g, getString(R.string.settings_effects),
-                    getString(light ? R.string.settings_effects_light : R.string.settings_effects_full),
-                    v -> { GuestFiles.setLightEffects(this, !light); go(Page.MAIN); });
+            boolean glass = GuestFiles.liquidGlass(this);
+            row(g, getString(R.string.settings_glass),
+                    getString(glass ? R.string.settings_glass_on : R.string.settings_glass_off),
+                    v -> { GuestFiles.setLiquidGlass(this, !glass); go(Page.MAIN); });
+            boolean motion = GuestFiles.reducedMotion(this);
+            row(g, getString(R.string.settings_motion),
+                    getString(motion ? R.string.settings_motion_reduced : R.string.settings_motion_full),
+                    v -> { GuestFiles.setReducedMotion(this, !motion); go(Page.MAIN); });
             boolean steady = Gpu.steady(this);
             row(g, getString(R.string.settings_frame_rate),
                     getString(steady ? R.string.settings_frame_rate_steady : R.string.settings_frame_rate_fastest),

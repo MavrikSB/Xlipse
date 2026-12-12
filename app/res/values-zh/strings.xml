@@ -155,9 +155,12 @@
     <string name="settings_camera">iOS 相机</string>
     <string name="settings_camera_on">开：iOS 相机使用本机摄像头，但启动时会让 Exynos 的 GPU 卡顿。下次启动 iOS 时生效</string>
     <string name="settings_camera_off">关：在 Exynos 上更流畅，iOS 相机无法使用。下次启动 iOS 时生效</string>
-    <string name="settings_effects">iOS 效果</string>
-    <string name="settings_effects_light">轻量：开启 iOS 的“降低透明度”和“减弱动态效果”，模糊和玻璃效果变为纯色，缩放变为淡入淡出，GPU 负担大幅减少。下次启动 iOS 时生效</string>
-    <string name="settings_effects_full">完整：iOS 的模糊、玻璃和动态效果与 iPhone 相同，并使用 iOS 自己的辅助功能设置；GPU 负担更重。下次启动 iOS 时生效</string>
+    <string name="settings_glass">液态玻璃</string>
+    <string name="settings_glass_on">开：iOS 27 的玻璃和模糊效果，与 iPhone 相同。下次启动 iOS 时生效</string>
+    <string name="settings_glass_off">关：玻璃和模糊变为纯色（iOS 的“降低透明度”），GPU 负担大幅减少。下次启动 iOS 时生效</string>
+    <string name="settings_motion">动态效果</string>
+    <string name="settings_motion_full">完整：iOS 的缩放和视差效果，与 iPhone 相同。下次启动 iOS 时生效</string>
+    <string name="settings_motion_reduced">减弱：缩放变为淡入淡出，视差关闭（iOS 的“减弱动态效果”），GPU 负担更轻。下次启动 iOS 时生效</string>
     <string name="settings_frame_rate">iOS 帧率</string>
     <string name="settings_frame_rate_fastest">最快：最高可达本机屏幕刷新率（120 Hz），重度模糊时帧率不稳。下次启动 iOS 时生效</string>
     <string name="settings_frame_rate_steady">稳定 60：帧间隔均匀，GPU 负担减半，发热更少。下次启动 iOS 时生效</string>

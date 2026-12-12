@@ -58,14 +58,25 @@ final class GuestFiles {
         }
     }
 
-    static boolean lightEffects(Context c) {
-        return !new File(c.getFilesDir(), "ios-full-effects").exists();
+    static boolean liquidGlass(Context c) {
+        return !new File(c.getFilesDir(), "ios-no-glass").exists();
     }
 
-    static void setLightEffects(Context c, boolean on) {
-        File f = new File(c.getFilesDir(), "ios-full-effects");
+    static void setLiquidGlass(Context c, boolean on) {
+        flag(new File(c.getFilesDir(), "ios-no-glass"), !on);
+    }
+
+    static boolean reducedMotion(Context c) {
+        return new File(c.getFilesDir(), "ios-reduce-motion").exists();
+    }
+
+    static void setReducedMotion(Context c, boolean on) {
+        flag(new File(c.getFilesDir(), "ios-reduce-motion"), on);
+    }
+
+    private static void flag(File f, boolean on) {
         try {
-            if (on) f.delete(); else f.createNewFile();
+            if (on) f.createNewFile(); else f.delete();
         } catch (IOException e) {
             Log.w(TAG, "cannot keep the effects setting", e);
         }
@@ -73,15 +84,16 @@ final class GuestFiles {
 
     private static void effects(Context c, File root) {
         File f = new File(root, "private/var/Managed Preferences/mobile/com.apple.Accessibility.plist");
-        if (!lightEffects(c)) {
+        boolean glass = liquidGlass(c), motion = reducedMotion(c);
+        if (glass && !motion) {
             if (f.exists() && !f.delete()) Log.w(TAG, "cannot give iOS its own effects settings back");
             return;
         }
         String plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                 + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
                 + "<plist version=\"1.0\">\n<dict>\n"
-                + "\t<key>EnhancedBackgroundContrastEnabled</key>\n\t<true/>\n"
-                + "\t<key>ReduceMotionEnabled</key>\n\t<true/>\n"
+                + (glass ? "" : "\t<key>EnhancedBackgroundContrastEnabled</key>\n\t<true/>\n")
+                + (motion ? "\t<key>ReduceMotionEnabled</key>\n\t<true/>\n" : "")
                 + "</dict>\n</plist>\n";
         try {
             byte[] want = plist.getBytes(java.nio.charset.StandardCharsets.UTF_8);

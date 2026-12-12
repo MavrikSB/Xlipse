@@ -190,6 +190,10 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.settings_camera),
                     getString(camera ? R.string.settings_camera_on : R.string.settings_camera_off),
                     v -> { GuestFiles.setCameraOn(this, !camera); go(Page.MAIN); });
+            boolean light = GuestFiles.lightEffects(this);
+            row(g, getString(R.string.settings_effects),
+                    getString(light ? R.string.settings_effects_light : R.string.settings_effects_full),
+                    v -> { GuestFiles.setLightEffects(this, !light); go(Page.MAIN); });
             boolean steady = Gpu.steady(this);
             row(g, getString(R.string.settings_frame_rate),
                     getString(steady ? R.string.settings_frame_rate_steady : R.string.settings_frame_rate_fastest),
@@ -199,7 +203,7 @@ public final class SettingsActivity extends Activity {
                     getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off),
                     v -> { Gpu.setFeedbackPaths(this, !feedback); go(Page.MAIN); });
             android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);
-            PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, 390),
+            PhoneDisplay display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, PhoneDisplay.defaultPoints(this)),
                     prefs.getInt(PhoneDisplay.SCALE, 3));
             LinearLayout screen = group(getString(R.string.phone_display));
             row(screen, getString(R.string.phone_zoom), getString(R.string.phone_points, display.points),

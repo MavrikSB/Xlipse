@@ -38,6 +38,7 @@ final class GuestFiles {
         copy(c, "assets/daemons/", new File(root, "usr/libexec"));
         daemonJobs(c, root);
         shallowFramebuffer(root);
+        effects(c, root);
         timeZone(root);
         registry(c, root);
         if (cameraOn(c)) camera(c, root);
@@ -55,6 +56,50 @@ final class GuestFiles {
         } catch (IOException e) {
             Log.w(TAG, "cannot keep the camera setting", e);
         }
+    }
+
+    static boolean lightEffects(Context c) {
+        return !new File(c.getFilesDir(), "ios-full-effects").exists();
+    }
+
+    static void setLightEffects(Context c, boolean on) {
+        File f = new File(c.getFilesDir(), "ios-full-effects");
+        try {
+            if (on) f.delete(); else f.createNewFile();
+        } catch (IOException e) {
+            Log.w(TAG, "cannot keep the effects setting", e);
+        }
+    }
+
+    private static void effects(Context c, File root) {
+        File f = new File(root, "private/var/Managed Preferences/mobile/com.apple.Accessibility.plist");
+        if (!lightEffects(c)) {
+            if (f.exists() && !f.delete()) Log.w(TAG, "cannot give iOS its own effects settings back");
+            return;
+        }
+        String plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                + "<plist version=\"1.0\">\n<dict>\n"
+                + "\t<key>EnhancedBackgroundContrastEnabled</key>\n\t<true/>\n"
+                + "\t<key>ReduceMotionEnabled</key>\n\t<true/>\n"
+                + "</dict>\n</plist>\n";
+        try {
+            byte[] want = plist.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (f.isFile() && Arrays.equals(readAll(f), want)) return;
+            managed(f, want);
+        } catch (IOException e) {
+            Log.w(TAG, "cannot lighten iOS's effects", e);
+        }
+    }
+
+    private static void managed(File f, byte[] data) throws IOException {
+        if (!f.getParentFile().isDirectory() && !f.getParentFile().mkdirs()) throw new IOException("no " + f.getParent());
+        File fresh = new File(f.getPath() + ".new");
+        try (OutputStream out = new FileOutputStream(fresh)) {
+            out.write(data);
+        }
+        fresh.setReadable(true, false);
+        if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
     }
 
     private static void cameraOff(File root) {
@@ -157,16 +202,10 @@ final class GuestFiles {
         String key = "CAEnableDeepFramebuffer";
         try {
             if (f.exists() && new String(readAll(f), java.nio.charset.StandardCharsets.ISO_8859_1).contains(key)) return;
-            if (!f.getParentFile().isDirectory() && !f.getParentFile().mkdirs()) throw new IOException("no " + f.getParent());
             String plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                     + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
                     + "<plist version=\"1.0\">\n<dict>\n\t<key>" + key + "</key>\n\t<false/>\n</dict>\n</plist>\n";
-            File fresh = new File(f.getPath() + ".new");
-            try (OutputStream out = new FileOutputStream(fresh)) {
-                out.write(plist.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-            fresh.setReadable(true, false);
-            if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
+            managed(f, plist.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         } catch (IOException e) {
             Log.w(TAG, "cannot set the framebuffer's depth", e);
         }

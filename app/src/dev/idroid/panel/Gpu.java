@@ -205,11 +205,11 @@ final class Gpu {
     }
 
     static boolean steady(Context c) {
-        return new File(c.getFilesDir(), "ios-60hz").exists();
+        return !new File(c.getFilesDir(), "ios-fastest").exists();
     }
 
     static void setSteady(Context c, boolean on) {
-        keep(new File(c.getFilesDir(), "ios-60hz"), on);
+        keep(new File(c.getFilesDir(), "ios-fastest"), !on);
     }
 
     static boolean feedbackPaths(Context c) {

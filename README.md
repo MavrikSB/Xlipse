@@ -51,9 +51,12 @@ S24 boots:
 - **Xclipse GPU paths.** A switch in Settings lets iOS draw Core Animation's precompiled
   pipelines and SwiftUI's RenderBox on the GPU, which iDroid keeps on the CPU on every phone.
   If iOS cannot draw that way, Xlipse turns the switch off by itself and restarts iOS.
-- **Smooth, not just fast.** "iOS frame rate" offers Steady 60: at 120 Hz the heaviest scenes
+- **Smooth, not just fast.** iOS runs at a steady 60 at first: at 120 Hz the heaviest scenes
   came at an uneven 80 to 100 frames a second on the S24. Performance hints keep the CPU's clocks
   up while frames run late, and iOS's background work goes to the efficiency cores.
+- **Light on the GPU.** At first iOS's blurs and glass are flat tints (its own Reduce
+  Transparency and Reduce Motion), and iOS draws at the width of your panel, not wider: the
+  window server's heaviest passes are gone. "iOS effects" in Settings brings them back.
 - **Haptics that play.** Music Haptics' beats play as taps over the vibration, at a strength
   the S24's motor can be felt at, in time with the sound.
 - **A Home Screen that stays whole.** iDroid's guest memory-pressure killer is left off, so an

@@ -14,7 +14,7 @@ VERSION_NAME = os.environ.get("VERSION_NAME", "0.5-xclipse6")
 VERSION_CODE = os.environ.get("VERSION_CODE", "234")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
-ADRENO_ONLY = {"libvulkan_freedreno.so", "libidroid_vulkan.so", "libgsl_alloc_hook.so", "libhook_impl.so",
+NOT_CARRIED = {"libvulkan_freedreno.so", "libidroid_vulkan.so", "libgsl_alloc_hook.so", "libhook_impl.so",
                "libmain_hook.so", "libfile_redirect_hook.so"}
 EXE = ".exe" if os.name == "nt" else ""
 
@@ -177,15 +177,18 @@ def main():
         for f in sorted(os.listdir(lib)):
             z.write(os.path.join(lib, f), "lib/arm64-v8a/" + f)
         for i in up.infolist():
-            if os.path.basename(i.filename) in ADRENO_ONLY:
+            if os.path.basename(i.filename) in NOT_CARRIED:
                 continue
             if (i.filename.startswith("lib/arm64-v8a/") and not os.path.exists(os.path.join(lib, os.path.basename(i.filename)))) \
                     or (PREBUILT_ASSET.match(i.filename) and not i.is_dir()):
-                z.writestr(i.filename, up.read(i.filename), zipfile.ZIP_DEFLATED)
+                data = up.read(i.filename)
+                if i.filename == "assets/NOTICES.txt" and b"\n== Mesa " in data:
+                    data = data[:data.index(b"\n== Mesa ") + 1]
+                z.writestr(i.filename, data, zipfile.ZIP_DEFLATED)
                 taken.append(i.filename)
         z.write(os.path.join(ROOT, "LICENSE"), "assets/LICENSE")
         missing = [n for n in up.namelist() if n.startswith("lib/") and n not in z.namelist()
-                   and os.path.basename(n) not in ADRENO_ONLY]
+                   and os.path.basename(n) not in NOT_CARRIED]
     print("from upstream:", len(taken), "files;", ", ".join(sorted({t.split('/')[1] if t.startswith('assets/') else os.path.basename(t) for t in taken})))
     if missing:
         sys.exit("build-xlipse: upstream libraries not carried: " + ", ".join(missing))

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working in the iDroid repository. Read this file first; load the
+Guidance for coding agents working in the Xlipse repository (iDroid for Samsung Exynos phones with an Xclipse GPU). Read this file first; load the
 deeper references under `docs/` and `gpu/` only when your task touches those areas.
 
 ## Project overview
@@ -142,7 +142,7 @@ Load only the document that matches your current task:
 | Toolchains, building components, `demo.sh` staging, host-side `work/` firmware layout, `fwprep` CLI | [docs/building.md](docs/building.md) |
 | `ikernel` CLI flags (`--log`, `--probe`, `--poke`, `--scratch`, etc.), `files/ikernel.args`/`.run`, `IDROID_TARGET`, `panel.py`, `prepare-data.sh`, `fwprep cache -patch-only` | [docs/development.md](docs/development.md) |
 | Hardware rendering (`reims-vgpu`, `metal2vulkan`, `gpu-host`, Metal bundle), GPU build/tests/FPS benchmarks, GPU debugging | [gpu/README.md](gpu/README.md) |
-| GPU root-cause analyses & driver workarounds (e.g. Adreno in-place attachment reads) | [docs/gpu/README.md](docs/gpu/README.md) |
-| Known user-facing bugs, device/kernel/CPU floors, GPU compatibility status | [KNOWN-ISSUES.md](KNOWN-ISSUES.md) |
+| How the translator uses the Xclipse (feedback loop, XR10 blends, raster order groups), refused pipelines | [docs/gpu/README.md](docs/gpu/README.md) |
+| Known user-facing bugs, the phone's requirements, the Xclipse GPU paths switch | [KNOWN-ISSUES.md](KNOWN-ISSUES.md) |
 | Checking a kernel behavior against real XNU, adding an ABI test, listing a deviation | [tests/abi/README.md](tests/abi/README.md) |
 | License exceptions, DCO sign-off, clean-room policy, trademark rules | [CONTRIBUTING.md](CONTRIBUTING.md), [TRADEMARKS.md](TRADEMARKS.md) |

@@ -36,7 +36,7 @@ body:
     id: device
     attributes:
       label: Phone, processor, Android version
-      placeholder: "Xiaomi 15 Pro, Snapdragon 8 Elite (Adreno 830), Android 16"
+      placeholder: "Galaxy S24, Exynos 2400 (Xclipse 940), Android 15"
     validations:
       required: true
 

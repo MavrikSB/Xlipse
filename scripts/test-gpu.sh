@@ -6,7 +6,7 @@ set -eu
 gpu_target
 MODE=run
 case "${1:-}" in
-    --record) MODE=record; shift ;;
+    --record) MODE=record; RECORD=$2; shift 2 ;;
     --script) MODE=script; SCRIPT=$2; shift 2 ;;
 esac
 ROOT=$D/root
@@ -30,7 +30,7 @@ dput "$REPO/build/android/ikernel" $IK
 dput "$GPU_OUT/host/bin/gpu-host" $HOST
 dput "$GPU_OUT/host/bin/reims-vgpu-compile" $T/bin/reims-vgpu-compile
 dput "$LIB" $T/lib/libreims_vgpu.so
-dput "$REPO/gpu/record/adreno840.igdv" $T/adreno840.igdv
+[ -z "${RECORD:-}" ] || dput "$RECORD" $T/device.igdv
 same=1
 for f in reims-graphics Info.plist _CodeSignature/CodeResources; do
     [ "$(dsh "md5sum $B/$f 2>/dev/null" | cut -d' ' -f1)" = "$(md5 -q "$GPU_OUT/bundle/reims-graphics.bundle/$f")" ] || same=0
@@ -67,7 +67,7 @@ host_stop() { kill $H 2>/dev/null; }
 mkdir -p s0
 BODY
     case $MODE in
-        record) echo '$IK --root $ROOT --scratch $T/s0 --panel-port 0 --gpu-record $T/adreno840.igdv "$@" > guest.log 2>&1; echo "exit $?"' ;;
+        record) echo '$IK --root $ROOT --scratch $T/s0 --panel-port 0 --gpu-record $T/device.igdv "$@" > guest.log 2>&1; echo "exit $?"' ;;
         run) echo 'host_start; $IK --root $ROOT --scratch $T/s0 --panel-port 0 --gpu $SOCKET "$@" > guest.log 2>&1; echo "exit $?"; sleep 1; host_stop' ;;
         script) cat "$SCRIPT" ;;
     esac

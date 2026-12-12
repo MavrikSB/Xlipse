@@ -51,12 +51,6 @@ jobs:
           restore-keys: gpu2-
 
       - uses: actions/cache@v6
-        id: driver
-        with:
-          path: build/gpu/driver
-          key: driver-${{ hashFiles('gpu/sources.lock', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/env.sh', '.github/workflows/apk.yml') }}
-
-      - uses: actions/cache@v6
         id: bundle
         with:
           path: |
@@ -98,13 +92,6 @@ jobs:
         env:
           BUNDLE: ${{ steps.bundle.outputs.cache-hit != 'true' && 'bundle' || '' }}
         run: JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh lib $BUNDLE host
-      - name: Turnip and libadrenotools (gpu-host --driver)
-        if: steps.driver.outputs.cache-hit != 'true'
-        run: |
-          brew install meson bison flex glslang
-          python3 -m pip install --user --break-system-packages mako packaging pyyaml
-          PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH" scripts/build-gpu.sh driver
-
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}

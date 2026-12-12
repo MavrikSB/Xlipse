@@ -2942,33 +2942,10 @@ static void exit_on_sigterm() {
   }).detach();
 }
 
-static bool use_driver(const char* dir) {
-  char exe[4096];
-  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-  if (n <= 0) return false;
-  exe[n] = 0;
-  const char* slash = strrchr(exe, '/');
-  if (!slash) return false;
-  std::string here(exe, slash - exe + 1);
-  std::string shim = here + "libidroid_vulkan.so";
-  std::string driver(dir);
-  if (driver.empty() || driver.back() != '/') driver += '/';
-  setenv("IDROID_VULKAN_DRIVER_DIR", driver.c_str(), 1);
-  setenv("IDROID_VULKAN_HOOK_DIR", here.c_str(), 1);
-  setenv("LD_PRELOAD", shim.c_str(), 1);
-  if (!dlopen(shim.c_str(), RTLD_NOW | RTLD_GLOBAL)) {
-    fprintf(stderr, "gpu-host: --driver: %s\n", dlerror());
-    return false;
-  }
-  fprintf(stderr, "gpu-host: Vulkan through the driver in %s\n", driver.c_str());
-  return true;
-}
-
 int main(int argc, char** argv) {
   exit_on_sigterm();
   int arg = 1;
   const char* relay = nullptr;
-  const char* driver = nullptr;
   uint32_t mode_width = 1170, mode_height = 2532;
   uint64_t surface_ram_mib = 1024;
   for (; arg < argc && argv[arg][0] == '-'; arg++) {
@@ -2995,8 +2972,6 @@ int main(int argc, char** argv) {
       *value = 0;
       setenv(pair, value + 1, 1);
       free(pair);
-    } else if (!strcmp(argv[arg], "--driver") && arg + 1 < argc) {
-      driver = argv[++arg];
     } else if (!strcmp(argv[arg], "--no-batch")) {
       g_batch = false;
     } else if (!strcmp(argv[arg], "--no-frame-hint")) {
@@ -3008,7 +2983,7 @@ int main(int argc, char** argv) {
   if (argc - arg != 1) {
     fprintf(stderr,
             "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
-            "                [--no-frame-hint] [--driver DIR] SOCKET\n"
+            "                [--no-frame-hint] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
             "                   every surface is copied)\n"
@@ -3021,14 +2996,11 @@ int main(int argc, char** argv) {
             "  --no-batch       the bundle's creates and destroys one a call, not held and sent together\n"
             "  --no-frame-hint  no performance hint session of this process's threads, which each frame's\n"
             "                   time from its swap to the window's picture is reported to (frame_hint.hpp)\n"
-            "  --driver DIR     Vulkan through the driver in DIR (libvulkan_freedreno.so) in place of the\n"
-            "                   device's own, by libidroid_vulkan.so beside this program\n"
             "  --display RELAY  the panel's pictures go to the app as the GPU's buffers; RELAY is the\n"
             "                   command that runs the display link's relay as the app's user\n");
     return 2;
   }
   const char* path = argv[arg];
-  if (driver && !use_driver(driver)) return 1;
   signal(SIGPIPE, SIG_IGN);
   sockaddr_un addr = {};
   addr.sun_family = AF_UNIX;

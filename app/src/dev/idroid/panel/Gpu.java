@@ -32,36 +32,6 @@ final class Gpu {
 
     private Gpu() { }
 
-    static final String TURNIP = "libvulkan_freedreno.so";
-    private static final String SHIM = "libidroid_vulkan.so";
-    private static final String DRIVER = "gpu-driver";
-
-    enum TurnipMode {
-        SAFE(R.string.settings_turnip_safe, "TU_DEBUG=noubwc"),
-        UBWC_HINT(R.string.settings_turnip_ubwc_hint, "TU_DEBUG=", "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1"),
-        UBWC(R.string.settings_turnip_ubwc, "TU_DEBUG="),
-        SYSMEM(R.string.settings_turnip_sysmem, "TU_DEBUG=sysmem,noubwc");
-
-        private static final String PREF = "turnip_mode";
-        final int label;
-        private final String[] env;
-
-        TurnipMode(int label, String... env) {
-            this.label = label;
-            this.env = env;
-        }
-
-        static TurnipMode current(Context c) {
-            String saved = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getString(PREF, SAFE.name());
-            try { return valueOf(saved); }
-            catch (IllegalArgumentException e) { return SAFE; }
-        }
-
-        void save(Context c) {
-            c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putString(PREF, name()).apply();
-        }
-    }
-
     static List<String> start(Context c, File home, PhoneDisplay display) {
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, HOST);
@@ -80,12 +50,10 @@ final class Gpu {
             keepPrevious(log);
             boolean watch = Device.current(c) == Device.WATCH;
             boolean stuck = false;
-            for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
-            for (boolean turnip : drivers(c, home)) {
+            for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++) {
                 boolean small = pass == 1;
                 List<String> cmd = new ArrayList<>();
                 cmd.add(host.getPath());
-                cmd.addAll(driver(c, turnip));
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
                 if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
                 if (device == Device.MAC) {
@@ -102,16 +70,14 @@ final class Gpu {
                 long from = log.length();
                 Process p = launch(cmd, dir, log, small);
                 if (listens(p, log, from, SOCKET)) {
-                    Log.i(TAG, "the GPU's host is up (" + (turnip ? "Turnip" : "the device's driver")
-                            + (small ? ", for the apps alone" : "") + ")");
-                    remember(c, home, turnip);
+                    Log.i(TAG, "the GPU's host is up on the Xclipse" + (small ? ", for the apps alone" : ""));
                     List<String> o = options(c, home);
                     if (small) Collections.addAll(o, "--gpu-not", "backboardd");
                     return o;
                 }
                 boolean ended = end(p);
-                Log.w(TAG, "the GPU's host did not start with " + (turnip ? "Turnip" : "the device's driver"));
-                if (!ended) { stuck = true; break; }
+                Log.w(TAG, "the GPU's host did not start on the Xclipse");
+                if (!ended) stuck = true;
             }
             Log.w(TAG, "no GPU's host (files/gpu-host.log): drawing on the CPU");
         } catch (IOException | InterruptedException e) {
@@ -132,70 +98,22 @@ final class Gpu {
         try {
             boolean watch = Device.current(c) == Device.WATCH;
             boolean stuck = false;
-            for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
-            for (boolean turnip : drivers(c, null)) {
+            for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++) {
                 List<String> cmd = new ArrayList<>();
                 cmd.add(host.getPath());
-                cmd.addAll(driver(c, turnip));
                 Collections.addAll(cmd, "-v", SOCKET + "-probe");
                 long from = log.length();
                 Process p = launch(cmd, dir, log, pass == 1);
                 boolean up = listens(p, log, from, SOCKET + "-probe");
                 boolean ended = end(p);
-                if (up) {
-                    remember(c, home, turnip);
-                    return pass == 1 ? Probe.APPS : Probe.YES;
-                }
-                if (!ended) { stuck = true; break; }
+                if (up) return pass == 1 ? Probe.APPS : Probe.YES;
+                if (!ended) stuck = true;
             }
             Log.w(TAG, "the GPU's host did not start (files/gpu-probe.log)");
         } catch (IOException | InterruptedException e) {
             Log.w(TAG, "the GPU's host did not start", e);
         }
         return Probe.REFUSED;
-    }
-
-    private static List<Boolean> drivers(Context c, File home) {
-        boolean carried = carriesTurnip(c);
-        boolean last = carried && home != null
-                && Kernel.lines(new File(home, DRIVER)).equals(java.util.Arrays.asList("turnip", stamp(c)));
-        List<Boolean> order = new ArrayList<>();
-        order.add(last);
-        if (carried) order.add(!last);
-        return order;
-    }
-
-    static boolean carriesTurnip(Context c) {
-        File libs = new File(c.getApplicationInfo().nativeLibraryDir);
-        return new File(libs, TURNIP).exists() && new File(libs, SHIM).exists();
-    }
-
-    private static List<String> driver(Context c, boolean turnip) {
-        List<String> o = new ArrayList<>();
-        if (!turnip) return o;
-        for (String env : TurnipMode.current(c).env) Collections.addAll(o, "--env", env);
-        Collections.addAll(o, "--driver", c.getApplicationInfo().nativeLibraryDir);
-        return o;
-    }
-
-    private static void remember(Context c, File home, boolean turnip) {
-        if (home == null) return;
-        String record = (turnip ? "turnip" : "system") + "\n" + stamp(c) + "\n";
-        try (OutputStream out = new FileOutputStream(new File(home, DRIVER))) {
-            out.write(record.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            Log.w(TAG, "cannot record the GPU's driver", e);
-        }
-    }
-
-    private static String stamp(Context c) {
-        long installed = 0;
-        try {
-            installed = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
-        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-            Log.w(TAG, "no package info", e);
-        }
-        return installed + " " + android.os.Build.FINGERPRINT;
     }
 
     private static boolean end(Process p) throws InterruptedException {

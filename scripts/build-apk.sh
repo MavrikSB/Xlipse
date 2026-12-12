@@ -54,13 +54,6 @@ if [ -f build/gpu/host/bin/gpu-host ] && { [ -d build/gpu/bundle/reims-graphics.
   fi
   (cd "$O" && zip -q -r base.apk lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
     lib/arm64-v8a/libreims_vgpu_compile.so $GPU_ASSETS)
-  if [ -f build/gpu/driver/libvulkan_freedreno.so ]; then
-    cp build/gpu/driver/*.so "$O/lib/arm64-v8a/"
-    DRIVER_LIBS="$(cd build/gpu/driver && ls *.so | sed 's|^|lib/arm64-v8a/|')"
-    (cd "$O" && zip -q base.apk $DRIVER_LIBS)
-  else
-    echo "build-apk.sh: no build/gpu/driver: no Turnip where the device's driver is below the floor"
-  fi
 else
   echo "build-apk.sh: no build/gpu: the app will draw on the CPU"
 fi
@@ -83,11 +76,6 @@ if command -v go >/dev/null; then
   (cd "$O" && zip -q base.apk assets/NOTICES.txt)
 else
   echo "build-apk.sh: no Go: the app cannot prepare a downloaded firmware"
-fi
-if [ -f "$O/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
-  mkdir -p "$O/assets"
-  cat build/gpu/driver/LICENSES.txt >> "$O/assets/NOTICES.txt"
-  (cd "$O" && zip -q base.apk assets/NOTICES.txt)
 fi
 if [ -f build/camera/ISP.mediacapture ]; then
   mkdir -p "$O/assets/camera"

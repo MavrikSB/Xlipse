@@ -1,22 +1,33 @@
-# GPU Documentation
+# GPU notes
 
-Engineering notes, root-cause investigations, and driver workaround references for iDroid's
-hardware rendering stack (`reims-vgpu`, `metal2vulkan`, `gpu-host`, and Android Vulkan
-drivers). For build instructions, architecture overview, and test commands, see
+Notes on how Xlipse drives the Xclipse GPU. The build, the tests and the measurements are in
 [gpu/README.md](../../gpu/README.md).
 
-## Documents
+## The Xclipse 940 and the translator
 
-- [In-place attachment reads (`[[color(n)]]`) on Adreno](in-place-attachment-reads.md) —
-  root-cause analysis of the App Library / Today View speckle on Adreno 840 (four stacked
-  causes, including the Qualcomm FlexRender single-subpass bug), the four-part fix in
-  `gpu/patches/metal2vulkan`, ruled-out alternatives (such as
-  `VK_KHR_dynamic_rendering_local_read`), compatibility invariants, and performance notes.
-- [The Adreno 740 through Mesa's Turnip](adreno-740-turnip.md) — why Qualcomm's driver for the
-  Snapdragon 8 Gen 2 is below metal2vulkan's floor, how `gpu-host --driver` loads Turnip through
-  libadrenotools, the optional calibrated timestamps, and the `TP_UBWC_FLAG_HINT` mismatch behind
-  diamond-shaped black dots.
-- [Frame rate on PowerVR C-Series (Pixel 11 Pro, Tensor G6)](powervr.md) — measuring without
-  root, `gpu-host`'s performance hint session (83–93 frames a second on a Home Screen drag
-  without it, 100–109 with it), and the fewer bytes synced and copied in per frame (announced
-  host writes).
+The Xclipse 940 (Exynos 2400) on Samsung's driver has the attachment feedback loop
+(`VK_EXT_attachment_feedback_loop_layout`), graphics pipeline libraries, extended dynamic state 3,
+`dualSrcBlend` and `logicOp`. It has no pixel interlock (`VK_EXT_fragment_shader_interlock`), no
+rasterization-order attachment access, no tile image and no dynamic rendering local read.
+
+- **Framebuffer fetch** (`[[color(n)]]`) reads the attachment in place through the feedback loop,
+  in the same render pass, ordered between draws. Fragments of one draw that overlap read
+  unordered, which `metal2vulkan` notes as `UnorderedFetchWithinDraw`.
+- **XR10 blends** that Vulkan's fixed-function blending cannot do run in the fragment shader over
+  the target's own read (`gpu/patches/metal2vulkan/0037`). WebKit's GPU process draws into
+  `RGB10A8_2P_XR10` and `BGR10_XR` targets with such blends; refused, it aborted and Safari's page
+  went blank.
+- **Raster order groups** run without the interlock, unordered within a draw
+  (`gpu/patches/metal2vulkan/0038`). Core Animation's precompiled `inplace_copy_lph` puts its
+  pass's attachments in a group; refused, backboardd aborted at every start with the Xclipse GPU
+  paths on.
+
+The validation profile `amd-780m-radv` has the same features as the Xclipse 940 for all of this,
+so `cargo test -p metal2vulkan` on a computer covers the phone's case.
+
+## When a pipeline is refused
+
+`gpu-host` logs `pipeline refused: client N PROGRAM, render pipeline NAME` with the translator's
+reason. A refused pipeline in backboardd stops iOS's screen; in an app, that app's drawing. With
+the Xclipse GPU paths on, the app counts backboardd's refusals and goes back to the safe paths at
+the second (`Gpu.feedbackRefused`, `MainActivity.watchBoot`).

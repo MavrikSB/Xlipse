@@ -26,7 +26,7 @@ L=$(adb shell "dumpsys SurfaceFlinger --list | grep -a -o 'iDroid panel#[0-9]*' 
 n0=$(dsh "grep -a -c 'frames:' $IOS_LOG")
 adb shell "dumpsys SurfaceFlinger --latency-clear '$L'" > /dev/null
 (adb shell "su -c '$SW'" > /dev/null 2>&1 &)
-adb shell 'su -c "i=0; while [ \$i -lt 20 ]; do echo \$(cat /sys/class/kgsl/kgsl-3d0/gpuclk) \$(cat /sys/class/kgsl/kgsl-3d0/gpubusy); sleep 0.2; i=\$((i+1)); done"' | awk 'NF==3{printf "%d/%d%% ", $1/1000000, ($3>0? 100*$2/$3 : 0)} END{print ""}'
+adb shell 'su -c "i=0; while [ \$i -lt 20 ]; do echo \$(cat /sys/kernel/gpu/gpu_clock 2>/dev/null || echo -) \$(cat /sys/kernel/gpu/gpu_busy 2>/dev/null || echo -); sleep 0.2; i=\$((i+1)); done"' | awk 'NF>=2{printf "%s/%s ", $1, $2} END{print ""}'
 adb shell "dumpsys SurfaceFlinger --latency '$L'" > "$OUT/latency.txt"
 dsh "grep -a 'frames:' $IOS_LOG | tail -n +$((n0+1)) | cut -c1-${WIDTH:-100}"
 python3 - "$OUT/latency.txt" <<'PY'

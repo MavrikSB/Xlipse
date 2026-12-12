@@ -3039,6 +3039,13 @@ int main(int argc, char** argv) {
         else host.dump();
       }
   }).detach();
+  if (g_verbose)
+    std::thread([] {
+      for (;;) {
+        std::this_thread::sleep_for(std::chrono::seconds(10));
+        rvg_write_counts();
+      }
+    }).detach();
   say("listening on %s", path);
   for (;;) {
     int fd = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);

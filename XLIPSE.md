@@ -188,6 +188,18 @@ zoom chosen in Settings before stays as chosen.
 | "iOS effects" is two switches: "Liquid Glass", on at first, and "Motion", Full at first | here | Light at first took iOS 27's look away. Off, Liquid Glass is iOS's Reduce Transparency, and Reduced motion its Reduce Motion, each a managed preference on its own. |
 | Haptics: a tap of low sharpness plays the motor's low tick, and a strong one a click and a low tick; a sharp one stays a tick or a click | here | iOS gives every tap a sharpness, which the detector reads from the waveform's pitch; every tap was a click or a tick. |
 
+## 0.5-xlipse12
+
+Fitting backboardd's GPU time a second against what it posted, over 204 one-second samples of
+four S24 logs (R² 0.72 to 0.79): each render pass costs about 0.8 ms of the GPU's time beside
+its draws, about half of all of it; each draw 0.04 ms, about a third. A pass's own cost that
+large is memory traffic over its whole surface, which the library's counts of surface copies
+and shapes show, but which it writes only as gpu-host ends.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| gpu-host, with `-v` as the app runs it, has the library write its counts every 10 s (`rvg_write_counts`): surface copies and their bytes, the shapes' copies, the GPU's time a frame and the CPU time of its threads by role | here | A log then shows where a pass's time goes. |
+
 ## Build
 
 ```

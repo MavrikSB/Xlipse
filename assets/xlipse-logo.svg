@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+<rect width="108" height="108" rx="24" fill="#000000"/>
+<g transform="translate(54 63.12) scale(0.24)">
+<path d="M-40,-119L-56.4,-149.9M40,-119L56.4,-149.9" fill="none" stroke="#3DDC84" stroke-width="8.4" stroke-linecap="round"/>
+<path d="M-84,-52A84,84 0 0 1 84,-52Z" fill="#3DDC84"/>
+<path d="M-45.8,-90A8.8,8.8 0 1 0 -28.2,-90A8.8,8.8 0 1 0 -45.8,-90ZM28.2,-90A8.8,8.8 0 1 0 45.8,-90A8.8,8.8 0 1 0 28.2,-90Z" fill="#F5F5F7"/>
+<path d="M-84,-44L84,-44L84,40A34,34 0 0 1 50,74L-50,74A34,34 0 0 1 -84,40Z" fill="#3DDC84"/>
+<path d="M-116,-32A12,12 0 0 1 -92,-32L-92,28A12,12 0 0 1 -116,28ZM92,-32A12,12 0 0 1 116,-32L116,28A12,12 0 0 1 92,28Z" fill="#3DDC84"/>
+<g transform="translate(0 22) scale(0.47)">
+<path d="M-90,0A90,90 0 1 0 90,0A90,90 0 1 0 -90,0ZM-58,-10A72,72 0 1 0 86,-10A72,72 0 1 0 -58,-10Z" fill="#F5F5F7" fill-rule="evenodd"/>
+</g>
+</g>
+</svg>

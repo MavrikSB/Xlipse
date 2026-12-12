@@ -178,7 +178,6 @@
     <string name="settings_about">关于</string>
     <string name="settings_licenses">开源许可</string>
     <string name="about_body">Xlipse（基于 iDroid、面向 Exynos / Xclipse GPU 的版本）在一个 Android App 里运行 iPhone 的系统 iOS，直接跑在这台设备的处理器上。</string>
-    <string name="about_site">网站</string>
     <string name="about_source">源代码</string>
     <string name="about_releases">所有版本</string>
     <string name="about_firmware">iOS 固件是 Apple 的软件，从 Apple 的服务器下载，按 Apple 的许可协议使用；Xlipse 本身不含任何固件。Xlipse 与 Apple、Google 均无关联。</string>

@@ -178,7 +178,6 @@
     <string name="settings_about">About</string>
     <string name="settings_licenses">Licenses</string>
     <string name="about_body">Xlipse, an Exynos (Xclipse GPU) build based on iDroid, runs the system of an iPhone, iOS, inside an Android app, directly on this device\'s processor.</string>
-    <string name="about_site">Website</string>
     <string name="about_source">Source code</string>
     <string name="about_releases">All releases</string>
     <string name="about_firmware">The iOS firmware is Apple\'s software, downloaded from Apple\'s servers and used under Apple\'s license; Xlipse contains none of it. Xlipse is not affiliated with Apple or Google.</string>

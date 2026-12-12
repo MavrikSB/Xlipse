@@ -24,7 +24,7 @@ import java.net.URL;
 import java.util.Locale;
 
 final class UpdateCheck {
-    static final String REPO = "tiann/iDroid";
+    static final String REPO = "MavrikSB/Xlipse";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String PREFS = "update", SKIPPED = "skipped", LATER = "later-version", LATER_UNTIL = "later-until";
     private static final long LATER_FOR = 24 * 3600 * 1000L;
@@ -51,7 +51,7 @@ final class UpdateCheck {
     private UpdateCheck() {}
 
     static void onLaunch(Activity a) {
-        if (a != null) return;
+        if (a == null) return;
         showOn = new java.lang.ref.WeakReference<>(a);
         if (launched) {
             showPending();
@@ -155,7 +155,7 @@ final class UpdateCheck {
         h.setConnectTimeout(10_000);
         h.setReadTimeout(15_000);
         h.setRequestProperty("Accept", "application/vnd.github+json");
-        h.setRequestProperty("User-Agent", "iDroid/" + current);
+        h.setRequestProperty("User-Agent", "Xlipse/" + current);
         try {
             int code = h.getResponseCode();
             if (code != 200) throw new java.io.IOException("HTTP " + code);
@@ -219,17 +219,12 @@ final class UpdateCheck {
     }
 
     static int compare(String a, String b) {
-        String[] x = release(a).split("[^0-9]+"), y = release(b).split("[^0-9]+");
+        String[] x = a.split("[^0-9]+"), y = b.split("[^0-9]+");
         for (int i = 0; i < Math.max(x.length, y.length); i++) {
             long p = i < x.length && !x[i].isEmpty() ? Long.parseLong(x[i]) : 0;
             long q = i < y.length && !y[i].isEmpty() ? Long.parseLong(y[i]) : 0;
             if (p != q) return p < q ? -1 : 1;
         }
         return 0;
-    }
-
-    private static String release(String version) {
-        int dash = version.indexOf('-');
-        return dash < 0 ? version : version.substring(0, dash);
     }
 }

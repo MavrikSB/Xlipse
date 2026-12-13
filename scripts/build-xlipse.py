@@ -4,18 +4,14 @@ import glob, hashlib, os, re, shutil, subprocess, sys, urllib.request, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "build", "xlipse")
-UPSTREAM_URL = "https://github.com/tiann/iDroid/releases/download/v0.5/iDroid-v0.5.apk"
-UPSTREAM = os.path.join(ROOT, "build", "upstream", "iDroid-v0.5.apk")
-UPSTREAM_SHA256 = "6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd0860c8"
-V071_URL = "https://github.com/tiann/iDroid/releases/download/v0.7.1/iDroid-v0.7.1.apk"
-V071_UPSTREAM = os.path.join(ROOT, "build", "upstream", "iDroid-v0.7.1.apk")
-V071_SHA256 = "3efc60c073416c7b2c94468dd976b61822ce7494e96ad98542eaa8526798588c"
-V071_ASSET = re.compile(r"assets/(gpu-mac|gpu-watch|audio-mac|daemons-mac)/")
+UPSTREAM_URL = "https://github.com/tiann/iDroid/releases/download/v0.7.1/iDroid-v0.7.1.apk"
+UPSTREAM = os.path.join(ROOT, "build", "upstream", "iDroid-v0.7.1.apk")
+UPSTREAM_SHA256 = "3efc60c073416c7b2c94468dd976b61822ce7494e96ad98542eaa8526798588c"
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse20")
-VERSION_CODE = os.environ.get("VERSION_CODE", "320")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse21")
+VERSION_CODE = os.environ.get("VERSION_CODE", "330")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -100,14 +96,7 @@ def main():
         os.replace(UPSTREAM + ".part", UPSTREAM)
     digest = hashlib.sha256(open(UPSTREAM, "rb").read()).hexdigest()
     if digest != UPSTREAM_SHA256:
-        sys.exit("build-xlipse: %s is not the v0.5 release (sha256 %s)" % (UPSTREAM, digest))
-    if not os.path.exists(V071_UPSTREAM):
-        print("downloading", V071_URL)
-        urllib.request.urlretrieve(V071_URL, V071_UPSTREAM + ".part")
-        os.replace(V071_UPSTREAM + ".part", V071_UPSTREAM)
-    digest = hashlib.sha256(open(V071_UPSTREAM, "rb").read()).hexdigest()
-    if digest != V071_SHA256:
-        sys.exit("build-xlipse: %s is not the v0.7.1 release (sha256 %s)" % (V071_UPSTREAM, digest))
+        sys.exit("build-xlipse: %s is not the v0.7.1 release (sha256 %s)" % (UPSTREAM, digest))
 
     cm = open(os.path.join(ROOT, "CMakeLists.txt"), encoding="utf-8").read()
     srcs = re.search(r"add_executable\(ikernel\s+(.*?)\)", cm, re.S).group(1).split()
@@ -160,13 +149,10 @@ def main():
     wire = re.search(r"^#define RGFX_VERSION (\d+)$", open(os.path.join(
         RVG, "crates", "reims-vgpu-graphics", "include", "reims_graphics_wire.h"), encoding="utf-8").read(), re.M)
     with zipfile.ZipFile(UPSTREAM) as up:
-        if "assets/gpu/reims-graphics.bundle/wire-version-%s" % wire.group(1) not in up.namelist():
-            sys.exit("build-xlipse: work/src/reims-vgpu's wire %s is not the v0.5 bundle's" % wire.group(1))
-    with zipfile.ZipFile(V071_UPSTREAM) as v071:
-        if "assets/gpu-mac/reims-graphics.bundle/Contents/Resources/wire-version-%s" % wire.group(1) not in v071.namelist():
-            sys.exit("build-xlipse: work/src/reims-vgpu's wire %s is not the v0.7.1 Mac bundle's" % wire.group(1))
-        if "assets/gpu-watch/reims-graphics.bundle/wire-version-%s" % wire.group(1) not in v071.namelist():
-            sys.exit("build-xlipse: work/src/reims-vgpu's wire %s is not the v0.7.1 watch bundle's" % wire.group(1))
+        for bundle in ("gpu/reims-graphics.bundle/", "gpu-watch/reims-graphics.bundle/",
+                       "gpu-mac/reims-graphics.bundle/Contents/Resources/"):
+            if "assets/%swire-version-%s" % (bundle, wire.group(1)) not in up.namelist():
+                sys.exit("build-xlipse: work/src/reims-vgpu's wire %s is not the v0.7.1 %s's" % (wire.group(1), bundle))
     gpu_libraries(llvm, lib)
     gl = lib
     host = os.path.join(OUT, "obj", "gpu-host")
@@ -210,7 +196,7 @@ def main():
                 sys.exit("build-xlipse: no " + path + " (scripts/build-installer.sh, scripts/build-sileo.sh)")
             z.write(src, name, how)
         for i in up.infolist():
-            if os.path.basename(i.filename) in NOT_CARRIED or i.filename in GUEST_BUILT or V071_ASSET.match(i.filename):
+            if os.path.basename(i.filename) in NOT_CARRIED or i.filename in GUEST_BUILT:
                 continue
             if (i.filename.startswith("lib/arm64-v8a/") and not os.path.exists(os.path.join(lib, os.path.basename(i.filename)))) \
                     or (PREBUILT_ASSET.match(i.filename) and not i.is_dir()):
@@ -219,18 +205,13 @@ def main():
                     data = data[:data.index(b"\n== Mesa ") + 1]
                 z.writestr(i.filename, data, zipfile.ZIP_DEFLATED)
                 taken.append(i.filename)
-        with zipfile.ZipFile(V071_UPSTREAM) as v071:
-            for i in v071.infolist():
-                if V071_ASSET.match(i.filename) and not i.is_dir() and i.filename not in z.namelist():
-                    z.writestr(i.filename, v071.read(i.filename), zipfile.ZIP_DEFLATED)
-                    taken.append(i.filename)
         z.write(os.path.join(ROOT, "LICENSE"), "assets/LICENSE")
         missing = [n for n in up.namelist() if n.startswith("lib/") and n not in z.namelist()
                    and os.path.basename(n) not in NOT_CARRIED]
     print("from upstream:", len(taken), "files;", ", ".join(sorted({t.split('/')[1] if t.startswith('assets/') else os.path.basename(t) for t in taken})))
     if missing:
         sys.exit("build-xlipse: upstream libraries not carried: " + ", ".join(missing))
-    for need in ("lib/arm64-v8a/libgpuhost.so", "assets/gpu/", "assets/audio/", "assets/daemons/", "assets/camera/",
+    for need in ("lib/arm64-v8a/libgpuhost.so", "assets/gpu/", "assets/audio/", "assets/daemons/", "assets/camera/", "assets/clip/",
                  "assets/gpu-mac/", "assets/gpu-watch/", "assets/audio-mac/", "assets/daemons-mac/"):
         if not any(t.startswith(need) for t in taken) and not os.path.exists(os.path.join(lib, os.path.basename(need))):
             sys.exit("build-xlipse: upstream APK has no " + need)

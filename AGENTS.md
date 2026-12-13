@@ -145,9 +145,11 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 - **Build:** `python scripts/build-xlipse.py` gives `build/xlipse/xlipse.apk`, signed with
   `build/xlipse.keystore` (keep it: every update must be signed with the same key). The script
   builds ikernel, fwprep, the display relay, the Java app, `libreims_vgpu.so` and `gpu-host` from
-  this tree, and takes the parts that run inside iOS (the Metal bundle, the audio driver, the
-  daemons, the camera) from iDroid's v0.5 APK in `build/upstream/`, since they need Xcode. The
-  bundle-to-host wire is version 3 in both, and the script checks it.
+  this tree, and takes the parts that run inside iOS, iPadOS, watchOS and macOS (the Metal bundles,
+  the audio drivers, the DNS helper, the camera, the clipboard app) from iDroid's v0.7.1 APK in
+  `build/upstream/`, since they need Xcode 26. The bundle-to-host wire is version 3 in all, and the
+  script checks it. `idroid-installd` and `idroid-pkgclient` are built here with Theos in WSL
+  (jailbreak, #1442), and `jb.tar.gz` by `scripts/build-sileo.sh`.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse18`
   and `300`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).

@@ -1,8 +1,15 @@
-# Xlipse 0.7-xlipse20
+# Xlipse 0.7-xlipse21
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
 
 I tested this release on my Galaxy S24 and it works: everything works now.
+
+## New in 21
+
+- **Apps that couldn't reach the network now can.** Programs that look up names themselves (libcurl, some game engines) had no DNS; Xlipse now ships the fixed DNS helper.
+- **All of iOS's helpers updated to iDroid v0.7.1**, matching Xlipse's kernel: the GPU driver (which may fix black full-size photos and Safari video), camera, sound and clipboard sharing.
+- **Wi-Fi in iOS.** Allow Settings → iOS Wi-Fi scan permission and restart iOS: iOS shows the Wi-Fi network Android is on.
+- **A cleaner quick actions menu** with labeled tiles and a **Home** button, for when Android's gesture takes the swipe up.
 
 ## New in 20
 
@@ -43,7 +50,7 @@ I tested this release on my Galaxy S24 and it works: everything works now.
 
 ## Install
 
-1. Download `Xlipse-0.7-xlipse20.apk` below and install it from your file manager.
+1. Download `Xlipse-0.7-xlipse21.apk` below and install it from your file manager.
 2. It updates Xlipse in place; iOS and your data stay.
 3. The first start after updating recompiles iOS's GPU pipelines once, so the first minute can stutter.
 
@@ -53,11 +60,18 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse20
+# Xlipse 0.7-xlipse21
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
 
 这个版本已在我的 Galaxy S24 上测试，运行正常：现在一切都能正常使用。
+
+## 21 新增
+
+- **之前无法联网的应用现在可以联网了。** 自行解析域名的程序（libcurl、部分游戏引擎）之前没有 DNS；Xlipse 现在附带已修复的 DNS 组件。
+- **iOS 内的组件全部更新到 iDroid v0.7.1**，与 Xlipse 的内核一致：GPU 驱动（可能修复全尺寸照片显示为黑色和 Safari 视频问题）、相机、声音和剪贴板共享。
+- **iOS 中的 Wi-Fi。** 在设置 → iOS Wi-Fi scan permission 中允许并重启 iOS，iOS 会显示 Android 当前连接的 Wi-Fi。
+- **更简洁的快捷操作菜单**，带文字标签的按钮和一个 **主屏幕** 按钮，可在 Android 手势占用上滑时使用。
 
 ## 20 新增
 
@@ -98,7 +112,7 @@ Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse 
 
 ## 安装
 
-1. 下载下方的 `Xlipse-0.7-xlipse20.apk`，通过文件管理器安装。
+1. 下载下方的 `Xlipse-0.7-xlipse21.apk`，通过文件管理器安装。
 2. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
 3. 更新后首次启动会重新编译一次 iOS 的 GPU 管线，所以第一分钟可能会卡顿。
 

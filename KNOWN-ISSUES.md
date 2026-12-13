@@ -5,19 +5,26 @@ if you have something new about it, add it with your logs.
 
 ## Still open
 
-- **iOS shows Wi-Fi off and no cellular service.** iOS reaches the Internet through Android's
-  connection whatever these show: try a page in Safari. iOS has no cellular modem.
-- **No network in some apps.** Programs that resolve names with `getaddrinfo()` themselves (libcurl,
-  some game engines) can fail where Safari and Network.framework work.
-- **Photos draws a photo black at full size** (its thumbnail draws).
-- **Android's navigation gestures get in the way of iOS's** swipe up from the bottom and swipes
-  down from the top. For the Home Screen, a Back gesture from the right edge of the screen, or the
-  Back button, works; switching One UI to the navigation buttons helps.
-- **Video in Safari** does not play yet.
+- **No cellular service.** iOS has no cellular modem; it reaches the Internet through Android's
+  connection either way.
+- **Wi-Fi shows off** unless you allow Settings → **iOS Wi-Fi scan permission** (precise
+  location) and restart iOS; then iOS shows Android's Wi-Fi network. iOS cannot join or change
+  networks itself.
+- **Android's navigation gestures** take swipes that start at the very bottom or top edge. Use
+  **Home** in the quick actions (Settings → Quick actions button), the Back gesture from the right
+  edge, or keep Android's navigation bar shown (Settings).
 - **Signing in with an Apple ID and the App Store** are not supported: they need Apple's device
-  attestation and FairPlay. Install unencrypted IPAs from Settings → Install IPA instead.
+  attestation and FairPlay, which Xlipse will not get around. Install unencrypted IPAs from
+  Settings → Install IPA instead.
 - **A widget extension crashes now and then** at the start (Calculator, World Clock and others);
-  launchd starts it again.
+  launchd starts it again. Logs of one help.
+
+## Fixed in 0.7-xlipse21, to be confirmed
+
+- **No network in apps that call `getaddrinfo()`** (libcurl, some game engines): Xlipse shipped
+  iDroid v0.5's DNS helper, older than its fix for libc lookups. It now ships v0.7.1's.
+- **Photos drawing a photo black at full size** and **video in Safari** may draw now that iOS gets
+  v0.7.1's GPU driver, with its 10-bit YCbCr surfaces. If not, report it with your logs.
 
 ## The Xclipse GPU paths
 

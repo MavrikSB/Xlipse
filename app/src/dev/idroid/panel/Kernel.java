@@ -144,6 +144,10 @@ final class Kernel {
                     .redirectOutput(new File(home, "ikernel.log"));
             if (device == Device.PHONE && cmd.contains("--android-bluetooth"))
                 BluetoothLink.configure(c, builder);
+            else if (device == Device.PHONE && WifiScanPermission.granted(c)) {
+                WlanLink.start(c.getApplicationContext(), home);
+                builder.environment().put("IDROID_WIFI", "1");
+            }
             if (device == Device.PHONE) configureAvc(builder);
             process = builder.start();
             synchronized (boot) {

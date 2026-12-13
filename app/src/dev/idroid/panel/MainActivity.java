@@ -138,6 +138,12 @@ public final class MainActivity extends Activity {
 
     private boolean pendingQuickActions;
 
+    void pressHome() {
+        if (link == null || mac || !panel.showsIos()) return;
+        link.key(PanelLink.USAGE_HOME, true);
+        link.key(PanelLink.USAGE_HOME, false);
+    }
+
     private void backWithoutGesture() {
         if (macControls != null && macControls.isKeyboardOpen()) {
             macControls.setKeyboardOpen(false);

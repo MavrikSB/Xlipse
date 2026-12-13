@@ -16,6 +16,11 @@ public final class WifiScanPermission {
     private WifiScanPermission() {}
     public static final int REQUEST = 875;
 
+    static boolean granted(android.content.Context c) {
+        return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                && c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WIFI);
+    }
+
     public static void show(Activity activity) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         if (activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -41,7 +46,7 @@ public final class WifiScanPermission {
                     .show();
             return;
         }
-        Toast.makeText(activity, "Nearby Wi-Fi allowed", Toast.LENGTH_SHORT).show();
+        Toast.makeText(activity, "Wi-Fi allowed. Restart iOS to show it in iOS.", Toast.LENGTH_SHORT).show();
     }
 
     static void result(Activity activity) {

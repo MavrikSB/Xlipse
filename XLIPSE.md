@@ -309,6 +309,22 @@ Eventless swaps still go to the CPU panel (0.7-xlipse16), as macOS had them when
 the desktop upstream (#431); #1228's GPU route for WindowServer stays out until it runs on an
 Xclipse.
 
+## 0.7-xlipse21
+
+Every part that runs inside Apple's systems now comes from the iDroid v0.7.1 release, not v0.5:
+Xlipse runs v0.7.1's kernel, and v0.5's parts behind it were the cause of known issues. v0.5's
+`idroid-dns` predates #701, so libc's `getaddrinfo` (libcurl, game engines) had no resolver; v0.5
+had no clipboard app (`assets/clip`); and v0.5's Metal bundle lacks the bundle side of the
+two-plane 10-bit YCbCr surfaces HEIC photos and HEVC video use. `idroid-installd` and
+`idroid-pkgclient` stay this tree's (#1442).
+
+The quick actions sheet is a plain panel of labeled tiles (title, network status with a dot, Home,
+Control Center, AssistiveTouch, Wi-Fi, Location, Switch system, Restart iOS with a hold bar), with
+no gradients or blur behind it; the floating button is a flat disc. Home sends the Home key, the
+way out when Android's gesture takes the swipe up. iOS's Wi-Fi model (#1370) also runs, without
+CarPlay, once precise location is granted (`WifiScanPermission.granted`), so iOS shows Android's
+Wi-Fi network.
+
 ## Build
 
 ```
@@ -320,7 +336,7 @@ This needs:
 - the Android SDK (platform 36), an NDK (r27 or later), a JDK and Go;
 - Rust: the toolchain `work/src/reims-vgpu/rust-toolchain.toml` names, with the
   `aarch64-linux-android` target;
-- `build/upstream/iDroid-v0.5.apk` and `iDroid-v0.7.1.apk` (downloaded when missing);
+- `build/upstream/iDroid-v0.7.1.apk` (downloaded when missing);
 - `build/guest-installer/idroid-installd` and `idroid-pkgclient` (`scripts/build-installer.sh`
   on a Mac, or Theos in WSL) and `build/guest-sileo/jb.tar.gz` (`scripts/build-sileo.sh`);
 - `work/src/reims-vgpu` and `work/src/metal2vulkan`, with `gpu/patches` applied and nothing

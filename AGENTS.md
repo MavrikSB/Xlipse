@@ -135,7 +135,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7 (merged at upstream `591e8c9`) made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 (merged at upstream `685e403`) made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -169,6 +169,10 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   the GPU. Boot once with `files/ikernel.args` set to `--log trap,missing,load`,
   `--only backboardd`, `--guest-env OS_ACTIVITY_DT_MODE=1` (one per line), read
   `files/ikernel.log`, then delete the args file.
+- **Upstream pull requests not taken (as of v0.7.1):** the Sileo/Procursus rootless jailbreak
+  (#1381, #1442) needs its iOS-side daemon and bootstrap built with Xcode on a Mac; the Vulkan
+  hot-path series (#1374) changes render passes, barriers and framebuffer lifetimes and must run
+  on an Xclipse first; the big.LITTLE QoS rework (#1341) repeats `kernel/cpu_topo.h`.
 - **Phones:** more than one phone may be on adb; pass `-s SERIAL`. Never touch a phone the
   owner hasn't named, and ask before changing anything on theirs.
 - **Delivery:** commit on branch `xlipse` with `-s`, then fast-forward the owner's GitHub clone;

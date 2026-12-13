@@ -14,6 +14,11 @@ VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse18")
 VERSION_CODE = os.environ.get("VERSION_CODE", "300")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
+GUEST_BUILT = {
+    "assets/daemons/idroid-installd": ("build/guest-installer/idroid-installd", zipfile.ZIP_DEFLATED),
+    "assets/daemons/idroid-pkgclient": ("build/guest-installer/idroid-pkgclient", zipfile.ZIP_DEFLATED),
+    "assets/sileo/jb.tar.gz": ("build/guest-sileo/jb.tar.gz", zipfile.ZIP_STORED),
+}
 NOT_CARRIED = {"libvulkan_freedreno.so", "libidroid_vulkan.so", "libgsl_alloc_hook.so", "libhook_impl.so",
                "libmain_hook.so", "libfile_redirect_hook.so"}
 EXE = ".exe" if os.name == "nt" else ""
@@ -177,8 +182,13 @@ def main():
         z.write(os.path.join(OUT, "dex", "classes.dex"), "classes.dex")
         for f in sorted(os.listdir(lib)):
             z.write(os.path.join(lib, f), "lib/arm64-v8a/" + f)
+        for name, (path, how) in GUEST_BUILT.items():
+            src = os.path.join(ROOT, *path.split("/"))
+            if not os.path.isfile(src):
+                sys.exit("build-xlipse: no " + path + " (scripts/build-installer.sh, scripts/build-sileo.sh)")
+            z.write(src, name, how)
         for i in up.infolist():
-            if os.path.basename(i.filename) in NOT_CARRIED:
+            if os.path.basename(i.filename) in NOT_CARRIED or i.filename in GUEST_BUILT:
                 continue
             if (i.filename.startswith("lib/arm64-v8a/") and not os.path.exists(os.path.join(lib, os.path.basename(i.filename)))) \
                     or (PREBUILT_ASSET.match(i.filename) and not i.is_dir()):

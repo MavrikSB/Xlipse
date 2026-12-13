@@ -11,6 +11,11 @@ rm -rf "$O/idroid-installd.dSYM"
 codesign -f -s - --entitlements guest/installer/entitlements.plist "$O/idroid-installd" 2>/dev/null
 ls -l "$O/idroid-installd"
 
+xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall \
+  guest/installer/idroid-pkgclient.c -o "$O/idroid-pkgclient"
+codesign -f -s - "$O/idroid-pkgclient" 2>/dev/null
+ls -l "$O/idroid-pkgclient"
+
 app="$O/clip/Payload/Clip.app"
 mkdir -p "$app"
 cp guest/clipboard/Info.plist "$app/"

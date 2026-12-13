@@ -21,6 +21,7 @@ bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, in
 [[noreturn]] void exec_image(const char* path, const char* const* argv, const char* const* envp);
 
 void on_exit(int status);
+void note_tweak_culprit(const char* dylib_name, bool from_backtrace);
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a);
 trap::Sys execve(trap::Ctx& c, const uint64_t* a);
@@ -96,6 +97,8 @@ void set_asid(int32_t id);
 int32_t asid_of_pid(int32_t pid);
 void set_sandboxed();
 bool sandboxed(int32_t pid);
+bool tweak_injected(int32_t pid);
+void set_tweaks_enabled(bool enabled);
 void set_container(int32_t pid, const char* path);
 bool container_of_pid(int32_t pid, char* out, size_t cap);
 void issue_container(int32_t pid, const char* path);

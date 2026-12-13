@@ -1152,6 +1152,22 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
     }
     return Sys::ok();
   }
+  if (domain == AF_UNIX && get && level == 0 && opt == 2) {
+    if (!a[3] || !a[4]) return Sys::fail(d::EFAULT_);
+    if (!vm::range_in_guest(a[4], sizeof(uint32_t))) return Sys::fail(d::EFAULT_);
+    uint32_t cap = *gp<uint32_t>(a[4]);
+    if (cap < sizeof(int32_t)) return Sys::fail(d::EINVAL_);
+    if (!vm::range_in_guest(a[3], sizeof(int32_t))) return Sys::fail(d::EFAULT_);
+    ucred peer{};
+    socklen_t peer_len = sizeof peer;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) < 0) return Sys::fail(d::err(errno));
+    int32_t gpid = peer.pid > 0 ? proc::guest_pid_of(peer.pid) : -1;
+    if (gpid <= 0) return Sys::fail(d::ESRCH_);
+    memcpy(gp<void>(a[3]), &gpid, sizeof gpid);
+    uint32_t out_len = sizeof gpid;
+    memcpy(gp<void>(a[4]), &out_len, sizeof out_len);
+    return Sys::ok();
+  }
   if (domain != AF_INET && domain != AF_INET6 && !(domain == AF_UNIX && level == 0xffff && lo_bound_port(fd) >= 0)) {
     if (get && a[3] && a[4]) {
       if (!vm::range_in_guest(a[4], sizeof(uint32_t))) return Sys::fail(d::EFAULT_);

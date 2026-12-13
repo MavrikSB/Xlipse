@@ -630,6 +630,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (Kernel.onEnd == end) Kernel.onEnd = null;
+        if (end != null && isFinishing() && !isChangingConfigurations()) new Thread(Kernel::shutdown, "ios-close").start();
         super.onDestroy();
     }
 }

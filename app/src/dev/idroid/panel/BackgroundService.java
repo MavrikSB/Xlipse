@@ -53,6 +53,12 @@ public final class BackgroundService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        new Thread(Kernel::shutdown, "ios-close").start();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         if (running == this) running = null;
         super.onDestroy();

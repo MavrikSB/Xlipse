@@ -2,6 +2,7 @@
 
 Guidance for coding agents working in the Xlipse repository (iDroid for Samsung Exynos phones with an Xclipse GPU). Read this file first; load the
 deeper references under `docs/` and `gpu/` only when your task touches those areas.
+[XLIPSE.md](XLIPSE.md) records every Xlipse release and why each change was made.
 
 ## Project overview
 
@@ -52,9 +53,10 @@ emulation:
   (`git rebase -i --autosquash refs/idroid/base`). Then run `scripts/gpu-sources.sh save` to
   export the patches ([gpu/README.md](gpu/README.md), "The patches"). Never commit anything
   under `work/` or `build/`.
-- **Android app execution model.** `app/` (`dev.idroid.panel`) is plain Java with no Gradle
+- **Android app execution model.** `app/` (package `dev.xlipse.panel`, Java classes still in
+  `dev.idroid.panel`) is plain Java with no Gradle
   (`scripts/build-apk.sh`). The app itself can only execute binaries packaged as native
-  libraries (`lib/arm64/lib*.so`); however, `adb shell run-as dev.idroid.panel` can execute
+  libraries (`lib/arm64/lib*.so`); however, `adb shell run-as dev.xlipse.panel` can execute
   binaries placed in `files/dev/` for fast iteration without rebuilding the APK.
 
 ## Repository map
@@ -62,7 +64,7 @@ emulation:
 | Path | Role |
 | --- | --- |
 | `kernel/` | `ikernel` (C++20 static arm64 binary): traps, BSD, Mach/IPC/MIG, VM, IOKit, IOSurface, host links; `kernel/gen/` holds generated tables |
-| `app/` | Android app (`dev.idroid.panel`, plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
+| `app/` | Android app (`dev.xlipse.panel`, plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
 | `gpu/` | Hardware rendering: `gpu-host`, patches to `reims-vgpu`/`metal2vulkan`, iOS Metal bundle compat stubs, device records, GPU tests & perf scripts |
 | `guest/` | iDroid code running inside iOS (arm64e, iOS SDK): speaker audio and haptics plugin (`guest/audio/`), IPv4 DNS bridge (`guest/dns/`), IPA installer daemon (`guest/installer/`) |
 | `tools/fwprep/` | Firmware preparation tool (Go + cgo LZFSE), built for both Android and host |
@@ -71,7 +73,6 @@ emulation:
 | `scripts/` | Build, deploy, boot, test, and symbolication scripts (`device.sh` defines `IDROID_TARGET`) |
 | `tests/` | `tests/guest/` (arm64e iOS self-checking tests), `tests/abi/` (programs run on both XNU and ikernel, whose records must agree) and `tests/host/` (ikernel unit tests on device) |
 | `docs/` | Developer documentation (`architecture.md`, `building.md`, `development.md`, `gpu/`) |
-| `site/` | Project website ([idroid.run](https://idroid.run/)) |
 | `spikes/` | Host capability probes (`p0probe.c`) |
 | `work/`, `build/` | Git-ignored working files (firmware, rootfs, `work/src/` reference repos) and build outputs |
 
@@ -79,7 +80,7 @@ emulation:
 
 Target selection: `ANDROID_SERIAL` selects the device (default `emulator-5554`).
 `IDROID_TARGET` selects where iOS lives (`shell` = `/data/local/tmp/idroid`, default;
-`app` = app data dir via `run-as dev.idroid.panel` — runs tests in `files/dev/` beside a
+`app` = app data dir via `run-as dev.xlipse.panel` — runs tests in `files/dev/` beside a
 running app without killing it or rebuilding the APK; `local` = no device, this arm64 Linux
 machine with the firmware in `work/local/root`, for `run.sh`/`test-guest.sh`/`test-host.sh`).
 
@@ -131,6 +132,47 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
   `fwprep job` (or inspect `scripts/test-audio.sh` for temporary one-boot test jobs).
 - **Code signing:** `dyld` refuses unsigned binaries inside the root; ad hoc signing
   (`codesign -s -`) is enough.
+
+## Xlipse
+
+Xlipse is iDroid v0.7 (merged at upstream `591e8c9`) made for Samsung phones with an Exynos chip
+and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
+test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
+
+- **No comments in code.** Source files carry the SPDX line and nothing else of the kind: no
+  `//`, `/* */`, `/** */` or `#` comments. Shebangs, license lines and functional lines stay.
+  Explain a change in the commit message and in `XLIPSE.md`, not in the code.
+- **Build:** `python scripts/build-xlipse.py` gives `build/xlipse/xlipse.apk`, signed with
+  `build/xlipse.keystore` (keep it: every update must be signed with the same key). The script
+  builds ikernel, fwprep, the display relay, the Java app, `libreims_vgpu.so` and `gpu-host` from
+  this tree, and takes the parts that run inside iOS (the Metal bundle, the audio driver, the
+  daemons, the camera) from iDroid's v0.5 APK in `build/upstream/`, since they need Xcode. The
+  bundle-to-host wire is version 3 in both, and the script checks it.
+- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse18`
+  and `300`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
+  `RELEASE.md` (English, then Chinese).
+- **The Xclipse GPU:** the Xlipse patches are `metal2vulkan/0042` to `0044` (XR10 blends,
+  unordered raster order groups, BGRA10_XR shader blend) and `reims-vgpu/0024` (six compile
+  threads). Left out of v0.7 on purpose: Turnip and its driver order, and the Qualcomm-only
+  two-subpass own inputs (#890). Never ship a Vulkan feature path that has not run on an
+  Xclipse: fast pipeline linking (`VK_EXT_graphics_pipeline_library`, 0.5-xlipse13) passed on
+  an RTX 3050 and froze the S24 to a black screen.
+- **Files the app writes into the iOS root must be readable by iOS.** ikernel answers `access()`
+  from the guest's owner and mode bits (v0.7, #887), and the app's files are 0600 by default.
+  Use `GuestFiles.readableByAll` (0.7-xlipse17: a 0600 Metal bundle left iOS with no GPU: a dark
+  screen, red icons, no wallpaper).
+- **Lifetime:** iOS keeps running while Xlipse is in the background (a foreground service),
+  and shuts down when Xlipse is closed: swiped away from Recents or its screen finished.
+- **Display swaps:** a swap with no event to wait on goes to the CPU's panel, as in v0.5; v0.7's
+  routing of these to the GPU host's display link (#1228) was refused by the host on the S24.
+- **Diagnosing "no GPU":** `gpu-host.log` with no `client N opened` lines means iOS never opened
+  the GPU. Boot once with `files/ikernel.args` set to `--log trap,missing,load`,
+  `--only backboardd`, `--guest-env OS_ACTIVITY_DT_MODE=1` (one per line), read
+  `files/ikernel.log`, then delete the args file.
+- **Phones:** more than one phone may be on adb; pass `-s SERIAL`. Never touch a phone the
+  owner hasn't named, and ask before changing anything on theirs.
+- **Delivery:** commit on branch `xlipse` with `-s`, then fast-forward the owner's GitHub clone;
+  the owner pushes. Never commit `xlipse-backup/`, `work/` or `build/`.
 
 ## Read more when needed (progressive disclosure)
 

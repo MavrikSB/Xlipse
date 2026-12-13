@@ -256,6 +256,14 @@ did, instead of the GPU host's display link (PR #1228), which refused them on th
 drew on the CPU. That stays. The host's side of #1228 stays too: it answers a refused present at
 once instead of after 50 ms.
 
+## 0.7-xlipse18
+
+iDroid v0.7 keeps iOS running in a foreground service while the app is in the background
+(#649), and the service kept it running after the app was closed too. Now iOS shuts down when
+Xlipse is swiped away from Recents (`BackgroundService.onTaskRemoved`) or its screen is finished
+for good (`MainActivity.onDestroy`, not when it is only recreated). Switching to another app
+still leaves iOS running.
+
 ## Build
 
 ```

@@ -1,6 +1,13 @@
-# Xlipse 0.7-xlipse19
+# Xlipse 0.7-xlipse20
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
+
+I tested this release on my Galaxy S24 and it works: everything works now.
+
+## New in 20
+
+- **macOS gets its GPU driver.** Earlier Xlipse builds shipped without the macOS Metal driver, sound driver and DNS helper, so macOS had no GPU, the likely reason it failed to boot. They're included now.
+- **watchOS** uses the GPU driver from iDroid v0.7.1, matched to the rest of Xlipse.
 
 ## New in 19
 
@@ -36,7 +43,7 @@ Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an
 
 ## Install
 
-1. Download `Xlipse-0.7-xlipse19.apk` below and install it from your file manager.
+1. Download `Xlipse-0.7-xlipse20.apk` below and install it from your file manager.
 2. It updates Xlipse in place; iOS and your data stay.
 3. The first start after updating recompiles iOS's GPU pipelines once, so the first minute can stutter.
 
@@ -46,9 +53,16 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse19
+# Xlipse 0.7-xlipse20
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
+
+这个版本已在我的 Galaxy S24 上测试，运行正常：现在一切都能正常使用。
+
+## 20 新增
+
+- **macOS 现在有 GPU 驱动了。** 之前的 Xlipse 缺少 macOS 的 Metal 驱动、音频驱动和 DNS 组件，导致 macOS 没有 GPU，这很可能是它无法启动的原因。现在已经包含。
+- **watchOS** 使用来自 iDroid v0.7.1 的 GPU 驱动，与 Xlipse 其余部分匹配。
 
 ## 19 新增
 
@@ -84,7 +98,7 @@ Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse 
 
 ## 安装
 
-1. 下载下方的 `Xlipse-0.7-xlipse19.apk`，通过文件管理器安装。
+1. 下载下方的 `Xlipse-0.7-xlipse20.apk`，通过文件管理器安装。
 2. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
 3. 更新后首次启动会重新编译一次 iOS 的 GPU 管线，所以第一分钟可能会卡顿。
 

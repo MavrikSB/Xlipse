@@ -296,6 +296,19 @@ The GPU host now reports CPU and GPU frame times to Android's performance hint
 (`APerformanceHint_reportActualWorkDuration2`), falling back to the total time where the phone
 lacks it. No Vulkan path changed.
 
+## 0.7-xlipse20
+
+macOS had no Metal device in Xlipse: the Apple-side parts came from iDroid v0.5, which has no
+`assets/gpu-mac`, `assets/audio-mac` or `assets/daemons-mac`, and `Gpu.start` returns no GPU
+options for a Mac without its bundle. They need Xcode 26's SDK (Metal 4) to build, which Theos'
+iPhoneOS 16.5 and MacOSX 13.3 SDKs are not (205 errors), so `build-xlipse.py` now takes them, and
+the watch's bundle, from the iDroid v0.7.1 release APK (sha256
+`3efc60c073416c7b2c94468dd976b61822ce7494e96ad98542eaa8526798588c`), checking that both bundles
+speak the host's wire. The phone's and iPad's bundle stays v0.5's, the one tested on the S24.
+Eventless swaps still go to the CPU panel (0.7-xlipse16), as macOS had them when it first reached
+the desktop upstream (#431); #1228's GPU route for WindowServer stays out until it runs on an
+Xclipse.
+
 ## Build
 
 ```
@@ -307,6 +320,7 @@ This needs:
 - the Android SDK (platform 36), an NDK (r27 or later), a JDK and Go;
 - Rust: the toolchain `work/src/reims-vgpu/rust-toolchain.toml` names, with the
   `aarch64-linux-android` target;
+- `build/upstream/iDroid-v0.5.apk` and `iDroid-v0.7.1.apk` (downloaded when missing);
 - `build/guest-installer/idroid-installd` and `idroid-pkgclient` (`scripts/build-installer.sh`
   on a Mac, or Theos in WSL) and `build/guest-sileo/jb.tar.gz` (`scripts/build-sileo.sh`);
 - `work/src/reims-vgpu` and `work/src/metal2vulkan`, with `gpu/patches` applied and nothing

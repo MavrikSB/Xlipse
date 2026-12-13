@@ -954,6 +954,24 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       n = kr ? r.simple(kr) : r.simple(KERN_SUCCESS, reply, 4 * (1 + count));
       return 0;
     }
+    case gen::MIG_thread_info: {
+      const uint32_t flavor = arg<uint32_t>(rq, 0);
+      const uint32_t capacity = arg<uint32_t>(rq, 4);
+      uint32_t reply[11] = {};
+      if (flavor == 3 && capacity >= 10) {
+        reply[0] = 10;
+        reply[6] = 1;
+        reply[7] = 1;
+      } else if (flavor == 10 && capacity >= 5) {
+        reply[0] = 5;
+        reply[2] = reply[3] = 31;
+      } else {
+        n = r.simple(4 );
+        return 0;
+      }
+      n = r.simple(KERN_SUCCESS, reply, 4 * (1 + reply[0]));
+      return 0;
+    }
     case gen::MIG_thread_policy_get: {
       uint32_t flavor = arg<uint32_t>(rq, 0), want = arg<uint32_t>(rq, 4), get_default = arg<uint32_t>(rq, 8);
       uint32_t info[5] = {};

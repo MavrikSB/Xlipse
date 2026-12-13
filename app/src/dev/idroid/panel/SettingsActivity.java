@@ -151,9 +151,33 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == WifiScanPermission.REQUEST) WifiScanPermission.result(this);
+        if (request == 874 && results.length == 1 &&
+                results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= 34)
+            AccessorySession.requestHotspot(this);
+    }
+
     private void main() {
         title.setText(R.string.settings_title);
         LinearLayout g = group(null);
+        if (Device.current(this) == Device.PHONE) {
+            row(g, "iOS Wi-Fi scan permission", "Nearby networks and the connected network's name", v -> WifiScanPermission.show(this));
+            if (BluetoothLink.available(this))
+                row(g, "Wireless CarPlay", CarPlayPhone.read(Kernel.home(this)) == null
+                        ? "Off · set this phone's Bluetooth address" : "On · change or clear the Bluetooth address",
+                        v -> CarPlayPhone.show(this, this::render));
+            if (Build.VERSION.SDK_INT >= 34)
+                row(g, "Car Wi-Fi", "Choose the network and AirPlay service", v -> AccessorySession.show(this));
+            row(g, getString(R.string.nav_title), getString(R.string.nav_detail), v -> {
+                startActivity(new android.content.Intent(this, MainActivity.class)
+                        .setAction(GuestQuickActions.ACTION)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            });
+        }
         updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
         if (checking) updateDetail.setText(R.string.update_checking);
         g = group(getString(R.string.settings_device));

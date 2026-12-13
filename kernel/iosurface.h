@@ -41,5 +41,6 @@ void unhold(uint32_t id);
 
 bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, uint64_t* pages_length);
 void cpu_reads(uint32_t id);
+bool scale_display(uint32_t src, uint32_t dst, bool source_synchronized);
 
 }

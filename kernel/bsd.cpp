@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <netinet/in.h>
+#include <linux/tcp.h>
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -27,7 +29,10 @@
 #include <vector>
 
 #include "bsd_lock.h"
+#include "bluetooth.h"
+#include "bluetooth_nexus.h"
 #include "bsd_fd.h"
+#include "vt_bridge.h"
 #include "commpage.h"
 #include "fileport.h"
 #include "hostlink.h"
@@ -50,9 +55,10 @@
 #include "vm.h"
 #include "gen/trap_names.inc"
 
-namespace idroid { extern char g_exe_path[1024]; }
+namespace idroid { extern char g_exe_path[1024]; extern bool g_ble_bridge; }
 namespace idroid::trap {
 
+void ble_mac(const char*, uint8_t, const uint8_t*, const uint8_t*, uint8_t*);
 Sys sysctl(Ctx& c, const uint64_t* a);
 Sys sysctlbyname(Ctx& c, const uint64_t* a);
 Sys proc_info(Ctx& c, const uint64_t* a);
@@ -82,6 +88,28 @@ T* gp(uint64_t addr) { return reinterpret_cast<T*>(addr); }
 const char* gstr(uint64_t addr) { return reinterpret_cast<const char*>(addr); }
 
 Sys host(long r) { return r < 0 ? Sys::fail(d::err(errno)) : Sys::ok(static_cast<uint64_t>(r)); }
+
+void screen_tcp_sample(int fd, int64_t now_us) {
+  static std::atomic<int64_t> next{};
+  auto due = next.load(std::memory_order_relaxed);
+  if (now_us < due || !next.compare_exchange_strong(due, now_us + 500000, std::memory_order_relaxed))
+    return;
+  const int saved = errno;
+  tcp_info info{};
+  socklen_t size = sizeof info;
+  if (!getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &size) &&
+      size >= offsetof(tcp_info, tcpi_total_retrans) + sizeof info.tcpi_total_retrans) {
+    const long long notsent = size >= offsetof(tcp_info, tcpi_notsent_bytes) + sizeof info.tcpi_notsent_bytes
+                                ? static_cast<long long>(info.tcpi_notsent_bytes) : -1;
+    int queued = -1, nodelay = -1;
+    if (ioctl(fd, TIOCOUTQ, &queued)) queued = -1;
+    size = sizeof nodelay;
+    if (getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, &size)) nodelay = -1;
+    logf("screen tcp us %lld fd=%d outq=%d notsent=%lld rtt_us=%u total_retrans=%u nodelay=%d",
+         static_cast<long long>(now_us), fd, queued, notsent, info.tcpi_rtt, info.tcpi_total_retrans, nodelay);
+  }
+  errno = saved;
+}
 
 
 bool fd_guest_path(int fd, char* out) {
@@ -146,6 +174,65 @@ int at_path(int64_t dirfd, uint64_t p, bool follow, char* host_out) {
   return path::resolve(gpth, follow, host_out, nullptr, base);
 }
 
+Sys open_ble(int flags) {
+  ILOG(kTrap, "ble: open by %s", g_exe_path);
+  if (!g_ble_bridge) return Sys::fail(d::ENOENT_);
+  if ((flags & O_ACCMODE) != O_RDWR ||
+      (strcmp(g_exe_path, "/usr/sbin/bluetoothd") && strcmp(g_exe_path, "/usr/libexec/idroid-bled") &&
+       strcmp(g_exe_path, "/usr/local/bin/ble-probe"))) return Sys::fail(d::EACCES_);
+  if (flags & O_NONBLOCK) return Sys::fail(d::EINVAL_);
+  return host(bluetooth::connect_radio());
+}
+
+}
+}
+
+int idroid::bluetooth::connect_radio() {
+  using trap::ble_mac;
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(37851);
+  int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return -1;
+  auto fail = [fd](int e) {
+    ILOG(kTrap, "ble: link error %d", e);
+    close(fd);
+    errno = e;
+    return -1;
+  };
+  timeval timeout{2, 0};
+  if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) ||
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) ||
+      connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr)) return fail(errno);
+  char file[path::kMax];
+  if (snprintf(file, sizeof file, "%s/../ble.key", path::root()) >= static_cast<int>(sizeof file))
+    return fail(ENAMETOOLONG);
+  int keyfd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (keyfd < 0) return fail(errno);
+  struct stat st{};
+  char prefix[65];
+  bool valid = !fstat(keyfd, &st) && S_ISREG(st.st_mode) && st.st_uid == getuid() &&
+               !(st.st_mode & 0077) && st.st_size == 64 && read(keyfd, prefix, 64) == 64;
+  close(keyfd);
+  if (!valid) return fail(EACCES);
+  uint8_t hello[33] = {1}, reply[64], digest[32];
+  if (getrandom(hello + 1, 32, 0) != 32 ||
+      send(fd, hello, sizeof hello, MSG_NOSIGNAL) != sizeof hello ||
+      recv(fd, reply, sizeof reply, MSG_WAITALL) != sizeof reply) return fail(EIO);
+  ble_mac(prefix, 1, hello + 1, reply, digest);
+  unsigned diff = 0;
+  for (int i = 0; i < 32; i++) diff |= digest[i] ^ reply[32 + i];
+  if (diff) return fail(EACCES);
+  ble_mac(prefix, 2, hello + 1, reply, digest);
+  if (send(fd, digest, sizeof digest, MSG_NOSIGNAL) != sizeof digest) return fail(EIO);
+  timeout.tv_sec = 15;
+  if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout)) return fail(errno);
+  return fd;
+}
+
+namespace idroid::trap {
+namespace {
 Sys open_camera(int flags, uint8_t stream) {
   if (strcmp(g_exe_path, "/usr/libexec/cameracaptured") || (flags & O_ACCMODE) != O_RDWR)
     return Sys::fail(d::EACCES_);
@@ -260,6 +347,11 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
       return Sys::fail(d::EACCES_);
     }
     return host(fd);
+  }
+  if (!strcmp(host_path, "/dev/idroid-ble")) return open_ble(lflags);
+  if ((!strcmp(host_path, "/dev/idroid-bt-in") || !strcmp(host_path, "/dev/idroid-bt-out")) && bluetooth::enabled()) {
+    if (strcmp(g_exe_path, "/usr/sbin/bluetoothd")) return Sys::fail(d::EACCES_);
+    return host(bluetooth::open_endpoint(host_path, lflags));
   }
   if (!strcmp(host_path, "/dev/idroid-camera-stream")) return open_camera(lflags, 5);
   if (!strcmp(host_path, "/dev/idroid-camera-front-stream")) return open_camera(lflags, 7);
@@ -1168,6 +1260,17 @@ static Sys transfer(int fd, bool write, Sys result, uint64_t darwin_peer = 0, ui
 
 Sys bsd(Ctx& c, int n, const uint64_t* a) {
   switch (n) {
+    case 0x7f10: {
+      if (!log_on(Log::kFrames)) return Sys::ok(idroid::vt::bridge(a));
+      timespec begin{}, end{};
+      clock_gettime(CLOCK_MONOTONIC, &begin);
+      auto result = idroid::vt::bridge(a);
+      clock_gettime(CLOCK_MONOTONIC, &end);
+      logf("screen vt us %lld %lld %llu", begin.tv_sec * 1000000LL + begin.tv_nsec / 1000,
+           (end.tv_sec - begin.tv_sec) * 1000000LL + (end.tv_nsec - begin.tv_nsec) / 1000,
+           (unsigned long long)a[0]);
+      return Sys::ok(result);
+    }
     case B_exit: do_exit(static_cast<int>(a[0]));
     case B_read: case B_read_nocancel: {
       ssize_t r = read(static_cast<int>(a[0]), gp<void>(a[1]), a[2]);
@@ -1262,6 +1365,15 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       long r = writev(static_cast<int>(a[0]), gp<iovec>(a[1]), static_cast<int>(a[2]));
       if (r < 0 && net_lo_reconnect(static_cast<int>(a[0])))
         r = writev(static_cast<int>(a[0]), gp<iovec>(a[1]), static_cast<int>(a[2]));
+      if (r >= 128 && log_on(Log::kFrames) && a[2] && strstr(g_exe_path, "/airplayd")) {
+        const auto& hdr = gp<iovec>(a[1])[0];
+        if (hdr.iov_len == 128 && static_cast<const uint8_t*>(hdr.iov_base)[4] <= 1) {
+          timespec t{};
+          clock_gettime(CLOCK_MONOTONIC, &t);
+          logf("screen send us %lld %ld", t.tv_sec * 1000000LL + t.tv_nsec / 1000, r);
+          screen_tcp_sample(static_cast<int>(a[0]), t.tv_sec * 1000000LL + t.tv_nsec / 1000);
+        }
+      }
       return transfer(a[0], true, host(r));
     }
     case B_guarded_close_np:
@@ -1270,6 +1382,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if (fd == kLogFd || fileport::is_endpoint(fd) || proc::is_image_fd(fd)) return Sys::fail(d::EBADF_);
       if (fd >= 0) {
         if (int err = kevent::fd_closed(fd)) return Sys::fail(err);
+        bluetooth::closing(fd);
+        bluetooth::audio_nexus.closing(fd);
         net_fd_closed(fd);
       }
       int lo = fd >= 0 ? net_lo_closing(fd) : -1;
@@ -1879,6 +1993,25 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         memcpy(data + 48, &policy, 4);
       }
       return Sys::ok(0x400000DF);
+    }
+    case B___channel_open:
+    case B___channel_get_info:
+    case B___nexus_set_opt:
+    case B___nexus_open:
+    case B___nexus_register:
+    case B___nexus_deregister:
+    case B___nexus_create:
+    case B___nexus_destroy: {
+      if(!bluetooth::enabled() || strcmp(g_exe_path,"/usr/sbin/bluetoothd"))
+        return Sys::fail(d::ENOSYS_);
+      if(n==B___channel_open) return host(bluetooth::audio_nexus.channel(gp<unsigned char>(a[0]),a[1]));
+      if(n==B___channel_get_info) return host(bluetooth::audio_nexus.info(a[0],gp<unsigned char>(a[1]),a[2]));
+      if(n==B___nexus_set_opt) return host(bluetooth::audio_nexus.bind(a[0],a[1],gp<unsigned char>(a[2]),a[3]));
+      if(n==B___nexus_open) return host(bluetooth::audio_nexus.open(gp<void>(a[0]),a[1]));
+      bool create=n==B___nexus_register || n==B___nexus_create;
+      if(create && !a[3])return Sys::fail(d::EFAULT_);
+      return host(bluetooth::audio_nexus.change(a[0],n==B___nexus_register || n==B___nexus_deregister,
+          gp<void>(a[1]),a[2],create?gp<void>(a[3]):nullptr,create?a[4]:0));
     }
     case B_kqueue: return kevent::kqueue_create();
     case B_guarded_kqueue_np: return kevent::kqueue_create();

@@ -1,6 +1,13 @@
-# Xlipse 0.7-xlipse18
+# Xlipse 0.7-xlipse19
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
+
+## New in 19
+
+- **Rootless jailbreak with Sileo.** Sileo and the Procursus package tools (apt, dpkg) are installed into `/var/jb` at the first start after updating (about 36 MB, takes a moment). Tweaks stay off unless you turn them on; if SpringBoard keeps crashing after a tweak, Xlipse starts it in Safe Mode and tells you which tweak.
+- **Wireless CarPlay (experimental).** Off by default. To try it: Settings → Wireless CarPlay → enter this phone's Bluetooth address → restart Xlipse, and allow Bluetooth and nearby devices when asked. Upstream only tested it with a Windows CarPlay receiver, not a real car, and Bluetooth music isn't included.
+- **Smoother frames.** The GPU host now tells Android how long each frame took on the CPU and the GPU separately, so the phone can raise the right clocks sooner.
+- Wi-Fi names and nearby networks in iOS (Settings → iOS Wi-Fi scan permission).
 
 ## Fixed
 
@@ -29,7 +36,7 @@ Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an
 
 ## Install
 
-1. Download `Xlipse-0.7-xlipse18.apk` below and install it from your file manager.
+1. Download `Xlipse-0.7-xlipse19.apk` below and install it from your file manager.
 2. It updates Xlipse in place; iOS and your data stay.
 3. The first start after updating recompiles iOS's GPU pipelines once, so the first minute can stutter.
 
@@ -39,9 +46,16 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse18
+# Xlipse 0.7-xlipse19
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
+
+## 19 新增
+
+- **带 Sileo 的无根越狱。** 更新后首次启动时，Sileo 和 Procursus 软件包工具（apt、dpkg）会安装到 `/var/jb`（约 36 MB，需要一点时间）。插件默认关闭，需要你手动开启；如果某个插件导致 SpringBoard 反复崩溃，Xlipse 会以安全模式启动它并告诉你是哪个插件。
+- **无线 CarPlay（实验性）。** 默认关闭。试用方法：设置 → Wireless CarPlay → 填写本机蓝牙地址 → 重启 Xlipse，并在询问时允许蓝牙和附近设备权限。上游只用 Windows 上的 CarPlay 接收端测试过，没有在真车上测试，也不包含蓝牙音乐。
+- **画面更流畅。** GPU 主机现在会分别向 Android 报告每帧的 CPU 和 GPU 耗时，让手机更快提升合适的频率。
+- iOS 中可显示 Wi-Fi 名称和附近网络（设置 → iOS Wi-Fi scan permission）。
 
 ## 修复
 
@@ -70,7 +84,7 @@ Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse 
 
 ## 安装
 
-1. 下载下方的 `Xlipse-0.7-xlipse18.apk`，通过文件管理器安装。
+1. 下载下方的 `Xlipse-0.7-xlipse19.apk`，通过文件管理器安装。
 2. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
 3. 更新后首次启动会重新编译一次 iOS 的 GPU 管线，所以第一分钟可能会卡顿。
 

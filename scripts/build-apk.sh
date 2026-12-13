@@ -17,20 +17,45 @@ if [ -z "$VERSION_CODE" ]; then
   [ -n "$VERSION_CODE" ] || { VERSION_CODE=1; echo "build-apk.sh: no git history: version code 1"; }
 fi
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
-"$BT/aapt2" compile --dir app/res -o "$O/res.zip"
-"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
-  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
-javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
+appdir=app
+set --
+if [ "${IDROID_WINPLAY_VARIANT:-0}" = 1 ]; then
+  appdir="$O/winplay"
+  cp -R app "$appdir"
+  package=dev.idroid.winplay
+  java="$appdir/src/dev/idroid/panel"
+  sed -i -e 's/android:label="iDroid"/android:label="iDroid WinPlay"/' \
+    -e "s/dev\.idroid\.panel\.settings/$package.settings/g" \
+    -e "s/dev\.idroid\.panel\.logs/$package.logs/g" "$appdir/AndroidManifest.xml"
+  sed -i "s/dev\.idroid\.panel\.logs/$package.logs/g" "$java/LogProvider.java"
+  sed -i 's/"dev.idroid.panel"/"dev.idroid.winplay"/g' "$java/AccessorySession.java"
+  sed -i 's/PORT = 27042;/PORT = 27082;/' "$java/PanelLink.java"
+  sed -i 's/override == null && port != PanelLink.PORT/override == null/' "$java/Kernel.java"
+  sed -i 's/targetPackage="dev.idroid.panel"/targetPackage="dev.idroid.winplay"/g' "$appdir/res/xml/shortcuts.xml"
+  set -- --rename-manifest-package "$package"
+fi
+"$BT/aapt2" compile --dir "$appdir/res" -o "$O/res.zip"
+"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest "$appdir/AndroidManifest.xml" --java "$O/gen" \
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$@" "$O/res.zip"
+javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find "$appdir/src" "$O/gen" -name '*.java')
+set --
+if [ "${IDROID_WINPLAY_VARIANT:-0}" = 1 ]; then
+  set -- '-DIDROID_DISPLAY_LINK_NAME="idroid-winplay-display"'
+fi
 "$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
 (cd "$O/dex" && zip -q -j ../base.apk classes.dex)
 mkdir -p "$O/lib/arm64-v8a"
 cp build/android/ikernel "$O/lib/arm64-v8a/libikernel.so"
 NDK="${ANDROID_NDK:-$SDK/ndk/29.0.14206865}"
 CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/bin/aarch64-linux-android29-clang"
-"$CC" -O2 -Wall -Wextra -shared -fPIC -o "$O/lib/arm64-v8a/libidroidpanel.so" app/jni/display.c \
+"$CC" "$@" -O2 -Wall -Wextra -shared -fPIC -o "$O/lib/arm64-v8a/libidroidpanel.so" app/jni/display.c \
   -landroid -lnativewindow -llog -ldl
-"$CC" -O2 -Wall -Wextra -fPIE -pie -o "$O/lib/arm64-v8a/libidroidrelay.so" tools/display-relay.c
-(cd "$O" && zip -q base.apk lib/arm64-v8a/libikernel.so lib/arm64-v8a/libidroidpanel.so lib/arm64-v8a/libidroidrelay.so)
+"$CC" "$@" -O2 -Wall -Wextra -fPIE -pie -o "$O/lib/arm64-v8a/libidroidrelay.so" tools/display-relay.c
+"${CC}++" "$@" -std=c++17 -O3 -Wall -Wextra -shared -fPIC -static-libstdc++ -Wl,-z,max-page-size=16384 \
+  -o "$O/lib/arm64-v8a/libidroidavc.so" app/jni/avc_service.cpp app/hw_avc.cpp -landroid -lmediandk -llog
+sh scripts/build-bluetooth-sbc.sh "$O" "$CC"
+"$CC" -O2 -Wall -Wextra -shared -fPIC -Wl,-z,max-page-size=16384 -o "$O/lib/arm64-v8a/libidroidvoice.so" app/jni/usb_voice.c
+(cd "$O" && zip -q base.apk lib/arm64-v8a/libidroidavc.so lib/arm64-v8a/libidroidvoice.so lib/arm64-v8a/libikernel.so lib/arm64-v8a/libidroidpanel.so lib/arm64-v8a/libidroidrelay.so)
 if [ -f build/gpu/host/bin/gpu-host ] && { [ -d build/gpu/bundle/reims-graphics.bundle ] || [ -d build/gpu/bundle-mac/reims-graphics.bundle ]; }; then
   STRIP="$(dirname "$CC")/llvm-strip"
   "$STRIP" -o "$O/lib/arm64-v8a/libgpuhost.so" build/gpu/host/bin/gpu-host

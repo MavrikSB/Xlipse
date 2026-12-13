@@ -15,6 +15,7 @@ enum class Log : uint32_t {
   kEnter = 1u << 5,
   kCaller = 1u << 6,
   kFrames = 1u << 7,
+  kBluetooth = 1u << 8,
 };
 
 extern uint32_t g_log_mask;

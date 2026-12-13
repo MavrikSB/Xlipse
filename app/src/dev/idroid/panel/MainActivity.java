@@ -94,6 +94,7 @@ public final class MainActivity extends Activity {
         audio = getSystemService(android.media.AudioManager.class);
         maxVolume = Math.max(1, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
         Device device = Device.current(this);
+        if (device == Device.PHONE) BluetoothLink.start(this);
         watch = device == Device.WATCH;
         mac = device == Device.MAC;
         setRequestedOrientation(mac

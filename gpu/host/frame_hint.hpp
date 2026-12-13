@@ -25,6 +25,9 @@ class FrameHint {
   using CloseSession = void (*)(void* session);
   using SetThreads = int (*)(void* session, const pid_t* tids, size_t size);
   using MaxThreads = int (*)(void* manager);
+  using MakeDuration = void* (*)();
+  using SetDuration = void (*)(void*, int64_t);
+  using ReportDuration = int (*)(void*, void*);
 
  public:
   enum class ThreadKind { kWindow, kFrame, kHost, kLibrary };
@@ -40,6 +43,10 @@ class FrameHint {
     CloseSession close = nullptr;
     SetThreads set_threads = nullptr;
     MaxThreads max_threads = nullptr;
+    MakeDuration make_duration = nullptr;
+    void (*release_duration)(void*) = nullptr;
+    SetDuration set_start = nullptr, set_total = nullptr, set_cpu = nullptr, set_gpu = nullptr;
+    ReportDuration report_duration = nullptr;
   };
 
   explicit FrameHint(void (*say)(const char* fmt, ...)) : say_(say) { defaults(); }
@@ -50,7 +57,8 @@ class FrameHint {
     loaded_ = true;
   }
 
-  void report(int64_t actual_ns, int64_t period_ns) {
+  void report(int64_t actual_ns, int64_t period_ns, int64_t start_ns = 0, int64_t cpu_ns = 0,
+              int64_t gpu_ns = 0) {
     if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
     std::lock_guard<std::mutex> hold(lock_);
     if (!load()) return;
@@ -64,11 +72,31 @@ class FrameHint {
     if (last_report_at_ >= 0 && now - last_report_at_ > kIdleGapNs)
       reported_ns = std::max(actual_ns, effective_target * 2);
     last_report_at_ = now;
-    seams_.report(session_, reported_ns);
+    if (reported_ns != actual_ns || start_ns <= 0 || start_ns > now - actual_ns ||
+        cpu_ns <= 0 || gpu_ns <= 0 || cpu_ns > actual_ns || gpu_ns > actual_ns ||
+        !report_components(start_ns, actual_ns, cpu_ns, gpu_ns))
+      seams_.report(session_, reported_ns);
     note(now, actual_ns);
   }
 
  private:
+  bool report_components(int64_t start, int64_t total, int64_t cpu, int64_t gpu) {
+    const auto& s = seams_;
+    if (!s.make_duration || !s.release_duration || !s.set_start || !s.set_total ||
+        !s.set_cpu || !s.set_gpu || !s.report_duration) return false;
+    void* d = s.make_duration();
+    if (!d) return false;
+    s.set_start(d, start);
+    s.set_total(d, total);
+    s.set_cpu(d, cpu);
+    s.set_gpu(d, gpu);
+    int error = s.report_duration(session_, d);
+    s.release_duration(d);
+    if (error) return false;
+    if (!components_++) say_("the frame hint: accepted CPU and GPU durations");
+    return true;
+  }
+
   static constexpr int64_t kSecondNs = 1000000000;
   static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
   static constexpr int64_t kIdleGapNs = 250000000;
@@ -122,6 +150,13 @@ class FrameHint {
     seams_.report = reinterpret_cast<ReportActual>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
     seams_.close = reinterpret_cast<CloseSession>(dlsym(lib, "APerformanceHint_closeSession"));
     seams_.set_threads = reinterpret_cast<SetThreads>(dlsym(lib, "APerformanceHint_setThreads"));
+    seams_.make_duration = reinterpret_cast<MakeDuration>(dlsym(lib, "AWorkDuration_create"));
+    seams_.release_duration = reinterpret_cast<void (*)(void*)>(dlsym(lib, "AWorkDuration_release"));
+    seams_.set_start = reinterpret_cast<SetDuration>(dlsym(lib, "AWorkDuration_setWorkPeriodStartTimestampNanos"));
+    seams_.set_total = reinterpret_cast<SetDuration>(dlsym(lib, "AWorkDuration_setActualTotalDurationNanos"));
+    seams_.set_cpu = reinterpret_cast<SetDuration>(dlsym(lib, "AWorkDuration_setActualCpuDurationNanos"));
+    seams_.set_gpu = reinterpret_cast<SetDuration>(dlsym(lib, "AWorkDuration_setActualGpuDurationNanos"));
+    seams_.report_duration = reinterpret_cast<ReportDuration>(dlsym(lib, "APerformanceHint_reportActualWorkDuration2"));
     seams_.max_threads =
         reinterpret_cast<MaxThreads>(dlsym(lib, "APerformanceHint_getMaxGraphicsPipelineThreadsCount"));
     if (!get_manager || !seams_.create || !seams_.update_target || !seams_.report || !seams_.close) {
@@ -262,6 +297,7 @@ class FrameHint {
   int64_t threads_at_ = -1;
   int64_t last_report_at_ = -1;
   int64_t target_ns_ = 0;
+  uint64_t components_ = 0;
   int64_t since_ = 0;
   std::vector<int64_t> times_;
 };

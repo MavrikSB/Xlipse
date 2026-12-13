@@ -287,6 +287,19 @@ int copy_token(const void* start, uint32_t length, uint64_t usize, uint64_t uadd
 
 }
 
+void ble_mac(const char* key, uint8_t role, const uint8_t* client, const uint8_t* server, uint8_t* out) {
+  uint8_t inner[129], outer[96];
+  for (unsigned i = 0; i < 64; ++i) {
+    inner[i] = key[i] ^ 0x36;
+    outer[i] = key[i] ^ 0x5c;
+  }
+  inner[64] = role;
+  memcpy(inner + 65, client, 32);
+  memcpy(inner + 97, server, 32);
+  sha256(inner, sizeof inner, outer + 64);
+  sha256(outer, sizeof outer, out);
+}
+
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap) {
   out[0] = 0;
   proc::ExecImage img;

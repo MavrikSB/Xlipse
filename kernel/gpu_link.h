@@ -27,6 +27,7 @@ enum Op : uint32_t {
   kSurfaceRam = 12,
   kSurfaceLock = 13,
   kSurfaceGone = 14,
+  kScalerSurfaceLock = 15,
 };
 
 struct Request {

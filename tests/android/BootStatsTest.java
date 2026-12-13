@@ -6,6 +6,10 @@ public class BootStatsTest {
     public static void main(String[] args) {
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--root", "dir", "--gpu", "@host")))
             throw new AssertionError("GPU host");
+        for (String radio : new String[]{"--android-bluetooth", "--usb-bluetooth", "--ble-bridge"}) {
+            if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", radio, "--root", "dir", "--gpu", "@host")))
+                throw new AssertionError(radio);
+        }
         for (String[] command : new String[][]{
                 {"ikernel", "--root", "dir", "/bin/example", "--gpu", "socket"},
                 {"ikernel", "--only", "--gpu", "--refresh", "60"},

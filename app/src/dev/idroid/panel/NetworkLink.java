@@ -8,6 +8,7 @@ import android.os.Build;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
 import android.util.Log;
 
@@ -17,12 +18,16 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 
 final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private static NetworkLink current;
     private final File file;
     private Network active;
+    private LinkProperties links;
+    private NetworkCapabilities capabilities;
 
     private NetworkLink(File home) {
         file = new File(home, "network-v4");
@@ -34,20 +39,49 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         try {
             if (current != null) cm.unregisterNetworkCallback(current);
             current = new NetworkLink(home);
-            current.active = cm.getActiveNetwork();
-            current.write(current.active == null ? null : cm.getLinkProperties(current.active));
             cm.registerDefaultNetworkCallback(current);
+            Network network = cm.getActiveNetwork();
+            if (network != null) {
+                current.active = network;
+                current.links = cm.getLinkProperties(network);
+                current.capabilities = cm.getNetworkCapabilities(network);
+            }
+            current.write();
         } catch (RuntimeException e) {
+            if (current != null) {
+                try {
+                    cm.unregisterNetworkCallback(current);
+                } catch (RuntimeException ignored) {}
+                current.file.delete();
+            }
             current = null;
             Log.w("iDroid", "Default network unavailable", e);
         }
     }
 
+    @Override public void onAvailable(Network network) {
+        synchronized (NetworkLink.class) {
+            if (current != this || network.equals(active)) return;
+            active = network;
+            links = null;
+            capabilities = null;
+            write();
+        }
+    }
+
+    @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+        synchronized (NetworkLink.class) {
+            if (current != this || !network.equals(active)) return;
+            capabilities = caps;
+            if (links != null) write();
+        }
+    }
+
     @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
         synchronized (NetworkLink.class) {
-            if (current != this) return;
-            active = network;
-            write(properties);
+            if (current != this || !network.equals(active)) return;
+            links = properties;
+            write();
         }
     }
 
@@ -55,20 +89,45 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         synchronized (NetworkLink.class) {
             if (current != this || !network.equals(active)) return;
             active = null;
-            write(null);
+            links = null;
+            capabilities = null;
+            write();
         }
     }
 
-    private void write(LinkProperties properties) {
+    private int flags(String name) {
+        int value = 0;
+        if (capabilities != null) {
+            value |= 4;
+            if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) value |= 2;
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) value |= 8;
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) value |= 16;
+            }
+        }
+        if (name != null) {
+            try {
+                NetworkInterface iface = NetworkInterface.getByName(name);
+                int index = iface == null ? 0 : iface.getIndex();
+                if (index > 0 && index <= 0xffffff) value |= index << 8;
+            } catch (SocketException | SecurityException ignored) {
+            }
+        }
+        return value;
+    }
+
+    private void write() {
+        LinkProperties properties = links;
         File tmp = new File(file.getParentFile(), "network-v4.tmp");
         try {
             try (DataOutputStream out = new DataOutputStream(new FileOutputStream(tmp))) {
                 if (properties != null) {
                     byte[] gateway = new byte[4];
-                    boolean hasDefault = false;
+                    int flags = flags(properties.getInterfaceName());
                     for (RouteInfo r : properties.getRoutes()) {
                         if (r.isDefaultRoute() && r.getDestination().getAddress() instanceof Inet4Address) {
-                            hasDefault = true;
+                            flags |= 1;
                             if (r.getGateway() instanceof Inet4Address) gateway = r.getGateway().getAddress();
                             break;
                         }
@@ -79,7 +138,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                         int prefix = a.getPrefixLength();
                         out.writeInt(prefix == 0 ? 0 : -1 << (32 - prefix));
                         out.write(gateway);
-                        out.writeInt(hasDefault ? 1 : 0);
+                        out.writeInt(flags);
                     }
                 }
             }

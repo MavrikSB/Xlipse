@@ -47,6 +47,8 @@ final class GuestFiles {
         }
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copy(c, "assets/daemons/", new File(root, "usr/libexec"));
+        copy(c, "assets/display/", new File(root, "usr/lib"));
+        if (device == Device.PHONE) refreshScreenCache(c, root);
         installSileoBootstrap(c, root);
         daemonJobs(c, root);
         shallowFramebuffer(root);
@@ -643,6 +645,33 @@ final class GuestFiles {
             }
             chmod(file, 0755);
         } catch (IOException ignored) {
+        }
+    }
+
+    private static void refreshScreenCache(Context c, File root) {
+        File dir = new File(root, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld");
+        File stamp = new File(dir, "idroid-screen-v6");
+        File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+        if (stamp.isFile() || !fwprep.isFile() || !new File(dir, "dyld_shared_cache_arm64e").isFile()) return;
+        boolean interrupted = false;
+        try {
+            Process p = new ProcessBuilder(fwprep.getPath(), "cache", "-patch-only", dir.getPath())
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(root.getParentFile(), "fwprep-screen.log"))
+                    .start();
+            while (p.isAlive()) {
+                try {
+                    p.waitFor();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (p.exitValue() == 0) stamp.createNewFile();
+            else Log.w(TAG, "Screen cache update failed (files/fwprep-screen.log)");
+        } catch (IOException e) {
+            Log.w(TAG, "Cannot update screen cache", e);
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 

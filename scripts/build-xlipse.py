@@ -10,8 +10,8 @@ UPSTREAM_SHA256 = "6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd086
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse18")
-VERSION_CODE = os.environ.get("VERSION_CODE", "300")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse19")
+VERSION_CODE = os.environ.get("VERSION_CODE", "310")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -133,6 +133,12 @@ def main():
          "-landroid", "-lnativewindow", "-llog", "-ldl"])
     run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-fPIE", "-pie"] + page + [
          "-o", os.path.join(lib, "libidroidrelay.so"), os.path.join(ROOT, "tools", "display-relay.c")])
+    run([clangxx, "--target=aarch64-linux-android29", "-std=c++17", "-O3", "-Wall", "-Wextra", "-shared", "-fPIC",
+         "-static-libstdc++"] + page + ["-o", os.path.join(lib, "libidroidavc.so"),
+         os.path.join(ROOT, "app", "jni", "avc_service.cpp"), os.path.join(ROOT, "app", "hw_avc.cpp"),
+         "-landroid", "-lmediandk", "-llog"])
+    run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC"] + page + [
+         "-o", os.path.join(lib, "libidroidvoice.so"), os.path.join(ROOT, "app", "jni", "usb_voice.c")])
 
     env = dict(os.environ, CGO_ENABLED="1", GOOS="android", GOARCH="arm64")
     wrapper = os.path.join(llvm, "aarch64-linux-android29-clang" + (".cmd" if os.name == "nt" else ""))

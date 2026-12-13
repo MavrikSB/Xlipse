@@ -169,10 +169,12 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   the GPU. Boot once with `files/ikernel.args` set to `--log trap,missing,load`,
   `--only backboardd`, `--guest-env OS_ACTIVITY_DT_MODE=1` (one per line), read
   `files/ikernel.log`, then delete the args file.
-- **Upstream pull requests not taken (as of v0.7.1):** the Sileo/Procursus rootless jailbreak
-  (#1381, #1442) needs its iOS-side daemon and bootstrap built with Xcode on a Mac; the Vulkan
-  hot-path series (#1374) changes render passes, barriers and framebuffer lifetimes and must run
-  on an Xclipse first; the big.LITTLE QoS rework (#1341) repeats `kernel/cpu_topo.h`.
+- **Upstream pull requests (as of 0.7-xlipse19):** taken: the rootless jailbreak (#1381, #1442;
+  `idroid-installd`/`idroid-pkgclient` built with Theos in WSL, Sileo staged by
+  `scripts/build-sileo.sh`) and wireless CarPlay (#1370; Bluetooth only once a phone address is
+  saved, no SBC codec, no WinPlay variant). Not taken: the Vulkan hot-path series (#1374) changes
+  render passes, barriers and framebuffer lifetimes and must run on an Xclipse first; the
+  big.LITTLE QoS rework (#1341) repeats `kernel/cpu_topo.h`.
 - **Phones:** more than one phone may be on adb; pass `-s SERIAL`. Never touch a phone the
   owner hasn't named, and ask before changing anything on theirs.
 - **Delivery:** commit on branch `xlipse` with `-s`, then fast-forward the owner's GitHub clone;

@@ -264,6 +264,38 @@ Xlipse is swiped away from Recents (`BackgroundService.onTaskRemoved`) or its sc
 for good (`MainActivity.onDestroy`, not when it is only recreated). Switching to another app
 still leaves iOS running.
 
+## 0.7-xlipse19
+
+Two upstream pull requests merged, comments stripped from both.
+
+**Rootless jailbreak** (iDroid #1381 and #1442, tqmane). The Procursus rootless bootstrap
+(`bootstraps/1900`, sha256
+`8354c3aa1ecdad8ebc47d9a76dfca6f830a2b757278068bd33b98bf1d638a9cb`) and Sileo 2.5.1 (sha256
+`8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a`) are packed by
+`scripts/build-sileo.sh` into `build/guest-sileo/jb.tar.gz` and unpacked into `/var/jb` at the
+first start. `idroid-installd` gains a scoped package service and `idroid-pkgclient` is Sileo's
+`giveMeRoot`. The kernel learns `LOCAL_PEERPID`, shebang scripts, the Darwin `utimes` layout and
+SpringBoard Safe Mode. Tweak injection stays off unless `/private/var/idroid/tweaks-enabled`
+exists. The two daemons are built from `guest/installer` with Theos in WSL (clang 11,
+iPhoneOS 16.5 SDK, `ldid` with `entitlements.plist`) and replace the v0.5 APK's
+`idroid-installd`; `build-xlipse.py` refuses to build without them. Xlipse's process table keeps
+no `mem_level` (no jetsam), so only Safe Mode's fields were taken from #1442 there.
+
+**Wireless CarPlay** (iDroid #1370). Virtual Bluetooth (HCI, GATT, RFCOMM, iAP2), Wi-Fi
+interfaces for the car network, an H.264 bridge from iOS's screen encoder to Android's hardware
+encoder (`libidroidavc.so`), USB voice, display scaling and CarPlay touch, and a shared-cache
+patch for the screen encoder that checks every patched range's digest before writing any. Upstream
+turns the Bluetooth controller on for every Android 12+ phone; Xlipse turns it on only when a phone
+address is saved in Settings → Wireless CarPlay (`BluetoothLink.enabled`), so a phone without
+CarPlay boots as in 18. Its screens were Chinese only and are English now. Left out: the SBC codec
+(`libidroidsbc.so`, needs BlueZ's sbc source; Bluetooth music then stays off), the WinPlay
+variant, and the bundle patch `reims-vgpu/0022` (iOS-side, needs Xcode). Upstream tested CarPlay
+with WinPlay on Windows only, never a car.
+
+The GPU host now reports CPU and GPU frame times to Android's performance hint
+(`APerformanceHint_reportActualWorkDuration2`), falling back to the total time where the phone
+lacks it. No Vulkan path changed.
+
 ## Build
 
 ```
@@ -275,6 +307,8 @@ This needs:
 - the Android SDK (platform 36), an NDK (r27 or later), a JDK and Go;
 - Rust: the toolchain `work/src/reims-vgpu/rust-toolchain.toml` names, with the
   `aarch64-linux-android` target;
+- `build/guest-installer/idroid-installd` and `idroid-pkgclient` (`scripts/build-installer.sh`
+  on a Mac, or Theos in WSL) and `build/guest-sileo/jb.tar.gz` (`scripts/build-sileo.sh`);
 - `work/src/reims-vgpu` and `work/src/metal2vulkan`, with `gpu/patches` applied and nothing
   else changed: `scripts/gpu-sources.sh`. The build stops if either tree is not at
   `refs/idroid/applied`.

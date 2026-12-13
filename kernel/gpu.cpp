@@ -725,6 +725,18 @@ int32_t any_call(gpulink::Op op, std::initializer_list<uint64_t> in) {
 
 }
 
+bool scaler_event_wait(uint64_t name, uint64_t value, uint32_t timeout_ms) {
+  return any_call(gpulink::kEventWait, {name, value, timeout_ms}) == 0;
+}
+
+bool scaler_event_signal(uint64_t name, uint64_t value) {
+  return any_call(gpulink::kEventSignal, {name, value}) == 0;
+}
+
+bool scaler_surface_lock(uint32_t surface, uint64_t event, uint64_t ready, uint64_t release, uint32_t timeout_ms) {
+  return any_call(gpulink::kScalerSurfaceLock, {surface, event, ready, release, timeout_ms}) == 0;
+}
+
 bool surface_ram(int* fd, uint64_t* size) {
   if (g_host.empty()) return false;
   std::lock_guard<std::mutex> hold(g_ram_lock);

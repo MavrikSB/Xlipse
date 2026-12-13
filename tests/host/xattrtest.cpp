@@ -59,6 +59,19 @@ int main() {
   }
   path::set_root(dir);
 
+  auto bundle_mode = [&](const char* suffix, mode_t mode) {
+    char file[512];
+    snprintf(file, sizeof file, "%s/System/Library/Extensions/reims-graphics.bundle%s", dir, suffix);
+    struct stat st{};
+    st.st_mode = mode;
+    darwin::apply_guest_mode(st, file, -1);
+    return st.st_mode & 0777;
+  };
+  check(bundle_mode("", S_IFDIR | 0700) == 0755, "guest can traverse the packaged driver");
+  check(bundle_mode("/Info.plist", S_IFREG | 0600) == 0644, "guest can read driver metadata");
+  check(bundle_mode(".backup", S_IFDIR | 0700) == 0700, "similar names stay private");
+  check(bundle_mode("/link", S_IFLNK | 0700) == 0700, "leave symlink permissions alone");
+
   char reg[512], sock[512], fifo[512], lnk[512], missing[512];
   snprintf(reg, sizeof reg, "%s/reg", dir);
   snprintf(sock, sizeof sock, "%s/s.sock", dir);

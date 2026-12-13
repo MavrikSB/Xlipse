@@ -14,6 +14,23 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 
 final class Kernel {
+    private static native boolean startAvc(String endpoint);
+    private static String avcEndpoint;
+
+    private static void configureAvc(ProcessBuilder child) {
+        try {
+            if (avcEndpoint == null) {
+                System.loadLibrary("idroidavc");
+                String name = "idroid-avc-" + java.util.UUID.randomUUID();
+                if (!startAvc(name)) return;
+                avcEndpoint = name;
+            }
+            child.environment().put("IDROID_AVC", avcEndpoint);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "Android encoder unavailable", e);
+        }
+    }
+
     private static final String TAG = "iDroid";
     private static final long PANEL_GONE_MS = 5000;
     static volatile int panelPort = PanelLink.PORT;
@@ -66,6 +83,7 @@ final class Kernel {
         Device device = Device.current(c);
         PhoneDisplay display = null;
         if (device == Device.PHONE) {
+            if (!extra.contains("--usb-bluetooth") && BluetoothLink.enabled(c)) cmd.add("--android-bluetooth");
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
             int quality = prefs.getInt(PhoneDisplay.SCALE, 3);
             PowerManager power = quality == PhoneDisplay.AUTO ? c.getSystemService(PowerManager.class) : null;
@@ -103,6 +121,13 @@ final class Kernel {
             cmd.add("--panel-port");
             cmd.add(String.valueOf(port));
         }
+        if (device == Device.PHONE && cmd.contains("--android-bluetooth") && BootStats.requestsGpu(cmd)) {
+            java.util.Collections.addAll(cmd, "--guest-env", "CA_DISABLE_COMPUTE_CLASSIC_VAR_BLUR=1",
+                    "--guest-env", "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1",
+                    "--guest-env", "CA_BACKDROP_SCALE=0.25",
+                    "--guest-env", "CA_BACKDROP_LUMA_RATE_OVERRIDE=15",
+                    "--guest-env", "CA_BACKDROP_THROTTLE_CONSTANT=4");
+        }
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
         if (device.ios()) Locales.apply(c, new File(home, "root"));
@@ -113,11 +138,14 @@ final class Kernel {
         ended.delete();
         final int thisBoot = generation;
         try {
-            process = new ProcessBuilder(cmd)
+            ProcessBuilder builder = new ProcessBuilder(cmd)
                     .directory(home)
                     .redirectErrorStream(true)
-                    .redirectOutput(new File(home, "ikernel.log"))
-                    .start();
+                    .redirectOutput(new File(home, "ikernel.log"));
+            if (device == Device.PHONE && cmd.contains("--android-bluetooth"))
+                BluetoothLink.configure(c, builder);
+            if (device == Device.PHONE) configureAvc(builder);
+            process = builder.start();
             synchronized (boot) {
                 boot.launched = android.os.SystemClock.elapsedRealtime();
                 boot.child = process;

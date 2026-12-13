@@ -13,7 +13,7 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-const launchdPruneVersion = "p1-2-v16\n"
+const launchdPruneVersion = "p1-2-v17\n"
 
 var launchdDisabledLabels = []string{
 	"com.apple.fairplayd.H2",
@@ -60,8 +60,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.facemetricsd",
 	"com.apple.nearbyd",
 	"com.apple.wirelessinsightsd",
-	"com.apple.accessoryd",
-	"com.apple.caraccessoryd",
 	"com.apple.dockaccessoryd",
 	"com.apple.nfcd",
 
@@ -172,10 +170,8 @@ var launchdDisabledLabels = []string{
 	"com.apple.DeviceConfigurationAgent",
 	"com.apple.appmanagedfeaturesd",
 
-	"com.apple.rapportd",
 	"com.apple.cloudpaird",
 	"com.apple.coreservices.useractivityd",
-	"com.apple.carkitd",
 	"com.apple.deviceaccessd",
 	"com.apple.bluetoothuserd",
 	"com.apple.wifip2pd",
@@ -205,6 +201,10 @@ var launchdDisabledLabels = []string{
 }
 
 var launchdReenabledLabels = []string{
+	"com.apple.rapportd",
+	"com.apple.accessoryd",
+	"com.apple.caraccessoryd",
+	"com.apple.carkitd",
 	"com.apple.videocodecd",
 	"com.apple.nanoregistryd",
 	"com.apple.nanoregistrylaunchd",
@@ -376,6 +376,10 @@ var watchOwnLabels = map[string]bool{
 }
 
 var watchDisabledLabels = []string{
+	"com.apple.rapportd",
+	"com.apple.accessoryd",
+	"com.apple.caraccessoryd",
+	"com.apple.carkitd",
 	"com.apple.healthlited",
 	"com.apple.locationd",
 }

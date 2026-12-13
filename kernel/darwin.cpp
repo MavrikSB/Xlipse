@@ -142,7 +142,7 @@ int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow) {
 constexpr const char* kOwnerAttr = "user.idroid.owner";
 constexpr const char* kFlagsAttr = "user.idroid.flags";
 
-bool is_immutable_system_path(const char* host_path) {
+bool is_immutable_system_path(const char* host_path, const char** guest_path = nullptr) {
   if (!host_path) return false;
   if (strncmp(host_path, "/dev/", 5) == 0 || strcmp(host_path, "/dev") == 0) return true;
   const char* root = path::root();
@@ -150,6 +150,7 @@ bool is_immutable_system_path(const char* host_path) {
   if (!rl || strncmp(host_path, root, rl) != 0) return false;
   const char* rel = host_path + rl;
   if (rel[0] != '/') return false;
+  if (guest_path) *guest_path = rel;
   auto match = [&](const char* prefix, size_t n) {
     return strncmp(rel, prefix, n) == 0 && (rel[n] == 0 || rel[n] == '/');
   };
@@ -278,8 +279,15 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
     if (n == sizeof links) st.st_nlink = links;
   }
   if (!need_owner && !need_mode) return;
-  if (host_path && is_immutable_system_path(host_path)) {
+  const char* rel = nullptr;
+  if (host_path && is_immutable_system_path(host_path, &rel)) {
     if (need_owner) st.st_uid = st.st_gid = 0;
+    if (need_mode && rel && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) {
+      constexpr char bundle[] = "/System/Library/Extensions/reims-graphics.bundle";
+      constexpr size_t n = sizeof(bundle) - 1;
+      if (!strncmp(rel, bundle, n) && (!rel[n] || rel[n] == '/'))
+        st.st_mode |= S_ISDIR(st.st_mode) ? 0055 : 0044;
+    }
     return;
   }
   if (need_owner) {

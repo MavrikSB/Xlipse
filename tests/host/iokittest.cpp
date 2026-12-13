@@ -64,6 +64,9 @@ int32_t method(uint32_t, uint32_t, const std::vector<uint64_t>&, const std::stri
                std::vector<uint64_t>&, std::vector<uint8_t>&) { return 0; }
 uint64_t event_port_open() { return 0; }
 int32_t event_method(uint64_t, uint32_t, const std::vector<uint64_t>&, std::vector<uint64_t>&) { return 0; }
+bool scaler_event_wait(uint64_t, uint64_t, uint32_t) { return true; }
+bool scaler_event_signal(uint64_t, uint64_t) { return true; }
+bool scaler_surface_lock(uint32_t, uint64_t, uint64_t, uint64_t, uint32_t) { return true; }
 bool event_wait(uint64_t, uint64_t, uint32_t) { return true; }
 void event_signal(uint64_t, uint64_t) {}
 bool present_surface(uint32_t, bool*, uint64_t, uint64_t) { return false; }
@@ -88,6 +91,7 @@ namespace iosurface {
 bool hold(uint32_t, Props*, void**) { return false; }
 void unhold(uint32_t) {}
 void cpu_reads(uint32_t) {}
+bool scale_display(uint32_t, uint32_t, bool) { return false; }
 int32_t method(uint32_t, const std::vector<uint64_t>&, const std::string&, const Props*,
                std::vector<uint64_t>&, std::vector<uint8_t>&) { return -1; }
 uint64_t trap(uint32_t, const uint64_t*) { return 0; }

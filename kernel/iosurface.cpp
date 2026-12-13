@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "iosurface.h"
+#include "display_scale.h"
 
 #include <mutex>
+#include <condition_variable>
+#include <signal.h>
+#include "signals.h"
 #include <new>
 
 #include <fcntl.h>
@@ -441,7 +445,11 @@ void reset() {
   g_fallbacks_logged = 0;
 }
 
+struct ScaleWorker;
+static std::atomic<ScaleWorker*> g_scaler{};
+
 void reset_after_fork() {
+  g_scaler.store(nullptr);
   new (&g_local_lock) std::mutex();
   g_fails_logged = 0;
   g_fallbacks_logged = 0;
@@ -545,8 +553,23 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       out[0] = ipc::kobject_port(mig::Kobj::kIoSurface, in[0]);
       return 0;
     }
+    case 33: {
+      if (in.size() != 3 || in[1] > 4) return kIOReturnBadArgument;
+      Local l;
+      if (!local(static_cast<uint32_t>(in[0]), &l)) return kIOReturnNotFound;
+      auto* times = reinterpret_cast<uint64_t*>(l.addr + kState2);
+      __atomic_store_n(times + in[1], in[2], __ATOMIC_RELEASE);
+      return 0;
+    }
+    case 58: {
+      if (in.size() != 5 || out.size() < 3) return kIOReturnBadArgument;
+      Local l;
+      if (!local(static_cast<uint32_t>(in[0]), &l)) return kIOReturnNotFound;
+      out.assign(3, 0);
+      return 0;
+    }
     case 5: case 9: case 11: case 12: case 17: case 18: case 19: case 20: case 21: case 22: case 24:
-    case 27: case 31: case 33: case 43: case 44: case 50: case 52: case 54:
+    case 27: case 31: case 43: case 44: case 50: case 52: case 54:
       return 0;
     default:
       return kIOReturnUnsupported;
@@ -634,6 +657,186 @@ bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, ui
 void cpu_reads(uint32_t id) {
   Local l;
   if (local(id, &l) && word(l, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, true);
+}
+
+namespace {
+struct DisplayPreview {
+  std::mutex lock;
+  std::condition_variable changed;
+  std::string pending;
+  int fd = -1;
+  bool started = false;
+
+  static void* run(void* arg) {
+    auto& self = *static_cast<DisplayPreview*>(arg);
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &blocked, nullptr);
+    std::unique_lock<std::mutex> hold(self.lock);
+    for (;;) {
+      self.changed.wait(hold, [&] { return !self.pending.empty(); });
+      std::string frame;
+      frame.swap(self.pending);
+      int pipe = self.fd;
+      hold.unlock();
+      size_t sent = 0;
+      while (sent < frame.size()) {
+        ssize_t n = write(pipe, frame.data() + sent, frame.size() - sent);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        sent += n;
+      }
+      hold.lock();
+      if (sent != frame.size()) {
+        close(self.fd);
+        self.fd = -1;
+        self.pending.clear();
+      }
+    }
+  }
+
+  void submit(const char* path, const Props& s, const uint8_t* pixels, const Props& d) {
+    std::lock_guard<std::mutex> guard(lock);
+    if (fd < 0) {
+      fd = open(path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+      if (fd < 0) return;
+      struct stat st{};
+      if (fstat(fd, &st) || !S_ISFIFO(st.st_mode) || st.st_uid != getuid() ||
+          (st.st_mode & 077) || fcntl(fd, F_SETFL, 0)) {
+        close(fd);
+        fd = -1;
+        return;
+      }
+    }
+    if (!started) {
+      pthread_t thread;
+      if (create_host_thread(&thread, nullptr, run, this)) { close(fd); fd = -1; return; }
+      pthread_detach(thread);
+      started = true;
+    }
+    uint32_t w = d.width / 2, h = d.height / 2;
+    pending = "P6\n" + std::to_string(w) + " " + std::to_string(h) + "\n255\n";
+    size_t pos = pending.size();
+    pending.resize(pos + w*h*3);
+    for (uint32_t j = 0; j < h; ++j) {
+      auto* row = pixels + ((2*j+1)*s.height / d.height) * s.bytes_per_row;
+      for (uint32_t i = 0; i < w; ++i) {
+        auto* p = row + 4 * (((4*i+1)*s.width) / (2*d.width));
+        pending[pos++] = p[2];
+        pending[pos++] = p[1];
+        pending[pos++] = p[0];
+      }
+    }
+    changed.notify_one();
+  }
+};
+}
+
+struct ScaleWorker {
+  struct Job {
+    const Props& s;
+    const uint8_t* pixels;
+    const Props& d;
+    uint8_t* out;
+    std::atomic<uint32_t> next{0};
+
+    void convert() {
+      constexpr uint32_t rows = 48;
+      for (;;) {
+        const uint32_t first = next.fetch_add(rows, std::memory_order_relaxed);
+        if (first >= d.height) return;
+        scale_rows<true>(s, pixels, d, out, first, std::min<uint32_t>(first + rows, d.height));
+      }
+    }
+  };
+
+  std::mutex lock;
+  std::condition_variable changed;
+  Job* pending = nullptr;
+  bool active = false, started = false, busy = false;
+
+  static void* run(void* arg) {
+    auto& w = *static_cast<ScaleWorker*>(arg);
+    std::unique_lock hold(w.lock);
+    for (;;) {
+      w.changed.wait(hold, [&] { return w.pending != nullptr; });
+      Job* job = w.pending;
+      w.active = true;
+      hold.unlock();
+      job->convert();
+      hold.lock();
+      w.active = false;
+      w.pending = nullptr;
+      w.changed.notify_one();
+    }
+  }
+
+  bool convert(Job& job) {
+    std::unique_lock hold(lock, std::try_to_lock);
+    if (!hold || busy) return false;
+    if (!started) {
+      pthread_t thread;
+      if (create_host_thread(&thread, nullptr, run, this)) return false;
+      pthread_detach(thread);
+      started = true;
+    }
+    busy = true;
+    pending = &job;
+    changed.notify_one();
+    hold.unlock();
+    job.convert();
+    hold.lock();
+    if (pending == &job && !active) pending = nullptr;
+    changed.wait(hold, [&] { return !pending; });
+    busy = false;
+    return true;
+  }
+};
+
+static void convert_display(const Props& s, const uint8_t* pixels, const Props& d, uint8_t* out) {
+  if (d.width == s.width && d.width * d.height >= 1280 * 720) {
+    auto* worker = g_scaler.load();
+    if (!worker) {
+      auto* candidate = new ScaleWorker;
+      if (g_scaler.compare_exchange_strong(worker, candidate)) worker = candidate;
+      else delete candidate;
+    }
+    ScaleWorker::Job job{s, pixels, d, out};
+    if (worker->convert(job)) return;
+  }
+  scale_bgra_420f(s, pixels, d, out);
+}
+
+bool scale_display(uint32_t src, uint32_t dst, bool source_synchronized) {
+  Props s{}, d{};
+  void *a, *b;
+  if (src == dst || !hold(src, &s, &a)) return false;
+  if (!hold(dst, &d, &b)) { unhold(src); return false; }
+  bool ok = can_scale(s, d);
+  if (ok) {
+    if (!source_synchronized) cpu_reads(src);
+    {
+      static std::atomic<uint64_t> previous{};
+      const uint64_t layout = (s.width << 48) | (s.height << 32) | (d.width << 16) | d.height;
+      if (previous.exchange(layout) != layout)
+        logf("screen layout %ux%u -> %ux%u", unsigned(s.width), unsigned(s.height),
+             unsigned(d.width), unsigned(d.height));
+    }
+    uint64_t args[] = {dst, 0, 0};
+    trap(2, args);
+    auto* pixels = static_cast<const uint8_t*>(a);
+    convert_display(s, pixels, d, static_cast<uint8_t*>(b));
+    trap(3, args);
+    const char* preview = getenv("IDROID_DISPLAY_PREVIEW");
+    if (preview && d.width <= 2560 && d.height <= 1440 && !strcmp(g_exe_path, "/usr/libexec/backboardd")) {
+      static auto* viewer = new DisplayPreview;
+      viewer->submit(preview, s, pixels, d);
+    }
+  }
+  unhold(dst);
+  unhold(src);
+  return ok;
 }
 
 }

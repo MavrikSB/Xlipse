@@ -82,7 +82,10 @@ static int interfaces(void) {
   if (ip) bad |= memcmp(data + 32, "en0", 4) || memcmp(data + 52, &ip, sizeof ip);
   memset(data, 0, sizeof data);
   memcpy(data, "en0", 3);
-  bad |= ioctl(fd, 0xc02c6938ul, data) || data[16] != 0x20;
+  bad |= ioctl(fd, 0xc020699ful, data);
+  int wifi = data[24] == 3;
+  bad |= ioctl(fd, 0xc02c6938ul, data) || data[16] != (wifi ? 0x80 : 0x20);
+  bad |= ioctl(fd, 0xc02069adul, data) || (wifi && data[16] != 3);
   if (mask) bad |= ioctl(fd, 0xc0206925ul, data) || memcmp(data + 20, &mask, 4);
   bad |= ioctl(fd, 0xc0206922ul, data) != -1 || errno != EADDRNOTAVAIL;
   bad |= ioctl(fd, 0xc0206950ul, data) || ioctl(fd, 0xc080696eul, data);
@@ -153,11 +156,89 @@ static int listener(void);
 static int through_dup(int edge);
 static int http(int port);
 
+static int interface_selection(int family, int option) {
+  int fd = socket(family, SOCK_DGRAM, 0);
+  if (fd < 0) return 1;
+  int other = dup(fd), bad = other < 0;
+  int level = family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6;
+  for (int index = 1; index >= 0 && !bad; --index) {
+    int result = -1;
+    socklen_t size = sizeof result;
+    bad |= setsockopt(fd, level, option, &index, sizeof index) ||
+           getsockopt(other, level, option, &result, &size) || result != index || size != sizeof result;
+  }
+  int invalid = 99999;
+  bad |= setsockopt(fd, level, option, &invalid, sizeof invalid) != -1 || errno != ENXIO;
+  if (other >= 0) close(other);
+  close(fd);
+  return bad;
+}
+
+static int multicast_metadata(void) {
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return 1;
+  struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET};
+  socklen_t n = sizeof addr;
+  struct ip_mreq group = {.imr_multiaddr.s_addr = htonl(0xefff0007),
+                          .imr_interface.s_addr = htonl(INADDR_LOOPBACK)};
+  uint8_t ttl = 255, loop = 1;
+  int yes = 1, no = 0, got = 0;
+  int bad = bind(fd, (struct sockaddr*)&addr, n) ||
+            getsockname(fd, (struct sockaddr*)&addr, &n) ||
+            setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &group.imr_interface, 4) ||
+            setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, 1) ||
+            setsockopt(fd, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, 1) ||
+            setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &group, sizeof group) ||
+            setsockopt(fd, IPPROTO_IP, 7, &yes, sizeof yes) ||
+            setsockopt(fd, IPPROTO_IP, 20, &yes, sizeof yes) ||
+            setsockopt(fd, IPPROTO_IP, 24, &yes, sizeof yes) ||
+            setsockopt(fd, IPPROTO_IP, 26, &yes, sizeof yes) ||
+            setsockopt(fd, IPPROTO_IP, 26, &no, sizeof no);
+  int alias = dup(fd);
+  n = sizeof got;
+  bad |= alias < 0 || getsockopt(alias, IPPROTO_IP, 20, &got, &n) || got != 1;
+  addr.sin_addr = group.imr_multiaddr;
+  for (int small = 0; !bad && small <= 1; ++small) {
+    uint32_t control[32] = {};
+    char byte = 0;
+    struct iovec io = {&byte, 1};
+    struct msghdr msg = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = control,
+                         .msg_controllen = small ? 8 : sizeof control};
+    struct pollfd ready = {alias, POLLIN, 0};
+    bad |= sendto(fd, "x", 1, 0, (struct sockaddr*)&addr, sizeof addr) != 1 ||
+           poll(&ready, 1, 2000) != 1 || recvmsg(alias, &msg, MSG_DONTWAIT) != 1 || byte != 'x';
+    if (bad) break;
+    if (small) {
+      bad |= !(msg.msg_flags & MSG_CTRUNC) || msg.msg_controllen > 8 || control[2] != 0;
+      continue;
+    }
+    unsigned seen = 0;
+    for (struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+      if (c->cmsg_level != IPPROTO_IP) continue;
+      const uint8_t* p = CMSG_DATA(c);
+      if (c->cmsg_type == 7 && c->cmsg_len == CMSG_LEN(4) && !memcmp(p, &group.imr_multiaddr, 4))
+        seen |= 1;
+      if (c->cmsg_type == 20 && c->cmsg_len >= CMSG_LEN(8) && p[1] == AF_LINK && p[2] == 1 && !p[3])
+        seen |= 2;
+      if (c->cmsg_type == 24 && c->cmsg_len == CMSG_LEN(1) && *p == ttl) seen |= 4;
+      if (c->cmsg_type == 26) bad = 1;
+    }
+    bad |= seen != 7 || (msg.msg_flags & MSG_CTRUNC);
+  }
+  bad |= setsockopt(fd, IPPROTO_IP, IP_DROP_MEMBERSHIP, &group, sizeof group) != 0;
+  if (alias >= 0) close(alias);
+  close(fd);
+  printf("IPv4 multicast metadata: %s\n", bad ? "failed" : "ok");
+  return bad;
+}
+
 int main(int argc, char** argv) {
   struct sockaddr_in v4 = {.sin_len = sizeof v4, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
   struct sockaddr_in6 v6 = {.sin6_len = sizeof v6, .sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT};
   int bad = datagram((struct sockaddr*)&v4) | datagram((struct sockaddr*)&v6) | sockopts_and_close_reuse() |
             listener() | through_dup(0) | through_dup(1) | interfaces() | routing_socket() | refused();
+  bad |= interface_selection(AF_INET, 25) | interface_selection(AF_INET6, 125) | interface_selection(AF_INET6, 9);
+  bad |= multicast_metadata();
   if (argc == 2) bad |= http(atoi(argv[1]));
   puts(bad ? "FAILED" : "done");
   return bad;
@@ -225,7 +306,17 @@ static int listener(void) {
   }
   char buf[8];
   struct pollfd p = {s, POLLIN, 0};
-  int bad = write(c, "ping", 4) != 4 || poll(&p, 1, 2000) != 1 || read(s, buf, sizeof buf) != 4 || memcmp(buf, "ping", 4);
+  int queued = -1, capacity = 0;
+  len = sizeof queued;
+  struct kevent64_s writable = {.ident = c, .filter = EVFILT_WRITE, .flags = EV_ADD | EV_ONESHOT};
+  int bad = getsockopt(c, SOL_SOCKET, SO_NWRITE, &queued, &len) || len != sizeof queued || queued ||
+            getsockopt(c, SOL_SOCKET, SO_SNDBUF, &capacity, &len) ||
+            kevent64(kq, &writable, 1, &ev, 1, 0, &wait) != 1 || ev.filter != EVFILT_WRITE ||
+            ev.ident != (uint64_t)c || ev.data <= 0 || ev.data > capacity;
+  bad |= write(c, "ping", 4) != 4 || poll(&p, 1, 2000) != 1 ||
+         getsockopt(s, SOL_SOCKET, SO_NREAD, &queued, &len) || queued != 4 ||
+         read(s, buf, sizeof buf) != 4 || memcmp(buf, "ping", 4) ||
+         getsockopt(s, SOL_SOCKET, SO_NREAD, &queued, &len) || queued;
   struct sockaddr_in dst;
   struct ConnInfo info = {.dst = &dst, .dst_len = sizeof dst};
   bad |= ioctl(c, 0xc0407398ul, &info) || info.index != 1 || info.error || !(info.flags & 2) ||

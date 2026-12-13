@@ -232,7 +232,14 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
 Darwin interface ioctls, routing sysctls and IOKit expose an Ethernet interface `en0`
 at the same index (4) as NECP. `kernel/bsd_if.cpp` selects the source address with a
 UDP connect which sends no traffic. The panel writes the default network's IPv4
-addresses, masks, gateways and default route presence to `network-v4` beside the root.
+addresses, masks, gateways, route flags, transport and Linux interface index to
+`network-v4` beside the root. The final 32-bit network-order word holds default route,
+Wi-Fi, known transport, cellular and Ethernet in bits 0 through 4, with ifindex in bits
+8 through 31. A VPN does not inherit its underlying radio type. Interface ioctls
+expose Wi-Fi media on a direct Wi-Fi path. IOKit still uses an Ethernet controller.
+Explicit IP_BOUND_IF, IPV6_BOUND_IF, IPv6 scope IDs and IPV6_MULTICAST_IF translate
+guest indices to the current host interfaces. These options cannot select a separate
+Android Network for an accessory. See [wireless CarPlay](carplay.md).
 If the active source is absent (for example on a stacked 464XLAT link), the kernel
 queries Linux for that address and its route. A directly connected default route
 identifies the link itself and has no IPv4 gateway.

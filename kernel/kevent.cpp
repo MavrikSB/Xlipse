@@ -942,7 +942,13 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
     case EVFILT_WRITE: {
       int fd = static_cast<int>(k.kev.ident);
       int avail = 0;
-      if (k.kev.filter == EVFILT_READ && ioctl(fd, FIONREAD, &avail) != 0) {
+      if (k.kev.filter == EVFILT_WRITE) {
+        int capacity = 0, queued = 0;
+        socklen_t len = sizeof capacity;
+        if (!getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &capacity, &len) &&
+            !ioctl(fd, TIOCOUTQ, &queued) && queued >= 0 && queued < capacity)
+          avail = capacity - queued;
+      } else if (ioctl(fd, FIONREAD, &avail) != 0) {
         int listening = 0;
         socklen_t len = sizeof listening;
         avail = !getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len) && listening ? 1 : 0;

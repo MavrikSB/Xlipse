@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -41,7 +42,49 @@ func cbz64(from uint64, n uint32, to uint64) uint32 {
 	return 0xB4000000 | uint32(((to-from)>>2)&0x7FFFF)<<5 | n&0x1F
 }
 
+var screenPatchDigests = map[uint64][]string{
+	0x19746F2F4: {"33db5cbb09656988e94e956aa7677cd178c424e4f66dbeb2a53a9a4178711273"},
+	0x19746F450: {"f22963d27f3e5e24710c0ae930d390993707501b391e6a83fa4a9d31ee9ede98"},
+	0x197471A64: {"1a6e5ebe682449e2071f7baf5ac72959294721cc1bea3d92ad799a25bcf6e7d8"},
+	0x197471A70: {
+		"54f8929917a71f4cd88a335dfb8239a0c69b2cd639640c37e6a65875d7f0dd18",
+		"3a3107c79b5a315a449376f25c0081f774c45cbb28e6c66ea8b1bb63d7e0993a",
+	},
+	screenAdapterAddress: {
+		"ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7",
+		"2a269742ab5b16c7506ed147cdcbffc688b2b79531097d93beee4f619ed158a9",
+		"0b15a7d47caf6371b6aa88dec2d0cecdd4bf01bbd24cf653b4f642a123932c74",
+	},
+}
+
+const screenAdapterAddress = 0x1980F5000
+
+func screenAdapterWords() []uint32 {
+	words := make([]uint32, 4096/4)
+	if len(screenAdapter) == 0 || len(screenAdapter) > len(words) {
+		panic("invalid screen adapter length")
+	}
+	copy(words, screenAdapter)
+	return words
+}
+
 var codePatches = []codePatch{
+	{addr: 0x19746F2F4, words: []uint32{
+		0x528ECC68, 0x72ACCE88, 0x6B08007F,
+		0x528C6628, 0x72AC2EC8, 0x1A830103, 0xB9013A63,
+	}},
+	{addr: 0x19746F450, words: []uint32{
+		0xF024AD28, 0xF944C501,
+		0xB0246928, 0xF9406502,
+		0x80000000 | branch(0x19746F460, 0x19810E210),
+	}},
+	{addr: screenAdapterAddress, words: screenAdapterWords()},
+	{addr: 0x197471A64, words: []uint32{
+		0xAA1303E6, 0x80000000 | branch(0x197471A68, screenAdapterAddress),
+	}},
+	{addr: 0x197471A70, words: []uint32{
+		0x35000440, branch(0x197471A74, 0x197471AFC), insnNop, insnNop, insnNop,
+	}},
 	{addr: 0x184301BB4, expect: []uint32{0xD503237F}, words: []uint32{branch(0x184301BB4, 0x1846713D8)}},
 	{addr: 0x1846BA540, words: []uint32{0xD2800000, 0xD65F03C0}},
 	{addr: 0x1CADFADFC, expect: []uint32{0xD503237F}, words: []uint32{cbz64(0x1CADFADFC, 1, 0x1CAE33654)}},
@@ -486,7 +529,7 @@ func applyCodePatches(b []byte) (int, error) {
 				continue
 			}
 			off := m.foff + p.addr - m.addr
-			if uint64(len(b))-off < uint64(max(len(p.words), len(p.expect)))*4 {
+			if off > uint64(len(b)) || uint64(len(b))-off < uint64(max(len(p.words), len(p.expect)))*4 {
 				return 0, fmt.Errorf("patch at %#x is out of range", p.addr)
 			}
 			same := true
@@ -494,13 +537,20 @@ func applyCodePatches(b []byte) (int, error) {
 				same = same && le.Uint32(b[off+uint64(i)*4:]) == w
 			}
 			if !same {
+				if want, screen := screenPatchDigests[p.addr]; screen || p.sum != "" {
+					have := sha256.Sum256(b[off : off+uint64(len(p.words))*4])
+					digest := hex.EncodeToString(have[:])
+					if screen && !slices.Contains(want, digest) {
+						return 0, fmt.Errorf("screen encoder at %#x does not match 24B156", p.addr)
+					}
+					if p.sum != "" && digest != p.sum {
+						return 0, fmt.Errorf("patch at %#x: not the code it was made for", p.addr)
+					}
+				}
 				for i, w := range p.expect {
 					if have := le.Uint32(b[off+uint64(i)*4:]); have != w {
 						return 0, fmt.Errorf("patch at %#x: found %#x, not %#x", p.addr, have, w)
 					}
-				}
-				if have := sha256.Sum256(b[off : off+uint64(len(p.words))*4]); p.sum != "" && hex.EncodeToString(have[:]) != p.sum {
-					return 0, fmt.Errorf("patch at %#x: not the code it was made for", p.addr)
 				}
 				todo = append(todo, located{p, off})
 			}

@@ -1,10 +1,14 @@
-# Xlipse 0.7-xlipse15
+# Xlipse 0.7-xlipse16
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
 
+## Fixed
+
+- **Dark screen, red icons and no wallpaper after updating to 0.7-xlipse15.** 0.7-xlipse15 sent frames that iOS draws on the CPU to the GPU's display, which refused them. They go to the CPU display again, as in 0.5-xlipse14.
+
 ## Faster
 
-- **Fewer copies per frame.** Frames that don't wait on an event go straight through the GPU's zero-copy display link, and textures and buffers sync only the parts they use.
+- **Fewer copies per frame.** Textures and buffers sync only the parts they use.
 - **A quicker GPU host.** Its queue waits less, and the display and render threads stay on the fast cores.
 - **A lighter kernel.** Fewer lock waits in iOS's event and message handling, and a faster clock.
 
@@ -24,7 +28,7 @@ Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an
 
 ## Install
 
-1. Download `Xlipse-0.7-xlipse15.apk` below and install it from your file manager.
+1. Download `Xlipse-0.7-xlipse16.apk` below and install it from your file manager.
 2. It updates Xlipse in place; iOS and your data stay.
 3. The first start after updating recompiles iOS's GPU pipelines once, so the first minute can stutter.
 
@@ -34,13 +38,17 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse15
+# Xlipse 0.7-xlipse16
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
 
+## 修复
+
+- **更新到 0.7-xlipse15 后屏幕变暗、图标变红、没有壁纸。** 0.7-xlipse15 把 iOS 用 CPU 绘制的帧送到了 GPU 的显示输出，而 GPU 拒绝了这些帧。现在它们和 0.5-xlipse14 一样，重新走 CPU 显示。
+
 ## 更快
 
-- **每帧拷贝更少。** 无需等待事件的帧直接通过 GPU 的零拷贝显示链路输出，纹理和缓冲区只同步实际用到的部分。
+- **每帧拷贝更少。** 纹理和缓冲区只同步实际用到的部分。
 - **GPU 主机更快。** 队列等待更少，显示和渲染线程保持在高性能核心上。
 - **内核更轻。** iOS 的事件和消息处理中锁等待更少，时钟读取更快。
 
@@ -60,7 +68,7 @@ Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse 
 
 ## 安装
 
-1. 下载下方的 `Xlipse-0.7-xlipse15.apk`，通过文件管理器安装。
+1. 下载下方的 `Xlipse-0.7-xlipse16.apk`，通过文件管理器安装。
 2. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
 3. 更新后首次启动会重新编译一次 iOS 的 GPU 管线，所以第一分钟可能会卡顿。
 

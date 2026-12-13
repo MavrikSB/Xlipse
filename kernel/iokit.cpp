@@ -1229,7 +1229,6 @@ struct Swap {
   std::vector<SwapEvent> waits, signals;
   uint64_t queued_ns = 0;
   bool blank = false;
-  bool held = false;
 };
 constexpr uint32_t kSwapWaitMs = 1000;
 
@@ -1299,7 +1298,6 @@ void* show_swaps(void*) {
              (unsigned long long)e.name, (unsigned long long)e.value);
     bool copied = false;
     if (swap.surface) present(swap.id, swap.surface, true, &copied, swap.queued_ns);
-    if (swap.held) iosurface::unhold(swap.surface);
     if (log_on(Log::kFrames)) frames_note(taken_ms, swap.queued_ns / 1000000);
     for (const SwapEvent& e : shown) gpu::event_signal(e.name, e.value);
     shown = std::move(swap.signals);
@@ -1330,7 +1328,7 @@ uint64_t swap_event_name(uint32_t port) {
 void swap_end(Swap swap) {
   std::unique_lock<std::mutex> hold(g_swaps_lock);
   if (g_swaps_pid != getpid()) {
-    if (swap.waits.empty() && swap.signals.empty() && (!gpu::present() || gpu::kept_from_here())) {
+    if (swap.waits.empty() && swap.signals.empty()) {
       hold.unlock();
       if (swap.surface) present(swap.id, swap.surface);
       return;
@@ -1345,11 +1343,6 @@ void swap_end(Swap swap) {
     }
     pthread_detach(thread);
     g_swaps_pid = getpid();
-  }
-  if (swap.surface && swap.waits.empty() && swap.signals.empty()) {
-    iosurface::Props lay;
-    void* base = nullptr;
-    swap.held = iosurface::hold(swap.surface, &lay, &base);
   }
   swap.queued_ns = frames_now_ns();
   g_swaps.push_back(std::move(swap));

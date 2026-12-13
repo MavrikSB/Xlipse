@@ -1,7 +1,7 @@
 # Xlipse: iDroid v0.7 for Exynos phones with an Xclipse GPU
 
 Xlipse is iDroid's main branch after v0.5, changed for Samsung Exynos chips with an AMD-based
-Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); 0.5-xlipse10 has iDroid up to bb5e85d (v0.6); 0.7-xlipse15 has iDroid v0.7. On any
+Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); 0.5-xlipse10 has iDroid up to bb5e85d (v0.6); 0.7-xlipse15 and later have iDroid v0.7. On any
 other phone it does not start: it shows what it needs and stops. It installs as its own app (`dev.xlipse.panel`, named "Xlipse"), next to the
 official iDroid, because the trademark rules (TRADEMARKS.md) require a changed build to use its own
 name, package and icon. Every v0.5 feature (sound, haptics, motion sensors, ring switch, Back to
@@ -215,7 +215,6 @@ iDroid v0.7 merged in. The parts of it that make iOS faster on the Xclipse:
 
 | Change | From | Why |
 | --- | --- | --- |
-| Frames with no event to wait on go to the GPU's zero-copy display link | PR #1228 | backboardd's plain swaps no longer take the CPU's copy. |
 | A padded texture's copy syncs only the rows it uses | PR #1194 | Fewer whole-buffer syncs per frame. |
 | A copied buffer's uses are tracked in runs of sync chunks | `reims-vgpu/0021` | Less of a buffer is synced and copied in for each command buffer. |
 | Page reclamation is off the queue's completion lock; texture sizes are found faster | PRs #1039, #1028 | The GPU host's queue waits less. |
@@ -241,6 +240,16 @@ host is unchanged, so they work with v0.7's host. Two v0.7 fixes live in the bun
 here: landscape backdrops (#976) and screen recording's IOSurface listeners (#1326). The network
 check (#1025) needs v0.7's installer daemon, so its Settings row is hidden. macOS draws on the CPU:
 v0.5's APK has no Mac bundle.
+
+## 0.7-xlipse16
+
+0.7-xlipse15 sent every swap with no event to wait on to the GPU host's display link (PR #1228).
+Only a process that draws on the CPU swaps like that, and on the S24 the host refused those
+frames (`the present of surface N was answered 3` in `gpu-host.log`, hundreds a minute). A boot
+where iOS came up without its Metal device then showed a dark screen with red icons and no
+wallpaper. ikernel's swaps are back to what 0.5-xlipse14 did: a swap with no event goes to the
+CPU's panel, and only a process that already shows swaps through events queues it. The host's
+side of #1228 stays: it answers a refused present at once instead of after 50 ms.
 
 ## Build
 

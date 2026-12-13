@@ -37,7 +37,7 @@ iDroid is made for many phones at once, and none of its choices are made for the
 Exynos phone, iDroid v0.5 lags and freezes; Xlipse is iDroid changed for the Xclipse, from logs of real
 S24 boots:
 
-- **A boot that is not flooded.** In iDroid v0.5 on the S24, iOS's camera daemon compiles about
+- **A boot that is not flooded.** In iDroid v0.5 on some Xclipse based Samsung phones, iOS's camera daemon compiles about
   4,600 GPU pipelines in the first 15 seconds while the window server waits, and the screen gets
   1 to 16 frames a second. Xlipse starts with iOS's camera off (a switch in Settings), and gives
   the camera daemon's GPU work a lower priority than the window server's.
@@ -55,7 +55,7 @@ S24 boots:
   came at an uneven 80 to 100 frames a second on the S24. Performance hints keep the CPU's clocks
   up while frames run late, and iOS's background work goes to the efficiency cores.
 - **Light on the GPU when you want it.** iOS 27's Liquid Glass is on, as on an iPhone; turning
-  it off in Settings (iOS's Reduce Transparency) halves the window server's GPU time on the S24.
+  it off in Settings (iOS's Reduce Transparency) halves the window server's GPU time on your Samsung device.
   "Motion" can turn iOS's zooms into fades, and iOS draws at the width of your panel, not wider.
 - **Haptics that play.** Music Haptics' beats play as taps over the vibration, at a strength
   the S24's motor can be felt at, in time with the sound.

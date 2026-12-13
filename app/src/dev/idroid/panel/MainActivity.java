@@ -73,6 +73,7 @@ public final class MainActivity extends Activity {
             finish();
             return;
         }
+        if (BootMenuActivity.show(this, savedInstanceState)) return;
         BatteryLink.start(this);
         TorchLink.start(this);
         end = restart -> {

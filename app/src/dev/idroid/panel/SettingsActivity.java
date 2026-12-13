@@ -317,6 +317,7 @@ public final class SettingsActivity extends Activity {
                         Kernel.switchTo(app, d);
                         runOnUiThread(() -> {
                             startActivity(new android.content.Intent(app, MainActivity.class)
+                                    .putExtra(BootMenuActivity.CHOSEN, true)
                                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                             | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
                             finish();

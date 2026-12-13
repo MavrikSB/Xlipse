@@ -16,6 +16,9 @@ if you have something new about it, add it with your logs.
 - **Signing in with an Apple ID and the App Store** are not supported: they need Apple's device
   attestation and FairPlay, which Xlipse will not get around. Install unencrypted IPAs from
   Settings → Install IPA instead.
+- **Photos draws a photo black at full size** (its thumbnail draws), and **video in Safari** does
+  not play yet. iDroid v0.7.1's GPU driver may draw them, but it made iOS laggy on the S24, so Xlipse
+  keeps the earlier one.
 - **A widget extension crashes now and then** at the start (Calculator, World Clock and others);
   launchd starts it again. Logs of one help.
 
@@ -23,8 +26,6 @@ if you have something new about it, add it with your logs.
 
 - **No network in apps that call `getaddrinfo()`** (libcurl, some game engines): Xlipse shipped
   iDroid v0.5's DNS helper, older than its fix for libc lookups. It now ships v0.7.1's.
-- **Photos drawing a photo black at full size** and **video in Safari** may draw now that iOS gets
-  v0.7.1's GPU driver, with its 10-bit YCbCr surfaces. If not, report it with your logs.
 
 ## The Xclipse GPU paths
 

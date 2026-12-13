@@ -250,4 +250,8 @@
     <string name="safemode_body_culprit">启用插件后 SpringBoard 反复崩溃，已临时禁用插件。\n\n疑似插件：%1$s\n\n请打开 Sileo 卸载该插件，然后注销桌面。</string>
     <string name="safemode_body_loaded">启用插件后 SpringBoard 反复崩溃，已临时禁用插件。\n\n已加载插件：%1$s\n\n请打开 Sileo 卸载不兼容的插件，然后注销桌面。</string>
     <string name="safemode_body_unknown">启用插件后 SpringBoard 反复崩溃，已临时禁用插件。\n\n请打开 Sileo 卸载最近安装的插件，然后注销桌面。</string>
+    <string name="boot_title">选择系统</string>
+    <string name="boot_auto">%2$d 秒后启动 %1$s</string>
+    <string name="boot_pick">轻点一个系统以启动。</string>
+    <string name="boot_last">上次使用</string>
 </resources>

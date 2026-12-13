@@ -22,16 +22,7 @@ final class PhoneDisplay {
     }
 
     static int defaultPoints(android.content.Context c) {
-        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-        android.hardware.display.DisplayManager dman = c.getSystemService(android.hardware.display.DisplayManager.class);
-        android.view.Display disp = dman != null ? dman.getDisplay(android.view.Display.DEFAULT_DISPLAY) : null;
-        if (disp != null) disp.getRealMetrics(dm);
-        else dm = c.getResources().getDisplayMetrics();
-        int panel = Math.min(dm.widthPixels, dm.heightPixels);
-        if (panel <= 0 || panel >= 390 * 3) return 390;
-        int points = WIDTHS[0];
-        for (int w : WIDTHS) if (w < 390 && w * 3 <= panel) points = w;
-        return points;
+        return 390;
     }
 
     String spec() { return mode() + "@" + scale; }

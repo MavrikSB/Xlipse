@@ -173,7 +173,7 @@ backdrop blurs and glass, copied, blurred and drawn again on each frame they sho
 | Change | Source | Why |
 | --- | --- | --- |
 | "iOS effects" in Settings, Light at first: iOS's own Reduce Transparency and Reduce Motion, given as managed preferences as the 8-bit framebuffer is | here | Blurs and glass become flat tints, and zooms and parallax become fades: the backdrop passes, the heaviest work backboardd posts, are not drawn. Full gives iOS its own Accessibility settings back. |
-| On a panel narrower than 1170 pixels, the phone display's zoom is at first the widest that fits at 3×: 346 points, 1038 by 2244, on a 1080-wide panel | here | 21% fewer pixels in every pass, and no downscale in SurfaceFlinger. A zoom chosen in Settings stays as chosen. |
+| (until 0.7-xlipse22, which makes 390 points the default everywhere) On a panel narrower than 1170 pixels, the phone display's zoom is at first the widest that fits at 3×: 346 points, 1038 by 2244, on a 1080-wide panel | here | 21% fewer pixels in every pass, and no downscale in SurfaceFlinger. A zoom chosen in Settings stays as chosen. |
 | "iOS frame rate" is Steady 60 at first | here | Even frames and half the GPU's work; Fastest stays in Settings. |
 
 ## 0.5-xlipse11

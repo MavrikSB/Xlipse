@@ -258,4 +258,8 @@
     <string name="safemode_body_culprit">SpringBoard crashed repeatedly with tweaks enabled, so tweaks were temporarily disabled.\n\nSuspected tweak: %1$s\n\nOpen Sileo to remove this tweak.</string>
     <string name="safemode_body_loaded">SpringBoard crashed repeatedly with tweaks enabled, so tweaks were temporarily disabled.\n\nLoaded tweaks: %1$s\n\nOpen Sileo to remove incompatible tweaks.</string>
     <string name="safemode_body_unknown">SpringBoard crashed repeatedly with tweaks enabled, so tweaks were temporarily disabled.\n\nOpen Sileo to remove recently installed tweaks.</string>
+    <string name="boot_title">Choose a system</string>
+    <string name="boot_auto">Starting %1$s in %2$d s</string>
+    <string name="boot_pick">Tap a system to start it.</string>
+    <string name="boot_last">Last used</string>
 </resources>

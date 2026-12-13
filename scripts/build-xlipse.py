@@ -7,11 +7,15 @@ OUT = os.path.join(ROOT, "build", "xlipse")
 UPSTREAM_URL = "https://github.com/tiann/iDroid/releases/download/v0.7.1/iDroid-v0.7.1.apk"
 UPSTREAM = os.path.join(ROOT, "build", "upstream", "iDroid-v0.7.1.apk")
 UPSTREAM_SHA256 = "3efc60c073416c7b2c94468dd976b61822ce7494e96ad98542eaa8526798588c"
+PHONE_GPU_URL = "https://github.com/tiann/iDroid/releases/download/v0.5/iDroid-v0.5.apk"
+PHONE_GPU = os.path.join(ROOT, "build", "upstream", "iDroid-v0.5.apk")
+PHONE_GPU_SHA256 = "6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd0860c8"
+PHONE_GPU_ASSET = "assets/gpu/"
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse21")
-VERSION_CODE = os.environ.get("VERSION_CODE", "330")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse22")
+VERSION_CODE = os.environ.get("VERSION_CODE", "340")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -97,6 +101,13 @@ def main():
     digest = hashlib.sha256(open(UPSTREAM, "rb").read()).hexdigest()
     if digest != UPSTREAM_SHA256:
         sys.exit("build-xlipse: %s is not the v0.7.1 release (sha256 %s)" % (UPSTREAM, digest))
+    if not os.path.exists(PHONE_GPU):
+        print("downloading", PHONE_GPU_URL)
+        urllib.request.urlretrieve(PHONE_GPU_URL, PHONE_GPU + ".part")
+        os.replace(PHONE_GPU + ".part", PHONE_GPU)
+    digest = hashlib.sha256(open(PHONE_GPU, "rb").read()).hexdigest()
+    if digest != PHONE_GPU_SHA256:
+        sys.exit("build-xlipse: %s is not the v0.5 release (sha256 %s)" % (PHONE_GPU, digest))
 
     cm = open(os.path.join(ROOT, "CMakeLists.txt"), encoding="utf-8").read()
     srcs = re.search(r"add_executable\(ikernel\s+(.*?)\)", cm, re.S).group(1).split()
@@ -196,7 +207,8 @@ def main():
                 sys.exit("build-xlipse: no " + path + " (scripts/build-installer.sh, scripts/build-sileo.sh)")
             z.write(src, name, how)
         for i in up.infolist():
-            if os.path.basename(i.filename) in NOT_CARRIED or i.filename in GUEST_BUILT:
+            if os.path.basename(i.filename) in NOT_CARRIED or i.filename in GUEST_BUILT \
+                    or i.filename.startswith(PHONE_GPU_ASSET):
                 continue
             if (i.filename.startswith("lib/arm64-v8a/") and not os.path.exists(os.path.join(lib, os.path.basename(i.filename)))) \
                     or (PREBUILT_ASSET.match(i.filename) and not i.is_dir()):
@@ -205,6 +217,13 @@ def main():
                     data = data[:data.index(b"\n== Mesa ") + 1]
                 z.writestr(i.filename, data, zipfile.ZIP_DEFLATED)
                 taken.append(i.filename)
+        with zipfile.ZipFile(PHONE_GPU) as phone:
+            if PHONE_GPU_ASSET + "reims-graphics.bundle/wire-version-%s" % wire.group(1) not in phone.namelist():
+                sys.exit("build-xlipse: the v0.5 phone bundle does not speak wire " + wire.group(1))
+            for i in phone.infolist():
+                if i.filename.startswith(PHONE_GPU_ASSET) and not i.is_dir():
+                    z.writestr(i.filename, phone.read(i.filename), zipfile.ZIP_DEFLATED)
+                    taken.append(i.filename)
         z.write(os.path.join(ROOT, "LICENSE"), "assets/LICENSE")
         missing = [n for n in up.namelist() if n.startswith("lib/") and n not in z.namelist()
                    and os.path.basename(n) not in NOT_CARRIED]

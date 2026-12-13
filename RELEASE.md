@@ -1,13 +1,19 @@
-# Xlipse 0.7-xlipse21
+# Xlipse 0.7-xlipse22
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
 
 I tested this release on my Galaxy S24 and it works: everything works now.
 
+## New in 22
+
+- **Boot menu.** With more than one system installed, opening Xlipse shows a menu of them; after 5 seconds it starts the one you used last. Touch the screen to stop the countdown.
+- **Smooth again.** 21's newer iOS GPU driver made iOS laggy on the S24; 22 goes back to the driver from 18, which ran smoothly. The other fixes from 21 stay.
+- **390 pt is the default interface size** (Settings → Display). A size you chose yourself is kept.
+
 ## New in 21
 
 - **Apps that couldn't reach the network now can.** Programs that look up names themselves (libcurl, some game engines) had no DNS; Xlipse now ships the fixed DNS helper.
-- **All of iOS's helpers updated to iDroid v0.7.1**, matching Xlipse's kernel: the GPU driver (which may fix black full-size photos and Safari video), camera, sound and clipboard sharing.
+- **iOS's helpers updated to iDroid v0.7.1**, matching Xlipse's kernel: camera, sound and clipboard sharing.
 - **Wi-Fi in iOS.** Allow Settings → iOS Wi-Fi scan permission and restart iOS: iOS shows the Wi-Fi network Android is on.
 - **A cleaner quick actions menu** with labeled tiles and a **Home** button, for when Android's gesture takes the swipe up.
 
@@ -46,11 +52,11 @@ I tested this release on my Galaxy S24 and it works: everything works now.
 ## Kept
 
 - Liquid Glass and Motion switches (on and full at first), iPhone-like haptics, and the Xclipse GPU fixes for Safari and Core Animation.
-- **Tip:** Settings → Display → Interface size 346 and Xclipse GPU paths off give the smoothest iOS.
+- **Tip:** keep Xclipse GPU paths off for the smoothest iOS; Interface size 346 is lighter than the default 390.
 
 ## Install
 
-1. Download `Xlipse-0.7-xlipse21.apk` below and install it from your file manager.
+1. Download `Xlipse-0.7-xlipse22.apk` below and install it from your file manager.
 2. It updates Xlipse in place; iOS and your data stay.
 3. The first start after updating recompiles iOS's GPU pipelines once, so the first minute can stutter.
 
@@ -60,16 +66,22 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse21
+# Xlipse 0.7-xlipse22
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
 
 这个版本已在我的 Galaxy S24 上测试，运行正常：现在一切都能正常使用。
 
+## 22 新增
+
+- **启动菜单。** 安装了多个系统时，打开 Xlipse 会显示系统列表；5 秒内没有操作就启动上次使用的系统。触摸屏幕可停止倒计时。
+- **重新变得流畅。** 21 中较新的 iOS GPU 驱动在 S24 上导致卡顿；22 改回 18 中运行流畅的驱动。21 的其他修复保留。
+- **默认界面尺寸改为 390 pt**（设置 → 显示）。你自己选择过的尺寸会保留。
+
 ## 21 新增
 
 - **之前无法联网的应用现在可以联网了。** 自行解析域名的程序（libcurl、部分游戏引擎）之前没有 DNS；Xlipse 现在附带已修复的 DNS 组件。
-- **iOS 内的组件全部更新到 iDroid v0.7.1**，与 Xlipse 的内核一致：GPU 驱动（可能修复全尺寸照片显示为黑色和 Safari 视频问题）、相机、声音和剪贴板共享。
+- **iOS 内的组件更新到 iDroid v0.7.1**，与 Xlipse 的内核一致：相机、声音和剪贴板共享。
 - **iOS 中的 Wi-Fi。** 在设置 → iOS Wi-Fi scan permission 中允许并重启 iOS，iOS 会显示 Android 当前连接的 Wi-Fi。
 - **更简洁的快捷操作菜单**，带文字标签的按钮和一个 **主屏幕** 按钮，可在 Android 手势占用上滑时使用。
 
@@ -108,11 +120,11 @@ Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse 
 ## 保留
 
 - 液态玻璃和动态效果开关（默认开启、完整）、接近 iPhone 的触感反馈，以及针对 Safari 和 Core Animation 的 Xclipse GPU 修复。
-- **建议：** 设置 → 显示 → 界面尺寸 346，并保持 Xclipse GPU 路径关闭，iOS 最流畅。
+- **建议：** 保持 Xclipse GPU 路径关闭，iOS 最流畅；界面尺寸 346 比默认的 390 更省资源。
 
 ## 安装
 
-1. 下载下方的 `Xlipse-0.7-xlipse21.apk`，通过文件管理器安装。
+1. 下载下方的 `Xlipse-0.7-xlipse22.apk`，通过文件管理器安装。
 2. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
 3. 更新后首次启动会重新编译一次 iOS 的 GPU 管线，所以第一分钟可能会卡顿。
 

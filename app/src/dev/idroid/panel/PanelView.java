@@ -67,7 +67,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private final android.graphics.Matrix pose = new android.graphics.Matrix(), poseBack = new android.graphics.Matrix();
     private boolean posed, away;
     private static final int MAX_FINGERS = 5;
-    private static final float RIM_MM = 8f;
+    private static final float RIM_MM = 8f, TOP_PULL_MM = 14f;
+    private static final long HOLD_MS = 150;
     private static final float GESTURE_EXCLUSION_HEIGHT_DP = 200f;
     private static final float GESTURE_EXCLUSION_WIDTH_DP = 48f;
     private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500;
@@ -964,9 +965,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private float atRim(float py) {
         if (mac) return py;
-        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
-        float dpi = m.ydpi >= 100 && m.ydpi <= 1000 ? m.ydpi : m.densityDpi;
-        float band = RIM_MM / 25.4f * dpi;
+        float band = mmToPx(RIM_MM);
         synchronized (lock) {
             boolean bottomRim = zoomButton == null || screen.bottom >= getHeight() - band;
             boolean topRim = zoomButton == null || screen.top <= band;
@@ -974,6 +973,52 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (topRim && py <= screen.top + band) return screen.top;
             return py;
         }
+    }
+
+    private int heldFinger = -1;
+    private float heldX, heldY;
+    private long heldAt;
+    private final Runnable releaseHeld = () -> releaseHeld(false);
+
+    private float mmToPx(float mm) {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        float dpi = m.ydpi >= 100 && m.ydpi <= 1000 ? m.ydpi : m.densityDpi;
+        return mm / 25.4f * dpi;
+    }
+
+    private boolean inTopPull(float py) {
+        if (mac) return false;
+        float band = mmToPx(RIM_MM), pull = mmToPx(TOP_PULL_MM);
+        synchronized (lock) {
+            boolean topRim = zoomButton == null || screen.top <= band;
+            return topRim && py > screen.top + band && py <= screen.top + pull;
+        }
+    }
+
+    private void releaseHeld(boolean toEdge) {
+        int f = heldFinger;
+        if (f < 0) return;
+        heldFinger = -1;
+        removeCallbacks(releaseHeld);
+        if (pointerOfFinger[f] < 0 || link == null) return;
+        float y = heldY;
+        if (toEdge) synchronized (lock) { y = screen.top; }
+        send(heldAt, f, PanelLink.DOWN, heldX, y);
+    }
+
+    private boolean stillHeld(MotionEvent e) {
+        if (heldFinger < 0) return false;
+        int i = e.findPointerIndex(pointerOfFinger[heldFinger]);
+        if (i < 0) {
+            releaseHeld(false);
+            return false;
+        }
+        float dx = e.getX(i) - heldX, dy = e.getY(i) - heldY;
+        float slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+        if (dy > slop && dy > Math.abs(dx)) releaseHeld(true);
+        else if (dx * dx + dy * dy > slop * slop) releaseHeld(false);
+        else return true;
+        return false;
     }
 
     private void send(long nanos, int finger, int phase, float px, float py) {
@@ -1238,12 +1283,23 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
+                releaseHeld(false);
                 int i = e.getActionIndex();
                 int f = fingerOf(e.getPointerId(i), true);
-                if (f >= 0) send(timeOf(e), f, PanelLink.DOWN, e.getX(i), atRim(e.getY(i)));
+                if (f < 0) break;
+                if (action == MotionEvent.ACTION_DOWN && inTopPull(e.getY(i))) {
+                    heldFinger = f;
+                    heldX = e.getX(i);
+                    heldY = e.getY(i);
+                    heldAt = timeOf(e);
+                    postDelayed(releaseHeld, HOLD_MS);
+                    break;
+                }
+                send(timeOf(e), f, PanelLink.DOWN, e.getX(i), atRim(e.getY(i)));
                 break;
             }
             case MotionEvent.ACTION_MOVE:
+                if (stillHeld(e)) break;
                 for (int h = 0; h <= e.getHistorySize(); ++h) {
                     boolean last = h == e.getHistorySize();
                     long at = last ? timeOf(e) : timeOf(e, h);
@@ -1257,6 +1313,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
+                releaseHeld(false);
                 int i = e.getActionIndex();
                 int f = fingerOf(e.getPointerId(i), false);
                 if (f >= 0) {
@@ -1266,6 +1323,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
+                if (heldFinger >= 0) {
+                    removeCallbacks(releaseHeld);
+                    pointerOfFinger[heldFinger] = -1;
+                    heldFinger = -1;
+                }
                 for (int i = 0; i < e.getPointerCount(); ++i) {
                     int f = fingerOf(e.getPointerId(i), false);
                     if (f >= 0) {

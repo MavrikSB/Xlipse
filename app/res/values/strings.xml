@@ -264,6 +264,6 @@
     <string name="boot_last">Last used</string>
     <string name="boot_settings">Settings</string>
     <string name="settings_lock_screen">Lock screen at start</string>
-    <string name="settings_lock_screen_on">iOS starts on its lock screen. For now iOS asks for a passcode there: any code opens it. Auto-Lock is set to Never.</string>
+    <string name="settings_lock_screen_on">iOS starts on its lock screen and locks after Auto-Lock\'s time (iOS Settings, Display &amp; Brightness). iOS asks for a passcode there: any code opens it.</string>
     <string name="settings_lock_screen_off">iOS starts on the Home Screen and never locks</string>
 </resources>

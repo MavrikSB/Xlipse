@@ -351,6 +351,18 @@ panel link connects (`PanelView.handOffEarly`), instead of waiting for SpringBoa
 `finishedstartup`, so iOS's own start-up shows. The rim that sends a touch as starting on iOS's
 bottom edge is 8 mm, up from 5, so iOS's Home gesture can begin above Android's gesture strip.
 
+## 0.7-xlipse24
+
+Lock screen at start is on by default and now works the way `fwprep data -lockscreen` does: the
+`SBDontLockEver` managed preference is removed before each boot. In 23 it was replaced by
+`SBAutoLockTime = -1`, and SpringBoard still went straight to the Home Screen. With locking
+allowed, iOS also locks after its own Auto-Lock time; a touch on the dark panel sends the power key.
+
+A swipe down that starts 8 to 14 mm below iOS's top edge, under Android's status bar strip, reaches
+iOS as a swipe from the top edge, for Notification Center and Control Center. The touch is held up
+to 150 ms: if it moves down past the touch slop it starts on the edge; if it lifts, stays put or
+moves another way, it starts where it is, so buttons near the top of apps still work.
+
 ## Build
 
 ```

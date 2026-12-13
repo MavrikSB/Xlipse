@@ -1,8 +1,13 @@
-# Xlipse 0.7-xlipse23
+# Xlipse 0.7-xlipse24
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
 
 I tested this release on my Galaxy S24 and it works: everything works now.
+
+## New in 24
+
+- **The lock screen shows at boot** (on by default, Settings → Lock screen at start). iOS still asks for a passcode there even though none is set; any code opens it.
+- **Notification Center and Control Center from the top.** A swipe down that starts a little below the top edge (below Android's status bar) now goes to iOS, so you can pull down from under the clock or the battery without Android's bar showing.
 
 ## New in 23
 
@@ -73,11 +78,16 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse23
+# Xlipse 0.7-xlipse24
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
 
 这个版本已在我的 Galaxy S24 上测试，运行正常：现在一切都能正常使用。
+
+## 24 新增
+
+- **启动时显示锁屏**（默认开启，设置 → 启动时显示锁屏）。虽然没有设置密码，锁屏仍会要求输入密码，输入任意密码即可打开。
+- **从顶部打开通知中心和控制中心。** 从顶边稍下方（Android 状态栏下方）开始的下滑现在会交给 iOS，在时间或电池图标下方下拉时不会再弹出 Android 的状态栏。
 
 ## 23 新增
 

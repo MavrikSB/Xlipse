@@ -256,6 +256,6 @@
     <string name="boot_last">上次使用</string>
     <string name="boot_settings">设置</string>
     <string name="settings_lock_screen">启动时显示锁屏</string>
-    <string name="settings_lock_screen_on">iOS 启动后显示锁屏。目前锁屏会要求输入密码：输入任意密码即可打开。自动锁定设为“永不”。</string>
+    <string name="settings_lock_screen_on">iOS 启动后显示锁屏，并按“自动锁定”时间锁定（iOS 设置 → 显示与亮度）。锁屏会要求输入密码：输入任意密码即可打开。</string>
     <string name="settings_lock_screen_off">iOS 启动后直接进入主屏幕，且从不锁定</string>
 </resources>

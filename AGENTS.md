@@ -151,8 +151,8 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   v0.5's: v0.7.1's made iOS laggy on the S24 (0.7-xlipse21). The bundle-to-host wire is version 3 in all, and the
   script checks it. `idroid-installd` and `idroid-pkgclient` are built here with Theos in WSL
   (jailbreak, #1442), and `jb.tar.gz` by `scripts/build-sileo.sh`.
-- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse18`
-  and `300`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
+- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse24`
+  and `360`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).
 - **The Xclipse GPU:** the Xlipse patches are `metal2vulkan/0042` to `0044` (XR10 blends,
   unordered raster order groups, BGRA10_XR shader blend) and `reims-vgpu/0024` (six compile
@@ -166,6 +166,21 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   screen, red icons, no wallpaper).
 - **Lifetime:** iOS keeps running while Xlipse is in the background (a foreground service),
   and shuts down when Xlipse is closed: swiped away from Recents or its screen finished.
+- **Start-up:** a launch from the launcher opens `BootMenuActivity` (installed systems, a
+  Settings button, the last-used system after 5 seconds unless touched); an intent with
+  `BootMenuActivity.CHOSEN` skips it, as Settings' restart does. Past the first boot the splash
+  hands over to iOS on its first frames (`PanelView.handOffEarly`), not at SpringBoard's
+  `finishedstartup`. Settings → Lock screen at start (on by default) removes fwprep's
+  `SBDontLockEver` managed preference before each boot (`GuestFiles.lockScreen`), as
+  `fwprep data -lockscreen` does. iOS's lock screen still asks for a passcode none was set for,
+  and any code opens it (#1321); the no-passcode AppleKeyStore answer (#1180) is not enough.
+- **Edge gestures:** Android takes swipes that start in its own edge strips and no app can
+  exclude the top or bottom ones, so `PanelView` moves iOS's edges inward: a touch starting
+  within `RIM_MM` (8 mm) of iOS's top or bottom edge is sent as starting on that edge, and one
+  starting between 8 and `TOP_PULL_MM` (14 mm) from the top is held up to 150 ms and sent from
+  the top edge only if it moves down (taps and other moves go through where they are). The left
+  edge is excluded from Android's Back gesture while iOS shows. Bars stay hidden with
+  swipe-to-reveal, so one edge swipe only shows Android's bars.
 - **Display swaps:** a swap with no event to wait on goes to the CPU's panel, as in v0.5; v0.7's
   routing of these to the GPU host's display link (#1228) was refused by the host on the S24.
 - **Diagnosing "no GPU":** `gpu-host.log` with no `client N opened` lines means iOS never opened

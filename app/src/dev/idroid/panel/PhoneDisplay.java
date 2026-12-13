@@ -3,14 +3,20 @@ package dev.idroid.panel;
 
 final class PhoneDisplay {
     static final String PREFS = "phone-display", WIDTH = "points", SCALE = "scale";
+    static final int AUTO = -1;
     static final int[] WIDTHS = {320, 346, 390, 460, 520};
-    final int points, scale, width, height;
+    final int points, quality, scale, width, height;
 
     PhoneDisplay(int requested, int quality) {
+        this(requested, quality, false);
+    }
+
+    PhoneDisplay(int requested, int quality, boolean saving) {
         int valid = 390;
         for (int w : WIDTHS) if (w == requested) valid = w;
         points = valid;
-        scale = quality == 2 ? 2 : 3;
+        this.quality = quality == AUTO || quality == 2 ? quality : 3;
+        scale = this.quality == AUTO ? (saving ? 2 : 3) : this.quality;
         width = points * scale;
         height = 2 * Math.round(points * 422f / 390f) * scale;
     }
@@ -32,6 +38,7 @@ final class PhoneDisplay {
 
     PhoneDisplay effective(java.util.List<String> args) {
         int i = args.lastIndexOf("--phone-display");
+        if (i < 0 && quality == AUTO && args.contains("--panel")) return null;
         if (i < 0) return standard() ? null : this;
         if (i + 1 < args.size()) {
             for (int w : WIDTHS) for (int s = 2; s <= 3; s++) {

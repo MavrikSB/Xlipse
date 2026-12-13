@@ -9,6 +9,9 @@ void init();
 
 int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t parent, uint32_t* name);
 
+enum class Ledger : uint8_t { kNone, kTagged, kPurgeable };
+Ledger ledger_of(uint64_t index);
+
 void port_gone(uint64_t index);
 
 int map_entry(uint64_t index, uint64_t* addr, uint64_t size, uint64_t mask, uint32_t flags,
@@ -28,10 +31,20 @@ int vm_copy(uint64_t src, uint64_t size, uint64_t dst);
 int zero(uint64_t addr, uint64_t size);
 
 bool on_write_fault(uint64_t addr);
+bool handle_write_fault(int sig, int si_code, uint64_t pc, uint64_t addr);
 
 bool prepare_write(uint64_t addr, uint64_t len);
 
+struct Region {
+  uint64_t lo, hi, offset;
+  int prot;
+  bool shared;
+};
+bool region(uint64_t at, Region* out);
+
 void on_unmap(uint64_t addr, uint64_t len);
+void note_region(uint64_t addr, uint64_t len);
+void forget_region(uint64_t addr, uint64_t len);
 void on_protect(uint64_t addr, uint64_t len, int new_prot);
 void reset_local();
 void reset_lock_after_fork();

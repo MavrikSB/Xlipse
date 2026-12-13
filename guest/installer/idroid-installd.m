@@ -14,6 +14,7 @@
 #include "adhoc_sign.h"
 #import "install_transaction.h"
 #import "install_registration.h"
+#import "network_check.h"
 
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
@@ -133,22 +134,42 @@ static BOOL completedInstall(NSString* entry) {
          !strncmp(buf, "failed\n", 7) || !strncmp(buf, "restored\n", 9);
 }
 
-static NSString* signingIdentifier(NSString* path, NSMutableDictionary<NSString*, id>* cache) {
-  NSString* dir = path.stringByDeletingLastPathComponent;
+static const char kSideloadTeam[] = "IDROIDAPPS";
+
+static NSDictionary* bundleInfo(NSString* dir, NSMutableDictionary<NSString*, id>* cache) {
   id cached = cache[dir];
-  if (cached) return [cached isKindOfClass:NSString.class] ? (NSString*)cached : path.lastPathComponent;
+  if (cached) return [cached isKindOfClass:NSDictionary.class] ? (NSDictionary*)cached : nil;
   NSData* data = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"Info.plist"]];
   NSDictionary* info = data ? [NSPropertyListSerialization propertyListWithData:data
                                                                         options:NSPropertyListImmutable
                                                                          format:NULL
                                                                           error:nil] : nil;
   id bid = [info isKindOfClass:NSDictionary.class] ? info[@"CFBundleIdentifier"] : nil;
-  if ([bid isKindOfClass:NSString.class] && ((NSString*)bid).length > 0) {
-    cache[dir] = bid;
-    return (NSString*)bid;
-  }
-  cache[dir] = NSNull.null;
-  return path.lastPathComponent;
+  BOOL ok = [bid isKindOfClass:NSString.class] && ((NSString*)bid).length > 0;
+  cache[dir] = ok ? info : NSNull.null;
+  return ok ? info : nil;
+}
+
+static enum AdhocSignResult signBinary(NSString* path, NSMutableDictionary<NSString*, id>* cache) {
+  NSString* dir = path.stringByDeletingLastPathComponent;
+  NSDictionary* info = bundleInfo(dir, cache);
+  NSString* ident = info ? info[@"CFBundleIdentifier"] : path.lastPathComponent;
+  id exe = info[@"CFBundleExecutable"];
+  BOOL main = [exe isKindOfClass:NSString.class] && [exe isEqualToString:path.lastPathComponent] &&
+              ([dir.pathExtension isEqualToString:@"app"] || [dir.pathExtension isEqualToString:@"appex"]);
+  struct AdhocSignInfo sign = {ident.UTF8String, kSideloadTeam, NULL, 0, NULL, 0};
+  uint8_t *xml = NULL, *der = NULL;
+  if (main && !adhoc_app_entitlements(kSideloadTeam, ident.UTF8String, &xml, &sign.ents_xml_len, &der,
+                                      &sign.ents_der_len))
+    return ADHOC_SIGN_ERROR;
+  sign.ents_xml = xml;
+  sign.ents_der = der;
+  enum AdhocSignResult result = adhoc_sign_file_info(path.fileSystemRepresentation, &sign);
+  free(xml);
+  free(der);
+  if (main && result == ADHOC_SIGN_SIGNED)
+    NSLog(@"%@: signed with the keychain access group %s.%@", path.lastPathComponent, kSideloadTeam, ident);
+  return result;
 }
 
 static RegisterBundle const rebuildRegistration = ^BOOL(NSString* ident, NSString* path, BOOL required, NSDictionary* info) {
@@ -239,17 +260,15 @@ static NSString* installEntry(NSString* entry, NSString** name, NSSet* blocked, 
   if (problem) return problem;
   chmod(app.fileSystemRepresentation, 0755);
   NSArray<NSString*>* entries = [[fm enumeratorAtPath:app] allObjects];
-  NSMutableDictionary<NSString*, id>* idCache = [NSMutableDictionary dictionary];
-  idCache[app] = bundleID;
+  NSMutableDictionary<NSString*, id>* infoCache = [NSMutableDictionary dictionary];
+  infoCache[app] = info;
   unsigned signedCount = 0;
   NSString* signError = nil;
   for (NSString* rel in entries) {
     @autoreleasepool {
       NSString* full = [app stringByAppendingPathComponent:rel];
-      const char* cpath = full.fileSystemRepresentation;
-      chmod(cpath, 0755);
-      NSString* ident = signingIdentifier(full, idCache);
-      enum AdhocSignResult sr = adhoc_sign_file(cpath, ident.UTF8String);
+      chmod(full.fileSystemRepresentation, 0755);
+      enum AdhocSignResult sr = signBinary(full, infoCache);
       if (sr == ADHOC_SIGN_SIGNED) {
         ++signedCount;
       } else if (sr == ADHOC_SIGN_ERROR) {
@@ -344,6 +363,7 @@ static void scan(void) {
 }
 
 static void runAction(char command) {
+  if (command == 'D') { checkNetwork(); return; }
   if (command == 'C' || command == 'N') {
     static dispatch_once_t once;
     dispatch_once(&once, ^{

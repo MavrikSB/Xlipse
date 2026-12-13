@@ -28,10 +28,10 @@ Signed-off-by: Xlipse <xlipse@localhost>
  11 files changed, 56 insertions(+), 86 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
-index d79f34a94f254229b57aba0740be382467e0c277..84c3d29ae2ddbae80a6f8b109bc3c1253f787b84 100644
+index 6dbbd991254e4986d92baa9cc4dbea477d4bc9e4..fe1581fa13e782b10b963de39117f1c7e352be52 100644
 --- a/crates/metal2vulkan-runtime/src/floor.rs
 +++ b/crates/metal2vulkan-runtime/src/floor.rs
-@@ -910,8 +910,8 @@ pub(crate) const QUAD_CONTROL: &[Feature] =
+@@ -913,8 +913,8 @@ pub(crate) const QUAD_CONTROL: &[Feature] =
  /// The feature of `VK_EXT_fragment_shader_interlock` (one of [`OPTIONAL_EXTENSIONS`]), which
  /// device creation enables where the device lists the extension and reports it: a fragment
  /// function's raster order group on memory the function reads and writes runs inside the ordered
@@ -98,15 +98,15 @@ index ac8c21212661875d1b1d8bbb172378c7c0c96e91..21a411486cf75dc57f2d04f8e130b1f0
              let mut buffers = Buffers::new(&device);
              let whole: [f32; 6] = [-1.0, -1.0, 3.0, -1.0, -1.0, 3.0];
 diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
-index 1a23aa574e95a79211f89a3082241d62ff064ae8..9a7914d7a72cb535c1def0239ad380a1b80d175c 100644
+index 5dc6062fb52282b3385d6a45d54ae0652eae86d7..a504fe69d49e3200fcdc370b31aa57a17ce601b3 100644
 --- a/crates/metal2vulkan/src/cache/mod.rs
 +++ b/crates/metal2vulkan/src/cache/mod.rs
 @@ -60,7 +60,7 @@ mod tests;
  /// unchanged version, and its bless records the version. Independent of the crate's version and of
  /// [`ARTIFACT_FORMAT_VERSION`]. The commit that bumps it says what changed; this comment keeps no
  /// history.
--pub const SEMANTICS_VERSION: u32 = 2434;
-+pub const SEMANTICS_VERSION: u32 = 2435;
+-pub const SEMANTICS_VERSION: u32 = 2436;
++pub const SEMANTICS_VERSION: u32 = 2437;
  
  /// The byte-layout version of encoded artifacts (`CompiledFunction::to_bytes` and the
  /// [`PipelineArtifact`] encodings). Every encoded artifact carries it, and a decode under another

@@ -670,7 +670,7 @@ const registryVersion = "6\n"
 
 const watchRegistryVersion = "3.1\n"
 
-const macRegistryVersion = "mac-1\n"
+const macRegistryVersion = "mac-3\n"
 
 const padRegistryVersion = "1\n"
 
@@ -698,14 +698,16 @@ func refreshRegistry(root, tree string) (bool, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
+	_, regErr := readRegistry(filepath.Join(dir, registryFile))
+	regOK := regErr == nil
 	dt, _, keptErr := readDeviceTree(filepath.Join(dir, registryTree))
 	if keptErr == nil {
-		if string(stamp) == stampFor(dt) {
+		if regOK && string(stamp) == stampFor(dt) {
 			return false, nil
 		}
 		return true, writeRegistry(dir, dt, nil)
 	}
-	if err == nil && string(stamp) == registryVersion {
+	if regOK && err == nil && string(stamp) == registryVersion {
 		return false, nil
 	}
 	if tree != "" {
@@ -713,6 +715,9 @@ func refreshRegistry(root, tree string) (bool, error) {
 	}
 	if !os.IsNotExist(keptErr) {
 		return false, fmt.Errorf("read retained device tree: %w", keptErr)
+	}
+	if !regOK {
+		return false, fmt.Errorf("registry.bin is missing or invalid (%w) and no device tree is available", regErr)
 	}
 	switch string(stamp) {
 	case "", "1\n", "2\n", "3\n", "4\n", "5\n":
@@ -760,19 +765,30 @@ func writeRegistryAndStamp(dir string, v value, stamp string) error {
 }
 
 func writeFileAtomic(path string, data []byte) error {
+	return writeFileAtomicMode(path, data, 0o644)
+}
+
+func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}
 	_, writeErr := tmp.Write(data)
+	var syncErr error
+	if writeErr == nil {
+		syncErr = tmp.Sync()
+	}
 	closeErr := tmp.Close()
 	if writeErr != nil {
 		return writeErr
+	}
+	if syncErr != nil {
+		return syncErr
 	}
 	if closeErr != nil {
 		return closeErr

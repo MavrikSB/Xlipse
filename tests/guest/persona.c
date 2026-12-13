@@ -3,6 +3,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <mach/mach.h>
 #include <spawn.h>
@@ -88,6 +89,13 @@ int main(int argc, char** argv) {
   kr2 = IOConnectCallMethod(conn, 11, in, 2, wrapped, wlen, NULL, NULL, back, &blen);
   printf("unwrap as another class: %s\n", kr2 ? "refused" : "accepted");
   bad += kr2 == 0;
+
+  void* mkb = dlopen("/System/Library/PrivateFrameworks/MobileKeyBag.framework/MobileKeyBag", RTLD_LAZY);
+  int (*get_device_lock_state)(CFDictionaryRef) = mkb ? dlsym(mkb, "MKBGetDeviceLockState") : NULL;
+  int lock_state = get_device_lock_state ? get_device_lock_state(NULL) : -1;
+  printf("device lock state: %d\n", lock_state);
+  bad += lock_state != 3;
+  if (mkb) dlclose(mkb);
 
   char path[1024];
   memset(path, 0xEE, sizeof path);

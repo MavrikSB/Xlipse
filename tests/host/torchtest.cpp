@@ -18,6 +18,7 @@
 
 #include "../../kernel/battery.h"
 #include "../../kernel/hostlink.h"
+#include "../../kernel/pidfd.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/signals.h"
 #include "../../kernel/torch.h"
@@ -93,6 +94,7 @@ static pid_t fork_with_torch() {
   pid_t pid = fork();
   hostlink::torch_after_fork(pid == 0);
   torch::after_fork(pid == 0);
+  if (pid < 0) fatal("torchtest: fork failed");
   return pid;
 }
 
@@ -170,6 +172,12 @@ static void test_status_capability_across_disconnect() {
 }
 
 static void test_simultaneous_owner_exit_and_new_on() {
+  int probe = pidfd::open(getpid());
+  if (probe < 0) {
+    printf("torchtest: skipping pidfd race test (pidfd_open unavailable)\n");
+    return;
+  }
+  close(probe);
   int go_b[2] = {-1, -1};
   int hold_a[2] = {-1, -1};
   int hold_b[2] = {-1, -1};
@@ -277,6 +285,60 @@ static void test_simultaneous_owner_exit_and_new_on() {
   waitpid(pid_b, nullptr, 0);
 }
 
+static void test_owner_watch_without_pidfd() {
+  torch::request(false, 0.0f);
+  check(wait_desired(torch::kRequestOff, 0, 0.0f), "fallback reset to OFF");
+
+  int hold_a[2] = {-1, -1};
+  check(pipe2(hold_a, O_CLOEXEC) == 0, "fallback pipe hold_a");
+
+  pid_t pid_a = fork_with_torch();
+  if (pid_a == 0) {
+    close(hold_a[1]);
+    int fd = torch::open_device(O_RDWR, true, false);
+    if (fd < 0) _exit(40);
+    torch::Request req{torch::kRequestMagic, torch::kRequestOn, 0.45f};
+    if (write(fd, &req, sizeof req) != static_cast<ssize_t>(sizeof req)) _exit(41);
+    char ch;
+    while (read(hold_a[0], &ch, 1) < 0 && errno == EINTR) {}
+    _exit(0);
+  }
+  close(hold_a[0]);
+
+  check(wait_desired(torch::kRequestOn, pid_a, 0.45f), "fallback A ON recorded");
+
+  int client_pair[2] = {-1, -1};
+  check(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, client_pair) == 0, "fallback client socketpair");
+
+  hostlink::TorchSession s;
+  s.client = client_pair[0];
+  s.self_host_pid = static_cast<int32_t>(getpid());
+  s.allow_pidfd = false;
+  s.send_desired();
+
+  torch::Request r{};
+  check(recv_request(client_pair[1], &r) && r.magic == torch::kRequestMagic &&
+            r.on == torch::kRequestOn && std::fabs(r.level - 0.45f) < 0.01f,
+        "fallback client received A ON");
+  check(s.owner_pidfd < 0 && s.watched_pid == 0, "fallback leaves pidfd unset");
+  check(s.sync_owner_watch(torch::kRequestOn, pid_a), "fallback keeps live owner A");
+  check(wait_desired(torch::kRequestOn, pid_a, 0.45f, 50), "fallback A remains active while live");
+
+  kill(pid_a, SIGKILL);
+  waitpid(pid_a, nullptr, 0);
+  check(wait_desired(torch::kRequestOn, pid_a, 0.45f, 50),
+        "fallback stale A ON persists until resync");
+  s.send_desired();
+  check(recv_request(client_pair[1], &r) && r.magic == torch::kRequestMagic &&
+            r.on == torch::kRequestRelease,
+        "fallback client received RELEASE after A reaped");
+  check(wait_desired(torch::kRequestRelease, 0, 0.0f, 50), "fallback desired state released");
+
+  s.shutdown();
+  close(client_pair[1]);
+  close(hold_a[1]);
+}
+
 static void test_inherited_descriptor_writes() {
   torch::request(false, 0.0f);
   check(wait_desired(torch::kRequestOff, 0, 0.0f), "reset to OFF");
@@ -356,6 +418,7 @@ int main() {
   torch::init();
   test_status_capability_across_disconnect();
   test_simultaneous_owner_exit_and_new_on();
+  test_owner_watch_without_pidfd();
   test_inherited_descriptor_writes();
   test_wronly_packet_mode();
   if (failures != 0) {

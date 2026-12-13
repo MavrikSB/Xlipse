@@ -11,6 +11,8 @@ struct Plane {
   uint64_t width, height, offset, bytes_per_row, size;
   uint16_t bytes_per_element;
   uint8_t element_width, element_height;
+  uint64_t base = 0;
+  bool has_base = false;
 };
 
 struct Props {
@@ -19,6 +21,7 @@ struct Props {
   uint16_t bytes_per_element;
   uint8_t element_width, element_height;
   Plane planes[4];
+  uint64_t offset = 0;
 };
 
 bool layout(Props& p);

@@ -32,9 +32,9 @@ final class Setup {
     static long storageNeededLocal(Context c) {
         return storageNeededWhole(c) - FirmwareDownload.total(c);
     }
-    static final long MEMORY_RECOMMENDED = (6L << 30) + 1;
+
     private static final String[] CPU_REQUIRED = {"atomics"};
-    private static final String[] CPU_EMULATED = {"lrcpc", "jscvt", "paca", "pacg"};
+    private static final String[] CPU_EMULATED = {"lrcpc", "jscvt", "paca", "pacg", "sha3"};
 
     private Setup() { }
 
@@ -154,25 +154,25 @@ final class Setup {
         return Os.uname().release;
     }
 
-    static int kernelMinor(Boolean pauth) {
-        return Boolean.FALSE.equals(pauth) ? 10 : 13;
+    static String kernelMinVersion(Boolean pauth) {
+        return Boolean.FALSE.equals(pauth) ? "4.19" : "5.13";
     }
 
     static boolean kernelOk(Boolean pauth) {
-        if (Boolean.FALSE.equals(pauth)) return kernelVersionOk(kernelMinor(false));
+        if (Boolean.FALSE.equals(pauth)) return kernelVersionOk(kernelRelease(), 4, 19);
         try {
             Os.prctl(60 , 0, 0, 0, 0);
             return true;
         } catch (ErrnoException e) {
-            return pauth == null && kernelVersionOk(kernelMinor(true));
+            return pauth == null && kernelVersionOk(kernelRelease(), 5, 13);
         }
     }
 
-    private static boolean kernelVersionOk(int minor) {
-        String[] v = kernelRelease().split("[.-]");
+    static boolean kernelVersionOk(String release, int minMajor, int minMinor) {
+        String[] v = release.split("[.-]");
         try {
-            int major = Integer.parseInt(v[0]), vminor = Integer.parseInt(v[1]);
-            return major > 5 || (major == 5 && vminor >= minor);
+            int major = Integer.parseInt(v[0]), minor = Integer.parseInt(v[1]);
+            return major > minMajor || (major == minMajor && minor >= minMinor);
         } catch (RuntimeException e) {
             return true;
         }

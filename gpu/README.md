@@ -30,12 +30,12 @@ Xclipse 940 (Exynos 2400, Galaxy S24), on Samsung's own driver. What the transla
 | Xclipse 940 offers | Xlipse uses it for |
 | --- | --- |
 | `VK_EXT_attachment_feedback_loop_layout` | Metal's framebuffer fetch (`[[color(n)]]`): Core Animation's compositor reads the colours it draws into in place, in one render pass, with no extra subpass or copy |
-| the feedback loop, again | XR10 blends that Vulkan's fixed-function blending cannot do (WebKit's `RGB10A8_2P_XR10` and `BGR10_XR` targets) run in the fragment shader over the target's own read (`metal2vulkan/0037`) |
+| the feedback loop, again | XR10 blends that Vulkan's fixed-function blending cannot do (WebKit's `RGB10A8_2P_XR10` and `BGR10_XR` targets) run in the fragment shader over the target's own read (`metal2vulkan/0042`) |
 | `dualSrcBlend`, `logicOp` | Metal's dual-source blends and logic operations, as Metal does them |
 
 It has no pixel interlock and no rasterization-order attachment access. A fragment function in a
 raster order group runs without the interlock there, unordered between the overlapping fragments
-of one draw (`metal2vulkan/0038`): exact for Core Animation's in-place copies, whose fragments do
+of one draw (`metal2vulkan/0043`): exact for Core Animation's in-place copies, whose fragments do
 not overlap. Before 0038 that pipeline was refused, and backboardd aborted at every start.
 
 The validation profile `amd-780m-radv` has the same shape of features as the Xclipse 940, so the

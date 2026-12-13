@@ -68,18 +68,24 @@ uint32_t gateway_to(uint32_t dest, uint32_t src, bool& routed) {
   return 0;
 }
 
-NetIfInfo net_if_info() {
-  NetIfInfo info;
+uint32_t ipv4_source(uint32_t destination) {
   int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return info;
+  if (fd < 0) return 0;
   sockaddr_in dest{}, src{};
   dest.sin_family = AF_INET;
   dest.sin_port = htons(80);
-  dest.sin_addr.s_addr = htonl(0xc0000201);
+  dest.sin_addr.s_addr = destination;
   socklen_t len = sizeof src;
-  if (!connect(fd, reinterpret_cast<sockaddr*>(&dest), sizeof dest) &&
-      !getsockname(fd, reinterpret_cast<sockaddr*>(&src), &len)) info.addr = src.sin_addr.s_addr;
+  bool ok = !connect(fd, reinterpret_cast<sockaddr*>(&dest), sizeof dest) &&
+            !getsockname(fd, reinterpret_cast<sockaddr*>(&src), &len);
   close(fd);
+  return ok ? src.sin_addr.s_addr : 0;
+}
+
+NetIfInfo net_if_info() {
+  NetIfInfo info;
+  const uint32_t dest = htonl(0xc0000201);
+  info.addr = ipv4_source(dest);
   if (!info.addr) return info;
 
   char file[path::kMax + 32];
@@ -109,7 +115,7 @@ NetIfInfo net_if_info() {
     freeifaddrs(list);
   }
   if (!found) return {};
-  info.gateway = gateway_to(dest.sin_addr.s_addr, info.addr, info.has_default);
+  info.gateway = gateway_to(dest, info.addr, info.has_default);
   return info;
 }
 
@@ -128,6 +134,29 @@ void put_sin(uint8_t* dst, uint32_t ip) {
   dst[0] = 16;
   dst[1] = 2;
   memcpy(dst + 4, &ip, 4);
+}
+
+void interface_stats(uint8_t* data, bool wide, bool loopback) {
+  auto& io = proc::transfers();
+  uint64_t ipkts = (loopback ? io.lo_packets_in : io.packets_in).load(std::memory_order_relaxed);
+  uint64_t opkts = (loopback ? io.lo_packets_out : io.packets_out).load(std::memory_order_relaxed);
+  uint64_t ibytes = (loopback ? io.lo_received : io.received).load(std::memory_order_relaxed);
+  uint64_t obytes = (loopback ? io.lo_sent : io.sent).load(std::memory_order_relaxed);
+  if (wide) {
+    memcpy(data + 24, &ipkts, 8);
+    memcpy(data + 40, &opkts, 8);
+    memcpy(data + 64, &ibytes, 8);
+    memcpy(data + 72, &obytes, 8);
+  } else {
+    uint32_t ip32 = static_cast<uint32_t>(ipkts);
+    uint32_t op32 = static_cast<uint32_t>(opkts);
+    uint32_t ib32 = static_cast<uint32_t>(ibytes);
+    uint32_t ob32 = static_cast<uint32_t>(obytes);
+    memcpy(data + 20, &ip32, 4);
+    memcpy(data + 28, &op32, 4);
+    memcpy(data + 40, &ib32, 4);
+    memcpy(data + 44, &ob32, 4);
+  }
 }
 
 Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlenp) {
@@ -161,6 +190,7 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
     id[3] = mac_len;
     id[4] = mac_len ? 14 : 0;
     memcpy(id + 8, &mtu, 4);
+    if (index == 1 || index == 4) interface_stats(id, v2, index == 1);
     uint8_t* sdl = m + hdr_len;
     size_t nlen = strlen(ifname);
     sdl[0] = static_cast<uint8_t>(sdl_len);
@@ -264,6 +294,7 @@ Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
     d[4] = (idx == 1) ? 0 : 14;
     uint32_t mtu = (idx == 1) ? 16384u : 1500u;
     memcpy(d + 8, &mtu, 4);
+    if (idx == 1 || idx == 4) interface_stats(d, true, idx == 1);
   };
   if (n == 6 && name[3] == 2 && name[5] == 1) {
     if (name[4] != 1 && name[4] != 4) return Sys::fail(d::ENOENT_);
@@ -281,6 +312,8 @@ Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
 }
 
 }
+
+bool net_ipv4_route() { return ipv4_source(htonl(0xc0000201)) != 0; }
 
 Sys net_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
   if (n == 6 && name[1] == 17 && name[2] == 0) {

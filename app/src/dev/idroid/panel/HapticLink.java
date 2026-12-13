@@ -106,8 +106,7 @@ final class HapticLink implements Closeable {
                         if (closed) break;
                         current = peer;
                     }
-                    if (peer.getPeerCredentials().getUid() == android.os.Process.myUid()
-                            && HomeReady.isSince(app, STARTED_MS))
+                    if (peer.getPeerCredentials().getUid() == android.os.Process.myUid())
                         play(peer.getFileDescriptor());
                 } catch (ErrnoException | IOException e) {
                     Log.w(TAG, "haptic link", e);
@@ -132,7 +131,8 @@ final class HapticLink implements Closeable {
             note(haptics.motor());
         }
         Timed timed = new Timed();
-        HapticDetector detector = new HapticDetector(RATE, timed);
+        HapticDetector detector = null;
+        long deadline = System.currentTimeMillis() + 30_000;
         ByteArrayOutputStream capture = new ByteArrayOutputStream();
         byte[] record = new byte[1 << 14];
         StructPollfd poll = new StructPollfd();
@@ -141,8 +141,14 @@ final class HapticLink implements Closeable {
         long began = SystemClock.uptimeMillis(), last = began, gap = 0, records = 0, bytes = 0;
         try {
             while (!closed) {
-                if (Os.poll(new StructPollfd[] {poll}, detector.active() ? STOPPED_MS : -1) == 0) {
-                    detector.end();
+                if (detector == null) {
+                    if (HomeReady.isSince(app, STARTED_MS))
+                        detector = new HapticDetector(RATE, timed);
+                    else if (System.currentTimeMillis() > deadline) return;
+                }
+                int timeout = detector != null ? (detector.active() ? STOPPED_MS : -1) : 200;
+                if (Os.poll(new StructPollfd[] {poll}, timeout) == 0) {
+                    if (detector != null) detector.end();
                     continue;
                 }
                 int n = Os.read(fd, record, 0, record.length);
@@ -152,11 +158,13 @@ final class HapticLink implements Closeable {
                 last = now;
                 bytes += n;
                 if (capture.size() + n <= CAPTURE_BYTES) capture.write(record, 0, n);
-                detector.feed(record, n);
+                if (detector == null && HomeReady.isSince(app, STARTED_MS))
+                    detector = new HapticDetector(RATE, timed);
+                if (detector != null) detector.feed(record, n);
             }
         } catch (java.io.InterruptedIOException e) {
         } finally {
-            detector.end();
+            if (detector != null) detector.end();
             if (records > 0) {
                 note(String.format(Locale.ROOT, "%.1f s: %d records (%d KiB), longest gap %d ms; %d taps, %d beats, %d vibration words, %d ends; strongest %.2f, gain %.1f; %s; %s",
                         (last - began) / 1000f, records, bytes >> 10, gap, timed.told[0], timed.told[1], timed.told[2],

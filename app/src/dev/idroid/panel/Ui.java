@@ -82,6 +82,10 @@ final class Ui {
     }
 
     LinearLayout card(LinearLayout body, String heading) {
+        return card(body, heading, 0);
+    }
+
+    LinearLayout card(LinearLayout body, String heading, int stroke) {
         if (heading != null) {
             TextView h = label(body, heading.toUpperCase(Locale.getDefault()), 13, textSecondary);
             h.setPadding(dp(16), dp(24), dp(16), 0);
@@ -91,6 +95,7 @@ final class Ui {
         GradientDrawable bgDrawable = new GradientDrawable();
         bgDrawable.setColor(card);
         bgDrawable.setCornerRadius(radius);
+        if (stroke != 0) bgDrawable.setStroke(dp(2), stroke);
         g.setBackground(bgDrawable);
         g.setClipToOutline(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -175,6 +180,21 @@ final class Ui {
         words.addView(f);
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         body.addView(row, wrap(dp(16)));
+    }
+
+    void noteRow(LinearLayout group, CharSequence title, CharSequence detail) {
+        separator(group);
+        LinearLayout r = new LinearLayout(a);
+        r.setOrientation(LinearLayout.VERTICAL);
+        r.setPadding(dp(16), dp(12), dp(16), dp(12));
+        TextView l = label(r, title, 16, textPrimary);
+        l.setTypeface(Typeface.DEFAULT_BOLD);
+        l.setText(words(title));
+        if (detail != null) {
+            TextView d = label(r, detail, 14, warn);
+            d.setText(words(detail));
+        }
+        group.addView(r);
     }
 
     TextView code(LinearLayout parent, String s) {

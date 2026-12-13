@@ -20,14 +20,20 @@ final class VolumeLink {
 
     private final String path;
     private final Listener listener;
+    private final Runnable onConnected;
     private final LinkedBlockingQueue<Float> outgoing = new LinkedBlockingQueue<>();
     private volatile boolean running = true;
     private volatile LocalSocket socket;
     private Thread thread;
 
     VolumeLink(String socketPath, Listener listener) {
+        this(socketPath, listener, null);
+    }
+
+    VolumeLink(String socketPath, Listener listener, Runnable onConnected) {
         this.path = socketPath;
         this.listener = listener;
+        this.onConnected = onConnected;
     }
 
     void set(float volume) {
@@ -56,6 +62,7 @@ final class VolumeLink {
                 s.connect(new LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM));
                 socket = s;
                 outgoing.clear();
+                if (onConnected != null) onConnected.run();
                 Thread writer = new Thread(() -> write(s), "volume-link-out");
                 writer.start();
                 DataInputStream in = new DataInputStream(s.getInputStream());

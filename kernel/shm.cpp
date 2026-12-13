@@ -29,10 +29,15 @@ struct Block {
   Block* next;
 };
 
+struct alignas(64) SizeClass {
+  Lock lock;
+  Block* head;
+};
+
 struct Header {
   Lock lock;
   uint64_t bump;
-  Block* free_class[kClasses];
+  SizeClass classes[kClasses];
   Block* free_large;
 };
 
@@ -162,35 +167,64 @@ void init() {
 
 void* alloc(size_t n) {
   int c = class_of(n + sizeof(Block));
-  Block* b;
+  Block* b = nullptr;
   bool fresh = false;
-  {
-    Hold h(g_hdr->lock);
-    if (c >= 0) {
-      uint64_t size = 32ull << c;
-      if ((b = g_hdr->free_class[c])) {
-        g_hdr->free_class[c] = b->next;
-      } else {
-        fresh = true;
-        if (g_hdr->bump + size > kArenaSize) fatal("shared arena exhausted");
-        b = reinterpret_cast<Block*>(g_base + g_hdr->bump);
-        g_hdr->bump += size;
+  if (c >= 0) {
+    uint64_t size = 32ull << c;
+    {
+      Hold h(g_hdr->classes[c].lock);
+      if ((b = g_hdr->classes[c].head)) {
+        g_hdr->classes[c].head = b->next;
       }
-      b->size = size;
-    } else {
-      uint64_t size = (n + sizeof(Block) + 4095) & ~4095ull;
-      Block** prev = &g_hdr->free_large;
-      for (b = g_hdr->free_large; b; prev = &b->next, b = b->next)
-        if (b->size == size) { *prev = b->next; break; }
-      if (!b) {
-        fresh = true;
-        g_hdr->bump = (g_hdr->bump + 4095) & ~4095ull;
-        if (g_hdr->bump + size > kArenaSize) fatal("shared arena exhausted");
-        b = reinterpret_cast<Block*>(g_base + g_hdr->bump);
-        g_hdr->bump += size;
-      }
-      b->size = size;
     }
+    if (!b) {
+      const int batch = (size <= 1024) ? 4 : 1;
+      Hold h(g_hdr->lock);
+      uint64_t total = size * static_cast<uint64_t>(batch);
+      if (g_hdr->bump + total > kArenaSize) total = size;
+      if (g_hdr->bump + total <= kArenaSize) {
+        uint64_t off = g_hdr->bump;
+        g_hdr->bump += total;
+        b = reinterpret_cast<Block*>(g_base + off);
+        b->size = size;
+        fresh = true;
+        Block* extra_head = nullptr;
+        Block* extra_tail = nullptr;
+        for (uint64_t cur = off + size; cur < off + total; cur += size) {
+          Block* e = reinterpret_cast<Block*>(g_base + cur);
+          e->size = size;
+          e->next = extra_head;
+          if (!extra_tail) extra_tail = e;
+          extra_head = e;
+        }
+        if (extra_head) {
+          Hold ch(g_hdr->classes[c].lock);
+          extra_tail->next = g_hdr->classes[c].head;
+          g_hdr->classes[c].head = extra_head;
+        }
+      } else {
+        Hold ch(g_hdr->classes[c].lock);
+        if ((b = g_hdr->classes[c].head)) {
+          g_hdr->classes[c].head = b->next;
+        }
+      }
+      if (!b) fatal("shared arena exhausted");
+    }
+    b->size = size;
+  } else {
+    Hold h(g_hdr->lock);
+    uint64_t size = (n + sizeof(Block) + 4095) & ~4095ull;
+    Block** prev = &g_hdr->free_large;
+    for (b = g_hdr->free_large; b; prev = &b->next, b = b->next)
+      if (b->size == size) { *prev = b->next; break; }
+    if (!b) {
+      fresh = true;
+      g_hdr->bump = (g_hdr->bump + 4095) & ~4095ull;
+      if (g_hdr->bump + size > kArenaSize) fatal("shared arena exhausted");
+      b = reinterpret_cast<Block*>(g_base + g_hdr->bump);
+      g_hdr->bump += size;
+    }
+    b->size = size;
   }
   b->next = nullptr;
   void* r = b + 1;
@@ -214,11 +248,12 @@ void free(void* p) {
   int c = class_of(b->size);
   const bool small = c >= 0 && (32ull << c) == b->size;
   if (!small) madvise(reinterpret_cast<uint8_t*>(b) + 4096, b->size > 4096 ? b->size - 4096 : 0, MADV_REMOVE);
-  Hold h(g_hdr->lock);
   if (small) {
-    b->next = g_hdr->free_class[c];
-    g_hdr->free_class[c] = b;
+    Hold h(g_hdr->classes[c].lock);
+    b->next = g_hdr->classes[c].head;
+    g_hdr->classes[c].head = b;
   } else {
+    Hold h(g_hdr->lock);
     b->next = g_hdr->free_large;
     g_hdr->free_large = b;
   }

@@ -3,6 +3,7 @@
 #include "memobj.h"
 
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -18,9 +19,12 @@
 #include <cstring>
 
 #include "ipc.h"
+#include "isa_compat.h"
 #include "log.h"
+#include "maps_reader.h"
 #include "path.h"
 #include "proc.h"
+#include "region_notes.h"
 #include "shm.h"
 #include "signals.h"
 #include "vm.h"
@@ -33,7 +37,10 @@ struct Entry {
   bool immutable;
   int32_t owner;
   int32_t ports;
+  int32_t backing;
+  uint64_t base;
   uint64_t size;
+  Ledger ledger;
 };
 
 constexpr int kEntries = 4096;
@@ -76,6 +83,8 @@ struct LocalMap {
   bool shared;
   bool immutable;
 };
+
+RegionNotes g_regions;
 
 constexpr int kLocalMaps = 512;
 LocalMap g_local[kLocalMaps];
@@ -199,6 +208,7 @@ bool insert_slot_locked(const LocalMap& m) {
 }
 
 void remove_overlap_locked(uint64_t lo, uint64_t hi) {
+  g_regions.forget(lo, hi);
   if (hi <= lo || g_local_used == 0) return;
   for (int i = g_local_used - 1; i >= 0; --i) {
     if (i >= g_local_used) continue;
@@ -242,18 +252,26 @@ int fd_for(int i, bool rdonly = false) {
     e = g->entries[i];
   }
   if (!e.used) return -1;
+  int file_id = e.backing > 0 ? e.backing : i;
   char p[path::kMax + 64];
-  file_of(i, p, sizeof p);
+  file_of(file_id, p, sizeof p);
   int fd = open(p, (rdonly ? O_RDONLY : O_RDWR) | O_CLOEXEC);
-  if (fd < 0) logf("ikernel: memory entry %d: open %s: %s", i, p, strerror(errno));
+  if (fd < 0) logf("ikernel: memory entry %d: open %s: %s", file_id, p, strerror(errno));
   return fd;
 }
 
 void free_entry(int i) {
-  char p[path::kMax + 64];
-  file_of(i, p, sizeof p);
-  unlink(p);
+  int32_t b = g->entries[i].backing;
+  if (b > 0 && b < kEntries) {
+    __atomic_sub_fetch(&g->entries[b].ports, 1, __ATOMIC_ACQ_REL);
+  } else {
+    char p[path::kMax + 64];
+    file_of(i, p, sizeof p);
+    unlink(p);
+  }
   g->entries[i].used = false;
+  g->entries[i].backing = 0;
+  g->entries[i].base = 0;
   g->used--;
 }
 
@@ -299,12 +317,20 @@ void collect() {
     close(fd);
   }
   int freed = 0;
-  if (complete)
+  if (complete) {
     for (int i = 1; i < kEntries; ++i)
-      if (g->entries[i].used && __atomic_load_n(&g->entries[i].ports, __ATOMIC_ACQUIRE) <= 0 && !mapped[i]) {
+      if (g->entries[i].used && g->entries[i].backing > 0 &&
+          __atomic_load_n(&g->entries[i].ports, __ATOMIC_ACQUIRE) <= 0) {
         free_entry(i);
         ++freed;
       }
+    for (int i = 1; i < kEntries; ++i)
+      if (g->entries[i].used && g->entries[i].backing == 0 &&
+          __atomic_load_n(&g->entries[i].ports, __ATOMIC_ACQUIRE) <= 0 && !mapped[i]) {
+        free_entry(i);
+        ++freed;
+      }
+  }
   g->collect_at = g->used * 2 < 1024 ? 1024 : g->used * 2;
   if (g->collect_at > kEntries - 64) g->collect_at = kEntries - 64;
   ILOG(kVm, "memory entries: %d freed, %d in use%s", freed, g->used, complete ? "" : " (a process could not be read)");
@@ -386,7 +412,7 @@ bool publish_split_remote(int target_task, int32_t eid, int32_t prot, uint64_t a
   return false;
 }
 
-int new_backing(uint64_t len, int* index, bool immutable) {
+int new_backing(uint64_t len, int* index, bool immutable, Ledger ledger = Ledger::kNone) {
   if (g->collect_at && g->used >= g->collect_at) reclaim_dead_remote();
   int idx;
   {
@@ -397,7 +423,7 @@ int new_backing(uint64_t len, int* index, bool immutable) {
     for (int pass = 0; pass < 2 && idx < 0; ++pass) {
       for (int i = 1; i < kEntries; ++i)
         if (!g->entries[i].used) {
-          g->entries[i] = {true, immutable, static_cast<int32_t>(getpid()), 1, len};
+          g->entries[i] = {true, immutable, static_cast<int32_t>(getpid()), 1, 0, 0, len, ledger};
           idx = i;
           break;
         }
@@ -774,16 +800,91 @@ void abort_cow_guard(uint64_t addr, uint64_t len) {
   }
 }
 
-int entry_backing_maps(uint64_t addr) {
+int new_view(int backing_id, uint64_t base_off, uint64_t len, int imm_filter) {
+  if (g->collect_at && g->used >= g->collect_at) reclaim_dead_remote();
+  shm::Hold h(g->lock);
+  if (backing_id <= 0 || backing_id >= kEntries || !g->entries[backing_id].used) return -1;
+  const Entry& src = g->entries[backing_id];
+  if (len == 0 || base_off > src.size || len > src.size - base_off) return -1;
+  if (src.base > UINT64_MAX - base_off) return -1;
+  int root_id = src.backing > 0 ? src.backing : backing_id;
+  uint64_t root_off = src.base + base_off;
+  if (root_id <= 0 || root_id >= kEntries || !g->entries[root_id].used) return -1;
+  const Entry& root = g->entries[root_id];
+  if (root_off > root.size || len > root.size - root_off) return -1;
+  if (imm_filter == 0 && root.immutable) return -1;
+  if (imm_filter == 1 && !root.immutable) return -1;
+  if (root_off == 0 && len == root.size) {
+    __atomic_add_fetch(&g->entries[root_id].ports, 1, __ATOMIC_ACQ_REL);
+    return root_id;
+  }
+  __atomic_add_fetch(&g->entries[root_id].ports, 1, __ATOMIC_ACQ_REL);
+  if (g->collect_at == 0) g->collect_at = 1024;
+  if (g->used >= g->collect_at) collect();
+  int idx = -1;
+  for (int pass = 0; pass < 2 && idx < 0; ++pass) {
+    for (int i = 1; i < kEntries; ++i)
+      if (!g->entries[i].used) {
+        g->entries[i] = {true, root.immutable, static_cast<int32_t>(getpid()), 1, root_id, root_off, len,
+                         root.ledger};
+        idx = i;
+        break;
+      }
+    if (idx < 0 && pass == 0) collect();
+  }
+  if (idx < 0) {
+    __atomic_sub_fetch(&g->entries[root_id].ports, 1, __ATOMIC_ACQ_REL);
+    logf("ikernel: out of memory entries");
+    return -1;
+  }
+  g->used++;
+  return idx;
+}
+
+int entry_backing_maps(uint64_t addr, uint64_t len, uint64_t* file_off_out) {
   MapInfo mi;
-  if (!map_info(addr, &mi)) return -1;
+  if (!map_info(addr, &mi) || !mi.shared || mi.lo > addr || addr + len > mi.hi) return -1;
   const char* m = strstr(mi.path, "/.ikernel-shm/mem-");
-  return m && !strstr(m, "(deleted)") ? atoi(m + strlen("/.ikernel-shm/mem-")) : -1;
+  if (!m || strstr(m, "(deleted)")) return -1;
+  if (file_off_out) *file_off_out = mi.offset + (addr - mi.lo);
+  return atoi(m + strlen("/.ikernel-shm/mem-"));
 }
 
 }
 
 void init() { ensure_table(); }
+
+namespace {
+
+bool host_region(uint64_t at, Region* out) {
+  const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  MapsReader reader(at, vm::kGuestLo, vm::guest_hi());
+  bool found = false;
+  for (ssize_t got; !found && (got = read(fd, g_maps_chunk, sizeof g_maps_chunk)) > 0;)
+    found = reader.take(g_maps_chunk, static_cast<size_t>(got));
+  close(fd);
+  if (found) *out = {reader.lo, reader.hi, reader.offset, logical_prot(reader.lo, reader.prot), reader.shared};
+  return found;
+}
+
+bool noted_region(uint64_t at, Region* out) {
+  Region r{};
+  if (!g_regions.find(at, &r.lo, &r.hi)) return false;
+  r.prot = PROT_READ | PROT_WRITE;
+  *out = r;
+  return true;
+}
+
+}
+
+bool region(uint64_t at, Region* out) {
+  if (noted_region(at, out)) return true;
+  if (!host_region(at, out)) return false;
+  if (out->lo > at && noted_region(out->lo, out)) return true;
+  g_regions.clip(out->lo > at ? out->lo : at, &out->lo, &out->hi);
+  return true;
+}
 
 void port_gone(uint64_t index) {
   if (!g || index == 0 || index >= kEntries) return;
@@ -807,6 +908,13 @@ bool on_write_fault(uint64_t addr) {
   return false;
 }
 
+bool handle_write_fault(int sig, int si_code, uint64_t pc, uint64_t addr) {
+  if (sig != SIGSEGV) return false;
+  if (si_code != SEGV_ACCERR && si_code != SEGV_MAPERR) return false;
+  if (pc == addr) return false;
+  return on_write_fault(addr);
+}
+
 bool prepare_write(uint64_t addr, uint64_t len) {
   if (!len || g_cow_count.load(std::memory_order_relaxed) == 0) return false;
   uint64_t hi = addr + len;
@@ -826,8 +934,13 @@ bool prepare_write(uint64_t addr, uint64_t len) {
   return changed;
 }
 
+void note_region(uint64_t addr, uint64_t len) { g_regions.add(addr, addr + vm::round_up(len)); }
+void forget_region(uint64_t addr, uint64_t len) { g_regions.forget(addr, addr + len); }
+
 void on_unmap(uint64_t addr, uint64_t len) {
   if (!len) return;
+  g_regions.forget(addr, addr + len);
+  isa_compat::forget(addr, len);
   uint64_t u0 = addr, u1 = addr + len;
   if (g && u0 < kRemoteHi && u1 > kRemoteLo) {
     int self_task = ipc::current_task();
@@ -897,6 +1010,8 @@ void on_unmap(uint64_t addr, uint64_t len) {
 
 void on_protect(uint64_t addr, uint64_t len, int new_prot) {
   if (!len) return;
+  g_regions.forget(addr, addr + len);
+  if (new_prot != (PROT_READ | PROT_EXEC)) isa_compat::forget(addr, len);
   if (!(new_prot & PROT_READ) && addr < kRemoteHi && addr + len > kRemoteLo)
     invalidate_completed_remote(addr, addr + len);
   if (g_local_count.load(std::memory_order_relaxed) == 0) return;
@@ -939,6 +1054,8 @@ void on_protect(uint64_t addr, uint64_t len, int new_prot) {
 }
 
 void reset_local() {
+  isa_compat::forget_all();
+  g_regions.reset(false);
   g_local_lock.clear(std::memory_order_relaxed);
   memset(g_local, 0, sizeof g_local);
   g_local_used = 0;
@@ -952,6 +1069,8 @@ void reset_local() {
 }
 
 void reset_lock_after_fork() {
+  isa_compat::reset_after_fork();
+  g_regions.reset(true);
   g_local_lock.clear(std::memory_order_relaxed);
   g_completed_lock.clear(std::memory_order_relaxed);
   memset(g_completed, 0, sizeof g_completed);
@@ -1091,8 +1210,11 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
   if (!len) return 4;
   if (parent) {
     uint64_t pidx = 0;
-    if (ipc::kobject_of(parent, &pidx) != mig::Kobj::kMemEntry || !retain(static_cast<int>(pidx))) return 4;
-    *name = port_for(static_cast<int>(pidx));
+    if (ipc::kobject_of(parent, &pidx) != mig::Kobj::kMemEntry) return 4;
+    int idx = new_view(static_cast<int>(pidx), vm::round_down(offset), len, -1);
+    if (idx < 0) return 4;
+    *size = len;
+    *name = port_for(idx);
     return 0;
   }
 
@@ -1105,44 +1227,51 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
     if (!vm::range_in_guest(addr, len)) return 1;
 
     LocalMap lm;
-    if (find_local_covering(addr, len, &lm) && lm.lo == addr && lm.file_off == 0) {
+    if (find_local_covering(addr, len, &lm)) {
+      uint64_t sub_off = lm.file_off + (addr - lm.lo);
       if (want_copy && lm.cow_ro && lm.immutable) {
-        bool imm = false;
-        if (retain(lm.entry_id, &imm) && imm) {
+        int idx = new_view(lm.entry_id, sub_off, len, 1);
+        if (idx > 0) {
           *size = len;
-          *name = port_for(lm.entry_id);
-          ILOG(kVm, "memory entry from %#llx: zero-copy shares immutable entry %d",
-               (unsigned long long)offset, lm.entry_id);
+          *name = port_for(idx);
+          ILOG(kVm, "memory entry from %#llx: zero-copy shares immutable entry %d (+%#llx) as %d",
+               (unsigned long long)offset, lm.entry_id, (unsigned long long)sub_off, idx);
           return 0;
         }
       } else if (!want_copy && lm.shared && !lm.immutable) {
-        bool imm = false;
-        if (retain(lm.entry_id, &imm) && !imm) {
+        int idx = new_view(lm.entry_id, sub_off, len, 0);
+        if (idx > 0) {
           *size = len;
-          *name = port_for(lm.entry_id);
-          ILOG(kVm, "memory entry from %#llx: shares entry %d", (unsigned long long)offset, lm.entry_id);
+          *name = port_for(idx);
+          ILOG(kVm, "memory entry from %#llx: shares entry %d (+%#llx) as %d",
+               (unsigned long long)offset, lm.entry_id, (unsigned long long)sub_off, idx);
           return 0;
         }
       }
     }
 
-    if (!want_copy && g_local_count.load(std::memory_order_relaxed) >= kLocalMaps) {
-      int shared_id = entry_backing_maps(addr);
-      bool imm = false;
-      if (shared_id > 0 && retain(shared_id, &imm)) {
-        if (!imm) {
+    if (!want_copy) {
+      uint64_t sub_off = 0;
+      int shared_id = entry_backing_maps(addr, len, &sub_off);
+      if (shared_id > 0) {
+        int idx = new_view(shared_id, sub_off, len, 0);
+        if (idx > 0) {
           *size = len;
-          *name = port_for(shared_id);
-          ILOG(kVm, "memory entry from %#llx: shares entry %d", (unsigned long long)offset, shared_id);
+          *name = port_for(idx);
+          ILOG(kVm, "memory entry from %#llx: shares mapped entry %d (+%#llx) as %d",
+               (unsigned long long)offset, shared_id, (unsigned long long)sub_off, idx);
           return 0;
         }
-        port_gone(static_cast<uint64_t>(shared_id));
       }
     }
   }
 
   int idx = -1;
-  int fd = new_backing(len, &idx, !named_create && want_copy);
+  const Ledger ledger = !named_create                    ? Ledger::kNone
+                        : (permission & 0x040000 ) ? Ledger::kPurgeable
+                        : (permission & 0x002000 ) ? Ledger::kTagged
+                                                                    : Ledger::kNone;
+  int fd = new_backing(len, &idx, !named_create && want_copy, ledger);
   if (fd < 0) return 6;
 
   if (!named_create) {
@@ -1193,28 +1322,53 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
   return 0;
 }
 
+Ledger ledger_of(uint64_t index) {
+  ensure_table();
+  shm::Hold h(g->lock);
+  if (index == 0 || index >= kEntries || !g->entries[index].used) return Ledger::kNone;
+  return g->entries[index].ledger;
+}
+
 int map_entry(uint64_t index, uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags,
               uint64_t offset, bool copy, int cur_prot) {
   ensure_table();
   Entry e{};
+  int file_id = static_cast<int>(index);
+  uint64_t backing_size = 0;
   {
     shm::Hold h(g->lock);
     if (index == 0 || index >= kEntries) return 4;
     e = g->entries[index];
+    if (e.used) {
+      if (e.backing > 0) {
+        file_id = e.backing;
+        if (file_id >= kEntries || !g->entries[file_id].used) return 4;
+        backing_size = g->entries[file_id].size;
+      } else {
+        backing_size = e.size;
+      }
+    }
   }
   if (!e.used) return 4;
+  if (size > UINT64_MAX - (vm::kPage - 1)) return 4;
   if (!size) size = e.size > offset ? e.size - offset : 0;
   uint64_t len = vm::round_up(size);
   if (!len) return 4;
+  if (e.backing > 0) {
+    if (offset > e.size || len > e.size - offset || e.base > UINT64_MAX - offset) return 4;
+  } else if (offset > UINT64_MAX - len) {
+    return 4;
+  }
 
+  const uint64_t file_off = e.base + offset;
   const bool use_private = copy || e.immutable;
-  const bool need_grow = offset + len > e.size;
-  int fd = fd_for(static_cast<int>(index), use_private && !need_grow);
+  const bool need_grow = e.backing == 0 && file_off + len > backing_size;
+  int fd = fd_for(file_id, use_private && !need_grow);
   if (fd < 0) return 4;
   if (need_grow) {
     struct stat st;
-    if (fstat(fd, &st) == 0 && static_cast<uint64_t>(st.st_size) < offset + len)
-      (void)ftruncate(fd, static_cast<off_t>(offset + len));
+    if (fstat(fd, &st) == 0 && static_cast<uint64_t>(st.st_size) < file_off + len)
+      (void)ftruncate(fd, static_cast<off_t>(file_off + len));
   }
   uint64_t addr = *addr_io;
   int kr = vm::map_anon(&addr, len, mask, flags, PROT_NONE);
@@ -1226,11 +1380,11 @@ int map_entry(uint64_t index, uint64_t* addr_io, uint64_t size, uint64_t mask, u
   if (track_cow) {
     LocalGuard lg;
     remove_overlap_locked(addr, addr + len);
-    tracked = insert_slot_locked({addr, addr + len, static_cast<int>(index), offset, prot, true, false, true});
+    tracked = insert_slot_locked({addr, addr + len, file_id, file_off, prot, true, false, true});
     if (!tracked) map_prot = prot;
   }
   void* r = mmap(reinterpret_cast<void*>(addr), len, map_prot,
-                 (use_private ? MAP_PRIVATE : MAP_SHARED) | MAP_FIXED, fd, static_cast<off_t>(offset));
+                 (use_private ? MAP_PRIVATE : MAP_SHARED) | MAP_FIXED, fd, static_cast<off_t>(file_off));
   close(fd);
   if (r == MAP_FAILED) {
     if (tracked) on_unmap(addr, len);
@@ -1241,14 +1395,14 @@ int map_entry(uint64_t index, uint64_t* addr_io, uint64_t size, uint64_t mask, u
     LocalGuard lg;
     remove_overlap_locked(addr, addr + len);
     if (!use_private) {
-      insert_slot_locked({addr, addr + len, static_cast<int>(index), offset, prot, false, true, false});
+      insert_slot_locked({addr, addr + len, file_id, file_off, prot, false, true, false});
     } else if (e.immutable && !(prot & PROT_WRITE)) {
-      insert_slot_locked({addr, addr + len, static_cast<int>(index), offset, prot, true, false, true});
+      insert_slot_locked({addr, addr + len, file_id, file_off, prot, true, false, true});
     }
   }
   *addr_io = addr;
-  ILOG(kVm, "map memory entry %llu at %#llx+%#llx", (unsigned long long)index, (unsigned long long)addr,
-       (unsigned long long)len);
+  ILOG(kVm, "map memory entry %llu (file %d+%#llx) at %#llx+%#llx", (unsigned long long)index, file_id,
+       (unsigned long long)file_off, (unsigned long long)addr, (unsigned long long)len);
   return 0;
 }
 
@@ -1347,24 +1501,37 @@ int map_entry_remote(int target_task, uint64_t index, uint64_t* addr_io, uint64_
   ensure_table();
   if (ipc::pid_of_task(target_task) < 0) return 4;
   Entry e{};
+  int file_id = 0;
+  uint64_t backing_size = 0;
   bool imm = false;
-  if (index == 0 || index >= kEntries || !retain(static_cast<int>(index), &imm)) return 4;
   {
     shm::Hold h(g->lock);
+    if (index == 0 || index >= kEntries || !g->entries[index].used) return 4;
     e = g->entries[index];
+    file_id = e.backing > 0 ? e.backing : static_cast<int>(index);
+    if (file_id <= 0 || file_id >= kEntries || !g->entries[file_id].used) return 4;
+    __atomic_add_fetch(&g->entries[file_id].ports, 1, __ATOMIC_ACQ_REL);
+    backing_size = g->entries[file_id].size;
+    imm = g->entries[file_id].immutable;
+  }
+  if (size > UINT64_MAX - (vm::kPage - 1)) {
+    port_gone(static_cast<uint64_t>(file_id));
+    return 4;
   }
   if (!size) size = e.size > offset ? e.size - offset : 0;
   uint64_t len = vm::round_up(size);
-  if (!len) {
-    port_gone(index);
+  if (!len || (e.backing > 0 ? (offset > e.size || len > e.size - offset || e.base > UINT64_MAX - offset)
+                             : (offset > UINT64_MAX - len))) {
+    port_gone(static_cast<uint64_t>(file_id));
     return 4;
   }
-  if (offset + len > e.size) {
-    int fd = fd_for(static_cast<int>(index), false);
+  const uint64_t file_off = e.base + offset;
+  if (e.backing == 0 && file_off + len > backing_size) {
+    int fd = fd_for(file_id, false);
     if (fd >= 0) {
       struct stat st;
-      if (fstat(fd, &st) == 0 && static_cast<uint64_t>(st.st_size) < offset + len)
-        (void)ftruncate(fd, static_cast<off_t>(offset + len));
+      if (fstat(fd, &st) == 0 && static_cast<uint64_t>(st.st_size) < file_off + len)
+        (void)ftruncate(fd, static_cast<off_t>(file_off + len));
       close(fd);
     }
   }
@@ -1394,17 +1561,17 @@ int map_entry_remote(int target_task, uint64_t index, uint64_t* addr_io, uint64_
     RemoteMap& rm = g->remote[slot];
     rm.state.store(3, std::memory_order_relaxed);
     rm.target_task.store(target_task, std::memory_order_relaxed);
-    rm.entry_id = static_cast<int32_t>(index);
+    rm.entry_id = file_id;
     rm.prot = cur_prot ? (cur_prot & 7) : (PROT_READ | PROT_WRITE);
     rm.addr.store(addr, std::memory_order_relaxed);
     rm.end.store(addr + len, std::memory_order_relaxed);
-    rm.offset = offset;
+    rm.offset = file_off;
     rm.copy = copy;
     rm.immutable = imm;
     rm.state.store(1, std::memory_order_release);
   }
   if (slot < 0) {
-    port_gone(index);
+    port_gone(static_cast<uint64_t>(file_id));
     ILOG(kVm, "remote map entry %llu into task %d failed: pending table full",
          (unsigned long long)index, target_task);
     return 3;

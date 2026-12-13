@@ -25,14 +25,16 @@ public final class MainActivity extends Activity {
     private android.media.AudioManager audio;
     private int maxVolume;
     private float guestVolume = -1;
-    private float sentVolume = -1;
+    private volatile float sentVolume = -1;
     private volatile long guestAt;
     private PanelView panel;
     private GuestQuickActions quickActions;
     private HomeReady homeReady;
+    private Kernel.EndListener end;
     private boolean watch;
     private boolean mac;
     private MacControls macControls;
+    private MacExternalDisplay macExternal;
     private Thread bootWatch;
     private int bootWatched = -1;
 
@@ -49,6 +51,9 @@ public final class MainActivity extends Activity {
         android.widget.FrameLayout all = new android.widget.FrameLayout(this);
         all.addView(panel);
         macControls = new MacControls(this, () -> link);
+        macExternal = new MacExternalDisplay(this, panel, macControls::setExternalDisplay,
+                macControls::handleKeyEvent);
+        macControls.setOnExternalToggle(macExternal::toggle);
         all.addView(macControls);
         return all;
     }
@@ -70,6 +75,18 @@ public final class MainActivity extends Activity {
         }
         BatteryLink.start(this);
         TorchLink.start(this);
+        end = restart -> {
+            if (!restart) {
+                runOnUiThread(this::finishAndRemoveTask);
+                return;
+            }
+            android.content.Context app = getApplicationContext();
+            Kernel.boot(app);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) recreate();
+            });
+        };
+        Kernel.onEnd = end;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 28) configureDisplayCutout();
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
@@ -90,7 +107,7 @@ public final class MainActivity extends Activity {
         else if (mac) setContentView(withMacControls(panel));
         else if (device == Device.PAD) setContentView(panel.withZoomButton());
         else {
-            setContentView(panel);
+            setContentView(Build.VERSION.SDK_INT >= 30 ? aboveNavigationBar(panel) : panel);
             if (hasPip(this)) panel.onLayout(this::updatePip);
         }
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
@@ -197,11 +214,22 @@ public final class MainActivity extends Activity {
         if (macControls != null && macControls.handleKeyEvent(e)) return true;
         int usage;
         switch (e.getKeyCode()) {
-            case KeyEvent.KEYCODE_VOLUME_UP: usage = PanelLink.USAGE_VOLUME_UP; break;
-            case KeyEvent.KEYCODE_VOLUME_DOWN: usage = PanelLink.USAGE_VOLUME_DOWN; break;
+            case KeyEvent.KEYCODE_VOLUME_UP:
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+                if (watch) { usage = 0; break; }
+                if (e.getRepeatCount() == 0 && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP))
+                    volumeKey(e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP, e.getAction() == KeyEvent.ACTION_DOWN);
+                return true;
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: usage = PanelLink.USAGE_PLAY_PAUSE; break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY: usage = PanelLink.USAGE_PLAY; break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: usage = PanelLink.USAGE_PAUSE; break;
+            case KeyEvent.KEYCODE_MEDIA_NEXT: usage = PanelLink.USAGE_NEXT; break;
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS: usage = PanelLink.USAGE_PREVIOUS; break;
+            case KeyEvent.KEYCODE_VOLUME_MUTE: usage = PanelLink.USAGE_MUTE; break;
             default: return super.dispatchKeyEvent(e);
         }
-        if (watch) {
+        if (watch && usage == 0) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && watchCase != null)
                 watchCase.spin(e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP, e.getRepeatCount());
             return true;
@@ -220,13 +248,39 @@ public final class MainActivity extends Activity {
         getWindow().setAttributes(attrs);
     }
 
+    static final String NAV_BAR = "navigation-bar";
+
+    private boolean keepsNavigationBar() {
+        return Build.VERSION.SDK_INT >= 30 && Device.current(this) == Device.PHONE
+                && getSharedPreferences("panel", MODE_PRIVATE).getBoolean(NAV_BAR, false);
+    }
+
+    @android.annotation.TargetApi(30)
+    private View aboveNavigationBar(PanelView panel) {
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundColor(0xff000000);
+        root.addView(panel);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets nav = keepsNavigationBar()
+                    ? insets.getInsets(WindowInsets.Type.navigationBars()) : android.graphics.Insets.NONE;
+            v.setPadding(nav.left, 0, nav.right, nav.bottom);
+            return insets;
+        });
+        return root;
+    }
+
+    @android.annotation.TargetApi(30)
+    private int hiddenBars() {
+        return keepsNavigationBar() ? WindowInsets.Type.statusBars() : WindowInsets.Type.systemBars();
+    }
+
     @android.annotation.TargetApi(30)
     private void installImmersiveInsetsListener() {
         View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((v, insets) -> {
             if (hasWindowFocus() && !isInMultiWindowMode()
                     && (insets.isVisible(WindowInsets.Type.statusBars())
-                        || insets.isVisible(WindowInsets.Type.navigationBars()))
+                        || (!keepsNavigationBar() && insets.isVisible(WindowInsets.Type.navigationBars())))
                     && !insets.isVisible(WindowInsets.Type.ime())) {
                 v.removeCallbacks(reapplyImmersive);
                 v.postDelayed(reapplyImmersive, IMMERSIVE_REHIDE_DELAY_MS);
@@ -244,7 +298,7 @@ public final class MainActivity extends Activity {
         if (insets == null) return true;
         if (insets.isVisible(WindowInsets.Type.ime())) return false;
         return insets.isVisible(WindowInsets.Type.statusBars())
-                || insets.isVisible(WindowInsets.Type.navigationBars());
+                || (!keepsNavigationBar() && insets.isVisible(WindowInsets.Type.navigationBars()));
     }
 
     private void applyImmersiveMode() {
@@ -260,8 +314,17 @@ public final class MainActivity extends Activity {
         WindowInsetsController c = getWindow().getInsetsController();
         if (c == null) return;
         c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        c.hide(WindowInsets.Type.systemBars());
+        int hide = hiddenBars();
+        c.hide(hide);
+        if (hide != WindowInsets.Type.systemBars()) c.show(WindowInsets.Type.navigationBars());
+        if (hide != shownBarsApplied) {
+            shownBarsApplied = hide;
+            View decor = getWindow().peekDecorView();
+            if (decor != null) decor.requestApplyInsets();
+        }
     }
+
+    private int shownBarsApplied;
 
     @SuppressWarnings("deprecation")
     private void applyImmersiveLegacy() {
@@ -330,12 +393,13 @@ public final class MainActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean small, android.content.res.Configuration config) {
         super.onPictureInPictureModeChanged(small, config);
         if (panel == null) return;
+        if (quickActions != null) quickActions.setActive(resumed && !small);
         if (small) {
             panel.cancelTouches();
             if (camera != null) { camera.close(); camera = null; }
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (panel.isPanelOn()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             if (resumed) {
                 openCameraLink();
                 applyImmersiveMode();
@@ -348,6 +412,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (quickActions != null) quickActions.setActive(!isInPictureInPictureMode());
         if (panel != null && !isInPictureInPictureMode()) openCameraLink();
         updatePip();
         WindowBrightness.apply(this);
@@ -360,8 +425,34 @@ public final class MainActivity extends Activity {
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
         pendingQuickActions = false;
-        if (quickActions != null) quickActions.close();
+        if (quickActions != null) quickActions.setActive(false);
         super.onPause();
+    }
+
+    private boolean volUpHeld, volDownHeld, chord, iosVolUp, iosVolDown;
+
+    private void volumeKey(boolean up, boolean down) {
+        if (up) volUpHeld = down; else volDownHeld = down;
+        if (chord) {
+            if (!down && iosVolUp) {
+                link.key(PanelLink.USAGE_POWER, false);
+                link.key(PanelLink.USAGE_VOLUME_UP, false);
+                iosVolUp = false;
+            }
+            if (!volUpHeld && !volDownHeld) chord = false;
+            return;
+        }
+        if (down && volUpHeld && volDownHeld) {
+            chord = true;
+            if (iosVolDown) link.key(PanelLink.USAGE_VOLUME_DOWN, false);
+            iosVolDown = false;
+            if (!iosVolUp) link.key(PanelLink.USAGE_VOLUME_UP, true);
+            iosVolUp = true;
+            link.key(PanelLink.USAGE_POWER, true);
+            return;
+        }
+        link.key(up ? PanelLink.USAGE_VOLUME_UP : PanelLink.USAGE_VOLUME_DOWN, down);
+        if (up) iosVolUp = down; else iosVolDown = down;
     }
 
     @Override
@@ -386,6 +477,7 @@ public final class MainActivity extends Activity {
         super.onStart();
         final android.content.Context app = getApplicationContext();
         final PanelLink startLink = link;
+        startLink.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
         final AudioLink startSound = new AudioLink();
         sound = startSound;
         new Thread(() -> {
@@ -409,18 +501,21 @@ public final class MainActivity extends Activity {
             }
             else if (Kernel.started())
                 panel.clearFailure();
+            if (state == Kernel.State.RUNNING) BackgroundService.start(app);
+            else BackgroundService.stop();
             if (state == Kernel.State.RUNNING && Kernel.started()) watchBoot(app);
         }, "boot").start();
         if (!isInPictureInPictureMode()) openCameraLink();
         haptics = HapticLink.open(this);
-        volume = new VolumeLink(new java.io.File(getFilesDir(), "volume.sock").getPath(), this::onGuestVolume);
+        volume = new VolumeLink(new java.io.File(Kernel.home(this), "volume.sock").getPath(),
+                this::onGuestVolume, mac ? this::syncMacVolume : null);
         volume.start();
         audio.registerAudioDeviceCallback(deviceCallback, volumeHandler);
         volumeHandler.postDelayed(volumePoll, 1000);
         android.content.IntentFilter ringer = new android.content.IntentFilter(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(ringerMode, ringer, android.content.Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(ringerMode, ringer);
-        startLink.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
+        if (macExternal != null) macExternal.start();
     }
 
     private final android.content.BroadcastReceiver ringerMode = new android.content.BroadcastReceiver() {
@@ -450,6 +545,7 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 if (!Kernel.ended()) continue;
+                Kernel.report(boot, BackgroundService::stop);
                 String why = Kernel.why(app);
                 Kernel.report(boot, () -> panel.showFailure(
                         Device.current(app).words(app.getString(R.string.status_failed)).toString(),
@@ -488,6 +584,13 @@ public final class MainActivity extends Activity {
             camera.permissionResult(results.length != 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
 
+    private void syncMacVolume() {
+        float v = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) maxVolume;
+        sentVolume = v;
+        VolumeLink l = volume;
+        if (l != null) l.set(v);
+    }
+
     private void onGuestVolume(float v) {
         guestVolume = v;
         guestAt = android.os.SystemClock.uptimeMillis();
@@ -517,8 +620,16 @@ public final class MainActivity extends Activity {
         if (sound != null) sound.stop();
         link.stop();
         if (homeReady != null) homeReady.stop();
+        if (macExternal != null) macExternal.stop();
         link = new PanelLink(panel, this);
+        volUpHeld = volDownHeld = chord = iosVolUp = iosVolDown = false;
         panel.setLink(link);
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (Kernel.onEnd == end) Kernel.onEnd = null;
+        super.onDestroy();
     }
 }

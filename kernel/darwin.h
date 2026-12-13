@@ -27,7 +27,7 @@ enum : int {
   O_NOCTTY_ = 0x20000, O_DIRECTORY_ = 0x100000, O_SYMLINK_ = 0x200000, O_DSYNC_ = 0x400000,
   O_CLOEXEC_ = 0x1000000, O_CLOFORK_ = 0x8000000, O_NOFOLLOW_ANY_ = 0x20000000,
 };
-int open_flags_to_linux(int darwin_flags);
+int open_flags_to_linux(int darwin_flags, const char* host_path = nullptr);
 
 enum : int {
   MAP_SHARED_ = 0x1, MAP_PRIVATE_ = 0x2, MAP_FIXED_ = 0x10, MAP_NORESERVE_ = 0x40,
@@ -35,6 +35,7 @@ enum : int {
 };
 
 inline constexpr int AT_FDCWD_ = -2;
+inline constexpr int AT_EACCESS_ = 0x10;
 inline constexpr int AT_SYMLINK_NOFOLLOW_ = 0x20;
 inline constexpr int AT_REMOVEDIR_ = 0x80;
 

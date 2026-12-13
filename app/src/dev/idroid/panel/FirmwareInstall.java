@@ -36,7 +36,7 @@ final class FirmwareInstall {
         volatile Phase phase = Phase.IDLE;
         volatile int step = -1;
         volatile long done;
-        volatile double rate;
+        volatile long startedAt;
         volatile String error;
     }
 
@@ -65,6 +65,19 @@ final class FirmwareInstall {
         return s >= 0 && s < STEPS.length ? STEPS[s] : null;
     }
 
+    static String progressDetail(Context c) {
+        if (status.phase == Phase.RUNNING) {
+            long done = status.done, total = total();
+            double elapsed = (System.nanoTime() - status.startedAt) / 1e9;
+            if (elapsed >= 10 && done > 0 && done >= total / 100.0 && done < total) {
+                double left = elapsed * (total - done) / done;
+                if (left <= 24 * 60 * 60)
+                    return c.getString(R.string.time_left, Setup.duration(c, (long) left));
+            }
+        }
+        return c.getString(R.string.install_keep_open);
+    }
+
     void stop() {
         stopped = true;
         Process p = process;
@@ -74,11 +87,11 @@ final class FirmwareInstall {
     boolean run() {
         final Device device = Device.current(context);
         final long[] WEIGHTS = weights = device.installWeights;
-        status.phase = Phase.RUNNING;
         status.step = -1;
         status.done = 0;
-        status.rate = 0;
+        status.startedAt = System.nanoTime();
         status.error = null;
+        status.phase = Phase.RUNNING;
         File home = Kernel.home(context), root = new File(home, "root"), staging = staging(context);
         String libs = context.getApplicationInfo().nativeLibraryDir;
         String lastError = null;
@@ -102,7 +115,7 @@ final class FirmwareInstall {
             process = b.start();
             if (stopped) process.destroyForcibly();
             if (fd != null && !stopped) sendFirmwareFd(socketPath, fd);
-            long base = 0, sampleAt = System.nanoTime(), sampleDone = 0;
+            long base = 0;
             boolean finished = false;
             try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 for (String line; (line = r.readLine()) != null; ) {
@@ -120,13 +133,6 @@ final class FirmwareInstall {
                     } else if (w[0].equals("error")) {
                         lastError = line.substring(6);
                     }
-                    long now = System.nanoTime();
-                    if (now - sampleAt >= 2_000_000_000L) {
-                        double rate = (status.done - sampleDone) * 1e9 / (now - sampleAt);
-                        status.rate = status.rate == 0 ? rate : 0.7 * status.rate + 0.3 * rate;
-                        sampleAt = now;
-                        sampleDone = status.done;
-                    }
                 }
             }
             int exit = process.waitFor();
@@ -143,7 +149,8 @@ final class FirmwareInstall {
             return true;
         } catch (IOException | InterruptedException | RuntimeException e) {
             Log.e(TAG, "firmware install failed (files/fwprep.log)", e);
-            status.error = e.getMessage();
+            String message = stopped ? null : integrityError(device, lastError);
+            status.error = message != null ? message : context.getString(R.string.install_failed, e.getMessage());
             status.phase = stopped ? Phase.IDLE : Phase.FAILED;
             return false;
         } finally {
@@ -154,11 +161,27 @@ final class FirmwareInstall {
             }
             process = null;
             if (socketPath != null) socketPath.delete();
-            if (local != null) {
+            if (local != null)
                 new File(FirmwareDownload.dir(context), device.deviceTree() + ".local").delete();
-                if (status.phase != Phase.DONE) deleteTree(staging);
+            if (status.phase != Phase.DONE) deleteTree(staging);
+        }
+    }
+
+    private String integrityError(Device device, String error) {
+        if (error == null) return null;
+        String[] causes = error.split(": ");
+        for (int i = 0; i + 1 < causes.length; i++) {
+            String cause = causes[i + 1];
+            if (!(cause.startsWith("invalid ") && (cause.endsWith(" HMAC") || cause.contains(" checksum")))
+                    && !cause.startsWith("integrity check failed")) continue;
+            for (String member : device.members) {
+                if (!causes[i].equals(FirmwareDownload.file(context, member).getPath())) continue;
+                if (local != null) return context.getString(R.string.install_corrupt_local);
+                return FirmwareDownload.deleteMember(context, member)
+                        ? context.getString(R.string.install_corrupt_download) : null;
             }
         }
+        return null;
     }
 
     private void sendFirmwareFd(File path, ParcelFileDescriptor fd) throws IOException, InterruptedException {

@@ -35,6 +35,17 @@ uint64_t mach(Ctx& c, int num, const uint64_t* a);
 
 void reset_sync_after_fork();
 
+bool net_ipv4_route();
+void necp_route_event();
+void necp_route_tick();
+void necp_duplicated(int from, int to, bool clofork = false, bool fileport = false);
+int necp_clofork(int fd, int flags = -1);
+void net_fd_closed(int fd);
+void necp_before_fork();
+void necp_after_fork();
+enum class NecpReset { Fork, Spawn, Exec };
+void necp_reset(NecpReset how);
+
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap);
 
 int32_t volume_dev(const char* host_path);

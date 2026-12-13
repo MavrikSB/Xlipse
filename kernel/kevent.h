@@ -8,8 +8,13 @@
 namespace idroid::kevent {
 
 trap::Sys kqueue_create();
+bool watch_network(int fd);
+void socket_waiting(int fd);
+void socket_duplicated(int from, int to);
+void socket_ready(int fd);
+void socket_gone(int fd);
 void socket_connecting(int fd);
-void fd_closed(int fd);
+int fd_closed(int fd);
 void fd_replaced(int fd);
 trap::Sys workloop_ctl(const uint64_t* a);
 void reset_after_fork();

@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
@@ -30,13 +32,27 @@ type codePatch struct {
 	addr   uint64
 	expect []uint32
 	words  []uint32
+	sum    string
 }
 
 func branch(from, to uint64) uint32 { return 0x14000000 | uint32(((to-from)>>2)&0x3FFFFFF) }
 
+func cbz64(from uint64, n uint32, to uint64) uint32 {
+	return 0xB4000000 | uint32(((to-from)>>2)&0x7FFFF)<<5 | n&0x1F
+}
+
 var codePatches = []codePatch{
-	{0x184301BB4, []uint32{0xD503237F}, []uint32{branch(0x184301BB4, 0x1846713D8)}},
-	{0x1846BA540, nil, []uint32{0xD2800000, 0xD65F03C0}},
+	{addr: 0x184301BB4, expect: []uint32{0xD503237F}, words: []uint32{branch(0x184301BB4, 0x1846713D8)}},
+	{addr: 0x1846BA540, words: []uint32{0xD2800000, 0xD65F03C0}},
+	{addr: 0x1CADFADFC, expect: []uint32{0xD503237F}, words: []uint32{cbz64(0x1CADFADFC, 1, 0x1CAE33654)}},
+	{addr: 0x18434F8C4, sum: "f783863af5fa4cb48aa0e3fcba49ef2d8018c10b258a43a90c3eccf467d8e7c6",
+		words: []uint32{0xAA1503E0, 0xAA1403E1, 0x9402997F, branch(0x18434F8D0, 0x18434F8FC)}},
+	{addr: 0x1BFA6F470, sum: "ce774756cd4460c0715aaca6b741e78a0cf8531e26db1b27cf893ed8ec1a56c6",
+		words: []uint32{0xB010E1A8, 0xF947F900, 0x941A8FDA, 0xAA1303E2, 0x94173010, branch(0x1BFA6F484, 0x1BFA6F44C)}},
+	{addr: 0x1A59AD2A8, sum: "ea1794906f8138adfa4c443d8d0d618e1c5f49a2cbbfbe613433a9ff0e4beca6",
+		words: []uint32{0x949AE3BA}},
+	{addr: 0x1A59AD100, sum: "e6e0c83a03401f664e9075aeed341daf28fddc1292b8a5d2bb47827196dc7c65",
+		words: []uint32{0xD503201F}},
 }
 
 var le = binary.LittleEndian
@@ -316,13 +332,13 @@ func installName(b []byte, cmds [][3]uint64) string {
 }
 
 var watchCodePatches = []codePatch{
-	{0x183ACA964, []uint32{0xD503237F}, []uint32{branch(0x183ACA964, 0x183DB7730)}},
-	{0x183E08B14, nil, []uint32{0xD2800000, 0xD65F03C0}},
-	{0x1C3C03CFC, []uint32{0xD503237F}, []uint32{0xD65F03C0}},
+	{addr: 0x183ACA964, expect: []uint32{0xD503237F}, words: []uint32{branch(0x183ACA964, 0x183DB7730)}},
+	{addr: 0x183E08B14, words: []uint32{0xD2800000, 0xD65F03C0}},
+	{addr: 0x1C3C03CFC, expect: []uint32{0xD503237F}, words: []uint32{0xD65F03C0}},
 }
 
 var macCodePatches = []codePatch{
-	{0x181E8C00C, []uint32{0x39556108}, []uint32{0x52800008}},
+	{addr: 0x181E8C00C, expect: []uint32{0x39556108}, words: []uint32{0x52800008}},
 }
 
 var patchesByCache = map[string][]codePatch{
@@ -483,6 +499,9 @@ func applyCodePatches(b []byte) (int, error) {
 						return 0, fmt.Errorf("patch at %#x: found %#x, not %#x", p.addr, have, w)
 					}
 				}
+				if have := sha256.Sum256(b[off : off+uint64(len(p.words))*4]); p.sum != "" && hex.EncodeToString(have[:]) != p.sum {
+					return 0, fmt.Errorf("patch at %#x: not the code it was made for", p.addr)
+				}
 				todo = append(todo, located{p, off})
 			}
 			done++
@@ -508,10 +527,15 @@ type Options struct {
 }
 
 func HostOptions() Options {
-	linux := runtime.GOOS == "linux" || runtime.GOOS == "android"
+	return hostOptions(runtime.GOOS, runtime.GOARCH, hostHWCap)
+}
+
+func hostOptions(goos, goarch string, hwcap func(uint64) bool) Options {
+	linux := goos == "linux" || goos == "android"
+	arm64 := goarch == "arm64"
 	return Options{
-		Ldar:    runtime.GOOS == "linux" && runtime.GOARCH == "arm64" && !hostHWCap(hwcapLRCPC),
-		NoPauth: linux && runtime.GOARCH == "arm64" && !hostHWCap(hwcapPACA),
+		Ldar:    linux && arm64 && !hwcap(hwcapLRCPC),
+		NoPauth: linux && arm64 && !hwcap(hwcapPACA),
 	}
 }
 
@@ -534,6 +558,17 @@ func hostHWCap(bit uint64) bool {
 	return true
 }
 
+func discardCacheFile(name string) bool {
+	if !strings.HasPrefix(name, "dyld_shared_cache_arm64e") {
+		return false
+	}
+	switch filepath.Ext(name) {
+	case ".atlas", ".symbols", ".map":
+		return true
+	}
+	return false
+}
+
 func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	selectCodePatches(dir)
 	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
@@ -543,12 +578,11 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	sort.Strings(all)
 	var files []string
 	for _, p := range all {
-		switch filepath.Ext(p) {
-		case ".atlas", ".symbols", ".map":
+		if discardCacheFile(filepath.Base(p)) {
 			if err := os.Remove(p); err != nil {
 				return err
 			}
-		default:
+		} else {
 			files = append(files, p)
 		}
 	}
@@ -562,7 +596,7 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 		go func() {
 			defer wg.Done()
 			for p := range next {
-				err := prepareCacheFile(p, o)
+				err := prepareCacheFile(p, o, true)
 				mu.Lock()
 				if err != nil && failure == nil {
 					failure = fmt.Errorf("%s: %w", filepath.Base(p), err)
@@ -586,7 +620,7 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	return saveRestoreFiles(dir)
 }
 
-func prepareCacheFile(path string, o Options) error {
+func prepareCacheFile(path string, o Options, patch bool) error {
 	return mapFile(path, func(b []byte) error {
 		if !strings.HasPrefix(string(b[:7]), "dyld_v1") {
 			return nil
@@ -613,7 +647,9 @@ func prepareCacheFile(path string, o Options) error {
 				rewriteCode(b, m, o)
 			}
 		}
-		_, err = applyCodePatches(b)
+		if patch {
+			_, err = applyCodePatches(b)
+		}
 		return err
 	})
 }

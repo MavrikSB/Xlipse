@@ -4,6 +4,7 @@ package dev.idroid.panel;
 
 import android.content.Context;
 import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
@@ -32,7 +33,12 @@ final class Gpu {
 
     private Gpu() { }
 
+    static boolean supportsHost() {
+        return Build.VERSION.SDK_INT >= 30;
+    }
+
     static List<String> start(Context c, File home, PhoneDisplay display) {
+        if (!supportsHost()) return Collections.emptyList();
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, HOST);
         if (!host.exists() || new File(home, "no-gpu").exists()) return Collections.emptyList();
@@ -89,6 +95,7 @@ final class Gpu {
     enum Probe { YES, APPS, NO_HOST, REFUSED }
 
     static Probe probe(Context c) {
+        if (!supportsHost()) return Probe.NO_HOST;
         File host = new File(c.getApplicationInfo().nativeLibraryDir, HOST);
         if (!host.exists()) return Probe.NO_HOST;
         File home = Kernel.home(c);
@@ -199,17 +206,10 @@ final class Gpu {
         Collections.addAll(o, "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
         float allowed = allowedRate(c, false);
-        if (steady(c)) allowed = Math.min(allowed, 60);
+        int limit = RefreshMode.current(c).hz;
+        if (limit > 0 && allowed > limit) allowed = limit;
         if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
         return o;
-    }
-
-    static boolean steady(Context c) {
-        return !new File(c.getFilesDir(), "ios-fastest").exists();
-    }
-
-    static void setSteady(Context c, boolean on) {
-        keep(new File(c.getFilesDir(), "ios-fastest"), !on);
     }
 
     static boolean feedbackPaths(Context c) {
@@ -240,6 +240,40 @@ final class Gpu {
         } catch (IOException e) {
             Log.w(TAG, "cannot keep the setting " + f.getName(), e);
         }
+    }
+
+    enum RefreshMode {
+        AUTO(R.string.settings_refresh_auto, R.string.settings_refresh_auto_detail, 0),
+        HZ60(R.string.settings_refresh_60, R.string.settings_refresh_60_detail, 60),
+        HZ30(R.string.settings_refresh_30, R.string.settings_refresh_30_detail, 30);
+
+        private static final String PREF = "refresh_mode";
+        final int label;
+        final int detail;
+        final int hz;
+
+        RefreshMode(int label, int detail, int hz) {
+            this.label = label;
+            this.detail = detail;
+            this.hz = hz;
+        }
+
+        static RefreshMode current(Context c) {
+            android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
+            String saved = prefs.getString(PREF, null);
+            if (saved == null) return new File(c.getFilesDir(), "ios-fastest").exists() ? AUTO : HZ60;
+            try { return valueOf(saved); }
+            catch (IllegalArgumentException e) { return HZ60; }
+        }
+
+        void save(Context c) {
+            c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putString(PREF, name()).apply();
+        }
+    }
+
+    static int limitedRate(Context c) {
+        int limit = RefreshMode.current(c).hz;
+        return limit > 0 && allowedRate(c, false) > limit ? limit : 0;
     }
 
     static float allowedRate(Context c, boolean saver) {

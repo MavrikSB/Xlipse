@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.content.Context;
+import android.os.PowerManager;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
@@ -65,9 +66,11 @@ final class Kernel {
         PhoneDisplay display = null;
         if (device == Device.PHONE) {
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
+            int quality = prefs.getInt(PhoneDisplay.SCALE, 3);
+            PowerManager power = quality == PhoneDisplay.AUTO ? c.getSystemService(PowerManager.class) : null;
             try {
-                display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, PhoneDisplay.defaultPoints(c)),
-                        prefs.getInt(PhoneDisplay.SCALE, 3)).effective(extra);
+                display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, PhoneDisplay.defaultPoints(c)), quality,
+                        power != null && power.isPowerSaveMode()).effective(extra);
             } catch (IllegalArgumentException e) {
                 return launchFailed(c, boot, "Invalid phone display option", e);
             }
@@ -84,6 +87,13 @@ final class Kernel {
         }
         java.util.List<String> gpu = Gpu.start(c, home, display);
         cmd.addAll(gpu);
+        if (gpu.isEmpty()) {
+            int limited = Gpu.limitedRate(c);
+            if (limited > 0) {
+                cmd.add("--refresh");
+                cmd.add(String.valueOf(limited));
+            }
+        }
         if (device.ios() && gpu.isEmpty()) {
             cmd.add("--guest-env");
             cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
@@ -94,9 +104,13 @@ final class Kernel {
         }
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
+        if (device.ios()) Locales.apply(c, new File(home, "root"));
         java.util.List<String> program = lines(new File(home, "ikernel.run"));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         Gpu.keepPrevious(new File(home, "ikernel.log"));
+        File ended = new File(home, "ikernel.reboot");
+        ended.delete();
+        final int thisBoot = generation;
         try {
             process = new ProcessBuilder(cmd)
                     .directory(home)
@@ -112,6 +126,7 @@ final class Kernel {
             panelPort = port;
             savePort(c, port);
             Log.i(TAG, "booted: " + ikernel);
+            watchEnd(c.getApplicationContext(), process, ended, thisBoot);
             return State.RUNNING;
         } catch (IOException e) {
             return launchFailed(c, boot, "cannot start ikernel", e);
@@ -189,6 +204,7 @@ final class Kernel {
 
     static synchronized void switchTo(Context c, Device d) {
         if (process == null) panelPort = savedPort(c);
+        BackgroundService.stop();
         ExitReport.finish();
         killAll();
         stats = null;
@@ -205,7 +221,49 @@ final class Kernel {
         boot(c);
     }
 
+    interface EndListener {
+        void onEnd(boolean restart);
+    }
+
+    static volatile EndListener onEnd;
+
+    private static final int HALT_STATUS = 'H', RESTART_STATUS = 'R';
+
+    private static void watchEnd(Context c, Process p, File ended, int boot) {
+        Thread t = new Thread(() -> {
+            try {
+                p.waitFor();
+            } catch (InterruptedException e) {
+                return;
+            }
+            boolean restart;
+            synchronized (bootLock) {
+                if (boot != generation) return;
+                String how = null;
+                try {
+                    how = new String(java.nio.file.Files.readAllBytes(ended.toPath()),
+                            java.nio.charset.StandardCharsets.US_ASCII).trim();
+                } catch (IOException e) {
+                }
+                ended.delete();
+                int status = p.exitValue();
+                if ("restart".equals(how) || (how == null && status == RESTART_STATUS)) restart = true;
+                else if ("halt".equals(how) || (how == null && status == HALT_STATUS)) restart = false;
+                else return;
+                ++generation;
+                Log.i(TAG, "iOS ended itself: " + (restart ? "restart" : "shut down"));
+            }
+            shutdown();
+            EndListener l = onEnd;
+            if (l != null) l.onEnd(restart);
+            else if (restart) boot(c);
+        }, "ikernel-end");
+        t.setDaemon(true);
+        t.start();
+    }
+
     static synchronized void shutdown() {
+        BackgroundService.stop();
         ExitReport.finish();
         TorchLink.turnOff();
         killAll();

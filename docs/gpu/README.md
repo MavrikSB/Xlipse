@@ -14,11 +14,11 @@ rasterization-order attachment access, no tile image and no dynamic rendering lo
   in the same render pass, ordered between draws. Fragments of one draw that overlap read
   unordered, which `metal2vulkan` notes as `UnorderedFetchWithinDraw`.
 - **XR10 blends** that Vulkan's fixed-function blending cannot do run in the fragment shader over
-  the target's own read (`gpu/patches/metal2vulkan/0037`). WebKit's GPU process draws into
+  the target's own read (`gpu/patches/metal2vulkan/0042`). WebKit's GPU process draws into
   `RGB10A8_2P_XR10` and `BGR10_XR` targets with such blends; refused, it aborted and Safari's page
   went blank.
 - **Raster order groups** run without the interlock, unordered within a draw
-  (`gpu/patches/metal2vulkan/0038`). Core Animation's precompiled `inplace_copy_lph` puts its
+  (`gpu/patches/metal2vulkan/0043`). Core Animation's precompiled `inplace_copy_lph` puts its
   pass's attachments in a group; refused, backboardd aborted at every start with the Xclipse GPU
   paths on.
 

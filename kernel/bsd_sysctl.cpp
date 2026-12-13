@@ -19,6 +19,7 @@
 #include "trap.h"
 #include "vm.h"
 
+namespace idroid { extern char g_exe_path[1024]; }
 namespace idroid::trap {
 Sys resolve4(const uint64_t* a);
 Sys net_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp);
@@ -85,7 +86,7 @@ const Entry kEntries[] = {
     {"kern.osproductversioncompat", {0}, [] { return str(identity::get().os_version); }},
     {"kern.osreleasetype", {0}, [] { return str("User"); }},
     {"kern.secure_kernel", {0}, [] { return i32(1); }},
-    {"kern.hv_vmm_present", {0}, [] { return i32(0); }},
+    {"kern.hv_vmm_present", {0}, [] { return i32(identity::ios() && strcmp(g_exe_path, "/usr/sbin/bluetoothd") == 0); }},
     {"kern.willshutdown", {0}, [] { return i32(0); }},
     {"kern.development", {0}, [] { return i32(0); }},
     {"kern.num_tasks", {0}, [] { return i32(4096); }},
@@ -193,7 +194,24 @@ const Entry kEntries[] = {
     {"hw.optional.arm.FEAT_SME2", {0}, [] { return i32(0); }},
     {"hw.optional.arm.FEAT_PAuth", {0}, [] { return i32(hwcap(HWCAP_PACA)); }},
     {"hw.optional.amx_version", {0}, [] { return i32(0); }},
-    {"vm.memory_pressure", {0}, [] { return i32(0); }},
+    {"vm.memory_pressure", {0}, [] { return i32(proc::memorystatus_level() < 25 ? 1 : 0); }},
+    {"kern.memorystatus_vm_pressure_level", {0}, [] {
+      int32_t lvl = proc::memorystatus_level();
+      return i32(lvl >= 25 ? 1 : lvl >= 12 ? 2 : 4);
+    }},
+    {"vm.swapusage", {2, 5}, [] {
+      struct SwapUsage { uint64_t total, avail, used; uint32_t page_size, encrypted; };
+      static thread_local SwapUsage swap;
+      swap = {};
+      struct sysinfo si{};
+      if (sysinfo(&si) == 0) {
+        swap.total = static_cast<uint64_t>(si.totalswap) * si.mem_unit;
+        swap.avail = static_cast<uint64_t>(si.freeswap) * si.mem_unit;
+        swap.used = swap.total >= swap.avail ? swap.total - swap.avail : 0;
+      }
+      swap.page_size = 16384;
+      return Value{T::kOpaque, nullptr, 0, &swap, sizeof swap};
+    }},
     {"vm.page_free_count", {0}, [] { return i32(100000); }},
     {"vm.vm_page_free_target", {0}, [] { return i32(4000); }},
     {"vm.shared_region_pager_reclaimed", {0}, [] { return i32(0); }},
@@ -223,6 +241,19 @@ const Entry* by_oid(const int* oid, unsigned n) {
     return entry_visible(e) ? &e : nullptr;
   }
   if (n != 2) return nullptr;
+  static const struct OidTable {
+    const Entry* tbl[10][128]{};
+    OidTable() {
+      for (const auto& e : kEntries) {
+        if (e.oid[0] > 0 && e.oid[0] < 10 && e.oid[1] >= 0 && e.oid[1] < 128 &&
+            !tbl[e.oid[0]][e.oid[1]]) {
+          tbl[e.oid[0]][e.oid[1]] = &e;
+        }
+      }
+    }
+  } kOidTable;
+  if (oid[0] > 0 && oid[0] < 10 && oid[1] >= 0 && oid[1] < 128)
+    return kOidTable.tbl[oid[0]][oid[1]];
   for (const auto& e : kEntries)
     if (e.oid[0] == oid[0] && e.oid[1] == oid[1])
       return entry_visible(e) ? &e : nullptr;
@@ -266,7 +297,18 @@ constexpr int kDynBase = 0x2000;
 constexpr char kIfCountName[] = "net.link.generic.system.ifcount";
 constexpr int kIfCountOid[] = {4, 18, 0, 1, 1};
 constexpr int kResolve4Oid = 0x1fff;
+constexpr int kProcCpuType = 0x1ffe;
+constexpr char kProcCpuTypeName[] = "sysctl.proc_cputype";
 constexpr char kResolve4Name[] = "net.idroid.resolve4";
+
+Sys read_proc_cputype(int32_t target, uint64_t oldp, uint64_t oldlenp, uint64_t newp) {
+  if (newp) return Sys::fail(d::EPERM_);
+  if (target <= 0 || proc::task_of_pid(target) < 0) return Sys::fail(d::ESRCH_);
+  if (identity::ios() && proc::cred().euid != 0 && target != proc::self_pid())
+    return Sys::fail(d::ESRCH_);
+  static const Entry cpu_type = {"sysctl.proc_cputype", {0}, [] { return i32(0x0100000c); }};
+  return read_value(cpu_type, oldp, oldlenp);
+}
 Dyn g_dyn[64];
 int g_ndyn;
 
@@ -342,6 +384,32 @@ Sys kern_proc_pid(int32_t pid, uint64_t oldp, uint64_t oldlenp) {
   return Sys::ok();
 }
 
+Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) {
+  if (newp) return Sys::fail(d::EPERM_);
+  if (!oldlenp) return oldp ? Sys::fail(d::EFAULT_) : Sys::ok();
+  uint64_t cap = 0;
+  if (oldp) {
+    if (!copy_in(&cap, oldlenp, sizeof cap)) return Sys::fail(d::EFAULT_);
+    constexpr uint64_t kArgMax = 1048576;
+    if (cap <= sizeof(int32_t) || cap - sizeof(int32_t) > kArgMax) return Sys::fail(d::EINVAL_);
+  }
+  proc::Info info;
+  if (pid <= 0 || !proc::info_of_pid(pid, &info) || info.exited) return Sys::fail(d::EINVAL_);
+  const proc::Cred& caller = proc::cred();
+  if (caller.euid != 0 && info.cred.euid != caller.euid) return Sys::fail(d::EINVAL_);
+  char data[4 + 512 * 2 + 1] = {};
+  if (!proc::path_of(pid, data + 4, 512)) return Sys::fail(d::EINVAL_);
+  int32_t argc = 1;
+  memcpy(data, &argc, sizeof argc);
+  size_t len = strlen(data + 4) + 1;
+  memcpy(data + 4 + len, data + 4, len);
+  uint64_t size = 4 + 2 * len + 1;
+  if (!oldp) return copy_out(oldlenp, &size, sizeof size) ? Sys::ok() : Sys::fail(d::EFAULT_);
+  uint64_t out_len = cap < size ? cap : size;
+  if (!copy_out(oldp, data, out_len)) return Sys::fail(d::EFAULT_);
+  return copy_out(oldlenp, &out_len, sizeof out_len) ? Sys::ok() : Sys::fail(d::EFAULT_);
+}
+
 }
 
 Sys sysctl(Ctx&, const uint64_t* a) {
@@ -352,6 +420,15 @@ Sys sysctl(Ctx&, const uint64_t* a) {
     const char* nm = reinterpret_cast<const char*>(a[4]);
     size_t nl = a[5];
     while (nl && nm[nl - 1] == 0) --nl;
+    if (nl == sizeof(kProcCpuTypeName) - 1 && !memcmp(nm, kProcCpuTypeName, nl)) {
+      if (!a[3]) return a[2] ? Sys::fail(d::EFAULT_) : Sys::ok();
+      uint64_t len = sizeof kProcCpuType, cap = 0;
+      if (a[2] && !copy_in(&cap, a[3], 8)) return Sys::fail(d::EFAULT_);
+      if (!copy_out(a[3], &len, 8)) return Sys::fail(d::EFAULT_);
+      if (!a[2]) return Sys::ok();
+      if (cap < len) return Sys::fail(d::ENOMEM_);
+      return copy_out(a[2], &kProcCpuType, len) ? Sys::ok() : Sys::fail(d::EFAULT_);
+    }
     if (nl == sizeof(kIfCountName) - 1 && !memcmp(nm, kIfCountName, nl)) {
       uint64_t cap = 0, size = sizeof kIfCountOid;
       if (a[2] && !copy_in(&cap, a[3], sizeof cap)) return Sys::fail(d::EFAULT_);
@@ -399,6 +476,8 @@ Sys sysctl(Ctx&, const uint64_t* a) {
     return Sys::ok();
   }
   if (n == 1 && name[0] == kResolve4Oid) return resolve4(a);
+  if ((n == 1 || n == 2) && name[0] == kProcCpuType)
+    return read_proc_cputype(n == 2 ? name[1] : proc::self_pid(), a[2], a[3], a[4]);
   if (n == 1 && name[0] >= kDynBase && name[0] < kDynBase + g_ndyn) {
     Dyn& dv = g_dyn[name[0] - kDynBase];
     if (a[4]) {
@@ -412,6 +491,8 @@ Sys sysctl(Ctx&, const uint64_t* a) {
   }
   const Entry* e = by_oid(name, n);
   if (!e) {
+    if (n == 3 && name[0] == 1 && name[1] == 49)
+      return kern_procargs2(name[2], a[2], a[3], a[4]);
     if (n >= 2 && name[0] == 4 && (name[1] == 17 || name[1] == 18))
       return net_mib(name, n, a[2], a[3]);
     if (n == 4 && name[0] == 1 && name[1] == 14 && name[2] == 1)
@@ -434,6 +515,8 @@ Sys sysctlbyname(Ctx&, const uint64_t* a) {
   if (a[1] == sizeof(kIfCountName) - 1 && !memcmp(nm, kIfCountName, a[1]))
     return net_mib(kIfCountOid, 5, a[2], a[3]);
   if (a[1] == sizeof(kResolve4Name) - 1 && !memcmp(nm, kResolve4Name, a[1])) return resolve4(a);
+  if (a[1] == sizeof(kProcCpuTypeName) - 1 && !memcmp(nm, kProcCpuTypeName, a[1]))
+    return read_proc_cputype(proc::self_pid(), a[2], a[3], a[4]);
   const Entry* e = by_name(nm, a[1]);
   if (!e) {
     Dyn* dv = dyn_find(nm, a[1]);

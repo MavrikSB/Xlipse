@@ -4,6 +4,7 @@ package dev.idroid.panel;
 
 import android.content.Context;
 import android.net.ConnectivityManager;
+import android.os.Build;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -15,6 +16,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 
 final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private static NetworkLink current;
@@ -81,10 +84,35 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                 }
             }
             if (!tmp.renameTo(file)) throw new IOException("Cannot publish IPv4 routes");
+            writeDns(properties);
         } catch (IOException e) {
             tmp.delete();
             file.delete();
+            writeDns(null);
             Log.w("iDroid", "Cannot update network-v4", e);
         }
+    }
+
+    private void writeDns(LinkProperties properties) {
+        File dns = new File(file.getParentFile(), "network-dns");
+        File tmp = new File(file.getParentFile(), "network-dns.tmp");
+        try {
+            try (DataOutputStream out = new DataOutputStream(new FileOutputStream(tmp))) {
+                if (properties != null && !privateDnsActive(properties))
+                    for (InetAddress a : properties.getDnsServers()) {
+                        String host = a.getHostAddress();
+                        if (host != null) out.write((host + "\n").getBytes(StandardCharsets.UTF_8));
+                    }
+            }
+            if (!tmp.renameTo(dns)) throw new IOException("Cannot publish DNS servers");
+        } catch (IOException e) {
+            tmp.delete();
+            dns.delete();
+            Log.w("iDroid", "Cannot update network-dns", e);
+        }
+    }
+
+    private static boolean privateDnsActive(LinkProperties properties) {
+        return Build.VERSION.SDK_INT >= 28 && properties.isPrivateDnsActive();
     }
 }

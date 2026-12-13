@@ -14,7 +14,7 @@ enum Sensor : int { kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMot
 inline constexpr int kSensors = 5;
 
 struct Input {
-  enum Kind : uint32_t { kTouch, kKey, kDisconnected, kWheel, kSensor, kDeviceMotion } kind;
+  enum Kind : uint32_t { kTouch, kKey, kDisconnected, kWheel, kSensor, kDeviceMotion, kPointer } kind;
   int source;
   uint32_t a, b;
   float x, y, z;
@@ -42,6 +42,7 @@ struct TorchSession {
   int client = -1;
   int owner_pidfd = -1;
   int32_t watched_pid = 0;
+  bool allow_pidfd = true;
   uint8_t rec[16] = {};
   size_t have = 0;
   uint32_t sent_cmd_gen = 0;

@@ -29,6 +29,14 @@ trap::Sys wait4(trap::Ctx& c, const uint64_t* a);
 trap::Sys kill(trap::Ctx& c, const uint64_t* a);
 trap::Sys getppid();
 bool path_of(int32_t pid, char* out, size_t cap);
+struct ExecImage {
+  uint64_t dev, ino, size;
+  int64_t mtime_ns;
+  int32_t host_pid;
+  int32_t fd;
+};
+bool image_of(int32_t pid, char* path, size_t cap, ExecImage* out);
+bool is_image_fd(int fd);
 int32_t ppid_of(int32_t pid);
 inline constexpr int32_t kProcessGroup = 1;
 trap::Sys setsid();
@@ -44,8 +52,31 @@ int32_t guest_pid_of(int32_t host_pid);
 int32_t guest_pid_of_signal_safe(int32_t host_pid);
 void reap_auto_reaped_children();
 bool take_child_exited();
+int32_t memorystatus_level();
+bool is_protected_daemon(const char* path);
 bool poll_children();
 int host_pids(int32_t* out, int cap);
+inline constexpr int kMaxProcs = 512;
+int guest_pids(int32_t (&out)[kMaxProcs]);
+
+struct Transfers {
+  std::atomic<uint64_t> reads, writes, read_bytes, written_bytes;
+  std::atomic<uint64_t> received, sent, packets_in, packets_out;
+  std::atomic<uint64_t> lo_received, lo_sent, lo_packets_in, lo_packets_out;
+};
+Transfers& transfers();
+
+void record_net(bool tcp, bool send, bool loopback, uint64_t bytes, uint64_t packets);
+
+struct NetSnapshot {
+  int32_t pid;
+  uint32_t uid;
+  char comm[17];
+  uint64_t tcp_rx_bytes, tcp_tx_bytes, tcp_rx_packets, tcp_tx_packets;
+  uint64_t udp_rx_bytes, udp_tx_bytes, udp_rx_packets, udp_tx_packets;
+};
+int snapshot_net(NetSnapshot* out, int max_out);
+uint64_t start_abstime_of(int32_t pid);
 
 struct Cred {
   uint32_t ruid, euid, svuid, rgid, egid, svgid;
@@ -67,6 +98,8 @@ void set_sandboxed();
 bool sandboxed(int32_t pid);
 void set_container(int32_t pid, const char* path);
 bool container_of_pid(int32_t pid, char* out, size_t cap);
+void issue_container(int32_t pid, const char* path);
+void consume_container(const char* path);
 bool cred_of_pid(int32_t pid, Cred* out);
 struct Info {
   char comm[17];

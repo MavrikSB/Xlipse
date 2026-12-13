@@ -22,6 +22,7 @@ for src in tests/guest/*.c tests/guest/*.m; do
   esac
   xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -g \
     -fobjc-arc -framework Foundation -framework IOKit $extra -lsqlite3 "$src" -o "build/guest/$name"
+  if [ "$name" = csreplace ]; then codesign -f -s - "build/guest/$name"; fi
 done
 mkdir -p build/abi/xnu
 for src in tests/abi/*.c; do

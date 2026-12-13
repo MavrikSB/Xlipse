@@ -10,14 +10,21 @@
 #include <cstring>
 
 #include "darwin.h"
+#include "fileport.h"
 #include "identity.h"
 #include "ipc.h"
 #include "loader.h"
 #include "log.h"
+#include "path.h"
 #include "proc.h"
 #include "shm.h"
+#include "signals.h"
+#include "torch.h"
 #include "trap.h"
+#include "vm.h"
 #include "gen/trap_names.inc"
+
+namespace idroid { extern char g_exe_path[1024]; }
 
 namespace idroid::trap {
 namespace {
@@ -132,62 +139,35 @@ PersonaTable* personas() {
   return g_personas;
 }
 
-struct Fileport { int32_t host_pid; int32_t fd; };
-struct FileportTable {
-  shm::Lock lock;
-  uint32_t n;
-  Fileport f[4096];
-};
-FileportTable* fileports() {
-  static FileportTable* t;
-  if (!t) t = static_cast<FileportTable*>(proc::shared_slot("fileports", sizeof(FileportTable)));
-  return t;
-}
-
 Sys fileport_makeport(int fd, uint64_t name_out) {
-  FileportTable* t = fileports();
-  if (!t) return Sys::fail(d::ENOMEM_);
-  int keep = fcntl(fd, F_DUPFD_CLOEXEC, 2000);
-  if (keep < 0) return Sys::fail(d::err(errno));
-  uint32_t idx;
-  {
-    shm::Hold h(t->lock);
-    idx = t->n++ % 4096;
-    t->f[idx] = {static_cast<int32_t>(getpid()), keep};
+  if (torch::is_writable_fd(fd)) return Sys::fail(d::EPERM_);
+  if (!vm::range_in_guest(name_out, sizeof(uint32_t))) return Sys::fail(d::EFAULT_);
+  uint64_t key = fileport::keep(fd);
+  if (!key) {
+    int error = errno;
+    static std::atomic<pid_t> warned{0};
+    pid_t pid = getpid();
+    if (error != EBADF && warned.exchange(pid) != pid)
+      logf("ikernel: %s: no fileport for fd %d: %s", g_exe_path, fd, strerror(error));
+    return Sys::fail(d::err(error));
   }
-  uint32_t name = ipc::kobject_port(mig::Kobj::kFileport, idx);
-  memcpy(gp<uint8_t>(name_out), &name, 4);
+  uint32_t name = ipc::kobject_port(mig::Kobj::kFileport, key);
+  if (!name || idroid_guest_store32(gp<void>(name_out), name) < 0) {
+    if (name) ipc::port_deallocate(name);
+    else fileport::port_gone(key);
+    return Sys::fail(name ? d::EFAULT_ : d::ENOMEM_);
+  }
   return Sys::ok(0);
 }
 
 Sys fileport_makefd(uint32_t name) {
-  uint64_t idx = 0;
-  if (ipc::kobject_of(name, &idx) != mig::Kobj::kFileport) return Sys::fail(d::EINVAL_);
-  FileportTable* t = fileports();
-  Fileport fp;
-  {
-    shm::Hold h(t->lock);
-    fp = t->f[idx % 4096];
-  }
-  int fd = -1;
-  if (fp.host_pid == getpid()) {
-    fd = fcntl(fp.fd, F_DUPFD, 0);
-  } else {
-    int pfd = static_cast<int>(syscall(SYS_pidfd_open, fp.host_pid, 0));
-    if (pfd >= 0) {
-      fd = static_cast<int>(syscall(SYS_pidfd_getfd, pfd, fp.fd, 0));
-      close(pfd);
-    }
-    if (fd < 0) {
-      char p[64];
-      snprintf(p, sizeof p, "/proc/%d/fd/%d", fp.host_pid, fp.fd);
-      fd = open(p, O_RDWR);
-      if (fd < 0) fd = open(p, O_RDONLY);
-    }
-  }
+  uint64_t key;
+  if (ipc::kobject_of(name, &key) != mig::Kobj::kFileport) return Sys::fail(d::EINVAL_);
+  int fd = fileport::copy(key);
   if (fd < 0) {
-    ILOG(kMissing, "fileport_makefd: pid %d fd %d: %s", fp.host_pid, fp.fd, strerror(errno));
-    return Sys::fail(d::err(errno));
+    int error = errno;
+    ILOG(kMissing, "fileport_makefd: %s", strerror(error));
+    return Sys::fail(d::err(error));
   }
   return Sys::ok(static_cast<uint64_t>(fd));
 }
@@ -272,8 +252,33 @@ int32_t audit_auid_of(int32_t asid) {
   return s ? s->auid : -1;
 }
 
+constexpr int kRebootHaltStatus = 'H', kRebootRestartStatus = 'R';
+
 bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
   switch (n) {
+    case B_reboot: {
+      const uint32_t howto = static_cast<uint32_t>(a[0]);
+      const bool halt = howto & 0x8;
+      const int32_t pid = proc::self_pid();
+      logf("ikernel: reboot(%#x) from pid %d: %s", howto, pid, pid != 1 ? "refused" : halt ? "shut down" : "restart");
+      if (pid != 1) {
+        *out = Sys::fail(d::EPERM_);
+        return true;
+      }
+      char marker[path::kMax + 32];
+      snprintf(marker, sizeof marker, "%s/../ikernel.reboot", path::root());
+      const char* word = halt ? "halt\n" : "restart\n";
+      FILE* f = fopen(marker, "w");
+      bool written = f && fputs(word, f) >= 0;
+      if (f && fclose(f) != 0) written = false;
+      if (!written) {
+        logf("ikernel: %s: %s", marker, strerror(errno));
+        unlink(marker);
+      }
+      const int status = halt ? kRebootHaltStatus : kRebootRestartStatus;
+      proc::on_exit(status << 8);
+      _exit(status);
+    }
     case B_memorystatus_control: {
       uint32_t cmd = static_cast<uint32_t>(a[0]);
       switch (cmd) {
@@ -506,6 +511,24 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::ok(0);
       return true;
     }
+    case B_getauid: {
+      int32_t auid = audit_auid_of(proc::asid());
+      if (!a[0] || !copy_out(a[0], &auid, 4)) { *out = Sys::fail(d::EFAULT_); return true; }
+      *out = Sys::ok(0);
+      return true;
+    }
+    case B_setauid: {
+      if (proc::cred().euid != 0) { *out = Sys::fail(d::EPERM_); return true; }
+      int32_t auid = -1;
+      if (!a[0] || !copy_in(&auid, a[0], 4)) { *out = Sys::fail(d::EFAULT_); return true; }
+      auto* t = audit_table();
+      shm::Hold h(t->lock);
+      auto* s = audit_alloc_locked(t, proc::asid());
+      if (!s) { *out = Sys::fail(d::ENOMEM_); return true; }
+      s->auid = auid;
+      *out = Sys::ok(0);
+      return true;
+    }
     case B_getaudit_addr:
       if (a[0] && a[1]) {
         auto* t = audit_table();
@@ -515,6 +538,8 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
           audit_write_addr(*s, gp<uint8_t>(a[0]), a[1]);
         } else {
           memset(gp<uint8_t>(a[0]), 0, a[1]);
+          int32_t def = -1;
+          if (a[1] >= 4) memcpy(gp<uint8_t>(a[0]), &def, 4);
           if (a[1] >= 40) {
             int32_t id = proc::asid();
             memcpy(gp<uint8_t>(a[0]) + 36, &id, 4);
@@ -561,7 +586,30 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       if (a[0]) memset(gp<uint8_t>(a[0]), 0, 4);
       *out = Sys::ok();
       return true;
-    case B_task_read_for_pid:
+    case B_task_read_for_pid: {
+      auto fail = [&](int err) {
+        uint32_t zero = 0;
+        copy_out(a[2], &zero, sizeof zero);
+        *out = Sys::fail(err);
+        return true;
+      };
+      int32_t pid = static_cast<int32_t>(a[1]);
+      if (pid == 0) return fail(d::EPERM_);
+      if (static_cast<uint32_t>(a[0]) != ipc::kTaskName) return fail(d::EINVAL_);
+      int task = pid > 0 ? proc::task_of_pid(pid) : -1;
+      if (task < 0) return fail(d::ESRCH_);
+      if (proc::cred().euid != 0 && pid != proc::self_pid()) return fail(d::EPERM_);
+      uint64_t handle = (static_cast<uint64_t>(static_cast<uint32_t>(pid)) << 32) |
+                        static_cast<uint32_t>(task);
+      uint32_t name = ipc::kobject_port(mig::Kobj::kTaskInfo, handle);
+      if (!copy_out(a[2], &name, sizeof name)) {
+        ipc::port_deallocate(name);
+        *out = Sys::fail(d::EFAULT_);
+      } else {
+        *out = Sys::ok();
+      }
+      return true;
+    }
     case B_task_inspect_for_pid:
       *out = Sys::fail(d::EPERM_);
       return true;

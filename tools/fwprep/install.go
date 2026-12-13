@@ -8,7 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"time"
 
+	apfs "github.com/blacktop/go-apfs"
+	"github.com/blacktop/go-apfs/types"
 	"github.com/blacktop/go-plist"
 )
 
@@ -24,13 +29,15 @@ const (
 )
 
 type firmwareSet struct {
-	ipswSize       int64
-	systemImage    string
-	systemSize     uint64
-	cryptexImage   string
-	cryptexSize    uint64
-	deviceTree     string
-	deviceTreeSize uint64
+	ipswSize        int64
+	systemImage     string
+	systemSize      uint64
+	cryptexImage    string
+	cryptexSize     uint64
+	appCryptexImage string
+	appCryptexSize  uint64
+	deviceTree      string
+	deviceTreeSize  uint64
 }
 
 const (
@@ -39,18 +46,62 @@ const (
 )
 
 var firmwares = map[string]firmwareSet{
-	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, deviceTree, deviceTreeSize},
-	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "DeviceTree.n207sap.im4p", 39613},
-	macDevice:   {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "DeviceTree.j313ap.im4p", 43208},
-	"iPad14,1":  {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, "DeviceTree.j310ap.im4p", 40079},
+	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, "", 0, deviceTree, deviceTreeSize},
+	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "", 0, "DeviceTree.n207sap.im4p", 39613},
+	macDevice: {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "141-12233-179.dmg", 54525952, "DeviceTree.j313ap.im4p", 43208},
+	"iPad14,1": {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, "", 0, "DeviceTree.j310ap.im4p", 40079},
 }
 
 func (f firmwareSet) members() []ipswMember {
 	m := []ipswMember{{deviceTreeDir + f.deviceTree, f.deviceTreeSize, false}}
+	if f.appCryptexImage != "" {
+		m = append(m, ipswMember{f.appCryptexImage, f.appCryptexSize, false})
+	}
 	if f.cryptexImage != "" {
 		m = append(m, ipswMember{f.cryptexImage, f.cryptexSize, true})
 	}
 	return append(m, ipswMember{f.systemImage, f.systemSize, true})
+}
+
+const (
+	iosCacheDir = "System/Library/Caches/com.apple.dyld"
+	macCacheDir = "System/Library/dyld"
+)
+
+func installEntries(system bool, cacheDir string) entryFilter {
+	return func(dir string, entries []apfs.Entry) []apfs.Entry {
+		if system && dir == "" {
+			return slices.DeleteFunc(entries, func(e apfs.Entry) bool { return e.Name == ".file" })
+		}
+		if cacheDir == "" || dir != cacheDir {
+			return entries
+		}
+		entries = slices.DeleteFunc(entries, func(e apfs.Entry) bool {
+			return e.Type == uint16(types.DT_REG) && discardCacheFile(e.Name)
+		})
+		for i, e := range entries {
+			if strings.HasSuffix(e.Name, ".dyldlinkedit") {
+				entries[0], entries[i] = entries[i], entries[0]
+				break
+			}
+		}
+		return entries
+	}
+}
+
+func installOptions(dest string, system bool, cacheDir string) extractOptions {
+	opts := extractOptions{filter: installEntries(system, cacheDir)}
+	if cacheDir != "" {
+		prefix := filepath.Join(dest, cacheDir) + "/"
+		host := HostOptions()
+		opts.afterWrite = func(path string) error {
+			if name, ok := strings.CutPrefix(path, prefix); ok && cacheFileName.MatchString(name) {
+				return prepareCacheFile(path, host, false)
+			}
+			return nil
+		}
+	}
+	return opts
 }
 
 func install(args []string) error {
@@ -98,6 +149,15 @@ func install(args []string) error {
 		}
 		defer os.Remove(img(fw.deviceTree) + ".local")
 		open = func(name string) (*image, error) {
+			if !archive.isStored(name) {
+				tmp := img(name) + ".local"
+				if err := archive.extractFile(name, tmp); err != nil {
+					return nil, err
+				}
+				im, err := openImage(tmp)
+				os.Remove(tmp)
+				return im, err
+			}
 			r, size, err := archive.section(name)
 			if err != nil {
 				return nil, err
@@ -109,31 +169,51 @@ func install(args []string) error {
 		return err
 	}
 
+	var current string
+	var started time.Time
+	step := func(name string) {
+		if current != "" {
+			fmt.Fprintf(os.Stderr, "fwprep: %s took %s\n", current, time.Since(started).Round(time.Millisecond))
+		}
+		current, started = name, time.Now()
+		fmt.Println("step", name)
+	}
+
 	step("system")
 	im, err := open(fw.systemImage)
 	if err != nil {
 		return err
 	}
-	err = extract(im, "", *root, func(rel string) bool { return rel == ".file" }, progressBytes)
+	systemCache := ""
+	if fw.cryptexImage == "" {
+		systemCache = iosCacheDir
+	}
+	err = extract(im, "", *root, installOptions(*root, true, systemCache), progressBytes)
 	im.Close()
 	if err != nil {
 		return fmt.Errorf("system volume: %w", err)
 	}
 
-	cacheDir := filepath.Join(*root, "System/Library/Caches/com.apple.dyld")
+	cacheDir := filepath.Join(*root, systemCache)
 	if fw.cryptexImage != "" {
 		step("cryptex")
 		im, err = open(fw.cryptexImage)
 		if err != nil {
 			return err
 		}
+		cryptexRoot := filepath.Join(*root, "private/preboot/Cryptexes/OS")
+		cryptexCache := iosCacheDir
 		if *device == macDevice {
-			cryptexRoot := filepath.Join(*root, "System/Volumes/Preboot/Cryptexes/OS")
-			err = extract(im, "", cryptexRoot, nil, progressBytes)
-			im.Close()
-			if err != nil {
-				return fmt.Errorf("OS cryptex: %w", err)
-			}
+			cryptexRoot = filepath.Join(*root, "System/Volumes/Preboot/Cryptexes/OS")
+			cryptexCache = macCacheDir
+		}
+		err = extract(im, "", cryptexRoot, installOptions(cryptexRoot, false, cryptexCache), progressBytes)
+		im.Close()
+		if err != nil {
+			return fmt.Errorf("OS cryptex: %w", err)
+		}
+		cacheDir = filepath.Join(cryptexRoot, cryptexCache)
+		if *device == macDevice {
 			linkDir := filepath.Join(*root, "System/Cryptexes")
 			if err := os.MkdirAll(linkDir, 0o755); err != nil {
 				return err
@@ -144,20 +224,35 @@ func install(args []string) error {
 					return err
 				}
 			}
-			cacheDir = filepath.Join(cryptexRoot, "System/Library/dyld")
-		} else {
-			err = extract(im, "", filepath.Join(*root, "private/preboot/Cryptexes/OS"), nil, progressBytes)
+		}
+		if fw.appCryptexImage != "" {
+			im, err = open(fw.appCryptexImage)
+			if err != nil {
+				return err
+			}
+			appCryptexRoot := filepath.Join(*root, "System/Volumes/Preboot/Cryptexes/App")
+			err = extract(im, "", appCryptexRoot, extractOptions{}, progressBytes)
 			im.Close()
 			if err != nil {
-				return fmt.Errorf("OS cryptex: %w", err)
+				return fmt.Errorf("App cryptex: %w", err)
 			}
-			cacheDir = filepath.Join(*root, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld")
+			if *device == macDevice {
+				linkDir := filepath.Join(*root, "System/Cryptexes")
+				if err := os.MkdirAll(linkDir, 0o755); err != nil {
+					return err
+				}
+				link := filepath.Join(linkDir, "App")
+				if _, lerr := os.Lstat(link); os.IsNotExist(lerr) {
+					if err := os.Symlink("../Volumes/Preboot/Cryptexes/App", link); err != nil {
+						return err
+					}
+				}
+			}
 		}
 	}
 
 	step("cache")
-	if err := prepareCache(cacheDir, HostOptions(),
-		func(done, total int) { fmt.Printf("progress %d %d\n", done, total) }); err != nil {
+	if err := patchCache(cacheDir); err != nil {
 		return fmt.Errorf("shared cache: %w", err)
 	}
 
@@ -187,7 +282,7 @@ func install(args []string) error {
 		}
 	}
 	if !*keep && !*local {
-		for _, name := range []string{fw.systemImage, fw.cryptexImage} {
+		for _, name := range []string{fw.systemImage, fw.cryptexImage, fw.appCryptexImage} {
 			if name == "" {
 				continue
 			}
@@ -198,8 +293,6 @@ func install(args []string) error {
 	step("done")
 	return nil
 }
-
-func step(name string) { fmt.Println("step", name) }
 
 func progressBytes(files, bytes int64) { fmt.Printf("progress %d %d\n", bytes, files) }
 

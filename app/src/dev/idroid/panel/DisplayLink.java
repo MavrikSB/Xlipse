@@ -2,7 +2,11 @@
 
 package dev.idroid.panel;
 
+import android.os.Build;
+import android.view.Display;
 import android.view.Surface;
+import android.view.SurfaceControl;
+import android.view.SurfaceView;
 
 final class DisplayLink {
     private static volatile PanelView owner;
@@ -19,9 +23,15 @@ final class DisplayLink {
     }
 
     static synchronized void surface(PanelView view, Surface surface) {
+        surface(view, view, surface);
+    }
+
+    static synchronized void surface(PanelView view, SurfaceView target, Surface surface) {
         if (!LOADED || (surface == null && owner != view)) return;
         owner = surface == null ? null : view;
-        setSurface(surface);
+        SurfaceControl parent = surface != null && target != null && Build.VERSION.SDK_INT >= 34
+                ? target.getSurfaceControl() : null;
+        setSurface(surface, parent != null && parent.isValid() ? parent : null);
     }
 
     static synchronized void panel(PanelView view, int left, int top, int width, int height, boolean on) {
@@ -49,7 +59,15 @@ final class DisplayLink {
         if (view == owner) setFrameRate(hz);
     }
 
-    private static native void setSurface(Surface surface);
+    static synchronized void fling(PanelView view, boolean start) {
+        if (view != owner || Build.VERSION.SDK_INT < 31) return;
+        Display d = start ? view.getDisplay() : null;
+        setFling(d == null ? 0 : Math.round(1e9 / Math.max(60, d.getRefreshRate())) / 2);
+    }
+
+    private static native void setFling(long waitNanos);
+
+    private static native void setSurface(Surface surface, SurfaceControl parent);
 
     private static native void setFrameRate(float hz);
 

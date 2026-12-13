@@ -13,10 +13,11 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-const launchdPruneVersion = "p1-2-v11\n"
+const launchdPruneVersion = "p1-2-v16\n"
 
 var launchdDisabledLabels = []string{
 	"com.apple.fairplayd.H2",
+	"com.apple.fairplayd.A2",
 	"com.apple.watchdogd",
 	"com.apple.DumpPanic",
 	"com.apple.dt.remotepairingdeviced",
@@ -94,7 +95,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.biomed",
 	"com.apple.contextstored",
 	"com.apple.coreduetd",
-	"com.apple.duetexpertd",
 	"com.apple.suggestd",
 	"com.apple.siriknowledged",
 	"com.apple.modelcatalogd",
@@ -114,12 +114,8 @@ var launchdDisabledLabels = []string{
 
 	"com.apple.sirittsd",
 	"com.apple.corespeechd",
-	"com.apple.generativeexperiencesd",
-	"com.apple.siriactionsd",
 	"com.apple.ospredictiond",
-	"com.apple.intelligentroutingd",
 	"com.apple.milod",
-	"com.apple.linkd",
 
 	"com.apple.CommCenter",
 	"com.apple.CommCenterMobileHelper",
@@ -147,11 +143,7 @@ var launchdDisabledLabels = []string{
 	"com.apple.devicecheckd",
 	"com.apple.adid",
 	"com.apple.amsengagementd",
-	"com.apple.amsaccountsd",
-	"com.apple.appstored",
-	"com.apple.itunesstored",
 	"com.apple.bookassetd",
-	"com.apple.jetpackassetd",
 	"com.apple.watchlistd",
 	"com.apple.videosubscriptionsd",
 	"com.apple.gamed",
@@ -188,7 +180,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.bluetoothuserd",
 	"com.apple.wifip2pd",
 	"com.apple.MobileInternetSharing",
-	"com.apple.mobileassetd",
 	"com.apple.analyticsd",
 	"com.apple.privacyaccountingd",
 	"com.apple.batteryintelligenced",
@@ -226,6 +217,16 @@ var launchdReenabledLabels = []string{
 	"com.apple.donotdisturbd",
 	"com.apple.liveactivitiesd",
 	"com.apple.photoanalysisd",
+	"com.apple.siriactionsd",
+	"com.apple.linkd",
+	"com.apple.intelligentroutingd",
+	"com.apple.generativeexperiencesd",
+	"com.apple.amsaccountsd",
+	"com.apple.appstored",
+	"com.apple.itunesstored",
+	"com.apple.jetpackassetd",
+	"com.apple.duetexpertd",
+	"com.apple.mobileassetd",
 }
 
 var launchdDisabledAppExtensions = []string{
@@ -288,40 +289,55 @@ var launchdCoreKeepLabels = map[string]bool{
 	"dev.idroid.installd":                      true,
 }
 
+func validBinaryPlist(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) < 8 || string(raw[:8]) != "bplist00" {
+		return false
+	}
+	var doc map[string]any
+	_, err = plist.Unmarshal(raw, &doc)
+	return err == nil
+}
+
 func pruneLaunchdCache(root string) error {
 	xpcDir := filepath.Join(root, "System/Library/xpc")
 	cachePath := filepath.Join(xpcDir, "launchd.plist")
 	origPath := cachePath + ".orig"
 	stampPath := filepath.Join(xpcDir, ".launchd.pruned")
 
-	if _, err := os.Stat(cachePath); os.IsNotExist(err) {
+	_, cacheErr := os.Stat(cachePath)
+	_, origErr := os.Stat(origPath)
+	if os.IsNotExist(cacheErr) && os.IsNotExist(origErr) {
 		return nil
 	}
-	if _, err := os.Stat(origPath); err == nil {
-	} else if os.IsNotExist(err) {
-		origBytes, err := os.ReadFile(cachePath)
+	var raw []byte
+	var doc map[string]any
+	if origErr == nil {
+		var err error
+		raw, err = os.ReadFile(origPath)
+		if err != nil {
+			return fmt.Errorf("read launchd.plist.orig: %w", err)
+		}
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			return fmt.Errorf("unmarshal launchd.plist: %w", err)
+		}
+	} else if os.IsNotExist(origErr) {
+		if cacheErr != nil {
+			return cacheErr
+		}
+		var err error
+		raw, err = os.ReadFile(cachePath)
 		if err != nil {
 			return fmt.Errorf("read launchd.plist: %w", err)
 		}
-		tmp := origPath + ".tmp"
-		if err := os.WriteFile(tmp, origBytes, 0o644); err != nil {
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			return fmt.Errorf("unmarshal launchd.plist: %w", err)
+		}
+		if err := writeFileAtomic(origPath, raw); err != nil {
 			return fmt.Errorf("backup launchd.plist: %w", err)
 		}
-		if err := os.Rename(tmp, origPath); err != nil {
-			os.Remove(tmp)
-			return fmt.Errorf("commit launchd.plist.orig: %w", err)
-		}
 	} else {
-		return err
-	}
-
-	raw, err := os.ReadFile(origPath)
-	if err != nil {
-		return fmt.Errorf("read launchd.plist.orig: %w", err)
-	}
-	var doc map[string]any
-	if _, err := plist.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("unmarshal launchd.plist: %w", err)
+		return origErr
 	}
 
 	watch := isWatch(root)
@@ -597,7 +613,22 @@ func jobCmd(args []string) error {
 		usage()
 	}
 	if isMac(*root) {
-		return refreshMacCachePatches(*root)
+		if err := refreshMacLaunchd(*root); err != nil {
+			return err
+		}
+		if err := refreshMacCachePatches(*root); err != nil {
+			return err
+		}
+		if err := ensureMacDNSJob(*root); err != nil {
+			return err
+		}
+		if err := preferMacLoginJPEG(*root); err != nil {
+			return err
+		}
+		if err := refreshMacLoginHint(*root); err != nil {
+			return err
+		}
+		return refreshMacDefaultWallpaper(*root)
 	}
 	if err := disableDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root)); err != nil {
 		return err

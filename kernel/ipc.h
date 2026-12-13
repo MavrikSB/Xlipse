@@ -14,9 +14,13 @@ inline constexpr uint32_t kHostPrivName = 0x303;
 inline constexpr uint32_t kClockName = 0x403;
 
 inline constexpr int kMaxTasks = 512;
+void processor_set_counts(uint32_t& tasks, uint32_t& threads);
+bool port_space_basic_info(int t, uint32_t& table_size, uint32_t& inuse);
 
 void init(int32_t pid);
 int current_task();
+int watch_fileports();
+void notify_fileport_drop(int task);
 
 int32_t pid_of_task(int t);
 int task_create_for_spawn(int32_t pid, int parent_task);
@@ -105,10 +109,14 @@ void io_interest_cancel(uint64_t key);
 bool io_interest_notify(uint64_t key, uint32_t msg_id, const void* body, uint32_t size);
 
 bool peek(uint32_t name, uint32_t* size, uint32_t* member_name = nullptr);
-uint64_t receive_into(uint32_t name, uint64_t options, uint64_t buf, uint32_t size, uint32_t* out_size);
+uint64_t receive_into(uint32_t name, uint64_t options, uint64_t buf, uint32_t size,
+                      uint32_t* out_size, uint32_t* out_member = nullptr,
+                      bool* out_more = nullptr);
 
 using ReadyHook = void (*)(uint64_t cookie);
+using ReadyBatchHook = void (*)(const uint64_t* cookies, int n);
 void set_ready_hook(uint32_t name, ReadyHook hook, uint64_t cookie);
+void set_ready_batch_hook(ReadyBatchHook hook);
 void clear_ready_hook(uint32_t name);
 
 uint32_t mk_timer_create();

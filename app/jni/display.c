@@ -50,6 +50,8 @@ static void layer_drop(struct Layer* layer) {
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_client_lock = PTHREAD_MUTEX_INITIALIZER;
 static ANativeWindow* g_window;
+static ASurfaceControl* g_parent;
+static int g_parent_owned;
 static struct Layer* g_layer;
 static int g_left, g_top, g_width, g_height;
 static int g_shown = 1;
@@ -292,6 +294,57 @@ static void on_complete(void* context, ASurfaceTransactionStats* stats) {
   free(shown);
 }
 
+static pthread_mutex_t g_pace = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_committed = PTHREAD_COND_INITIALIZER;
+static int64_t g_fling_end, g_wait_ns;
+static uintptr_t g_ticket, g_pending;
+static void (*g_on_commit)(ASurfaceTransaction*, void*, ASurfaceTransaction_OnCommit);
+
+static void fling(int64_t wait_ns) {
+  pthread_mutex_lock(&g_pace);
+  g_wait_ns = wait_ns;
+  g_fling_end = wait_ns ? mono_ns() + 1250000000LL : 0;
+  g_pending = 0;
+  pthread_cond_signal(&g_committed);
+  pthread_mutex_unlock(&g_pace);
+}
+
+static void on_commit(void* context, ASurfaceTransactionStats* stats) {
+  (void)stats;
+  pthread_mutex_lock(&g_pace);
+  if (g_pending == (uintptr_t)context) {
+    g_pending = 0;
+    pthread_cond_signal(&g_committed);
+  }
+  pthread_mutex_unlock(&g_pace);
+}
+
+static int superseded(int fd) {
+  pthread_mutex_lock(&g_pace);
+  if (!g_fling_end) {
+    pthread_mutex_unlock(&g_pace);
+    return 0;
+  }
+  const int64_t now = mono_ns();
+  if (g_pending && now < g_fling_end) {
+    int64_t limit = now + g_wait_ns;
+    if (limit > g_fling_end) limit = g_fling_end;
+    struct timespec until = {limit / 1000000000, limit % 1000000000};
+    while (g_pending) {
+      if (pthread_cond_timedwait_monotonic_np(&g_committed, &g_pace, &until) != 0) {
+        g_pending = 0;
+        break;
+      }
+    }
+  }
+  if (mono_ns() >= g_fling_end) g_fling_end = 0;
+  int pacing = g_fling_end != 0;
+  pthread_mutex_unlock(&g_pace);
+  struct DisplayPacket next;
+  return pacing && recv(fd, &next, sizeof next, MSG_PEEK | MSG_DONTWAIT) == sizeof next &&
+         next.magic == kDisplayFrame;
+}
+
 static void set_shown(ASurfaceTransaction* t) {
   int visible = g_shown && g_on_screen && g_alpha > 0;
   ASurfaceTransaction_setVisibility(t, g_layer->control,
@@ -304,6 +357,11 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
   if (!g_layer) return;
   ASurfaceTransaction* t = ASurfaceTransaction_create();
   if (buffer) {
+    pthread_mutex_lock(&g_pace);
+    uintptr_t ticket = g_fling_end && mono_ns() < g_fling_end ? ++g_ticket : 0;
+    g_pending = ticket;
+    pthread_mutex_unlock(&g_pace);
+    if (ticket) g_on_commit(t, (void*)ticket, on_commit);
     SetBufferWithRelease set = buffer_release_api();
     if (set) {
       struct FrameRelease* frame = malloc(sizeof *frame);
@@ -419,14 +477,15 @@ static void serve(int fd) {
         if (fence >= 0) close(fence);
         break;
       }
+      int skip = superseded(fd);
       int64_t t0 = mono_ns();
       pthread_mutex_lock(&g_lock);
       struct Buffer* b = NULL;
       for (int i = 0; i < kBuffers; ++i)
         if (g_buffers[i].buffer && g_buffers[i].id == id) b = &g_buffers[i];
       int resized = 0;
-      if (b && g_layer) {
-        ++g_frames;
+      if (b && g_layer) ++g_frames;
+      if (b && g_layer && !skip) {
         apply(b->buffer, b->width, b->height, fence, p.c, p.d);
         resized = g_size_changed;
         g_size_changed = 0;
@@ -459,6 +518,7 @@ static void serve(int fd) {
   ++g_generation;
   shutdown(fd, SHUT_RDWR);
   pthread_mutex_unlock(&g_client_lock);
+  fling(0);
   if (g_layer && g_on_screen) {
     SetBufferWithRelease set = buffer_release_api();
     if (set) {
@@ -562,7 +622,8 @@ static void* listen_main(void* arg) {
   return NULL;
 }
 
-JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env, jclass cls, jobject surface) {
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env, jclass cls, jobject surface,
+                                                                   jobject parent) {
   if (g_vm == NULL) (*env)->GetJavaVM(env, &g_vm);
   if (g_display_link == NULL) g_display_link = (jclass)(*env)->NewGlobalRef(env, cls);
   if (g_on_frame_size == NULL) {
@@ -570,34 +631,101 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     if (g_on_frame_size == NULL) (*env)->ExceptionClear(env);
   }
   pthread_mutex_lock(&g_lock);
-  if (g_layer) {
-    ASurfaceTransaction* t = ASurfaceTransaction_create();
-    SetBufferWithRelease set = buffer_release_api();
-    if (set && g_on_screen) set(t, g_layer->control, NULL, -1, NULL, on_buffer_release);
-    ASurfaceTransaction_reparent(t, g_layer->control, NULL);
-    if (!set && g_on_screen && g_client >= 0) {
-      struct Shown* shown = malloc(sizeof *shown);
-      *shown = (struct Shown){g_generation, g_on_screen_seq, 1, g_layer};
-      ++g_layer->holds;
-      ASurfaceTransaction_setOnComplete(t, shown, on_complete);
+  ANativeWindow* new_window = NULL;
+  ASurfaceControl* new_parent = NULL;
+  int new_owned = 0;
+  if (surface) {
+    if (parent) {
+      ASurfaceControl* (*from_java)(JNIEnv*, jobject) = dlsym(RTLD_DEFAULT, "ASurfaceControl_fromJava");
+      if (from_java) new_parent = from_java(env, parent);
     }
+    if (!new_parent) {
+      new_window = ANativeWindow_fromSurface(env, surface);
+      if (new_window) new_parent = ASurfaceControl_createFromWindow(new_window, "iDroid panel host");
+      if (new_parent) new_owned = 1;
+      else if (new_window) { ANativeWindow_release(new_window); new_window = NULL; }
+    }
+  }
+  if (g_layer && new_parent) {
+    ASurfaceTransaction* t = ASurfaceTransaction_create();
+    if (new_owned) {
+      ASurfaceTransaction_setVisibility(t, new_parent, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+      ASurfaceTransaction_setZOrder(t, new_parent, 1);
+    }
+    ASurfaceTransaction_reparent(t, g_layer->control, new_parent);
+    if (g_parent && g_parent_owned) ASurfaceTransaction_reparent(t, g_parent, NULL);
+    g_rate_set = 0;
+    set_shown(t);
+    set_rate(t);
     ASurfaceTransaction_apply(t);
     ASurfaceTransaction_delete(t);
-    layer_drop(g_layer);
+    if (g_parent) ASurfaceControl_release(g_parent);
+    if (g_window) ANativeWindow_release(g_window);
+    g_parent = new_parent;
+    g_window = new_window;
+    g_parent_owned = new_owned;
+  } else {
+    if (g_layer) {
+      ASurfaceTransaction* t = ASurfaceTransaction_create();
+      SetBufferWithRelease set = buffer_release_api();
+      if (set && g_on_screen) set(t, g_layer->control, NULL, -1, NULL, on_buffer_release);
+      ASurfaceTransaction_reparent(t, g_layer->control, NULL);
+      if (g_parent && g_parent_owned) ASurfaceTransaction_reparent(t, g_parent, NULL);
+      if (!set && g_on_screen && g_client >= 0) {
+        struct Shown* shown = malloc(sizeof *shown);
+        *shown = (struct Shown){g_generation, g_on_screen_seq, 1, g_layer};
+        ++g_layer->holds;
+        ASurfaceTransaction_setOnComplete(t, shown, on_complete);
+      }
+      ASurfaceTransaction_apply(t);
+      ASurfaceTransaction_delete(t);
+      layer_drop(g_layer);
+      g_layer = NULL;
+    } else if (g_parent && g_parent_owned) {
+      ASurfaceTransaction* t = ASurfaceTransaction_create();
+      ASurfaceTransaction_reparent(t, g_parent, NULL);
+      ASurfaceTransaction_apply(t);
+      ASurfaceTransaction_delete(t);
+    }
+    if (g_parent) {
+      ASurfaceControl_release(g_parent);
+      g_parent = NULL;
+    }
+    if (g_window) {
+      ANativeWindow_release(g_window);
+      g_window = NULL;
+    }
+    g_parent_owned = 0;
+    g_on_screen = 0;
+    if (new_parent) {
+      ASurfaceControl* control = ASurfaceControl_create(new_parent, "iDroid panel");
+      if (control) {
+        g_layer = calloc(1, sizeof *g_layer);
+        g_layer->control = control;
+        g_layer->holds = 1;
+        g_parent = new_parent;
+        g_window = new_window;
+        g_parent_owned = new_owned;
+        if (new_owned) {
+          ASurfaceTransaction* t = ASurfaceTransaction_create();
+          ASurfaceTransaction_setVisibility(t, g_parent, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+          ASurfaceTransaction_setZOrder(t, g_parent, 1);
+          ASurfaceTransaction_apply(t);
+          ASurfaceTransaction_delete(t);
+        }
+      } else {
+        ASurfaceControl_release(new_parent);
+        if (new_window) ANativeWindow_release(new_window);
+      }
+    } else if (new_window) {
+      ANativeWindow_release(new_window);
+    }
+    g_rate_set = 0;
   }
-  if (g_window) ANativeWindow_release(g_window);
-  g_layer = NULL;
-  g_window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
-  ASurfaceControl* control = g_window ? ASurfaceControl_createFromWindow(g_window, "iDroid panel") : NULL;
-  if (control) {
-    g_layer = calloc(1, sizeof *g_layer);
-    g_layer->control = control;
-    g_layer->holds = 1;
-  }
-  g_rate_set = 0;
-  g_on_screen = 0;
+  fling(0);
   send_showing();
   if (!g_started) {
+    g_on_commit = dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setOnCommit");
     g_started = 1;
     pthread_t t;
     pthread_attr_t attr;
@@ -607,6 +735,12 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     pthread_attr_destroy(&attr);
   }
   pthread_mutex_unlock(&g_lock);
+}
+
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFling(JNIEnv* env, jclass cls, jlong wait_ns) {
+  (void)env;
+  (void)cls;
+  if (g_on_commit) fling(wait_ns);
 }
 
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFrameRate(JNIEnv* env, jclass cls, jfloat hz) {
@@ -631,6 +765,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPanel(JNIEnv* env, j
   pthread_mutex_lock(&g_lock);
   g_left = left, g_top = top, g_width = width, g_height = height;
   g_shown = on;
+  if (!on) fling(0);
   if (g_layer) {
     ASurfaceTransaction* t = ASurfaceTransaction_create();
     if (g_on_screen && g_width > 0 && g_height > 0) {

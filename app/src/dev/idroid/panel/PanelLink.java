@@ -16,6 +16,7 @@ final class PanelLink {
     private static final int FRAME = 0x42464449;
     static final int POWER = 0x57504449;
     private static final int TOUCH = 0x43544449;
+    private static final int POINTER = 0x54504449;
     private static final int KEY = 0x594B4449;
     private static final int WHEEL = 0x52434449;
     private static final int TIME = 0x4D544449;
@@ -25,9 +26,12 @@ final class PanelLink {
     private static final int DEVICE_MOTION = 0x4D444449;
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
+    static final int POINTER_ABSOLUTE = 1;
     static final int PAGE_KEYBOARD = 0x07, PAGE_CONSUMER = 0x0C;
     static final int USAGE_POWER = 0x30, USAGE_VOLUME_UP = 0xE9, USAGE_VOLUME_DOWN = 0xEA;
     static final int USAGE_HOME = 0x40;
+    static final int USAGE_PLAY = 0xB0, USAGE_PAUSE = 0xB1, USAGE_NEXT = 0xB5, USAGE_PREVIOUS = 0xB6,
+            USAGE_PLAY_PAUSE = 0xCD, USAGE_MUTE = 0xE2;
 
     interface Listener {
         void onFrame(int width, int height, ByteBuffer pixels);
@@ -46,6 +50,7 @@ final class PanelLink {
     private volatile Socket socket;
     private long touchTime;
     private volatile boolean ringer = true;
+    private volatile boolean ringerSet;
     private Thread reader, writer;
 
     PanelLink(Listener listener, android.content.Context context) {
@@ -91,6 +96,11 @@ final class PanelLink {
         send(packet(TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
     }
 
+    synchronized void pointer(long nanos, int buttons, int flags, float x, float y) {
+        time(nanos);
+        send(packet(POINTER).putInt(buttons).putInt(flags).putFloat(x).putFloat(y));
+    }
+
     synchronized void sensor(long nanos, int sensor, float x, float y, float z) {
         if (sensor != MotionSensors.ORIENTATION && outgoing.size() > 8) return;
         time(nanos);
@@ -121,7 +131,9 @@ final class PanelLink {
     }
 
     void ringer(boolean ring) {
+        if (ringerSet && ringer == ring) return;
         ringer = ring;
+        ringerSet = true;
         sendRinger();
     }
 
@@ -130,7 +142,11 @@ final class PanelLink {
     }
 
     void wheel(float turn) {
-        send(packet(WHEEL).putFloat(turn).putInt(0).putInt(0).putInt(0));
+        wheel(turn, 0f);
+    }
+
+    void wheel(float dy, float dx) {
+        send(packet(WHEEL).putFloat(dy).putFloat(dx).putInt(0).putInt(0));
     }
 
     private static ByteBuffer packet(int magic) {

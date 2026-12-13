@@ -25,8 +25,11 @@ final class GuestFiles {
     static void install(Context c, File root) {
         Device device = Device.current(c);
         if (device == Device.MAC) {
+            copy(c, "assets/audio-mac/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
+            copy(c, "assets/daemons-mac/", new File(root, "usr/libexec"));
             daemonJobs(c, root);
-            timeZone(root);
+            timeZone(root, device);
+            registry(c, root);
             return;
         }
         if (!device.ios()) {
@@ -39,7 +42,7 @@ final class GuestFiles {
         daemonJobs(c, root);
         shallowFramebuffer(root);
         effects(c, root);
-        timeZone(root);
+        timeZone(root, device);
         registry(c, root);
         if (cameraOn(c)) camera(c, root);
         else cameraOff(root);
@@ -164,15 +167,19 @@ final class GuestFiles {
         }
     }
 
-    private static void timeZone(File root) {
+    private static void timeZone(File root, Device device) {
         String zone = java.util.TimeZone.getDefault().getID();
         if (!zone.matches("[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*")) return;
         if (!new File(root, "usr/share/zoneinfo.default/" + zone).isFile()) {
-            Log.w(TAG, "iOS's zone data has no " + zone + ": its time zone stays as it is");
+            Log.w(TAG, "Guest zone data has no " + zone + ": its time zone stays as it is");
             return;
         }
-        File link = new File(root, "private/var/db/timezone/localtime");
         String target = "/var/db/timezone/zoneinfo/" + zone;
+        setTimeZoneLink(new File(root, "private/var/db/timezone/localtime"), target);
+        if (device == Device.MAC) setTimeZoneLink(new File(root, "private/etc/localtime"), target);
+    }
+
+    private static void setTimeZoneLink(File link, String target) {
         try {
             if (target.equals(android.system.Os.readlink(link.getPath()))) return;
         } catch (android.system.ErrnoException e) {
@@ -184,7 +191,7 @@ final class GuestFiles {
             android.system.Os.symlink(target, fresh.getPath());
             android.system.Os.rename(fresh.getPath(), link.getPath());
         } catch (android.system.ErrnoException e) {
-            Log.w(TAG, "cannot set iOS's time zone", e);
+            Log.w(TAG, "cannot set guest time zone at " + link, e);
         }
     }
 
@@ -224,7 +231,8 @@ final class GuestFiles {
     }
 
     private static void daemonJobs(Context c, File root) {
-        if (!new File(root, "System/Library/xpc/launchd.plist").exists()) return;
+        if (!new File(root, "System/Library/xpc/launchd.plist").exists()
+                && !new File(root, "System/Library/xpc/launchd.plist.orig").exists()) return;
         try {
             File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
             if (!fwprep.exists()) {

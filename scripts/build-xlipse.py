@@ -10,8 +10,8 @@ UPSTREAM_SHA256 = "6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd086
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.5-xlipse14")
-VERSION_CODE = os.environ.get("VERSION_CODE", "260")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse15")
+VERSION_CODE = os.environ.get("VERSION_CODE", "270")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 NOT_CARRIED = {"libvulkan_freedreno.so", "libidroid_vulkan.so", "libgsl_alloc_hook.so", "libhook_impl.so",
@@ -113,6 +113,7 @@ def main():
     hdr = glob.glob(os.path.join(llvm, "..", "sysroot", "usr", "include", "android", "surface_control.h"))[0]
     text = open(hdr, encoding="utf-8").read()
     fixed = text.replace("const ARect&", "const ARect*")
+    fixed = re.sub(r"(typedef void \(\*ASurfaceTransaction_OnCommit\)\([^;]*?\))\s*__INTRODUCED_IN\(31\);", r"\1;", fixed)
     if "ASurfaceTransaction_OnBufferRelease" not in fixed:
         end = fixed.rindex("__END_DECLS")
         fixed = fixed[:end] + ("typedef void (*ASurfaceTransaction_OnBufferRelease)(void* _Null_unspecified context,"

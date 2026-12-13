@@ -1,7 +1,7 @@
-# Xlipse: iDroid v0.5 for Exynos phones with an Xclipse GPU
+# Xlipse: iDroid v0.7 for Exynos phones with an Xclipse GPU
 
 Xlipse is iDroid's main branch after v0.5, changed for Samsung Exynos chips with an AMD-based
-Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); 0.5-xlipse10 has iDroid up to bb5e85d (v0.6). On any
+Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); 0.5-xlipse10 has iDroid up to bb5e85d (v0.6); 0.7-xlipse15 has iDroid v0.7. On any
 other phone it does not start: it shows what it needs and stops. It installs as its own app (`dev.xlipse.panel`, named "Xlipse"), next to the
 official iDroid, because the trademark rules (TRADEMARKS.md) require a changed build to use its own
 name, package and icon. Every v0.5 feature (sound, haptics, motion sensors, ring switch, Back to
@@ -208,6 +208,39 @@ creates. It passed the runtime's device tests on an RTX 3050, but on the S24 (Xc
 froze the phone to a black screen. 0.5-xlipse14 removes it whole: the switch, its strings and
 both GPU patches. The setting's file a 0.5-xlipse13 left behind (`ios-fast-link`) is read by
 nothing now.
+
+## 0.7-xlipse15
+
+iDroid v0.7 merged in. The parts of it that make iOS faster on the Xclipse:
+
+| Change | From | Why |
+| --- | --- | --- |
+| Frames with no event to wait on go to the GPU's zero-copy display link | PR #1228 | backboardd's plain swaps no longer take the CPU's copy. |
+| A padded texture's copy syncs only the rows it uses | PR #1194 | Fewer whole-buffer syncs per frame. |
+| A copied buffer's uses are tracked in runs of sync chunks | `reims-vgpu/0021` | Less of a buffer is synced and copied in for each command buffer. |
+| Page reclamation is off the queue's completion lock; texture sizes are found faster | PRs #1039, #1028 | The GPU host's queue waits less. |
+| Frame-critical threads stay ahead in the hint session, capped at the platform's threads | PRs #1176, #1047 | The S24 keeps the display and render threads on fast cores. |
+| kevent and IPC take their locks less; sysctl names are found faster; `mach_absolute_time` has an assembly fast path | PRs #1251, #1247 | Less time in ikernel for every process. |
+| Refresh rate: Auto, 60 Hz or 30 Hz | PR #1288 | Replaces Xlipse's Steady 60 switch; 60 Hz at first, as Steady 60 was, and Auto where "Fastest" was chosen. |
+
+Also new from v0.7: iOS follows Android's languages, region, clock and appearance; a floating
+button for the guest quick actions; recent iOS crash reports in Settings; an option that keeps
+Android's navigation bar shown; Camera frames packed in fewer passes; fileports, `pidfd` and NECP
+in ikernel.
+
+Kept as Xlipse had them: the Xclipse-only start, Liquid Glass and full Motion at first, the
+XR10 shader blends and unordered raster order groups (`metal2vulkan/0042` to `0044`), the six
+compile threads (`reims-vgpu/0024`), the P/E-core QoS mapping (#512) and no guest jetsam (#508:
+`memorystatus_level` answers 80 as before). Left out: Turnip and its GPU driver order (Qualcomm),
+the two-subpass own inputs for single-colour passes (#890, Qualcomm's driver alone), and the
+notes for other GPUs.
+
+The parts that run inside iOS (the Metal bundle, the audio driver, the installer and DNS daemons)
+still come from iDroid's v0.5 APK: they are built with Xcode. The wire between the bundle and the
+host is unchanged, so they work with v0.7's host. Two v0.7 fixes live in the bundle and are not
+here: landscape backdrops (#976) and screen recording's IOSurface listeners (#1326). The network
+check (#1025) needs v0.7's installer daemon, so its Settings row is hidden. macOS draws on the CPU:
+v0.5's APK has no Mac bundle.
 
 ## Build
 

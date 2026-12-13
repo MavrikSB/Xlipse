@@ -27,11 +27,13 @@ class FrameHint {
   using MaxThreads = int (*)(void* manager);
 
  public:
+  enum class ThreadKind { kWindow, kFrame, kHost, kLibrary };
+
   struct Seams {
     std::vector<int32_t> (*threads)() = nullptr;
     int64_t (*now)() = nullptr;
     int32_t (*self)() = nullptr;
-    bool (*library_thread)(int32_t tid) = nullptr;
+    ThreadKind (*thread_kind)(int32_t tid) = nullptr;
     CreateSession create = nullptr;
     UpdateTarget update_target = nullptr;
     ReportActual report = nullptr;
@@ -71,12 +73,13 @@ class FrameHint {
   static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
   static constexpr int64_t kIdleGapNs = 250000000;
   static constexpr size_t kTimes = 256;
+  static constexpr size_t kMaxSessionThreads = 32;
 
   void defaults() {
     if (!seams_.threads) seams_.threads = &FrameHint::process_threads;
     if (!seams_.now) seams_.now = &FrameHint::now_ns;
     if (!seams_.self) seams_.self = &FrameHint::self_tid;
-    if (!seams_.library_thread) seams_.library_thread = &FrameHint::library_thread;
+    if (!seams_.thread_kind) seams_.thread_kind = &FrameHint::thread_kind;
   }
 
   static int64_t now_ns() {
@@ -87,15 +90,25 @@ class FrameHint {
 
   static int32_t self_tid() { return static_cast<int32_t>(syscall(SYS_gettid)); }
 
-  static bool library_thread(int32_t tid) {
+  static bool thread_comm(int32_t tid, char (&comm)[64]) {
     char path[48];
     snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
-    char comm[16] = {};
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     const ssize_t n = read(fd, comm, sizeof comm - 1);
     close(fd);
-    return n > 0 && strncmp(comm, "reims-vgpu", 10) == 0;
+    return n > 0;
+  }
+
+  static ThreadKind thread_kind(int32_t tid) {
+    char comm[64] = {};
+    if (!thread_comm(tid, comm)) return ThreadKind::kHost;
+    if (strncmp(comm, "reims-vgpu.wind", 15) == 0) return ThreadKind::kWindow;
+    if (strncmp(comm, "m2v-submit", 10) == 0 || strncmp(comm, "m2v-complete", 12) == 0 ||
+        strncmp(comm, "gpu-service", 11) == 0 || strncmp(comm, "display-link", 12) == 0)
+      return ThreadKind::kFrame;
+    if (strncmp(comm, "reims-vgpu", 10) == 0) return ThreadKind::kLibrary;
+    return ThreadKind::kHost;
   }
 
   bool load() {
@@ -141,7 +154,8 @@ class FrameHint {
   }
 
   std::vector<int32_t> preferred() const {
-    std::vector<int32_t> held_host, fresh_host, held_library, fresh_library;
+    std::vector<int32_t> held_window, fresh_window, held_frame, fresh_frame, held_host,
+        fresh_host, held_library, fresh_library;
     std::vector<int32_t> chosen;
     const int32_t self = seams_.self();
     for (int32_t tid : all_) {
@@ -150,12 +164,25 @@ class FrameHint {
         continue;
       }
       const bool held = std::binary_search(tids_.begin(), tids_.end(), tid);
-      if (seams_.library_thread(tid))
-        (held ? held_library : fresh_library).push_back(tid);
-      else
-        (held ? held_host : fresh_host).push_back(tid);
+      std::vector<int32_t>* list = nullptr;
+      switch (seams_.thread_kind(tid)) {
+        case ThreadKind::kWindow:
+          list = held ? &held_window : &fresh_window;
+          break;
+        case ThreadKind::kFrame:
+          list = held ? &held_frame : &fresh_frame;
+          break;
+        case ThreadKind::kLibrary:
+          list = held ? &held_library : &fresh_library;
+          break;
+        case ThreadKind::kHost:
+          list = held ? &held_host : &fresh_host;
+          break;
+      }
+      list->push_back(tid);
     }
-    for (const auto* list : {&held_host, &fresh_host, &held_library, &fresh_library})
+    for (const auto* list : {&held_window, &fresh_window, &held_frame, &fresh_frame, &held_host,
+                             &fresh_host, &held_library, &fresh_library})
       chosen.insert(chosen.end(), list->begin(), list->end());
     return chosen;
   }
@@ -186,17 +213,23 @@ class FrameHint {
     }
 
     size_t n = all_.size();
-    if (try_threads(all_, n)) return;
+    std::vector<int32_t> ranked;
+    if (n > kMaxSessionThreads) {
+      ranked = preferred();
+      n = kMaxSessionThreads;
+      if (try_threads(ranked, n)) return;
+    } else if (try_threads(all_, n)) return;
+    const size_t first = n;
     if (n > 1) {
+      if (ranked.empty()) ranked = preferred();
       const size_t cap = platform_limit();
-      const auto ranked = preferred();
       while (n > 1) {
         n = cap && cap < n ? cap : (n + 1) / 2;
         if (try_threads(ranked, n)) return;
       }
     }
     if (!session_) tids_.clear();
-    refused(all_.size());
+    refused(first);
   }
 
   void refused(size_t asked) {

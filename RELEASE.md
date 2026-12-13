@@ -1,29 +1,32 @@
-# Xlipse 0.5-xlipse14
+# Xlipse 0.7-xlipse15
 
-Liquid Glass is back as a choice, haptics feel more like an iPhone, and the experimental switch that could freeze 0.5-xlipse13 is gone.
+Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
 
-## What's new since 0.5-xlipse10
+## Faster
 
-- **Liquid Glass is on by default again.** iOS 27 looks the way it does on an iPhone. In Settings, "Liquid Glass" can be turned off: glass and blurs become solid tints (iOS's Reduce Transparency), which roughly halves the GPU work of iOS's window server and makes everything smoother.
-- **New "Motion" switch.** Full keeps iOS's zooms and parallax; Reduced turns them into fades (iOS's Reduce Motion) for a lighter load. Full by default.
-- **Haptics closer to an iPhone.** Sharp iOS taps play as crisp clicks and ticks, soft ones as the motor's softer low tick, and heavy soft taps as a fuller double tap, like iOS's heavy impact.
-- **Better logs for performance work.** The GPU host now writes its counters every 10 seconds, so shared logs show where each frame's time goes.
+- **Fewer copies per frame.** Frames that don't wait on an event go straight through the GPU's zero-copy display link, and textures and buffers sync only the parts they use.
+- **A quicker GPU host.** Its queue waits less, and the display and render threads stay on the fast cores.
+- **A lighter kernel.** Fewer lock waits in iOS's event and message handling, and a faster clock.
 
-## Fixes
+## New
 
-- **Removed "Fast pipeline linking" from 0.5-xlipse13.** With it on, the phone could freeze to a black screen. It is gone from Settings and from the GPU code, so it can no longer turn on. If you installed 0.5-xlipse13, update to this version.
+- **Refresh rate: Auto, 60 Hz or 30 Hz** (Settings). It replaces Steady 60 and starts at 60 Hz. Choose Auto for up to 120 Hz.
+- iOS follows Android's language, region, clock format and dark mode.
+- An optional floating button for iOS's quick actions.
+- Recent iOS app crashes listed in Settings.
+- An option that keeps Android's navigation bar shown.
+- Faster camera frames, and many smaller fixes from iDroid v0.7.
 
-## Tips for the smoothest iOS
+## Kept
 
-- Settings → Display → Interface size **346**. iOS then draws at 1038 px wide, which fits the S24's 1080-px screen, instead of 1170 px.
-- Keep **Xclipse GPU paths** off: on, iOS builds about five times as many GPU pipelines and stutters more.
-- The first visit to each screen can stutter once while its GPU pipelines are compiled; they are kept for every boot after.
+- Liquid Glass and Motion switches (on and full at first), iPhone-like haptics, and the Xclipse GPU fixes for Safari and Core Animation.
+- **Tip:** Settings → Display → Interface size 346 and Xclipse GPU paths off give the smoothest iOS.
 
 ## Install
 
-1. If your phone is stuck on a black screen from 0.5-xlipse13, hold the side button and volume down for about 10 seconds to restart it.
-2. Download `Xlipse-0.5-xlipse14.apk` below and install it from your file manager **before** opening Xlipse, since Xlipse starts iOS as soon as it opens.
-3. It updates Xlipse in place; iOS and your data stay.
+1. Download `Xlipse-0.7-xlipse15.apk` below and install it from your file manager.
+2. It updates Xlipse in place; iOS and your data stay.
+3. The first start after updating recompiles iOS's GPU pipelines once, so the first minute can stutter.
 
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
@@ -31,32 +34,35 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.5-xlipse14
+# Xlipse 0.7-xlipse15
 
-液态玻璃回归为可选项，触感反馈更接近 iPhone，0.5-xlipse13 中可能导致卡死的实验性开关已移除。
+Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
 
-## 自 0.5-xlipse10 以来的新功能
+## 更快
 
-- **液态玻璃默认重新开启。** iOS 27 的外观与 iPhone 相同。在设置中可以关闭“液态玻璃”：玻璃和模糊变为纯色（iOS 的“降低透明度”），可让 iOS 窗口服务器的 GPU 负担大约减半，整体更流畅。
-- **新增“动态效果”开关。** “完整”保留 iOS 的缩放和视差效果；“减弱”将其改为淡入淡出（iOS 的“减弱动态效果”），负担更轻。默认为“完整”。
-- **触感反馈更接近 iPhone。** iOS 中清脆的轻触表现为干脆的点击，柔和的轻触使用马达更柔和的低频振动，较重的柔和轻触则是更饱满的双击，类似 iOS 的重度冲击反馈。
-- **日志更适合性能分析。** GPU 主机现在每 10 秒写入一次计数，分享的日志能显示每一帧的时间花在哪里。
+- **每帧拷贝更少。** 无需等待事件的帧直接通过 GPU 的零拷贝显示链路输出，纹理和缓冲区只同步实际用到的部分。
+- **GPU 主机更快。** 队列等待更少，显示和渲染线程保持在高性能核心上。
+- **内核更轻。** iOS 的事件和消息处理中锁等待更少，时钟读取更快。
 
-## 修复
+## 新功能
 
-- **移除 0.5-xlipse13 中的“快速管线链接”。** 开启后手机可能卡死并黑屏。它已从设置和 GPU 代码中移除，不会再被开启。如果你安装了 0.5-xlipse13，请更新到此版本。
+- **刷新率：自动、60 Hz 或 30 Hz**（设置中）。它取代了“稳定 60”，默认 60 Hz。选择“自动”可达 120 Hz。
+- iOS 跟随 Android 的语言、地区、时间格式和深色模式。
+- 可选的 iOS 快捷操作悬浮按钮。
+- 在设置中列出最近的 iOS 应用崩溃。
+- 可让 Android 导航栏保持显示的选项。
+- 相机画面更快，以及来自 iDroid v0.7 的许多小修复。
 
-## 让 iOS 最流畅的建议
+## 保留
 
-- 设置 → 显示 → 界面尺寸设为 **346**。iOS 将以 1038 像素宽度绘制，正好适合 S24 的 1080 像素屏幕，而不是 1170 像素。
-- 保持 **Xclipse GPU 路径**关闭：开启后 iOS 会构建约五倍数量的 GPU 管线，卡顿更多。
-- 首次进入每个界面时可能会卡顿一次，因为需要编译其 GPU 管线；之后每次启动都会保留。
+- 液态玻璃和动态效果开关（默认开启、完整）、接近 iPhone 的触感反馈，以及针对 Safari 和 Core Animation 的 Xclipse GPU 修复。
+- **建议：** 设置 → 显示 → 界面尺寸 346，并保持 Xclipse GPU 路径关闭，iOS 最流畅。
 
 ## 安装
 
-1. 如果手机因 0.5-xlipse13 卡在黑屏，请同时按住侧边键和音量减键约 10 秒重启手机。
-2. 下载下方的 `Xlipse-0.5-xlipse14.apk`，并在打开 Xlipse **之前**通过文件管理器安装，因为 Xlipse 一打开就会启动 iOS。
-3. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
+1. 下载下方的 `Xlipse-0.7-xlipse15.apk`，通过文件管理器安装。
+2. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
+3. 更新后首次启动会重新编译一次 iOS 的 GPU 管线，所以第一分钟可能会卡顿。
 
 需要搭载 Exynos 芯片和 Xclipse GPU 的三星手机（Exynos 2200、2400/2400e、2500、2600）。在其他手机上 Xlipse 无法启动。
 

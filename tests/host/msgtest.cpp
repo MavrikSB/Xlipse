@@ -3,10 +3,12 @@
 #include <pthread.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 #include "../../kernel/commpage.h"
 #include "../../kernel/ipc.h"
@@ -34,11 +36,15 @@ void logf(const char* fmt, ...) {
   abort();
 }
 
-int create_host_thread(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*) {
-  return -1;
+int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*fn)(void*), void* arg) {
+  return pthread_create(t, attr, fn, arg);
 }
+static std::atomic<uint64_t> g_test_abs_time{0};
 namespace commpage {
-uint64_t absolute_time() { return 0; }
+uint64_t absolute_time() { return g_test_abs_time.load(std::memory_order_acquire); }
+}
+namespace memobj {
+void note_region(uint64_t, uint64_t) {}
 }
 namespace vm {
 int map_anon(uint64_t* addr, uint64_t size, uint64_t, uint32_t, int) {
@@ -67,6 +73,10 @@ void event_port_gone(uint64_t) {}
 namespace memobj {
 void port_gone(uint64_t) {}
 void task_gone(int) {}
+}
+namespace fileport {
+void collect() {}
+void port_gone(uint64_t) {}
 }
 namespace iosurface {
 void port_gone(uint32_t) {}
@@ -186,6 +196,113 @@ int main() {
           "late cleanup preserves the new task and its port");
     if (next >= 0) ipc::task_destroy(next, 102);
     check(ipc::pid_of_task(next) == -1, "current owner can retire task");
+  }
+
+  {
+    static std::atomic<int> batch_hits{0}, single_hits{0};
+    static std::atomic<uint64_t> last_cookie{0};
+    ipc::set_ready_batch_hook([](const uint64_t* cookies, int count) {
+      if (count > 0) last_cookie.store(cookies[count - 1], std::memory_order_release);
+      batch_hits.fetch_add(count, std::memory_order_release);
+    });
+    uint32_t pset = ipc::port_allocate(3);
+    uint32_t m1 = ipc::port_allocate(1);
+    uint32_t m2 = ipc::port_allocate(1);
+    ipc::port_insert_member(m1, pset);
+    ipc::port_insert_member(m2, pset);
+    ipc::set_ready_hook(pset, [](uint64_t) { single_hits.fetch_add(1, std::memory_order_release); },
+                        0xfeedfaceULL);
+
+    trap::Ctx ctx{};
+    for (uint32_t dest : {m1, m1, m2}) {
+      uint8_t msg[24] = {};
+      uint32_t bits = 20, sz = sizeof msg, id = 0x1111;
+      memcpy(msg, &bits, 4);
+      memcpy(msg + 4, &sz, 4);
+      memcpy(msg + 8, &dest, 4);
+      memcpy(msg + 20, &id, 4);
+      ipc::MsgArgs a{};
+      a.options = 1;
+      a.bits = bits;
+      a.send_size = sz;
+      a.remote = dest;
+      a.id = id;
+      a.buf = reinterpret_cast<uint64_t>(msg);
+      check(ipc::mach_msg(ctx, a) == ipc::MACH_MSG_SUCCESS, "send to pset member");
+    }
+    for (int w = 0; w < 50 && batch_hits.load(std::memory_order_acquire) == 0; ++w) usleep(2000);
+    check(batch_hits.load(std::memory_order_acquire) >= 1 &&
+              last_cookie.load(std::memory_order_acquire) == 0xfeedfaceULL,
+          "batch ready hook delivered port-set readiness");
+    check(single_hits.load(std::memory_order_acquire) == 0,
+          "single ready hook unused while a batch hook is set");
+
+    uint8_t rcv[64] = {};
+    uint32_t osz = 0, omember = 0;
+    bool omore = false;
+    check(ipc::receive_into(pset, 2, reinterpret_cast<uint64_t>(rcv), sizeof rcv, &osz, &omember,
+                            &omore) == 0 &&
+              omember == m1 && omore,
+          "receive_into reports first member and remaining queue state");
+    check(ipc::receive_into(pset, 2, reinterpret_cast<uint64_t>(rcv), sizeof rcv, &osz, &omember,
+                            &omore) == 0 &&
+              omember == m1 && omore,
+          "receive_into reports second member and remaining queue state");
+    check(ipc::receive_into(pset, 2, reinterpret_cast<uint64_t>(rcv), sizeof rcv, &osz, &omember,
+                            &omore) == 0 &&
+              omember == m2 && !omore,
+          "receive_into reports final member and drained state");
+    ipc::clear_ready_hook(pset);
+  }
+
+  {
+    constexpr uint64_t kHz = 24000000ull;
+    auto mono_ms = []() {
+      struct timespec ts;
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      return static_cast<uint64_t>(ts.tv_sec) * 1000ull + static_cast<uint64_t>(ts.tv_nsec) / 1000000ull;
+    };
+    uint32_t t1 = ipc::mk_timer_create();
+    uint32_t t2 = ipc::mk_timer_create();
+    check(t1 != 0 && t2 != 0, "create mk_timers");
+
+    g_test_abs_time.store(100 * kHz, std::memory_order_release);
+    check(ipc::mk_timer_arm(t1, 160 * kHz) == 0, "arm long timer before suspend");
+    usleep(20000);
+    g_test_abs_time.store(220 * kHz, std::memory_order_release);
+    check(ipc::mk_timer_arm(t2, 220 * kHz + kHz / 100) == 0, "arm short timer after full suspend");
+    usleep(15000);
+    g_test_abs_time.store(220 * kHz + kHz / 50, std::memory_order_release);
+    bool fired = false;
+    for (int w = 0; w < 100; ++w) {
+      uint32_t sz = 0;
+      if (ipc::peek(t2, &sz) && sz > 0) { fired = true; break; }
+      usleep(5000);
+    }
+    check(fired, "short timer after suspend fires promptly despite stale deadline");
+    uint8_t drain[128];
+    uint32_t osz = 0;
+    ipc::receive_into(t1, 2 | 0x100 , reinterpret_cast<uint64_t>(drain), sizeof drain, &osz);
+    ipc::receive_into(t2, 2 | 0x100 , reinterpret_cast<uint64_t>(drain), sizeof drain, &osz);
+
+    g_test_abs_time.store(300 * kHz, std::memory_order_release);
+    check(ipc::mk_timer_arm(t1, 300 * kHz + (kHz / 5)) == 0, "arm 200ms timer before partial suspend");
+    usleep(20000);
+    uint64_t t_arm = mono_ms();
+    g_test_abs_time.store(300 * kHz + (kHz * 150 / 1000), std::memory_order_release);
+    check(ipc::mk_timer_arm(t2, 300 * kHz + (kHz * 230 / 1000)) == 0, "arm timer after partial suspend");
+    usleep(85000);
+    g_test_abs_time.store(300 * kHz + (kHz * 235 / 1000), std::memory_order_release);
+    fired = false;
+    for (int w = 0; w < 40; ++w) {
+      uint32_t sz = 0;
+      if (ipc::peek(t2, &sz) && sz > 0) { fired = true; break; }
+      usleep(2000);
+    }
+    uint64_t elapsed_ms = mono_ms() - t_arm;
+    check(fired && elapsed_ms < 160, "partial-suspend skew wakes on CLOCK_MONOTONIC bound");
+    ipc::mk_timer_destroy(t1);
+    ipc::mk_timer_destroy(t2);
   }
 
   if (failures) {

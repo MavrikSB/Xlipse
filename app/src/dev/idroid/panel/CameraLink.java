@@ -4,6 +4,7 @@ package dev.idroid.panel;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.*;
@@ -47,9 +48,11 @@ final class CameraLink implements Closeable {
     private static final class Client {
         final LocalSocket socket;
         final boolean front;
-        Client(LocalSocket socket, boolean front) {
+        final boolean wide;
+        Client(LocalSocket socket, boolean front, boolean wide) {
             this.socket = socket;
             this.front = front;
+            this.wide = wide;
         }
     }
 
@@ -64,6 +67,8 @@ final class CameraLink implements Closeable {
     private ImageReader stillReader;
     private CameraCaptureSession session;
     private Integer cameraRotation;
+    private Float zoomRatio;
+    static final String ULTRA_WIDE = "Back Ultra Wide Camera";
     private boolean previewShot;
     private int copyRotation;
 
@@ -102,9 +107,9 @@ final class CameraLink implements Closeable {
             if (socket.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
             socket.setSoTimeout(5000);
             int mode = socket.getInputStream().read();
-            if (mode != 5 && mode != 7) return;
+            if (mode != 5 && mode != 6 && mode != 7) return;
             socket.setSoTimeout(0);
-            client = new Client(socket, mode == 7);
+            client = new Client(socket, mode == 7, mode == 6);
             Client previous;
             synchronized (this) {
                 if (closed) return;
@@ -156,6 +161,8 @@ final class CameraLink implements Closeable {
                 if (!Integer.valueOf(facing).equals(info.get(CameraCharacteristics.LENS_FACING))) continue;
                 Size[] sizes = yuvSizes(info);
                 if (sizes == null || stillSize(activity, info, sizes) == null) continue;
+                Float zoom = client.wide ? widestZoom(info) : null;
+                if (client.wide && zoom == null) continue;
                 Integer mount = info.get(CameraCharacteristics.SENSOR_ORIENTATION);
                 int degrees = mount == null ? 0 : (mount + 270) % 360;
                 Integer rotation = scalerRotation(info, degrees);
@@ -166,6 +173,7 @@ final class CameraLink implements Closeable {
                         if (current != client || closed) { device.close(); return; }
                         camera = device;
                         cameraRotation = rotation;
+                        zoomRatio = zoom;
                         copyRotation = softwareRotation;
                         startPreview(client, sizes, info);
                     }
@@ -215,7 +223,20 @@ final class CameraLink implements Closeable {
                           Math.min(1080, Math.min(w, h)));
     }
 
+    private static boolean constrainedMemory(Context context) {
+        ActivityManager am = context.getSystemService(ActivityManager.class);
+        if (am == null) return false;
+        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo(info);
+        return info.totalMem > 0 && info.totalMem <= 9L * 1024 * 1024 * 1024;
+    }
+
     private static Size stillSize(Context context, CameraCharacteristics info, Size[] sizes) {
+        if (constrainedMemory(context)) {
+            Size preview = previewSize(context, sizes);
+            if (preview != null) return preview;
+            return selectSmallestSize(sizes, 4096, 3072);
+        }
         int[] caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
         if (caps != null) {
             for (int cap : caps)
@@ -223,6 +244,22 @@ final class CameraLink implements Closeable {
                     return selectSize(sizes, 4096, 3072);
         }
         return previewSize(context, sizes);
+    }
+
+    static Size selectSmallestSize(Size[] sizes, int maxLongSide, int maxShortSide) {
+        Size best = null;
+        long bestArea = Long.MAX_VALUE;
+        for (Size size : sizes) {
+            int w = size.getWidth(), h = size.getHeight();
+            long longSide = Math.max(w, h), shortSide = Math.min(w, h);
+            if (((w | h) & 1) != 0 || longSide > maxLongSide || shortSide > maxShortSide) continue;
+            long area = (long) w * h;
+            if (area < bestArea) {
+                best = size;
+                bestArea = area;
+            }
+        }
+        return best;
     }
 
     static Size selectSize(Size[] sizes, int maxLongSide, int maxShortSide) {
@@ -243,7 +280,18 @@ final class CameraLink implements Closeable {
         return best;
     }
 
+    static Float widestZoom(CameraCharacteristics info) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null;
+        android.util.Range<Float> range = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        if (range == null || range.getLower() == null || range.getLower() >= 0.95f) return null;
+        return range.getLower();
+    }
+
     static JSONObject capabilities(Context context) throws CameraAccessException, JSONException {
+        return capabilities(context, false);
+    }
+
+    static JSONObject capabilities(Context context, boolean noUltraWide) throws CameraAccessException, JSONException {
         CameraManager manager = context.getSystemService(CameraManager.class);
         JSONObject lenses = new JSONObject();
         if (manager == null) return lenses;
@@ -271,8 +319,45 @@ final class CameraLink implements Closeable {
             Float focus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
             if (focus != null) lens.put("hasAutoFocus", focus > 0);
             lenses.put(name, lens);
+            Float zoom = facing == CameraCharacteristics.LENS_FACING_BACK && !noUltraWide ? widestZoom(info) : null;
+            if (zoom != null && !lenses.has(ULTRA_WIDE)) {
+                JSONObject wide = new JSONObject();
+                wide.put("width", still.getWidth()).put("height", still.getHeight());
+                if (focal != null && focal.length > 0) wide.put("FocalLength", focal[0] * zoom);
+                CameraCharacteristics ultra = widestPhysical(manager, info);
+                if (ultra != null) {
+                    float[] uApertures = ultra.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
+                    SizeF uPhysical = ultra.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                    Size uPixels = ultra.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+                    Float uFocus = ultra.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+                    if (uPhysical != null && uPixels != null && uPixels.getWidth() > 0)
+                        wide.put("PixelSize", 1000.0 * uPhysical.getWidth() / uPixels.getWidth());
+                    if (uApertures != null && uApertures.length > 0) wide.put("LensFNumber", uApertures[0]);
+                    if (uFocus != null) wide.put("hasAutoFocus", uFocus > 0);
+                }
+                lenses.put(ULTRA_WIDE, wide);
+            }
         }
         return lenses;
+    }
+
+    private static CameraCharacteristics widestPhysical(CameraManager manager, CameraCharacteristics logical) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null;
+        float[] own = logical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        float best = own != null && own.length > 0 ? own[0] : Float.MAX_VALUE;
+        CameraCharacteristics widest = null;
+        for (String id : logical.getPhysicalCameraIds()) {
+            try {
+                CameraCharacteristics c = manager.getCameraCharacteristics(id);
+                float[] f = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                if (f != null && f.length > 0 && f[0] < best) {
+                    best = f[0];
+                    widest = c;
+                }
+            } catch (CameraAccessException | IllegalArgumentException e) {
+            }
+        }
+        return widest;
     }
 
     private static Integer scalerRotation(CameraCharacteristics info, int degrees) {
@@ -289,6 +374,8 @@ final class CameraLink implements Closeable {
         CaptureRequest.Builder builder = camera.createCaptureRequest(template);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cameraRotation != null)
             builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, cameraRotation);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
+            builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
         builder.addTarget(target);
         return builder.build();
     }
@@ -351,10 +438,11 @@ final class CameraLink implements Closeable {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
         int payload = 1 + Long.BYTES;
         byte[] frame = new byte[payload + width * height * 3 / 2];
-        byte[] row = new byte[width];
+        CameraYuv yuv = new CameraYuv(width, height, rotation);
         frame[0] = (byte) tag;
         ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
-        ImageReader images = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 3);
+        int maxImages = tag == 1 ? 2 : 3;
+        ImageReader images = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, maxImages);
         images.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
             private boolean sending;
 
@@ -365,9 +453,11 @@ final class CameraLink implements Closeable {
                     if (image == null || sending) return;
                     header.putLong(1, image.getTimestamp());
                     Image.Plane[] planes = image.getPlanes();
-                    copyPlane(planes[0], frame, payload, width, height, 1, row, rotation);
-                    copyPlane(planes[1], frame, payload + width * height, width / 2, height / 2, 2, row, rotation);
-                    copyPlane(planes[2], frame, payload + width * height + 1, width / 2, height / 2, 2, row, rotation);
+                    Image.Plane y = planes[0], u = planes[1], v = planes[2];
+                    yuv.copy(frame, payload,
+                            y.getBuffer(), y.getRowStride(), y.getPixelStride(),
+                            u.getBuffer(), u.getRowStride(), u.getPixelStride(),
+                            v.getBuffer(), v.getRowStride(), v.getPixelStride());
                     if (tag == 0) {
                         frame[0] = (byte) (previewShot ? 1 : 0);
                         previewShot = false;
@@ -399,43 +489,6 @@ final class CameraLink implements Closeable {
                 }
             }, handler);
         } catch (CameraAccessException | IllegalStateException e) { disconnect(client.socket); }
-    }
-
-    private static void copyPlane(Image.Plane plane, byte[] frame, int offset, int width,
-                                  int height, int step, byte[] rowBuffer, int rotation) {
-        ByteBuffer data = plane.getBuffer();
-        int first = data.position(), stride = plane.getPixelStride();
-        int rowStep = width * step, columnStep = step;
-        switch (rotation) {
-            case 90:
-                offset += (height - 1) * step;
-                rowStep = -step;
-                columnStep = height * step;
-                break;
-            case 180:
-                offset += (width * height - 1) * step;
-                rowStep = -width * step;
-                columnStep = -step;
-                break;
-            case 270:
-                offset += (width - 1) * height * step;
-                rowStep = step;
-                columnStep = -height * step;
-                break;
-        }
-        for (int y = 0; y < height; y++) {
-            int row = first + y * plane.getRowStride();
-            data.position(row);
-            if (rotation == 0 && step == 1 && stride == 1) {
-                data.get(frame, offset, width);
-            } else if ((width - 1) * stride < rowBuffer.length) {
-                data.get(rowBuffer, 0, (width - 1) * stride + 1);
-                for (int x = 0; x < width; x++) frame[offset + columnStep * x] = rowBuffer[stride * x];
-            } else {
-                for (int x = 0; x < width; x++) frame[offset + columnStep * x] = data.get(row + stride * x);
-            }
-            offset += rowStep;
-        }
     }
 
     private void releaseCameraIf(Client owner) {

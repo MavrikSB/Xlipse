@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	apfs "github.com/blacktop/go-apfs"
 	"github.com/blacktop/go-apfs/types"
@@ -59,9 +60,22 @@ func openImageSource(path string, source io.ReaderAt, size int64) (*image, error
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		img.source, img.size = r, r.Size()
+		img.source, img.size = archiveReader{r, path}, r.Size()
 	}
 	return img, nil
+}
+
+type archiveReader struct {
+	io.ReaderAt
+	path string
+}
+
+func (r archiveReader) ReadAt(p []byte, off int64) (int, error) {
+	n, err := r.ReaderAt.ReadAt(p, off)
+	if err != nil && err != io.EOF {
+		err = fmt.Errorf("%s: %w", r.path, err)
+	}
+	return n, err
 }
 
 func (img *image) reader() (*apfs.Reader, error) {
@@ -143,14 +157,32 @@ func ls(args []string) error {
 type fileJob struct {
 	id        uint64
 	path, rel string
+	first     *fileTarget
+}
+
+type fileTarget struct {
+	path string
+	once sync.Once
+	err  error
+}
+
+type entryFilter func(dir string, entries []apfs.Entry) []apfs.Entry
+
+type extractOptions struct {
+	filter     entryFilter
+	afterWrite func(path string) error
+}
+
+type volumeReader interface {
+	ReadDirID(id uint64) ([]apfs.Entry, error)
+	OpenFileID(id uint64) (*apfs.File, error)
+	Readlink(id uint64) (string, error)
 }
 
 type extractor struct {
-	img   *image
-	skip  func(rel string) bool
+	extractOptions
 	jobs  chan fileJob
-	first map[uint64]string
-	links [][2]string
+	first map[uint64]*fileTarget
 	dirs  []dirMode
 	files atomic.Int64
 	bytes atomic.Int64
@@ -161,7 +193,7 @@ type dirMode struct {
 	mode fs.FileMode
 }
 
-func extract(img *image, from, dest string, skip func(string) bool, progress func(files, bytes int64)) error {
+func extract(img *image, from, dest string, opts extractOptions, progress func(files, bytes int64)) error {
 	walker, err := img.reader()
 	if err != nil {
 		return err
@@ -173,10 +205,13 @@ func extract(img *image, from, dest string, skip func(string) bool, progress fun
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
-	e := &extractor{img: img, skip: skip, jobs: make(chan fileJob, 4096), first: map[uint64]string{}}
+	oldMask := syscall.Umask(extractMask)
+	defer syscall.Umask(oldMask)
+	e := &extractor{extractOptions: opts, jobs: make(chan fileJob, 4096), first: map[uint64]*fileTarget{}}
 	done := make(chan struct{})
+	var reporter sync.WaitGroup
 	if progress != nil {
-		go func() {
+		reporter.Go(func() {
 			for {
 				select {
 				case <-done:
@@ -185,7 +220,7 @@ func extract(img *image, from, dest string, skip func(string) bool, progress fun
 					progress(e.files.Load(), e.bytes.Load())
 				}
 			}
-		}()
+		})
 	}
 
 	var wg sync.WaitGroup
@@ -214,7 +249,7 @@ func extract(img *image, from, dest string, skip func(string) bool, progress fun
 					continue
 				default:
 				}
-				if err := e.file(r, buf, job); err != nil {
+				if err := e.unpack(r, buf, job); err != nil {
 					fail(err)
 				}
 			}
@@ -231,12 +266,13 @@ func extract(img *image, from, dest string, skip func(string) bool, progress fun
 	}
 	close(done)
 	if progress != nil {
+		reporter.Wait()
 		progress(e.files.Load(), e.bytes.Load())
 	}
 	return failure
 }
 
-func (e *extractor) dir(r *apfs.Reader, id uint64, dest, rel string, stop <-chan struct{}) error {
+func (e *extractor) dir(r volumeReader, id uint64, dest, rel string, stop <-chan struct{}) error {
 	select {
 	case <-stop:
 		return nil
@@ -246,13 +282,25 @@ func (e *extractor) dir(r *apfs.Reader, id uint64, dest, rel string, stop <-chan
 	if err != nil {
 		return fmt.Errorf("%s: %w", rel, err)
 	}
+	if e.filter != nil {
+		entries = e.filter(rel, entries)
+	}
+	if rel != "" {
+		if len(entries) == 0 {
+			select {
+			case e.jobs <- fileJob{id: id, path: dest, rel: rel}:
+			case <-stop:
+			}
+			return nil
+		}
+		if err := e.mkdir(r, id, dest, false); err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+	}
 	for _, ent := range entries {
 		childRel := ent.Name
 		if rel != "" {
 			childRel = rel + "/" + ent.Name
-		}
-		if e.skip != nil && e.skip(childRel) {
-			continue
 		}
 		if strings.ContainsAny(ent.Name, "/\x00") || ent.Name == "." || ent.Name == ".." {
 			return fmt.Errorf("unsafe name %q in %s", ent.Name, rel)
@@ -260,14 +308,6 @@ func (e *extractor) dir(r *apfs.Reader, id uint64, dest, rel string, stop <-chan
 		path := filepath.Join(dest, ent.Name)
 		switch ent.Type {
 		case uint16(types.DT_DIR):
-			f, err := r.OpenFileID(ent.ID)
-			if err != nil {
-				return fmt.Errorf("%s: %w", childRel, err)
-			}
-			if err := os.Mkdir(path, 0o755); err != nil && !os.IsExist(err) {
-				return err
-			}
-			e.dirs = append(e.dirs, dirMode{path, unixMode(f.Mode) | 0o700})
 			if err := e.dir(r, ent.ID, path, childRel, stop); err != nil {
 				return err
 			}
@@ -281,13 +321,13 @@ func (e *extractor) dir(r *apfs.Reader, id uint64, dest, rel string, stop <-chan
 				return err
 			}
 		case uint16(types.DT_REG):
-			if first, ok := e.first[ent.ID]; ok {
-				e.links = append(e.links, [2]string{first, path})
-				continue
+			first := e.first[ent.ID]
+			if first == nil {
+				first = &fileTarget{path: path}
+				e.first[ent.ID] = first
 			}
-			e.first[ent.ID] = path
 			select {
-			case e.jobs <- fileJob{ent.ID, path, childRel}:
+			case e.jobs <- fileJob{ent.ID, path, childRel, first}:
 			case <-stop:
 				return nil
 			}
@@ -297,20 +337,85 @@ func (e *extractor) dir(r *apfs.Reader, id uint64, dest, rel string, stop <-chan
 	return nil
 }
 
-func (e *extractor) file(r *apfs.Reader, buf []byte, job fileJob) error {
-	f, err := r.OpenFileID(job.id)
+const extractMask = 0o022
+
+func (e *extractor) mkdir(r volumeReader, id uint64, path string, empty bool) error {
+	f, err := r.OpenFileID(id)
 	if err != nil {
-		return fmt.Errorf("%s: %w", job.rel, err)
+		return err
 	}
-	out, err := os.OpenFile(job.path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	mode := unixMode(f.Mode) | 0o700
+	err = os.Mkdir(path, mode)
+	if err != nil && !os.IsExist(err) {
+		return err
+	}
+	if err != nil || mode&extractMask != 0 {
+		if empty {
+			return os.Chmod(path, mode)
+		}
+		e.dirs = append(e.dirs, dirMode{path, mode})
+	}
+	return nil
+}
+
+func (e *extractor) unpack(r volumeReader, buf []byte, job fileJob) error {
+	first := job.first
+	if first == nil {
+		return e.mkdir(r, job.id, job.path, true)
+	}
+	first.once.Do(func() {
+		first.err = e.file(r, buf, job.id, first.path)
+		if first.err == nil && e.afterWrite != nil {
+			first.err = e.afterWrite(first.path)
+		}
+	})
+	if first.err != nil {
+		return fmt.Errorf("%s: %w", job.rel, first.err)
+	}
+	if job.path != first.path {
+		return linkOrCopy(first.path, job.path)
+	}
+	return nil
+}
+
+func linkOrCopy(from, to string) error {
+	err := os.Link(from, to)
+	if err == nil {
+		return nil
+	}
+	if removeErr := os.Remove(to); removeErr != nil && !os.IsNotExist(removeErr) {
+		return removeErr
+	}
+	if os.IsExist(err) && os.Link(from, to) == nil {
+		return nil
+	}
+	return copyFile(from, to)
+}
+
+func (e *extractor) file(r volumeReader, buf []byte, id uint64, path string) error {
+	f, err := r.OpenFileID(id)
+	if err != nil {
+		return err
+	}
+	mode := unixMode(f.Mode) | 0o600
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	existing := os.IsExist(err)
+	if existing {
+		out, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	}
 	if err != nil {
 		return err
 	}
 	for off := int64(0); off < f.Size; {
 		n := min(int64(len(buf)), f.Size-off)
-		if _, err := f.ReadAt(buf[:n], off); err != nil && err != io.EOF {
+		got, err := f.ReadAt(buf[:n], off)
+		if err != nil && err != io.EOF {
 			out.Close()
-			return fmt.Errorf("%s: %w", job.rel, err)
+			return err
+		}
+		if int64(got) != n {
+			out.Close()
+			return io.ErrUnexpectedEOF
 		}
 		if _, err := out.Write(buf[:n]); err != nil {
 			out.Close()
@@ -319,10 +424,13 @@ func (e *extractor) file(r *apfs.Reader, buf []byte, job fileJob) error {
 		off += n
 		e.bytes.Add(n)
 	}
-	if err := out.Close(); err != nil {
-		return err
+	if existing || mode&extractMask != 0 {
+		if err := out.Chmod(mode); err != nil {
+			out.Close()
+			return err
+		}
 	}
-	if err := os.Chmod(job.path, unixMode(f.Mode)|0o600); err != nil {
+	if err := out.Close(); err != nil {
 		return err
 	}
 	e.files.Add(1)
@@ -330,14 +438,6 @@ func (e *extractor) file(r *apfs.Reader, buf []byte, job fileJob) error {
 }
 
 func (e *extractor) finish() error {
-	for _, l := range e.links {
-		os.Remove(l[1])
-		if err := os.Link(l[0], l[1]); err != nil {
-			if err := copyFile(l[0], l[1]); err != nil {
-				return err
-			}
-		}
-	}
 	for i := len(e.dirs) - 1; i >= 0; i-- {
 		if err := os.Chmod(e.dirs[i].path, e.dirs[i].mode); err != nil {
 			return err
@@ -363,7 +463,7 @@ func extractCmd(args []string) error {
 	if len(args) > 2 {
 		from = args[2]
 	}
-	return extract(img, from, args[1], nil, func(files, bytes int64) {
+	return extract(img, from, args[1], extractOptions{}, func(files, bytes int64) {
 		fmt.Printf("progress %d files %d bytes\n", files, bytes)
 	})
 }

@@ -304,13 +304,15 @@ final class Gpu {
                 f.getParentFile().mkdirs();
                 try (InputStream in = apk.getInputStream(e)) {
                     byte[] bytes = readAll(in);
-                    if (f.exists() && f.length() == bytes.length && java.util.Arrays.equals(bytes, readAll(f))) continue;
-                    File fresh = new File(f.getPath() + ".new");
-                    try (OutputStream out = new FileOutputStream(fresh)) {
-                        out.write(bytes);
+                    if (!f.exists() || f.length() != bytes.length || !java.util.Arrays.equals(bytes, readAll(f))) {
+                        File fresh = new File(f.getPath() + ".new");
+                        try (OutputStream out = new FileOutputStream(fresh)) {
+                            out.write(bytes);
+                        }
+                        if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
                     }
-                    if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
                 }
+                GuestFiles.readableByAll(to, f);
             }
         }
         return any;

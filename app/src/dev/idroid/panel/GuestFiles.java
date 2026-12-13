@@ -266,19 +266,30 @@ final class GuestFiles {
                 try (InputStream in = apk.getInputStream(e)) {
                     bytes = readAll(in);
                 }
-                if (f.exists() && f.length() == bytes.length && Arrays.equals(bytes, readAll(f))) continue;
-                File fresh = new File(f.getPath() + ".new");
-                try (OutputStream out = new FileOutputStream(fresh)) {
-                    out.write(bytes);
+                if (!f.exists() || f.length() != bytes.length || !Arrays.equals(bytes, readAll(f))) {
+                    File fresh = new File(f.getPath() + ".new");
+                    try (OutputStream out = new FileOutputStream(fresh)) {
+                        out.write(bytes);
+                    }
+                    if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
                 }
-                if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
                 f.setExecutable(true, false);
+                readableByAll(to, f);
             }
         } catch (IOException e) {
             Log.w(TAG, "cannot install " + prefix, e);
             return 0;
         }
         return files;
+    }
+
+    static void readableByAll(File top, File f) {
+        f.setReadable(true, false);
+        for (File d = f.getParentFile(); d != null; d = d.getParentFile()) {
+            d.setReadable(true, false);
+            d.setExecutable(true, false);
+            if (d.equals(top)) break;
+        }
     }
 
     private static byte[] readAll(InputStream in) throws IOException {

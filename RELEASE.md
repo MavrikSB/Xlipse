@@ -1,10 +1,10 @@
-# Xlipse 0.7-xlipse16
+# Xlipse 0.7-xlipse17
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
 
 ## Fixed
 
-- **Dark screen, red icons and no wallpaper after updating to 0.7-xlipse15.** 0.7-xlipse15 sent frames that iOS draws on the CPU to the GPU's display, which refused them. They go to the CPU display again, as in 0.5-xlipse14.
+- **Dark screen, red icons and no wallpaper after updating to 0.7-xlipse15.** iOS couldn't read Xlipse's GPU driver, so it drew everything without the GPU. Xlipse now installs the driver (and the audio driver) readable for iOS, and fixes the copy already on your phone at the next start.
 
 ## Faster
 
@@ -28,7 +28,7 @@ Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an
 
 ## Install
 
-1. Download `Xlipse-0.7-xlipse16.apk` below and install it from your file manager.
+1. Download `Xlipse-0.7-xlipse17.apk` below and install it from your file manager.
 2. It updates Xlipse in place; iOS and your data stay.
 3. The first start after updating recompiles iOS's GPU pipelines once, so the first minute can stutter.
 
@@ -38,13 +38,13 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse16
+# Xlipse 0.7-xlipse17
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
 
 ## 修复
 
-- **更新到 0.7-xlipse15 后屏幕变暗、图标变红、没有壁纸。** 0.7-xlipse15 把 iOS 用 CPU 绘制的帧送到了 GPU 的显示输出，而 GPU 拒绝了这些帧。现在它们和 0.5-xlipse14 一样，重新走 CPU 显示。
+- **更新到 0.7-xlipse15 后屏幕变暗、图标变红、没有壁纸。** iOS 无法读取 Xlipse 的 GPU 驱动，于是全部改用 CPU 绘制。现在 Xlipse 会以 iOS 可读取的权限安装该驱动（以及音频驱动），并在下次启动时修复手机上已有的副本。
 
 ## 更快
 
@@ -68,7 +68,7 @@ Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse 
 
 ## 安装
 
-1. 下载下方的 `Xlipse-0.7-xlipse16.apk`，通过文件管理器安装。
+1. 下载下方的 `Xlipse-0.7-xlipse17.apk`，通过文件管理器安装。
 2. 它会就地更新 Xlipse，iOS 和你的数据都会保留。
 3. 更新后首次启动会重新编译一次 iOS 的 GPU 管线，所以第一分钟可能会卡顿。
 

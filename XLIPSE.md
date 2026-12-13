@@ -241,15 +241,20 @@ here: landscape backdrops (#976) and screen recording's IOSurface listeners (#13
 check (#1025) needs v0.7's installer daemon, so its Settings row is hidden. macOS draws on the CPU:
 v0.5's APK has no Mac bundle.
 
-## 0.7-xlipse16
+## 0.7-xlipse16 and 0.7-xlipse17
 
-0.7-xlipse15 sent every swap with no event to wait on to the GPU host's display link (PR #1228).
-Only a process that draws on the CPU swaps like that, and on the S24 the host refused those
-frames (`the present of surface N was answered 3` in `gpu-host.log`, hundreds a minute). A boot
-where iOS came up without its Metal device then showed a dark screen with red icons and no
-wallpaper. ikernel's swaps are back to what 0.5-xlipse14 did: a swap with no event goes to the
-CPU's panel, and only a process that already shows swaps through events queues it. The host's
-side of #1228 stays: it answers a refused present at once instead of after 50 ms.
+After 0.7-xlipse15 iOS came up with no Metal device: a dark screen, red icons and no wallpaper.
+iDroid v0.7 (#887) made ikernel answer `access()` from the guest's owner and mode bits, as XNU
+does. The app wrote the Metal bundle and the audio driver with Android's default mode (0600 files,
+0700 folders), and a file under `/System` is root's in iOS, so backboardd (user mobile) was told
+it may not read `reims-graphics.bundle` and Metal gave up. 0.7-xlipse17 installs them readable by
+every user (0644 or 0755, folders 0755), as on an iPhone, and puts right the files an earlier
+version left, at the next start.
+
+0.7-xlipse16 also sent swaps with no event to wait on back to the CPU's panel, as 0.5-xlipse14
+did, instead of the GPU host's display link (PR #1228), which refused them on the S24 when iOS
+drew on the CPU. That stays. The host's side of #1228 stays too: it answers a refused present at
+once instead of after 50 ms.
 
 ## Build
 

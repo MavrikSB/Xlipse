@@ -10,6 +10,8 @@ if you have something new about it, add it with your logs.
 - **Wi-Fi shows off** unless you allow Settings → **iOS Wi-Fi scan permission** (precise
   location) and restart iOS; then iOS shows Android's Wi-Fi network. iOS cannot join or change
   networks itself.
+- **The lock screen asks for a passcode** that was never set (Settings → Lock screen at start,
+  off by default); any code opens it.
 - **Android's navigation gestures** take swipes that start at the very bottom or top edge. Use
   **Home** in the quick actions (Settings → Quick actions button), the Back gesture from the right
   edge, or keep Android's navigation bar shown (Settings).

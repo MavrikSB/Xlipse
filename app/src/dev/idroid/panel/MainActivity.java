@@ -490,6 +490,7 @@ public final class MainActivity extends Activity {
         sound = startSound;
         new Thread(() -> {
             boolean first = Setup.firstBoot(app);
+            panel.handOffEarly(!first && Device.current(app).ios());
             BootStats previous = Kernel.stats;
             Kernel.State state = Kernel.boot(app);
             BootStats current = Kernel.stats;

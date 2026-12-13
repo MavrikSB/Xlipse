@@ -262,4 +262,8 @@
     <string name="boot_auto">Starting %1$s in %2$d s</string>
     <string name="boot_pick">Tap a system to start it.</string>
     <string name="boot_last">Last used</string>
+    <string name="boot_settings">Settings</string>
+    <string name="settings_lock_screen">Lock screen at start</string>
+    <string name="settings_lock_screen_on">iOS starts on its lock screen. For now iOS asks for a passcode there: any code opens it. Auto-Lock is set to Never.</string>
+    <string name="settings_lock_screen_off">iOS starts on the Home Screen and never locks</string>
 </resources>

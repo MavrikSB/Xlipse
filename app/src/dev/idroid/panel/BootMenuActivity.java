@@ -36,7 +36,7 @@ public final class BootMenuActivity extends Activity {
         Intent launch = from.getIntent();
         if (saved != null || launch == null || !Intent.ACTION_MAIN.equals(launch.getAction())
                 || launch.getBooleanExtra(CHOSEN, false) || Kernel.started()) return false;
-        if (installed(from).size() < 2) return false;
+        if (installed(from).isEmpty()) return false;
         from.startActivity(new Intent(from, BootMenuActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         from.finish();
@@ -75,6 +75,15 @@ public final class BootMenuActivity extends Activity {
         countdown = ui.label(body, "", 15, ui.textSecondary);
         countdown.setPadding(0, ui.dp(8), 0, ui.dp(24));
         for (Device d : systems) body.addView(option(d), optionParams());
+        TextView settings = ui.label(body, getString(R.string.boot_settings), 16, ui.accent);
+        settings.setGravity(Gravity.CENTER);
+        settings.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        settings.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff), null,
+                new android.graphics.drawable.ColorDrawable(0xffffffff)));
+        settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        LinearLayout.LayoutParams sp = optionParams();
+        sp.topMargin = ui.dp(12);
+        settings.setLayoutParams(sp);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(ui.bg);
         scroll.setFillViewport(true);

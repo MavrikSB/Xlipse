@@ -203,6 +203,16 @@ public final class SettingsActivity extends Activity {
                         button.post(this::render);
                     });
         }
+        if (current.ios()) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            boolean on = GuestFiles.lockScreenOn(this);
+            ui.switchRow(g, getString(R.string.settings_lock_screen),
+                    getString(on ? R.string.settings_lock_screen_on : R.string.settings_lock_screen_off), on,
+                    (button, checked) -> {
+                        prefs.edit().putBoolean(GuestFiles.LOCK_SCREEN, checked).apply();
+                        button.post(this::render);
+                    });
+        }
         if (current == Device.PHONE && android.os.Build.VERSION.SDK_INT >= 30) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             boolean on = prefs.getBoolean(MainActivity.NAV_BAR, false);

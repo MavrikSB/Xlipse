@@ -67,7 +67,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private final android.graphics.Matrix pose = new android.graphics.Matrix(), poseBack = new android.graphics.Matrix();
     private boolean posed, away;
     private static final int MAX_FINGERS = 5;
-    private static final float RIM_MM = 5f;
+    private static final float RIM_MM = 8f;
     private static final float GESTURE_EXCLUSION_HEIGHT_DP = 200f;
     private static final float GESTURE_EXCLUSION_WIDTH_DP = 48f;
     private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500;
@@ -76,7 +76,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private static final long WATCH_READY_MS = 45_000;
     private static final long MAC_READY_MS = 12_000;
     private final long readyAtLatest;
-    private static final long QUIET_MS = 300, MOVING_MS = 1500, NO_FRAMES_MS = 3000;
+    private static final long QUIET_MS = 300, MOVING_MS = 1500, NO_FRAMES_MS = 3000, EARLY_FRAMES = 2;
 
     private final Object lock = new Object();
     private Bitmap frame;
@@ -106,6 +106,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private boolean connected;
     private boolean ready;
+    private boolean early;
+    private long framesAtConnect;
     private long connectedAt;
     private long readyAt, framesAtReady, framesSeen, lastFrameAt, firstFrameAt;
     private long linkFrames;
@@ -667,17 +669,30 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     private void keepMoving() {
-        boolean moving;
+        boolean moving, watching;
         synchronized (lock) {
             long now = SystemClock.uptimeMillis();
             boolean up = up(now);
             moving = (surfaceReady || externalHolder != null) && (splashStart == 0 ? !up
                     : splashFade != 0 || up || now - splashStart < (long) (BootAnimation.INTRO * 1000));
+            watching = early && splashStart != 0 && !up;
         }
         if (moving && !ticking) {
             ticking = true;
             Choreographer.getInstance().postFrameCallback(tick);
+        } else if (!moving && watching) {
+            removeCallbacks(watchFrames);
+            postDelayed(watchFrames, 100);
         }
+    }
+
+    private final Runnable watchFrames = this::keepMoving;
+
+    void handOffEarly(boolean on) {
+        synchronized (lock) {
+            early = on;
+        }
+        post(this::keepMoving);
     }
 
     private float splashTime(long now) {
@@ -710,6 +725,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private boolean up(long now) {
         if (mac) return connected && (DisplayLink.frames() + linkFrames > 0 || now - connectedAt >= readyAtLatest);
+        if (early && connected && DisplayLink.frames() + linkFrames - framesAtConnect >= EARLY_FRAMES) return true;
         return connected && (ready || now - connectedAt >= readyAtLatest);
     }
 
@@ -853,6 +869,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (isConnected && stats != null) stats.connection(android.os.SystemClock.elapsedRealtime());
             connected = isConnected;
             connectedAt = now;
+            if (isConnected) framesAtConnect = DisplayLink.frames() + linkFrames;
             if (wasUp) downSince = now;
         }
         if (isConnected) postDelayed(() -> { draw(); keepMoving(); }, readyAtLatest);

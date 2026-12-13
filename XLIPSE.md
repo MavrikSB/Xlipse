@@ -325,6 +325,32 @@ way out when Android's gesture takes the swipe up. iOS's Wi-Fi model (#1370) als
 CarPlay, once precise location is granted (`WifiScanPermission.granted`), so iOS shows Android's
 Wi-Fi network.
 
+## 0.7-xlipse22
+
+The phone and iPad's Metal bundle is v0.5's again (`PHONE_GPU` in `scripts/build-xlipse.py`): with
+v0.7.1's, iOS was laggy on the S24. The rest of 21 stays. A boot menu (`BootMenuActivity`) lists the
+installed systems when Xlipse is opened from the launcher and nothing is running, and starts the one
+last used after 5 seconds without a touch. 390 points is the default zoom on every panel; a zoom
+chosen in Settings stays.
+
+## 0.7-xlipse23
+
+The boot menu shows at every launch with at least one system installed, so Settings can be reached
+before anything boots, and has a Settings button; a touch stops the countdown. A restart from
+Settings skips it (`BootMenuActivity.CHOSEN`).
+
+Settings → Lock screen at start (iOS systems, off by default) replaces fwprep's `SBDontLockEver`
+managed preference with `SBAutoLockTime = -1` before each boot (`GuestFiles.lockScreen`), so
+SpringBoard starts on the lock screen and still never locks by itself. iOS asks for a passcode
+there although none was set and any code opens it (#1321): ikernel answers AppleKeyStore's lock
+state as no passcode (#1180), and what else SpringBoard reads has not been found yet, which is why
+the switch starts off.
+
+On boots that are not the first, the splash hands over to iOS as soon as two frames arrive after the
+panel link connects (`PanelView.handOffEarly`), instead of waiting for SpringBoard's
+`finishedstartup`, so iOS's own start-up shows. The rim that sends a touch as starting on iOS's
+bottom edge is 8 mm, up from 5, so iOS's Home gesture can begin above Android's gesture strip.
+
 ## Build
 
 ```

@@ -1,8 +1,15 @@
-# Xlipse 0.7-xlipse22
+# Xlipse 0.7-xlipse23
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
 
 I tested this release on my Galaxy S24 and it works: everything works now.
+
+## New in 23
+
+- **The boot menu shows every time** you open Xlipse, with a **Settings** button. It still starts your last system after 5 seconds; touch the screen to stop the countdown.
+- **Watch iOS start.** After the Xlipse animation, iOS appears as soon as it draws, instead of the screen cutting straight to the Home Screen.
+- **Lock screen at start (optional).** Settings → Lock screen at start. iOS still asks for a passcode there even though none is set; any code opens it. This is why it is off by default.
+- **Easier Home gesture.** A swipe up that starts a little above the bottom edge now counts as iOS's swipe up, so it reaches iOS instead of Android.
 
 ## New in 22
 
@@ -66,11 +73,18 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse22
+# Xlipse 0.7-xlipse23
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
 
 这个版本已在我的 Galaxy S24 上测试，运行正常：现在一切都能正常使用。
+
+## 23 新增
+
+- **每次打开 Xlipse 都会显示启动菜单**，并带有**设置**按钮。5 秒后仍会启动上次使用的系统；触摸屏幕可停止倒计时。
+- **看到 iOS 启动过程。** Xlipse 动画结束后，iOS 一开始绘制就会显示，而不是直接跳到主屏幕。
+- **启动时显示锁屏（可选）。** 设置 → 启动时显示锁屏。虽然没有设置密码，iOS 锁屏仍会要求输入密码，输入任意密码即可打开。因此默认关闭。
+- **更容易使用主屏幕手势。** 从底边稍上方开始的上滑现在也算作 iOS 的上滑，会交给 iOS 而不是 Android。
 
 ## 22 新增
 

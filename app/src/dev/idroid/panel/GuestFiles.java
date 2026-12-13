@@ -53,6 +53,7 @@ final class GuestFiles {
         daemonJobs(c, root);
         shallowFramebuffer(root);
         effects(c, root);
+        lockScreen(c, root);
         timeZone(root, device);
         registry(c, root);
         if (cameraOn(c)) camera(c, root);
@@ -115,6 +116,29 @@ final class GuestFiles {
             managed(f, want);
         } catch (IOException e) {
             Log.w(TAG, "cannot lighten iOS's effects", e);
+        }
+    }
+
+    static final String LOCK_SCREEN = "lock-screen";
+
+    static boolean lockScreenOn(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(LOCK_SCREEN, false);
+    }
+
+    private static void lockScreen(Context c, File root) {
+        File f = new File(root, "private/var/Managed Preferences/mobile/com.apple.springboard.plist");
+        String plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                + "<plist version=\"1.0\">\n<dict>\n"
+                + (lockScreenOn(c) ? "\t<key>SBAutoLockTime</key>\n\t<integer>-1</integer>\n"
+                        : "\t<key>SBDontLockEver</key>\n\t<true/>\n")
+                + "</dict>\n</plist>\n";
+        try {
+            byte[] want = plist.getBytes(StandardCharsets.UTF_8);
+            if (f.isFile() && Arrays.equals(readAll(f), want)) return;
+            managed(f, want);
+        } catch (IOException e) {
+            Log.w(TAG, "cannot set iOS's lock screen", e);
         }
     }
 

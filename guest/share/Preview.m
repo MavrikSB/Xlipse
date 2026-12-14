@@ -61,6 +61,8 @@ NSDictionary *packagePreview(NSString *path, BOOL *ambiguous) {
     while (archive_read_next_header(a, &entry) == 0) @autoreleasepool {
       const char *raw = archive_entry_pathname(entry);
       if (!raw) continue;
+      
+      while (raw[0] == '.' && raw[1] == '/') raw += 2;
       NSString *name = [NSString stringWithUTF8String:raw];
       if (!pass) {
         if (![name hasPrefix:@"Payload/"]) continue;

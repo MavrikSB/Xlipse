@@ -6,6 +6,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BOOTSTRAP_URL="${PROCURSUS_BOOTSTRAP_URL:-https://apt.procurs.us/bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst}"
 SILEO_URL="${SILEO_DEB_URL:-https://github.com/Sileo/Sileo/releases/download/2.5.1/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb}"
+ELLEKIT_URL="${ELLEKIT_DEB_URL:-https://ellekit.space/pool/ellekit_1.2_iphoneos-arm64.deb}"
+ELLEKIT_SHA256="e21dc91bdc1be193dc915daecfff45256239b4fe583a36861e662ab1f43906dc"
 
 CACHE="$REPO/work/cache/sileo"
 OUT="$REPO/build/guest-sileo"
@@ -17,6 +19,7 @@ mkdir -p "$STAGE"
 
 BOOTSTRAP_ZST="$CACHE/bootstrap-iphoneos-arm64.tar.zst"
 SILEO_DEB="$CACHE/org.coolstar.sileo_iphoneos-arm64.deb"
+ELLEKIT_DEB="$CACHE/ellekit_1.2_iphoneos-arm64.deb"
 
 if [ ! -f "$BOOTSTRAP_ZST" ]; then
     echo "build-sileo.sh: downloading Procursus rootless bootstrap..."
@@ -29,6 +32,18 @@ if [ ! -f "$SILEO_DEB" ]; then
     curl -fSL --retry 3 "$SILEO_URL" -o "$SILEO_DEB.part"
     mv "$SILEO_DEB.part" "$SILEO_DEB"
 fi
+
+if [ ! -f "$ELLEKIT_DEB" ]; then
+    echo "build-sileo.sh: downloading ElleKit..."
+    curl -fSL --retry 3 "$ELLEKIT_URL" -o "$ELLEKIT_DEB.part"
+    mv "$ELLEKIT_DEB.part" "$ELLEKIT_DEB"
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+    ELLEKIT_ACTUAL="$(sha256sum "$ELLEKIT_DEB" | awk '{print $1}')"
+else
+    ELLEKIT_ACTUAL="$(shasum -a 256 "$ELLEKIT_DEB" | awk '{print $1}')"
+fi
+[ "$ELLEKIT_ACTUAL" = "$ELLEKIT_SHA256" ] || { echo "build-sileo.sh: ElleKit deb sha256 mismatch" >&2; exit 1; }
 
 if ! command -v zstd >/dev/null 2>&1; then
     if command -v brew >/dev/null 2>&1; then
@@ -98,6 +113,11 @@ EOF
 fi
 if [ ! -f "$APT_SOURCES_D/sileo.sources" ]; then
     cat > "$APT_SOURCES_D/sileo.sources" << 'EOF'
+Types: deb
+URIs: https://ellekit.space/
+Suites: ./
+Components:
+
 Types: deb
 URIs: https://repo.chariz.com/
 Suites: ./
@@ -192,6 +212,26 @@ case "${1:-}" in
 esac
 EOF
 chmod 0755 "$JB/usr/bin/launchctl"
+ELLEKIT_TMP="$STAGE/.ellekit-deb"
+mkdir -p "$ELLEKIT_TMP/control"
+(cd "$ELLEKIT_TMP" && ar x "$ELLEKIT_DEB")
+ELLEKIT_DATA_TAR="$(ls "$ELLEKIT_TMP"/data.tar.* | head -1)"
+ELLEKIT_CTRL_TAR="$(ls "$ELLEKIT_TMP"/control.tar.* | head -1)"
+tar -xf "$ELLEKIT_DATA_TAR" -C "$STAGE"
+tar -xf "$ELLEKIT_CTRL_TAR" -C "$ELLEKIT_TMP/control"
+tar -tf "$ELLEKIT_DATA_TAR" | sed 's|^\./|/|; s|/$||' | grep -v '^$' > "$DPKG_DIR/info/ellekit.list"
+if [ -f "$DPKG_DIR/status" ] && ! grep -q '^Package: ellekit$' "$DPKG_DIR/status"; then
+    {
+        echo ""
+        awk '
+            /^Package:/ { print; print "Status: install ok installed"; next }
+            { print }
+        ' "$ELLEKIT_TMP/control/control"
+        echo ""
+    } >> "$DPKG_DIR/status"
+fi
+rm -rf "$ELLEKIT_TMP"
+
 if [ -f "$DPKG_DIR/status" ]; then
     awk '
         BEGIN { in_launchctl = 0 }

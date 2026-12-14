@@ -525,6 +525,76 @@ that never reaches the Home Screen) writes that marker, so a failed boot still t
 for good. Verified on the S24 with no setting files present: the boot logs `xclipse=true` with
 the paths active. Settings → Faster GPU paths still toggles them.
 
+## 0.7-xlipse29
+
+Built without a phone attached this time, so every GPU-path change here is either host-CPU
+bookkeeping with identical results or gated off until it can be measured on an Xclipse.
+
+**Sileo tweaks install again.** Tweak packages depend on `mobilesubstrate`, which nothing
+provided: the staged bootstrap had no ElleKit and no injector, and injection additionally
+required an opt-in marker nothing ever created. `build-sileo.sh` now stages the pinned ElleKit
+1.2 rootless deb (sha256 checked against its repository index) into the bootstrap like Sileo,
+registers it in dpkg status with its `Provides: mobilesubstrate (= 99)`, and adds the ElleKit
+repository to the apt sources. Its layout matches the injector paths ikernel already checks,
+and injection now also opts in automatically when an injector dylib is present. Safe-mode
+protections are unchanged. The first boot after updating stages the new bootstrap; tweak
+installs from Chariz/Havoc then resolve their dependency, and tweaks load in SpringBoard and
+apps. Not measured on a phone this round: if a tweak still refuses, share the logs.
+
+**Icons stop being remade after a minute away.** An unreferenced surface shape survived only
+10 s and only 4 entries per surface, so returning Home re-made every icon's Vulkan image and
+refilled it with a GPU copy. With the fast paths on (bit 128), an entry keeps 16 unreferenced
+shapes for 120 s; the global cache budget still trims least-recently-used shapes first, and
+the existing counters in `gpu-host.log` (`rt-shapes-dropped`, made-again-after-age) show the
+effect. Two leaks that fed the same churn are fixed: an ikernel surface whose GPU host still
+held its pixels leaked its slot and RAM hole for the boot (now retried at the next surface
+creation, at most three attempts), and gpu-host's refused-pipeline cache cleared all 512
+entries at once (now evicts the oldest).
+
+**A wedged compile can no longer freeze the screen for ten minutes** (`metal2vulkan` 0060 is
+the writable-masks API; `reims-vgpu` 0033-0035): Android compile helpers are capped at 30 s —
+Samsung's driver lists no `VK_KHR_maintenance8`, so kernels sampling at a computed offset take
+the switch form there, the form whose compiles never finished and took every compile thread
+on Turnip (#706). And copied buffers bound only to read-only shader slots no longer pay a
+`merge_back` scan of the whole buffer on every completion: the render pipeline's writable
+slot masks decide what merges back. That skip is bit 256 and is **off** in the default mask
+(bits 0-7) until it can be measured on an Xclipse; set `files/gpu-fast-mask` to 511 or 256 to
+try it. The chunk comparison stays the gated `memcmp` from 27 (0031); the thread-boost parts
+of the same upstream PR were not taken.
+
+**Upstream fixes cherry-picked** (main since `f2adafd`, comments stripped): IPA members with a
+leading `./` kept in the payload and AppleDouble files excluded from the space check (#1735,
+#1960), IPA shares carried only in ClipData accepted (#1738), a firmware retry replacing a
+corrupt deflated member and resume records bounded by the actual part length (#1740, #1972), a
+40 s retry budget for QuartzCore's first display query at boot (fwprep cache patch, phone
+stamp `phone-2`) (#1964), semaphore wait-signal validating both rights before the handoff
+(#1965, with new ABI records), the first speaker record kept when a listener connects (#1967),
+power packets from replaced display links ignored (#1969), held panel keys released when the
+input socket closes (#1971), palm rejection propagated per pointer (#1975), clonefile copies
+preserving timestamps (#1976), and `F_GETPATH` keeping the original name of unlinked temporary
+files (#1977, with ABI records). Looked at and not taken: the Vulkan 1.3 adapter for
+Vulkan 1.1/1.2 Mali drivers (#1550, not Xclipse), the epoll peer watcher (#1829, idle-path
+only and conflicts with 27's batching), the Exynos perf-level probe (#1879, repeats
+`cpu_topo.h` as #1341 did), the XR10 feedback-loop blend PRs (#1856, #1963, #1760, already
+covered on Xclipse by 0042-0044), shadow persistence (#1803, `!feedback_loop` only), and
+compile-worker reduction with default-off timing logs (#1852).
+
+**The IPA install popup matches the app now.** It dropped its one-off glass sheet and blur for
+the flat card dialog background every other dialog uses, gained a bold title ("Installing in
+iOS" for tap-to-install, history from Settings), a real button under a rule instead of a bare
+text label, the progress bar's track tint with the bar gone when idle, app separators and row
+sizes, stage-coloured failure detail, and a height-capped list so the button stays reachable.
+Opening it twice no longer stacks dialogs, and the first render waits for the queued job
+instead of flashing the empty-history line.
+
+**No comments left in Xlipse-owned code.** The last fourteen real comments (one assembly
+trailing comment, three entitlement XML comments, one Python heredoc comment, six Python
+docstrings, and the comment lines inside `tools/fwprep/go-apfs.patch`, whose hunk counts were
+recomputed and re-verified at fuzz 0) are gone; SPDX lines, shebangs, Go directives and cgo
+preambles stay. Upstream comment lines inside `gpu/patches/` context remain, because patches
+must apply to upstream sources; lines we author there are comment-free. AGENTS.md records the
+rule for the whole tree.
+
 ## Build
 
 ```

@@ -41,6 +41,10 @@ import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class PanelView extends SurfaceView implements SurfaceHolder.Callback, PanelLink.Listener {
+    
+
+
+
     private volatile int requestedHz;
     private volatile boolean saverOn;
     private final ContentObserver saverObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
@@ -221,8 +225,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         getContext().getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor("low_power"), false, saverObserver);
-        int hz = requestedHz;
-        if (hz > 0) onRefreshRate(hz);
+        if (requestedHz > 0) applyRateNow();
     }
 
     @Override
@@ -992,12 +995,21 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     @Override
-    public void onPower(boolean on) {
-        panelOn = on;
+    public void onPower(PanelLink source, boolean on, int hz) {
+        
+        synchronized (lock) {
+            if (source != link) return;
+            panelOn = on;
+            
+            if (hz > requestedHz) requestedHz = hz;
+        }
+        if (hz > 0) applyRateNow();
         placeLayer();
         draw();
         refreshControls();
-        post(() -> keepScreenOn(on));
+        post(() -> {
+            if (source == link) keepScreenOn(panelOn);
+        });
     }
 
     boolean isPanelOn() {
@@ -1015,12 +1027,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
-    @Override
-    public void onRefreshRate(int hz) {
-        if (hz > requestedHz) requestedHz = hz;
-        applyRateNow();
-    }
-
+    
     private boolean saverOnNow() {
         PowerManager pm = getContext().getSystemService(PowerManager.class);
         return pm != null && pm.isPowerSaveMode();
@@ -1032,6 +1039,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (hz < 10) hz = 60;
         return requestedHz > 0 ? Math.min(hz, requestedHz) : hz;
     }
+
+    
+
+
+
+
+
+
 
     private void applyRateNow() {
         boolean saver = saverOnNow();
@@ -1724,15 +1739,19 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             case MotionEvent.ACTION_POINTER_UP: {
                 releaseHeld(false, heldX, heldY, heldAt);
                 int i = e.getActionIndex();
+                
+                boolean canceled = (e.getFlags() & MotionEvent.FLAG_CANCELED) != 0;
                 if (!mac && isStylus(e, i)) {
                     if (stylusPointerId >= 0 && e.getPointerId(i) == stylusPointerId) {
-                        sendStylusSample(timeOf(e), PanelLink.STYLUS_UP, false, false, e, i, -1);
+                        int phase = canceled ? PanelLink.STYLUS_CANCEL : PanelLink.STYLUS_UP;
+                        sendStylusSample(timeOf(e), phase, false, false, e, i, -1);
                         stylusPointerId = -1;
                     }
                 } else {
                     int f = fingerOf(e.getPointerId(i), false);
                     if (f >= 0) {
-                        send(timeOf(e), f, PanelLink.UP, e.getX(i), e.getY(i));
+                        int phase = canceled ? PanelLink.CANCEL : PanelLink.UP;
+                        send(timeOf(e), f, phase, e.getX(i), e.getY(i));
                         pointerOfFinger[f] = -1;
                     }
                 }

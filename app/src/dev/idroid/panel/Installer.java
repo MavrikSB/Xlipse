@@ -99,7 +99,7 @@ final class Installer {
                 toast(app, app.getString(R.string.ipa_status_error));
             }
         });
-        InstallHistory.show(activity);
+        InstallHistory.show(activity, R.string.ipa_installing);
     }
 
     private static void install(Context c, InstallJobs store, InstallJobs.Job job, Uri uri) throws IOException {

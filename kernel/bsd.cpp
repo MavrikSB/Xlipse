@@ -561,7 +561,24 @@ Sys do_fcntl(const uint64_t* a) {
     case 102: {
       char guest[path::kMax];
       if (!fd_guest_path(fd, guest)) return Sys::fail(d::EBADF_);
-      size_t len = strnlen(guest, 1023);
+      
+      
+      
+      constexpr char marker[] = " (deleted)";
+      constexpr size_t suffix = sizeof(marker) - 1;
+      size_t len = strlen(guest);
+      auto marked = [&] { return len >= suffix && !strcmp(guest + len - suffix, marker); };
+      if (marked()) {
+        struct stat st;
+        if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 0) {
+          
+          
+          if (!fd_guest_path(fd, guest)) return Sys::fail(d::EBADF_);
+          len = strlen(guest);
+          if (marked()) len -= suffix;
+        }
+      }
+      if (len > 1023) len = 1023;
       memcpy(gp<char>(arg), guest, len);
       gp<char>(arg)[len] = '\0';
       return Sys::ok();

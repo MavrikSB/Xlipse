@@ -2,6 +2,7 @@
 
 #pragma once
 #include <cstdint>
+#include <optional>
 
 #include "mig.h"
 #include "trap.h"
@@ -37,7 +38,7 @@ int registered_set(int task, int which, uint32_t name);
 uint32_t semaphore_create(int32_t value);
 uint64_t semaphore_destroy(uint32_t name);
 uint64_t semaphore_signal(uint32_t name, bool all);
-uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns);
+uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns, std::optional<uint32_t> signal_name = std::nullopt);
 int semaphore_waiters(uint32_t name);
 
 void eventlink_create(uint32_t names[2]);

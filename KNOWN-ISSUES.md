@@ -47,6 +47,13 @@ Xlipse turns the switch off before the next start and Settings says so. Closing 
 Home Screen shows counts the same way. If iOS draws wrongly with them on, turn the switch off and
 share the logs.
 
+## Fixed in 0.7-xlipse28 and 29, to be confirmed
+
+- **Buttons at the very top could not be tapped** (Home Screen edit mode's Cancel/Add pills):
+  fixed in 28.
+- **Sileo tweaks would not install** ("requires mobilesubstrate"): ElleKit is now staged in
+  the bootstrap and injection enables itself when ElleKit is present. Fixed in 29.
+
 ## Fixed in 0.7-xlipse26, to be confirmed
 
 - **Sileo failed to install tweaks.** The installer's progress messages broke its connection to

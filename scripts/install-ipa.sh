@@ -60,7 +60,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 APP_NAME="$(python3 - "$IPA" "$TMP" <<'PY'
-import os, sys, zipfile
+import os, re, sys, zipfile
 
 ipa_path, out_dir = sys.argv[1], sys.argv[2]
 if not zipfile.is_zipfile(ipa_path):
@@ -73,7 +73,7 @@ out_real = os.path.realpath(out_dir)
 
 with zipfile.ZipFile(ipa_path) as zf:
     for info in zf.infolist():
-        name = info.filename
+        name = re.sub(r"^(?:\./)+", "", info.filename)
         if not name.startswith("Payload/"):
             continue
         found_payload = True
@@ -87,7 +87,6 @@ with zipfile.ZipFile(ipa_path) as zf:
             os.makedirs(dest, exist_ok=True)
             continue
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        # Keep symlinks only when they resolve inside their .app bundle.
         mode = (info.external_attr >> 16) & 0o170000
         if mode == 0o120000:
             target = zf.read(info).decode("utf-8", errors="surrogateescape")

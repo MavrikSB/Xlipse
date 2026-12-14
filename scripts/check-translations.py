@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Check the app's string resources without an Android SDK. Partial translations are OK."""
-
 import argparse
 from pathlib import Path
 import re

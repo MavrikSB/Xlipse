@@ -461,7 +461,9 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
       return found;
     };
 
-    const bool tweaks_opt_in = g_tweaks_enabled || host_exists("/private/var/idroid/tweaks-enabled");
+    const bool tweaks_opt_in = g_tweaks_enabled || host_exists("/private/var/idroid/tweaks-enabled") ||
+                               host_exists("/var/jb/usr/lib/TweakInject.dylib") ||
+                               host_exists("/var/jb/usr/lib/ellekit/libinjector.dylib");
     const bool is_springboard =
         strcmp(path_buf, "/System/Library/CoreServices/SpringBoard.app/SpringBoard") == 0;
     bool sb_safe_mode = false;

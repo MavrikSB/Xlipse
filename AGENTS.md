@@ -66,14 +66,16 @@ emulation:
 | `kernel/` | `ikernel` (C++20 static arm64 binary): traps, BSD, Mach/IPC/MIG, VM, IOKit, IOSurface, host links; `kernel/gen/` holds generated tables |
 | `app/` | Android app (`dev.xlipse.panel`, plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
 | `gpu/` | Hardware rendering: `gpu-host`, patches to `reims-vgpu`/`metal2vulkan`, iOS Metal bundle compat stubs, device records, GPU tests & perf scripts |
-| `guest/` | iDroid code running inside iOS (arm64e, iOS SDK): speaker audio and haptics plugin (`guest/audio/`), IPv4 DNS bridge (`guest/dns/`), IPA installer daemon (`guest/installer/`) |
+| `guest/` | iDroid code running inside iOS (arm64e, iOS SDK): speaker audio and haptics plugin (`guest/audio/`), Camera2 capture provider (`guest/camera/`), clipboard helper (`guest/clipboard/`), IPv4 DNS bridge (`guest/dns/`), IPA installer daemon (`guest/installer/`) |
 | `tools/fwprep/` | Firmware preparation tool (Go + cgo LZFSE), built for both Android and host |
 | `tools/` | `panel.py` (panel/audio client), `display-relay.c`, `gen_logo.py`, `gen_*_names.py` |
 | `fw/` | Firmware analysis (`isa_census.py`) |
 | `scripts/` | Build, deploy, boot, test, and symbolication scripts (`device.sh` defines `IDROID_TARGET`) |
 | `tests/` | `tests/guest/` (arm64e iOS self-checking tests), `tests/abi/` (programs run on both XNU and ikernel, whose records must agree) and `tests/host/` (ikernel unit tests on device) |
 | `docs/` | Developer documentation (`architecture.md`, `building.md`, `development.md`, `gpu/`) |
-| `spikes/` | Host capability probes (`p0probe.c`) |
+| `site/` | Project website ([idroid.run](https://idroid.run/)) |
+| `site/` | Project website ([idroid.run](https://idroid.run/)) |
+| `spikes/` | Host capability probes (`p0probe.c`) and Camera2 stream smoke test (`camera/`) |
 | `work/`, `build/` | Git-ignored working files (firmware, rootfs, `work/src/` reference repos) and build outputs |
 
 ## Quick commands
@@ -88,6 +90,7 @@ machine with the firmware in `work/local/root`, for `run.sh`/`test-guest.sh`/`te
 # Build
 scripts/build.sh                    # ikernel -> build/android/ikernel
 scripts/build-fwprep.sh             # fwprep -> build/{android,host}/fwprep
+scripts/build-camera.sh             # Camera2 guest provider -> build/camera
 scripts/build-audio.sh              # speaker driver -> build/guest-audio
 scripts/build-dns.sh                # DNS bridge for Network.framework -> build/guest-dns
 scripts/build-installer.sh          # IPA installer daemon -> build/guest-installer
@@ -135,7 +138,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 plus upstream main to `cf073b2` (0.7-xlipse25) made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `f2adafd`, v0.8 (0.7-xlipse26), made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -151,14 +154,18 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   v0.5's: v0.7.1's made iOS laggy on the S24 (0.7-xlipse21). The bundle-to-host wire is version 3 in all, and the
   script checks it. `idroid-installd` and `idroid-pkgclient` are built here with Theos in WSL
   (jailbreak, #1442), and `jb.tar.gz` by `scripts/build-sileo.sh`.
-- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse25`
-  and `370`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
+- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
+  and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).
 - **The Xclipse GPU:** the Xlipse patches are `metal2vulkan/0042` to `0044` (XR10 blends,
   unordered raster order groups, BGRA10_XR shader blend) and `reims-vgpu/0024` (six compile
   threads). Left out of v0.7 on purpose: Turnip and its driver order, and the Qualcomm-only
-  two-subpass own inputs (#890). Never ship a Vulkan feature path that has not run on an
-  Xclipse: fast pipeline linking (`VK_EXT_graphics_pipeline_library`, 0.5-xlipse13) passed on
+  two-subpass own inputs (#890); since 26 also PanVK (#730) and `gpu/patches/mesa`. Upstream's
+  newest render paths (`metal2vulkan` 0045 to 0050, `reims-vgpu` 0025 to 0028) run only with
+  `XLIPSE_GPU_FAST=1` (`metal2vulkan` 0051, `reims-vgpu` 0029,
+  `metal2vulkan_runtime::xlipse_fast`), which Settings → Faster GPU paths passes to gpu-host with
+  `--env`; a boot that never reaches the Home Screen turns it off (`Gpu.fastPathsThisBoot`,
+  `HomeReady`). Never ship a Vulkan feature path that has not run on an Xclipse turned on: fast pipeline linking (`VK_EXT_graphics_pipeline_library`, 0.5-xlipse13) passed on
   an RTX 3050 and froze the S24 to a black screen.
 - **Files the app writes into the iOS root must be readable by iOS.** ikernel answers `access()`
   from the guest's owner and mode bits (v0.7, #887), and the app's files are 0600 by default.
@@ -190,7 +197,12 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 - **Merging upstream:** Xlipse's sources carry no comments, so nearly every upstream change
   conflicts beside one. Merge with `-c merge.conflictStyle=diff3`, take upstream's side where
   Xlipse's differs from the base only by removed comments, then strip comments from every file the
-  merge touched and check that clean files come out unchanged. Left out of the `cf073b2` merge:
+  merge touched and check that clean files come out unchanged. Go reads `//go:build` lines and the
+  block before `import "C"`: keep them. In the `f2adafd` merge (26), Install.app (share sheet,
+  needs `actool`), the beta channel and upstream's camera switch were left out, `idroid-location`
+  is built with Theos, and Wi-Fi has two bridges: upstream's `WifiLink` for every iOS boot and
+  #1370's `WlanLink` only for CarPlay (`::idroid::wifi::` against Xlipse's `trap::wifi`). Left out
+  of the `cf073b2` merge:
   `metal2vulkan` 0043 (pass tracing, diagnostics only) and 0044 (memoryless stores through
   secondary command buffers, a path the Xclipse has never run), `reims-vgpu` 0024 and the iPad's
   four-channel speaker (both inside iOS's bundles, which need Xcode and a new iDroid release),
@@ -212,6 +224,7 @@ Load only the document that matches your current task:
 
 | When your task involves… | Read |
 | --- | --- |
+| Android settings, user-facing text or translations | [docs/settings-and-translations.md](docs/settings-and-translations.md) |
 | `kernel/` internals, file-by-file breakdown, app internals, panel/audio links, `fwprep` pipeline | [docs/architecture.md](docs/architecture.md) |
 | Toolchains, building components, `demo.sh` staging, host-side `work/` firmware layout, `fwprep` CLI | [docs/building.md](docs/building.md) |
 | `ikernel` CLI flags (`--log`, `--probe`, `--poke`, `--scratch`, etc.), `files/ikernel.args`/`.run`, `IDROID_TARGET`, `panel.py`, `prepare-data.sh`, `fwprep cache -patch-only` | [docs/development.md](docs/development.md) |

@@ -48,8 +48,11 @@ uint64_t eventlink_signal(uint32_t name);
 uint64_t eventlink_wait(uint32_t name, uint64_t* count, bool signal, int64_t timeout_ns);
 
 uint32_t kobject_port(mig::Kobj kind, uint64_t data);
+uint32_t io_object_port(uint32_t node);
 void kobject_destroy(uint32_t name);
 mig::Kobj kobject_of(uint32_t name, uint64_t* data = nullptr);
+uint64_t kobject_key(uint32_t name, mig::Kobj kind);
+uint32_t kobject_copyout_send(uint64_t key, mig::Kobj kind);
 
 enum : uint32_t {
   MACH_MSG_SUCCESS = 0,

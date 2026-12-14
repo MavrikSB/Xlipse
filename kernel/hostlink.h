@@ -14,10 +14,13 @@ enum Sensor : int { kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMot
 inline constexpr int kSensors = 5;
 
 struct Input {
-  enum Kind : uint32_t { kTouch, kKey, kDisconnected, kWheel, kSensor, kDeviceMotion, kPointer } kind;
+  enum Kind : uint32_t { kTouch, kTrackpad, kKey, kStylus, kDisconnected, kWheel, kSensor, kDeviceMotion, kPointer } kind;
   int source;
   uint32_t a, b;
   float x, y, z;
+  float pressure;
+  float altitude;
+  float azimuth;
   float motion[10];
   uint64_t time_ns;
 };
@@ -33,6 +36,11 @@ void battery_after_fork(bool child);
 bool serve_torch(const char* path);
 void torch_before_fork();
 void torch_after_fork(bool child);
+
+bool serve_wifi(const char* path);
+void serve_wifi_client(int fd);
+void wifi_before_fork();
+void wifi_after_fork(bool child);
 
 struct TorchSession {
   int ls = -1;

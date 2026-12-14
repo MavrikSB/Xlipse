@@ -49,7 +49,11 @@
     <string name="gpu_body">iOS draws with this device\'s GPU where it can. Without it, iOS draws on the processor: it works, but slowly.</string>
     <string name="gpu_checking">Checking the GPU…</string>
     <string name="gpu_ok">The GPU can draw for iOS.</string>
+    <string name="gpu_experimental">Experimental GPU support (PanVK): the GPU can draw for iOS.</string>
+    <string name="gpu_services">The CPU draws iOS. The GPU can accelerate built-in wallpapers and, when installed, the camera provider.</string>
+    <string name="diag_service_gpu">CPU (limited GPU acceleration)</string>
     <string name="gpu_apps">The GPU can draw the faces and apps of the watch; the screen is put together on the processor.</string>
+    <string name="gpu_camera_unavailable">The iPhone camera needs GPU acceleration and will be unavailable.</string>
     <string name="gpu_no_host">This build of the app has no GPU support: iOS will draw on the processor.</string>
     <string name="gpu_old_android">Hardware rendering needs Android 11 or later. iOS will draw on the CPU.</string>
     <string name="gpu_refused">The GPU cannot draw for iOS: iOS will draw on the processor (slower).</string>
@@ -136,11 +140,25 @@
     <string name="notification_channel">Firmware download</string>
     <string name="notification_title">Downloading the iOS firmware</string>
     <string name="ipa_pick">Install IPA</string>
-    <string name="ipa_pick_detail">Choose a local .ipa file to install in %1$s</string>
+    <string name="ipa_pick_detail">Choose a local .ipa or .tipa file to install in %1$s</string>
+    <string name="share_install">iDroid Assistant</string>
+    <string name="share_detail">Manage the iOS app for shared IPA and TIPA files and clipboard transfers</string>
+    <string name="share_detail_pad">Manage the iPad app for installing shared IPA and TIPA files</string>
+    <string name="helper_install_pad">Install iDroid Assistant to open shared IPA and TIPA files on iPad?</string>
+    <string name="helper_remove_pad">Uninstall iDroid Assistant and its iPad share extension?</string>
+    <string name="helper_unavailable">This build does not include iDroid Assistant.</string>
+    <string name="helper_install_confirm">Install iDroid Assistant in iOS? It replaces iDroid Clip.</string>
+    <string name="helper_remove_confirm">Uninstall iDroid Assistant? This removes clipboard transfers and the iOS share extension.</string>
+    <string name="helper_install">Install</string>
+    <string name="helper_update">Update assistant</string>
+    <string name="helper_remove">Uninstall</string>
+    <string name="helper_offline">Start iOS before uninstalling the assistant</string>
+    <string name="share_pending">Installing in iOS. Wait for the iDroid icon.</string>
+    <string name="share_failed">Cannot load iDroid Assistant</string>
     <string name="ipa_no_picker">No file picker available.</string>
     <string name="ipa_invalid_selection">Cannot read the selection. Choose a local IPA file.</string>
     <string name="ipa_target">Install in iOS</string>
-    <string name="ipa_not_ipa">Not an IPA file: %1$s</string>
+    <string name="ipa_not_ipa">Select an IPA or TIPA file: %1$s</string>
     <string name="ipa_not_zip">%1$s is not an IPA file (not a ZIP archive).</string>
     <string name="ipa_no_payload">%1$s has no app in it (no Payload folder).</string>
     <string name="ipa_no_ios">Set up iOS in Xlipse first.</string>
@@ -161,6 +179,9 @@
     <string name="settings_title">Settings</string>
     <string name="settings_version">Version %1$s</string>
     <string name="settings_update">Check for updates</string>
+    <string name="settings_beta">Beta builds</string>
+    <string name="settings_beta_detail">Also offer builds of the latest code, made at every change</string>
+    <string name="settings_beta_note">Beta builds are published without being tested. Turned off, the one installed stays until the next release: Android does not install an older version over a newer one.</string>
     <string name="settings_device">Device</string>
     <string name="settings_device_current">running now</string>
     <string name="settings_device_switch">Switch to %1$s?</string>
@@ -197,6 +218,10 @@
     <string name="settings_delete_system_delete">Delete</string>
     <string name="settings_delete_system_done">System deleted: %1$s freed</string>
     <string name="settings_delete_system_failed">Not all of the system could be deleted.</string>
+    <string name="settings_mac_touch">macOS touch input</string>
+    <string name="settings_mac_touchscreen">Native touchscreen</string>
+    <string name="settings_mac_trackpad">Trackpad</string>
+    <string name="settings_mac_touch_external">When macOS is shown on an external screen, this device acts as a trackpad.</string>
     <string name="settings_refresh">Refresh rate</string>
     <string name="settings_refresh_auto">Auto</string>
     <string name="settings_refresh_auto_detail">Auto: draws as fast as this screen refreshes</string>
@@ -225,6 +250,7 @@
     <string name="licenses_missing">This build has no %1$s.</string>
 
     <string name="update_title">Xlipse %1$s is available (this is %2$s)</string>
+    <string name="update_title_beta">Beta build %1$s is available (this is %2$s)</string>
     <string name="update_no_notes">This release has no notes.</string>
     <string name="update_download">Download</string>
     <string name="update_later">Later</string>
@@ -275,4 +301,8 @@
     <string name="settings_lock_screen">Lock screen at start</string>
     <string name="settings_lock_screen_on">iOS starts on its lock screen and locks after Auto-Lock\'s time (iOS Settings, Display &amp; Brightness). iOS asks for a passcode there: any code opens it.</string>
     <string name="settings_lock_screen_off">iOS starts on the Home Screen and never locks</string>
+    <string name="settings_gpu_fast">Faster GPU paths (experimental)</string>
+    <string name="settings_gpu_fast_off">Off: the render paths Xlipse has tested on the Xclipse. Applies at iOS\'s next start</string>
+    <string name="settings_gpu_fast_on">On: iDroid\'s newest render pass paths (later pass starts, narrower render areas, fewer clears and stores). Not yet tested on an Xclipse. If iOS does not reach the Home Screen, Xlipse turns this off for the next start. Applies at iOS\'s next start</string>
+    <string name="settings_gpu_fast_undone">Off: iOS did not reach the Home Screen with these paths, so Xlipse turned them off</string>
 </resources>

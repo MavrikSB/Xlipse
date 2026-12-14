@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <stdint.h>
@@ -125,6 +126,7 @@ int main(int argc, char **argv) {
   shutdown(fd, SHUT_WR);
 
   int exit_code = 1;
+  int status_fd = fcntl(5, F_GETFD) != -1 ? 5 : -1;
   uint8_t buf[4096];
   for (;;) {
     uint8_t frame[5];
@@ -139,7 +141,7 @@ int main(int argc, char **argv) {
       }
       break;
     }
-    int out_fd = (tag == 'O') ? STDOUT_FILENO : STDERR_FILENO;
+    int out_fd = tag == 'O' ? STDOUT_FILENO : tag == 'S' ? status_fd : STDERR_FILENO;
     uint32_t rem = len;
     while (rem > 0) {
       uint32_t chunk = rem > sizeof buf ? (uint32_t)sizeof buf : rem;
@@ -147,7 +149,7 @@ int main(int argc, char **argv) {
         close(fd);
         return exit_code;
       }
-      (void)write_all(out_fd, buf, chunk);
+      if (out_fd >= 0) (void)write_all(out_fd, buf, chunk);
       rem -= chunk;
     }
   }

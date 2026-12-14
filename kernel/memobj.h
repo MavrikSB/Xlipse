@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
+#include <atomic>
 #include <cstdint>
 
 namespace idroid::memobj {
@@ -46,6 +47,8 @@ void on_unmap(uint64_t addr, uint64_t len);
 void note_region(uint64_t addr, uint64_t len);
 void forget_region(uint64_t addr, uint64_t len);
 void on_protect(uint64_t addr, uint64_t len, int new_prot);
+inline std::atomic<uint64_t> g_maps_gen{1};
+inline void bump_maps_gen() { g_maps_gen.fetch_add(1, std::memory_order_release); }
 void reset_local();
 void reset_lock_after_fork();
 

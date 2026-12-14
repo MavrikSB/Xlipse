@@ -84,7 +84,7 @@ log or reason behind it.
   services stay confined to loopback.
 - **Install `.ipa` apps.** Share an `.ipa` file to Xlipse, or use Settings → Install IPA, to
   install unencrypted builds onto the Home Screen. (App Store downloads are encrypted and will not
-  run.)
+  run.) The same installer takes IPA-format `.tipa` files.
 
 ## How it works
 

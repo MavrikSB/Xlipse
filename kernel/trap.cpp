@@ -49,7 +49,7 @@ const char* mach_name(int n) {
   return "?";
 }
 
-void dispatch(ucontext_t* uc) {
+static void call(ucontext_t* uc) {
   probe_tick();
   Ctx c{uc, current_thread()};
   if (c.th && (c.th->traps++ & 15) == 0) commpage::quiescent_tick();
@@ -163,6 +163,12 @@ void dispatch(ucontext_t* uc) {
     x[1] = r.v1;
     uc->uc_mcontext.pstate &= ~kCarry;
   }
+}
+
+void dispatch(ucontext_t* uc) {
+  proc::stay_if_ending();
+  call(uc);
+  proc::stay_if_ending();
 }
 
 void guest_crashed(int sig) {

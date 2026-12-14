@@ -14,13 +14,14 @@ PHONE_GPU_ASSET = "assets/gpu/"
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse25")
-VERSION_CODE = os.environ.get("VERSION_CODE", "370")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse26")
+VERSION_CODE = os.environ.get("VERSION_CODE", "380")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
     "assets/daemons/idroid-installd": ("build/guest-installer/idroid-installd", zipfile.ZIP_DEFLATED),
     "assets/daemons/idroid-pkgclient": ("build/guest-installer/idroid-pkgclient", zipfile.ZIP_DEFLATED),
+    "assets/daemons/idroid-location": ("build/guest-location/idroid-location", zipfile.ZIP_DEFLATED),
     "assets/sileo/jb.tar.gz": ("build/guest-sileo/jb.tar.gz", zipfile.ZIP_STORED),
 }
 NOT_CARRIED = {"libvulkan_freedreno.so", "libidroid_vulkan.so", "libgsl_alloc_hook.so", "libhook_impl.so",

@@ -198,6 +198,48 @@ static RegisterBundle const rebuildRegistration = ^BOOL(NSString* ident, NSStrin
   return rebuilt && (present ? path && registeredAt(ident, path, info) : !required);
 };
 
+static NSString *clipboardContainer(LSApplicationWorkspace *ws, NSString *ident) {
+  if (![ws applicationIsInstalled:ident]) return nil;
+  LSApplicationProxy *proxy = [NSClassFromString(@"LSApplicationProxy") applicationProxyForIdentifier:ident];
+  NSString *path = proxy.bundleURL.path;
+  if (!path.length) return nil;
+  NSDictionary *info = installDictionary([path stringByAppendingPathComponent:@"Info.plist"]);
+  if (!registeredAt(ident, path, info)) return nil;
+  if ([ident isEqual:@"dev.idroid.install"] && [info[@"CFBundleVersion"] integerValue] < 3) return nil;
+  BOOL existed = NO;
+  NSURL *data = [[NSClassFromString(@"MCMAppDataContainer") containerWithIdentifier:ident
+      createIfNecessary:NO existed:&existed error:nil] url];
+  NSString *folder = data.lastPathComponent;
+  return folder.length && [[NSUUID alloc] initWithUUIDString:folder] ? folder : nil;
+}
+
+static void openClipboard(LSApplicationWorkspace *ws) {
+  if (![ws respondsToSelector:@selector(openApplicationWithBundleID:)]) return;
+  for (NSString *ident in @[@"dev.idroid.install", @"dev.idroid.clip"]) {
+    NSString *folder = clipboardContainer(ws, ident);
+    if (!folder.length || ![ws openApplicationWithBundleID:ident]) continue;
+    NSString *selection = [NSString stringWithFormat:@"%@\n%@", ident, folder];
+    [selection writeToFile:[kInbox stringByAppendingPathComponent:@".clipboard-client"]
+                atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    return;
+  }
+}
+
+static BOOL removeHelper(NSString *ident, NSString *appName) {
+  LSApplicationProxy *proxy = [NSClassFromString(@"LSApplicationProxy") applicationProxyForIdentifier:ident];
+  NSString *path = proxy.bundleURL.path;
+  if (![path.lastPathComponent isEqual:appName] || !realDirectory(path)) return NO;
+  NSDictionary *info = installDictionary([path stringByAppendingPathComponent:@"Info.plist"]);
+  if (![info[@"CFBundleIdentifier"] isEqual:ident]) return NO;
+  NSString *backup = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@".helper-backup"];
+  if (!absent(backup) || !moveAside(path, backup)) return NO;
+  if (!rebuildRegistration(ident, nil, NO, nil)) {
+    if (moveAside(backup, path)) rebuildRegistration(ident, path, YES, info);
+    return NO;
+  }
+  return [NSFileManager.defaultManager removeItemAtPath:backup error:nil];
+}
+
 static BOOL canRetireInstall(NSString* entry) {
   if (regularMarker([entry stringByAppendingPathComponent:@".committed"])) return YES;
   return absent([entry stringByAppendingPathComponent:@".previous"]) &&
@@ -238,7 +280,7 @@ static NSString* recoverInstall(NSString* entry, NSString** name, ReportInstall 
   return previous ? @"Installation was interrupted. The previous app was restored." : @"Installation was interrupted.";
 }
 
-static NSString* installEntry(NSString* entry, NSString** name, NSSet* blocked, BOOL* deferred, ReportInstall report) {
+static NSString* installEntry(NSString* entry, NSString** name, NSString** installedID, NSSet* blocked, BOOL* deferred, ReportInstall report) {
   NSFileManager* fm = NSFileManager.defaultManager;
   if (regularMarker([entry stringByAppendingPathComponent:@".committed"])) return nil;
   if (!absent([entry stringByAppendingPathComponent:@".install.plist"]))
@@ -307,10 +349,17 @@ static NSString* installEntry(NSString* entry, NSString** name, NSSet* blocked, 
     return [NSString stringWithFormat:@"No container for it: %@", err.localizedDescription];
   }
   LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-  NSString* res = replaceInstall(entry, bundle.path, bundleID, apps[0], [ws applicationIsInstalled:bundleID],
-                                 info, rebuildRegistration, report);
+  NSString* failure = replaceInstall(entry, bundle.path, bundleID, apps[0], [ws applicationIsInstalled:bundleID],
+                                     info, rebuildRegistration, report);
   pthread_mutex_unlock(&g_install_lock);
-  return res;
+  if (!failure) {
+    *installedID = bundleID;
+    if ([bundleID isEqual:@"dev.idroid.install"] && clipboardContainer(ws, bundleID) &&
+        [ws applicationIsInstalled:@"dev.idroid.clip"] &&
+        !removeHelper(@"dev.idroid.clip", @"Clip.app"))
+      NSLog(@"Could not retire iDroid Clip");
+  }
+  return failure;
 }
 
 static void registerJBApps(void) {
@@ -396,13 +445,14 @@ static NSString* installAndReport(NSString* entry, NSString** name, NSSet* block
     if (tracked && ![state isEqual:@"restored"] && ![state isEqual:@"failed"] && ![state isEqual:@"recovery"])
       installReceipt(entry, state, detail);
   };
-  NSString* why = installEntry(entry, name, blocked, deferred, report);
+  NSString* installedID = nil;
+  NSString* why = installEntry(entry, name, &installedID, blocked, deferred, report);
   if (!tracked || *deferred) return why;
   if (!why) stage = @"installed";
   else if ([stage isEqual:@"checking"]) stage = @"invalid";
   else if ([stage isEqual:@"moving"]) stage = @"failed";
   if (why) NSLog(@"Cannot install %@: %@", *name, why);
-  return installReceipt(entry, stage, why) ? nil : why;
+  return installReceipt(entry, stage, why ?: installedID) ? nil : why;
 }
 
 static void processClaim(NSString* entry, NSMutableSet* blocked) {
@@ -752,28 +802,39 @@ static void pkgRestartUserspace(void) {
   pkgKillByExactPath(kTargets, 3);
 }
 
-static int pkgRunAllowedBinary(int cfd, const char* binPath, char* const* argv) {
-  int outPipe[2] = {-1, -1};
-  int errPipe[2] = {-1, -1};
-  if (pipe(outPipe) != 0) {
-    pkgSendError(cfd, "idroid-pkgd: pipe failed\n");
-    return 1;
+static BOOL pkgHighPipe(int ends[2]) {
+  int raw[2];
+  if (pipe(raw) != 0) return NO;
+  for (int i = 0; i < 2; ++i) {
+    ends[i] = fcntl(raw[i], F_DUPFD_CLOEXEC, 10);
+    close(raw[i]);
   }
-  if (pipe(errPipe) != 0) {
-    close(outPipe[0]); close(outPipe[1]);
-    pkgSendError(cfd, "idroid-pkgd: pipe failed\n");
-    return 1;
+  if (ends[0] >= 0 && ends[1] >= 0) return YES;
+  if (ends[0] >= 0) close(ends[0]);
+  if (ends[1] >= 0) close(ends[1]);
+  return NO;
+}
+
+static int pkgRunAllowedBinary(int cfd, const char* binPath, char* const* argv) {
+  int pipes[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
+  for (int i = 0; i < 3; ++i) {
+    if (!pkgHighPipe(pipes[i])) {
+      for (int k = 0; k < i; ++k) { close(pipes[k][0]); close(pipes[k][1]); }
+      pkgSendError(cfd, "idroid-pkgd: pipe failed\n");
+      return 1;
+    }
   }
 
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-  posix_spawn_file_actions_adddup2(&fa, outPipe[1], STDOUT_FILENO);
-  posix_spawn_file_actions_adddup2(&fa, errPipe[1], STDERR_FILENO);
-  posix_spawn_file_actions_addclose(&fa, outPipe[0]);
-  posix_spawn_file_actions_addclose(&fa, outPipe[1]);
-  posix_spawn_file_actions_addclose(&fa, errPipe[0]);
-  posix_spawn_file_actions_addclose(&fa, errPipe[1]);
+  posix_spawn_file_actions_adddup2(&fa, pipes[0][1], STDOUT_FILENO);
+  posix_spawn_file_actions_adddup2(&fa, pipes[1][1], STDERR_FILENO);
+  posix_spawn_file_actions_adddup2(&fa, pipes[2][1], 5);
+  posix_spawn_file_actions_addopen(&fa, 6, "/dev/null", O_RDWR, 0);
+  posix_spawnattr_t attr;
+  posix_spawnattr_init(&attr);
+  posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
 
   char* envp[] = {
       (char*)"PATH=/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -784,37 +845,38 @@ static int pkgRunAllowedBinary(int cfd, const char* binPath, char* const* argv) 
   };
 
   pid_t child = -1;
-  int rc = posix_spawn(&child, binPath, &fa, NULL, argv, envp);
+  int rc = posix_spawn(&child, binPath, &fa, &attr, argv, envp);
   posix_spawn_file_actions_destroy(&fa);
-  close(outPipe[1]);
-  close(errPipe[1]);
+  posix_spawnattr_destroy(&attr);
+  for (int i = 0; i < 3; ++i) close(pipes[i][1]);
   if (rc != 0) {
-    close(outPipe[0]);
-    close(errPipe[0]);
+    for (int i = 0; i < 3; ++i) close(pipes[i][0]);
     char msg[160];
     snprintf(msg, sizeof msg, "idroid-pkgd: spawn %s failed: %s\n", binPath, strerror(rc));
     pkgSendError(cfd, msg);
     return 1;
   }
 
-  struct pollfd pfds[2] = {
-      {outPipe[0], POLLIN, 0},
-      {errPipe[0], POLLIN, 0},
+  static const uint8_t kTags[3] = {'O', 'E', 'S'};
+  struct pollfd pfds[3] = {
+      {pipes[0][0], POLLIN, 0},
+      {pipes[1][0], POLLIN, 0},
+      {pipes[2][0], POLLIN, 0},
   };
-  int openCount = 2;
+  int openCount = 3;
   uint8_t buf[4096];
   while (openCount > 0) {
-    int pr = poll(pfds, 2, -1);
+    int pr = poll(pfds, 3, -1);
     if (pr < 0) {
       if (errno == EINTR) continue;
       break;
     }
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
       if (pfds[i].fd < 0 || !pfds[i].revents) continue;
       if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR)) {
         ssize_t n = read(pfds[i].fd, buf, sizeof buf);
         if (n > 0) {
-          pkgSendFrame(cfd, i == 0 ? 'O' : 'E', buf, (uint32_t)n);
+          pkgSendFrame(cfd, kTags[i], buf, (uint32_t)n);
         } else if (n == 0 || (n < 0 && errno != EINTR)) {
           close(pfds[i].fd);
           pfds[i].fd = -1;
@@ -823,8 +885,8 @@ static int pkgRunAllowedBinary(int cfd, const char* binPath, char* const* argv) 
       }
     }
   }
-  if (pfds[0].fd >= 0) close(pfds[0].fd);
-  if (pfds[1].fd >= 0) close(pfds[1].fd);
+  for (int i = 0; i < 3; ++i)
+    if (pfds[i].fd >= 0) close(pfds[i].fd);
 
   int status = 0;
   while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
@@ -1068,6 +1130,7 @@ static void watchPkgService(void) {
     mkdir("/private/var/idroid", 0755);
     unlink(kPkgSock);
     int sfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (sfd >= 0) fcntl(sfd, F_SETFD, FD_CLOEXEC);
     if (sfd < 0) {
       NSLog(@"pkgd: socket failed: %s", strerror(errno));
       return;
@@ -1093,6 +1156,9 @@ static void watchPkgService(void) {
         if (errno == EINTR) continue;
         break;
       }
+      fcntl(cfd, F_SETFD, FD_CLOEXEC);
+      int one = 1;
+      setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool { handlePkgClient(cfd); }
       });
@@ -1123,10 +1189,11 @@ int main(void) {
       else {
         ssize_t n = read(fd, buf, sizeof buf);
         if (n < 0 && errno != EINTR) return 1;
-        if (n > 0 && memchr(buf, 'C', n)) @autoreleasepool {
-          LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-          if ([ws respondsToSelector:@selector(openApplicationWithBundleID:)])
-            [ws openApplicationWithBundleID:@"dev.idroid.clip"];
+        if (n > 0 && memchr(buf, 'U', n)) @autoreleasepool {
+          if (!removeHelper(@"dev.idroid.install", @"Install.app"))
+            alert(@"iDroid", @"Could not uninstall the assistant.");
+        } else if (n > 0 && memchr(buf, 'C', n)) @autoreleasepool {
+          openClipboard([NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace]);
         }
       }
     }

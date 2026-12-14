@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -446,6 +447,28 @@ func touch(path string) error {
 	return os.Chtimes(path, now, now)
 }
 
+func clearSetAside(root string) {
+	var errs []error
+	for _, d := range []string{"private/var/dirs_cleaner", "private/var/mobile/dirs_cleaner"} {
+		dir := filepath.Join(root, d)
+		if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
+			continue
+		}
+		old, err := os.ReadDir(dir)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		for _, e := range old {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		fmt.Fprintln(os.Stderr, "fwprep: dirs_cleaner not emptied:", err)
+	}
+}
+
 func dataCmd(args []string) error {
 	fl := flag.NewFlagSet("data", flag.ExitOnError)
 	root := fl.String("root", "", "the root")
@@ -462,5 +485,9 @@ func dataCmd(args []string) error {
 	if *ikernel == "" {
 		usage()
 	}
-	return prepareData(*root, *ikernel, *lockscreen)
+	if err := prepareData(*root, *ikernel, *lockscreen); err != nil {
+		return err
+	}
+	clearSetAside(*root)
+	return nil
 }

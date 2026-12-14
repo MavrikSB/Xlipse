@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.idroid.panel;
+
+final class MacKeyMap {
+    static final int HID_RETURN = 0x28;
+    static final int HID_ESCAPE = 0x29;
+    static final int HID_BACKSPACE = 0x2A;
+    static final int HID_TAB = 0x2B;
+    static final int HID_SPACE = 0x2C;
+    static final int HID_CAPS_LOCK = 0x39;
+    static final int HID_SYSRQ = 0x46;
+    static final int HID_SCROLL_LOCK = 0x47;
+    static final int HID_PAUSE = 0x48;
+    static final int HID_INSERT = 0x49;
+    static final int HID_HOME = 0x4A;
+    static final int HID_PGUP = 0x4B;
+    static final int HID_DELETE = 0x4C;
+    static final int HID_END = 0x4D;
+    static final int HID_PGDN = 0x4E;
+    static final int HID_RIGHT = 0x4F;
+    static final int HID_LEFT = 0x50;
+    static final int HID_DOWN = 0x51;
+    static final int HID_UP = 0x52;
+    static final int HID_NUM_LOCK = 0x53;
+    static final int HID_KP_DIVIDE = 0x54;
+    static final int HID_KP_MULTIPLY = 0x55;
+    static final int HID_KP_SUBTRACT = 0x56;
+    static final int HID_KP_ADD = 0x57;
+    static final int HID_KP_1 = 0x59;
+    static final int HID_KP_0 = 0x62;
+    static final int HID_KP_DOT = 0x63;
+    static final int HID_NON_US_BACKSLASH = 0x64;
+    static final int HID_MENU = 0x65;
+    static final int HID_KP_EQUALS = 0x67;
+    static final int HID_F13 = 0x68;
+    static final int HID_KP_COMMA = 0x85;
+    static final int HID_JIS_RO = 0x87;
+    static final int HID_JIS_KANA_HIRAGANA = 0x88;
+    static final int HID_JIS_YEN = 0x89;
+    static final int HID_JIS_HENKAN = 0x8A;
+    static final int HID_JIS_MUHENKAN = 0x8B;
+    static final int HID_LANG1_KANA = 0x90;
+    static final int HID_LANG2_EISU = 0x91;
+    static final int HID_LCTRL = 0xE0;
+    static final int HID_LSHIFT = 0xE1;
+    static final int HID_LALT = 0xE2;
+    static final int HID_LGUI = 0xE3;
+    static final int HID_RCTRL = 0xE4;
+    static final int HID_RSHIFT = 0xE5;
+    static final int HID_RALT = 0xE6;
+    static final int HID_RGUI = 0xE7;
+
+    private MacKeyMap() { }
+
+    static boolean isModifier(int usage) {
+        return usage >= HID_LCTRL && usage <= HID_RGUI;
+    }
+
+    static int swapAltCmdUsage(int usage) {
+        switch (usage) {
+            case HID_LALT: return HID_LGUI;
+            case HID_LGUI: return HID_LALT;
+            case HID_RALT: return HID_RGUI;
+            case HID_RGUI: return HID_RALT;
+            default: return usage;
+        }
+    }
+
+    static int androidKeyCodeToHid(int code) {
+        if (code >= 29 && code <= 54) return 0x04 + (code - 29);
+        if (code >= 8 && code <= 16) return 0x1E + (code - 8);
+        if (code >= 131 && code <= 142) return 0x3A + (code - 131);
+        if (code >= 326 && code <= 337) return HID_F13 + (code - 326);
+        if (code >= 145 && code <= 153) return HID_KP_1 + (code - 145);
+
+        switch (code) {
+            case 7: return 0x27;
+            case 66:
+            case 160: return HID_RETURN;
+            case 111: return HID_ESCAPE;
+            case 67: return HID_BACKSPACE;
+            case 112: return HID_DELETE;
+            case 61: return HID_TAB;
+            case 62: return HID_SPACE;
+            case 69: return 0x2D;
+            case 70: return 0x2E;
+            case 71: return 0x2F;
+            case 72: return 0x30;
+            case 73: return 0x31;
+            case 74: return 0x33;
+            case 75: return 0x34;
+            case 68: return 0x35;
+            case 55: return 0x36;
+            case 56: return 0x37;
+            case 76: return 0x38;
+            case 115: return HID_CAPS_LOCK;
+            case 22: return HID_RIGHT;
+            case 21: return HID_LEFT;
+            case 20: return HID_DOWN;
+            case 19: return HID_UP;
+            case 122: return HID_HOME;
+            case 92: return HID_PGUP;
+            case 123: return HID_END;
+            case 93: return HID_PGDN;
+            case 124: return HID_INSERT;
+            case 120: return HID_SYSRQ;
+            case 116: return HID_SCROLL_LOCK;
+            case 121: return HID_PAUSE;
+            case 82: return HID_MENU;
+            case 143: return HID_NUM_LOCK;
+            case 144: return HID_KP_0;
+            case 154: return HID_KP_DIVIDE;
+            case 155: return HID_KP_MULTIPLY;
+            case 156: return HID_KP_SUBTRACT;
+            case 157: return HID_KP_ADD;
+            case 158: return HID_KP_DOT;
+            case 159: return HID_KP_COMMA;
+            case 161: return HID_KP_EQUALS;
+            case 113: return HID_LCTRL;
+            case 59: return HID_LSHIFT;
+            case 57: return HID_LALT;
+            case 117: return HID_LGUI;
+            case 114: return HID_RCTRL;
+            case 60: return HID_RSHIFT;
+            case 58: return HID_RALT;
+            case 118: return HID_RGUI;
+            case 217: return HID_JIS_RO;
+            case 215: return HID_JIS_KANA_HIRAGANA;
+            case 216: return HID_JIS_YEN;
+            case 214:
+            case 218: return HID_LANG1_KANA;
+            case 213:
+            case 212: return HID_LANG2_EISU;
+            case 211: return 0x35;
+            default: return 0;
+        }
+    }
+
+    static int scanCodeToHid(int scanCode) {
+        if (scanCode >= 183 && scanCode <= 194) return HID_F13 + (scanCode - 183);
+        switch (scanCode) {
+            case 86: return HID_NON_US_BACKSLASH;
+            case 89: return HID_JIS_RO;
+            case 92: return HID_JIS_HENKAN;
+            case 93: return HID_JIS_KANA_HIRAGANA;
+            case 94: return HID_JIS_MUHENKAN;
+            case 124: return HID_JIS_YEN;
+            case 122: return HID_LANG1_KANA;
+            case 123: return HID_LANG2_EISU;
+            case 127: return HID_MENU;
+            case 99: return HID_SYSRQ;
+            case 70: return HID_SCROLL_LOCK;
+            case 119: return HID_PAUSE;
+            case 110: return HID_INSERT;
+            default: return 0;
+        }
+    }
+}

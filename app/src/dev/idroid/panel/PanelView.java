@@ -4,10 +4,12 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -24,6 +26,7 @@ import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.PointerIcon;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.VelocityTracker;
@@ -81,6 +84,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private final Object lock = new Object();
     private Bitmap frame;
+    private final Matrix frameMatrix = new Matrix();
+    private int quarterTurns;
     private boolean surfaceReady;
     private SurfaceHolder externalHolder;
     private int externalWidth, externalHeight;
@@ -90,12 +95,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private long linkBaseline;
 
     void observe(PanelLink source, BootStats boot, boolean fresh) {
+        boolean resetOrientation = false;
         synchronized (lock) {
             if (link != source) return;
             stats = boot;
             linkBaseline = linkFrames;
-            if (boot != null && !fresh) boot.resume(android.os.SystemClock.elapsedRealtime(), DisplayLink.frames());
+            if (boot != null && !fresh) {
+                boot.resume(android.os.SystemClock.elapsedRealtime(), DisplayLink.frames());
+                if (orientationSyncedBoot == boot) orientationSynced = true;
+            } else if (fresh) {
+                orientationSynced = false;
+                orientationSyncedBoot = null;
+                readyStamp = 0;
+                resetOrientation = true;
+            }
         }
+        if (resetOrientation) removeCallbacks(orientationResync);
     }
 
     void sampleFrames() {
@@ -124,12 +139,21 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     };
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    static final String MAC_TRACKPAD = "mac_trackpad";
+    private final SharedPreferences macTouchPrefs;
+    private final SharedPreferences.OnSharedPreferenceChangeListener macTouchChanged = (prefs, key) -> {
+        if (key == null || MAC_TRACKPAD.equals(key)) refreshMacTouchMode();
+    };
+    private boolean relativeTouch;
     private final int[] pointerOfFinger = new int[MAX_FINGERS];
     private final float[] fingerX = new float[MAX_FINGERS], fingerY = new float[MAX_FINGERS];
+    private int stylusPointerId = -1;
+    private float stylusX, stylusY;
     private boolean mouseHasLast;
     private float mouseLastX, mouseLastY;
     private int mouseButtons;
     private boolean mouseSplashPress;
+    private volatile boolean naturalScroll;
     private static volatile long layerFramesAtBoot;
     private boolean waking;
     private volatile String status = "", statusDetail = "";
@@ -141,6 +165,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private long downSince = SystemClock.uptimeMillis();
     private long splashStart;
     private long splashFade;
+    private boolean orientationSynced;
+    private static volatile BootStats orientationSyncedBoot;
+    private long readyStamp;
+    private final Runnable orientationResync = () -> {
+        updateQuarterTurns(getWidth(), getHeight());
+        PanelLink target;
+        synchronized (lock) { target = link; }
+        if (target != null) target.resyncOrientation();
+    };
+    private final Runnable pendingRotationLayout = () -> {
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            layoutScreen(w, h);
+            draw();
+        }
+    };
     private boolean ticking;
     private final Choreographer.FrameCallback tick = nanos -> {
         ticking = false;
@@ -153,8 +193,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         Device device = Device.current(context);
         watch = device == Device.WATCH;
         mac = device == Device.MAC;
+        macTouchPrefs = mac ? context.getSharedPreferences("panel", Context.MODE_PRIVATE) : null;
         if (mac) {
             setPointerIcon(PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL));
+            naturalScroll = MacDesktop.effectiveNaturalScroll(MacDesktopPrefs.load(context));
             int[] geom = Device.macPanelGeometry(context);
             defaultAspect = (float) geom[0] / geom[1];
         } else {
@@ -167,11 +209,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         textPaint.setColor(Color.LTGRAY);
         textPaint.setTextAlign(Paint.Align.CENTER);
         java.util.Arrays.fill(pointerOfFinger, -1);
+        relativeTouch = wantsRelativeTouch();
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (macTouchPrefs != null) {
+            macTouchPrefs.registerOnSharedPreferenceChangeListener(macTouchChanged);
+            refreshMacTouchMode();
+        }
         getContext().getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor("low_power"), false, saverObserver);
         int hz = requestedHz;
@@ -180,6 +227,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     protected void onDetachedFromWindow() {
+        if (macTouchPrefs != null) macTouchPrefs.unregisterOnSharedPreferenceChangeListener(macTouchChanged);
         getContext().getContentResolver().unregisterContentObserver(saverObserver);
         super.onDetachedFromWindow();
     }
@@ -207,8 +255,56 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     void setLink(PanelLink link) {
-        synchronized (lock) { this.link = link; }
+        int q;
+        synchronized (lock) {
+            this.link = link;
+            q = quarterTurns;
+        }
+        if (link != null) link.setDisplayQuarterTurns(q);
         onConnection(link, false);
+    }
+
+    void syncRotation() {
+        if (watch || mac) return;
+        int w = getWidth(), h = getHeight();
+        int q = updateQuarterTurns(w, h);
+        if (w > 0 && h > 0) {
+            layoutScreen(w, h);
+            draw();
+            boolean expectLandscape = (q == 1 || q == 3);
+            if (w != h && (w > h) != expectLandscape) {
+                removeCallbacks(pendingRotationLayout);
+                post(pendingRotationLayout);
+            }
+        }
+    }
+
+    private int updateQuarterTurns(int width, int height) {
+        int q = 0;
+        if (!watch && !mac) {
+            Display d = getDisplay();
+            int rot = d != null ? d.getRotation() : Surface.ROTATION_0;
+            q = rot & 3;
+            boolean naturalLandscape = false;
+            if (d != null) {
+                Display.Mode mode = d.getMode();
+                if (mode != null && mode.getPhysicalWidth() > 0 && mode.getPhysicalHeight() > 0) {
+                    naturalLandscape = mode.getPhysicalWidth() > mode.getPhysicalHeight();
+                } else if (width > 0 && height > 0) {
+                    naturalLandscape = (q == Surface.ROTATION_0 || q == Surface.ROTATION_180)
+                            ? (width > height)
+                            : (height > width);
+                }
+            }
+            if (naturalLandscape) q = (q + 1) & 3;
+        }
+        PanelLink target;
+        synchronized (lock) {
+            quarterTurns = q;
+            target = link;
+        }
+        if (target != null) target.setDisplayQuarterTurns(q);
+        return q;
     }
 
     @Override
@@ -348,7 +444,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     layoutH = getHeight();
                 }
             }
-            if (routingChanged) cancelTouches();
+            if (routingChanged) {
+                cancelTouches();
+                relativeTouch = wantsRelativeTouch();
+            }
             if (targetChanged) DisplayLink.surface(this, activeView, activeSurface);
         }
         if (layoutW > 0 && layoutH > 0) layoutScreen(layoutW, layoutH);
@@ -359,6 +458,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     private void layoutScreen(int width, int height) {
+        int q = updateQuarterTurns(width, height);
         float aspect = defaultAspect;
         int panelWidth = 0, panelHeight = 0;
         long hostSize = 0;
@@ -380,30 +480,43 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 hostSize = 0;
             }
         }
-        float w = Math.min(width, height * aspect), h;
+        float displayAspect = ((q & 1) != 0 && aspect > 0f) ? (1f / aspect) : aspect;
+        float w = Math.min(width, height * displayAspect), h;
         if (watch) {
             w *= WATCH_FILL;
             if (panelWidth == 0) panelWidth = Device.WATCH.panelWidth;
             if (w >= 2 * panelWidth) w = (float) Math.floor(w / panelWidth) * panelWidth;
         }
-        h = w / aspect;
-        pixelScale = panelWidth > 0 ? w / panelWidth : 0;
+        h = w / displayAspect;
         laidOutSize = hostSize;
         float left = (width - w) / 2, top = (height - h) / 2;
+        int l, t, r, b;
         synchronized (lock) {
             if (zoomButton != null && zoom > 1f) {
                 w *= zoom;
                 h *= zoom;
-                pixelScale *= zoom;
                 left = w <= width ? (width - w) / 2 : Math.max(width - w, Math.min(0, width / 2f - zoomX * w));
                 top = h <= height ? (height - h) / 2 : Math.max(height - h, Math.min(0, height / 2f - zoomY * h));
                 zoomX = (width / 2f - left) / w;
                 zoomY = (height / 2f - top) / h;
             }
-            screen.set(left, top, left + w, top + h);
+            l = Math.round(left);
+            t = Math.round(top);
+            r = Math.round(left + w);
+            b = Math.round(top + h);
+            if (w <= width) {
+                l = Math.max(0, l);
+                r = Math.min(width, r);
+            }
+            if (h <= height) {
+                t = Math.max(0, t);
+                b = Math.min(height, b);
+            }
+            screen.set(l, t, r, b);
             outline.rewind();
-            if (watch) outline.addRoundRect(screen, w * WATCH_CORNER, w * WATCH_CORNER, android.graphics.Path.Direction.CW);
+            if (watch) outline.addRoundRect(screen, (r - l) * WATCH_CORNER, (r - l) * WATCH_CORNER, android.graphics.Path.Direction.CW);
         }
+        pixelScale = panelWidth > 0 ? (r - l) / (float) panelWidth : 0;
         placeLayer();
         Runnable told = onLayout;
         if (told != null) post(told);
@@ -426,25 +539,45 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         return DisplayLink.frames() == layerFramesAtBoot;
     }
 
-    void cancelTouches() {
+    private boolean wantsRelativeTouch() {
+        return macTouchPrefs != null && (externalHolder != null || macTouchPrefs.getBoolean(MAC_TRACKPAD, false));
+    }
+
+    private void refreshMacTouchMode() {
+        boolean relative = wantsRelativeTouch();
+        if (relative == relativeTouch) return;
+        cancelContacts(SystemClock.uptimeMillis() * 1000000L);
+        relativeTouch = relative;
+    }
+
+    private void cancelContacts(long now) {
         endFling();
         if (link == null) return;
-        long now = SystemClock.uptimeMillis() * 1000000L;
         for (int f = 0; f < MAX_FINGERS; f++) {
             if (pointerOfFinger[f] < 0) continue;
-            link.touch(now, f, PanelLink.CANCEL, fingerX[f], fingerY[f]);
+            link.touch(now, f, PanelLink.CANCEL, fingerX[f], fingerY[f], relativeTouch);
             pointerOfFinger[f] = -1;
         }
-        mouseHasLast = false;
-        mouseSplashPress = false;
-        if (mouseButtons != 0) {
-            mouseButtons = 0;
-            link.pointer(now, 0, 0, 0f, 0f);
+        if (stylusPointerId >= 0) {
+            link.stylus(now, PanelLink.STYLUS_CANCEL, 0, stylusX, stylusY, 0f, 0f, 0f);
+            stylusPointerId = -1;
         }
         if (waking) {
             waking = false;
             refreshControls();
             link.key(PanelLink.USAGE_POWER, false);
+        }
+    }
+
+    void cancelTouches() {
+        long now = SystemClock.uptimeMillis() * 1000000L;
+        cancelContacts(now);
+        if (link == null) return;
+        mouseHasLast = false;
+        mouseSplashPress = false;
+        if (mouseButtons != 0) {
+            mouseButtons = 0;
+            link.pointer(now, 0, 0, 0f, 0f);
         }
     }
 
@@ -461,28 +594,32 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     private void placeLayer() {
-        int l, t, w, h;
+        int l, t, w, h, q;
         float alpha;
         synchronized (lock) {
             l = Math.round(screen.left);
             t = Math.round(screen.top);
-            w = Math.round(screen.width());
-            h = Math.round(screen.height());
+            w = Math.round(screen.right) - l;
+            h = Math.round(screen.bottom) - t;
+            q = quarterTurns;
             alpha = shown(SystemClock.uptimeMillis());
         }
         DisplayLink.alpha(this, failed ? 0 : alpha);
-        DisplayLink.panel(this, l, t, w, h, panelOn);
+        DisplayLink.panel(this, l, t, w, h, q, panelOn);
     }
 
     private void draw() {
         synchronized (drawLock) {
             float alpha;
             boolean byFrame;
+            boolean triggerOrientationResync = false;
             SurfaceHolder target;
             boolean showTrackpad;
+            boolean layerOnScreen = DisplayLink.onScreen(this);
             synchronized (lock) {
                 target = externalHolder != null ? externalHolder : (surfaceReady ? getHolder() : null);
                 if (target == null) return;
+                if (layerOnScreen) frame = null;
                 showTrackpad = externalHolder != null && surfaceReady;
                 byFrame = frame == null;
             }
@@ -509,7 +646,20 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                         if (failed) {
                             drawFailure(c);
                         } else {
-                            if (frame != null && panelOn && shown > 0) c.drawBitmap(frame, null, screen, bitmapPaint);
+                            if (frame != null && panelOn && shown > 0) {
+                                if (quarterTurns == 0) {
+                                    c.drawBitmap(frame, null, screen, bitmapPaint);
+                                } else {
+                                    frameMatrix.reset();
+                                    frameMatrix.postTranslate(-frame.getWidth() / 2f, -frame.getHeight() / 2f);
+                                    frameMatrix.postRotate(quarterTurns == 1 ? 270f : (quarterTurns == 2 ? 180f : 90f));
+                                    float rw = (quarterTurns & 1) != 0 ? frame.getHeight() : frame.getWidth();
+                                    float rh = (quarterTurns & 1) != 0 ? frame.getWidth() : frame.getHeight();
+                                    frameMatrix.postScale(screen.width() / rw, screen.height() / rh);
+                                    frameMatrix.postTranslate(screen.centerX(), screen.centerY());
+                                    c.drawBitmap(frame, frameMatrix, bitmapPaint);
+                                }
+                            }
                             if (splashStart != 0) drawSplash(c, splashTime(now), frame != null ? 1 - shown : 1);
                         }
                         c.restore();
@@ -518,6 +668,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     }
                 }
                 alpha = shown(SystemClock.uptimeMillis());
+                if (!failed && alpha > 0f && !orientationSynced) {
+                    orientationSynced = true;
+                    if (stats != null) orientationSyncedBoot = stats;
+                    triggerOrientationResync = true;
+                }
+            }
+            if (triggerOrientationResync) {
+                removeCallbacks(orientationResync);
+                postDelayed(orientationResync, 300);
             }
             if (showTrackpad && drawTrackpad()) {
                 synchronized (lock) { trackpadDrawn = true; }
@@ -692,6 +851,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         layoutScreen(w, h);
     }
 
+    void onLayerShown() {
+        if (!DisplayLink.onScreen(this)) return;
+        boolean hadFrame;
+        synchronized (lock) {
+            hadFrame = frame != null;
+            frame = null;
+        }
+        if (hadFrame) draw();
+    }
+
     private void keepMoving() {
         boolean moving, watching;
         synchronized (lock) {
@@ -761,16 +930,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private void drawSplash(Canvas c, float t, float opacity) {
         int saved = opacity < 1 ? c.saveLayerAlpha(screen, (int) (255 * opacity)) : c.save();
         c.drawColor(Color.BLACK);
-        float unit = screen.width() * SPLASH_WIDTH / BootAnimation.WIDTH;
+        float scale = Math.min(screen.width(), screen.height());
+        float unit = scale * SPLASH_WIDTH / BootAnimation.WIDTH;
         float cy = screen.centerY() - (BootAnimation.TOP + BootAnimation.BOTTOM) / 2 * unit;
         animation.draw(c, screen.centerX(), cy, unit, t);
         float told = Math.max(0, Math.min(1, (t - BootAnimation.INTRO + 0.6f) / 0.6f));
         if (told > 0) {
-            float y = cy + BootAnimation.BOTTOM * unit + screen.width() * 0.14f;
+            float y = cy + BootAnimation.BOTTOM * unit + scale * 0.14f;
             textPaint.setAlpha((int) (200 * told));
-            textPaint.setTextSize(screen.width() * 0.045f);
+            textPaint.setTextSize(scale * 0.045f);
             c.drawText(status, screen.centerX(), y, textPaint);
-            textPaint.setTextSize(screen.width() * 0.03f);
+            textPaint.setTextSize(scale * 0.03f);
             float room = screen.width() * 0.92f;
             String said = statusDetail;
             android.text.TextPaint line = new android.text.TextPaint(textPaint);
@@ -782,7 +952,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     .setEllipsize(android.text.TextUtils.TruncateAt.END)
                     .build();
             c.save();
-            c.translate(screen.centerX() - room / 2, y + screen.width() * 0.07f - line.getTextSize());
+            c.translate(screen.centerX() - room / 2, y + scale * 0.07f - line.getTextSize());
             detail.draw(c);
             c.restore();
         }
@@ -791,6 +961,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public void onFrame(int width, int height, ByteBuffer pixels) {
+        if (DisplayLink.onScreen(this)) {
+            boolean hadFrame;
+            synchronized (lock) {
+                hadFrame = frame != null;
+                frame = null;
+                ++linkFrames;
+            }
+            if (hadFrame) draw();
+            return;
+        }
         boolean resized = false;
         synchronized (lock) {
             if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
@@ -896,9 +1076,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (isConnected) framesAtConnect = DisplayLink.frames() + linkFrames;
             if (wasUp) downSince = now;
         }
-        if (isConnected) postDelayed(() -> { draw(); keepMoving(); }, readyAtLatest);
+        if (isConnected) {
+            int q;
+            synchronized (lock) { q = quarterTurns; }
+            source.setDisplayQuarterTurns(q);
+            postDelayed(() -> { draw(); keepMoving(); }, readyAtLatest);
+        }
         if (!isConnected) {
             java.util.Arrays.fill(pointerOfFinger, -1);
+            stylusPointerId = -1;
             mouseHasLast = false;
             mouseButtons = 0;
             mouseSplashPress = false;
@@ -908,7 +1094,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         refreshControls();
     }
 
-    void onReady(boolean isReady) {
+    void onReady(boolean isReady, long markerStamp) {
+        boolean respringResync = false;
         synchronized (lock) {
             long now = SystemClock.uptimeMillis();
             boolean wasUp = up(now);
@@ -917,9 +1104,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 readyAt = now;
                 framesAtReady = framesSeen = DisplayLink.frames() + linkFrames;
                 firstFrameAt = 0;
+            } else if (isReady && ready && markerStamp != 0 && markerStamp != readyStamp) {
+                respringResync = true;
+            }
+            if (!isReady) {
+                orientationSynced = false;
+                orientationSyncedBoot = null;
+                readyStamp = 0;
+            } else if (markerStamp != 0) {
+                readyStamp = markerStamp;
             }
             ready = isReady;
             if (wasUp && !up(now)) downSince = now;
+        }
+        if (respringResync) {
+            removeCallbacks(orientationResync);
+            postDelayed(orientationResync, 600);
         }
         draw();
         post(this::keepMoving);
@@ -1040,22 +1240,40 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         return false;
     }
 
-    private void send(long nanos, int finger, int phase, float px, float py) {
-        float x, y;
+    private boolean mapToPanel(float px, float py, float[] out) {
+        float u, v;
+        int q;
         synchronized (lock) {
             if (mac && externalHolder != null) {
                 int vw = getWidth(), vh = getHeight();
-                if (vw <= 0 || vh <= 0) return;
-                x = px / vw;
-                y = py / vh;
+                if (vw <= 0 || vh <= 0) return false;
+                float panelAspect = screen.width() > 0 && screen.height() > 0
+                        ? screen.width() / screen.height() : defaultAspect;
+                u = clamp01(ExternalTrackpad.normalizeX(px, vw, vh, panelAspect));
+                v = clamp01(ExternalTrackpad.normalizeY(py, vw, vh, panelAspect));
+                q = 0;
             } else {
-                x = (px - screen.left) / screen.width();
-                y = (py - screen.top) / screen.height();
+                float sw = screen.width(), sh = screen.height();
+                u = sw > 0f ? clamp01((px - screen.left) / sw) : 0.5f;
+                v = sh > 0f ? clamp01((py - screen.top) / sh) : 0.5f;
+                q = quarterTurns;
             }
         }
-        fingerX[finger] = Math.max(0f, Math.min(1f, x));
-        fingerY[finger] = Math.max(0f, Math.min(1f, y));
-        link.touch(nanos, finger, phase, fingerX[finger], fingerY[finger]);
+        switch (q & 3) {
+            case 1:  out[0] = 1f - v; out[1] = u;      break;
+            case 2:  out[0] = 1f - u; out[1] = 1f - v; break;
+            case 3:  out[0] = v;      out[1] = 1f - u; break;
+            default: out[0] = u;      out[1] = v;      break;
+        }
+        return true;
+    }
+
+    private void send(long nanos, int finger, int phase, float px, float py) {
+        float[] pt = new float[2];
+        if (!mapToPanel(px, py, pt)) return;
+        fingerX[finger] = pt[0];
+        fingerY[finger] = pt[1];
+        link.touch(nanos, finger, phase, fingerX[finger], fingerY[finger], relativeTouch);
     }
 
     private static final int SYNTHETIC = -2;
@@ -1076,9 +1294,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         backEnding = false;
         backX = 0f;
         backY = panelY(touchY);
-        link.touch(0, f, PanelLink.DOWN, 0f, backY);
+        sendBackTouch(f, PanelLink.DOWN, 0f, backY);
         backMove(touchX, touchY);
         return true;
+    }
+
+    private void sendBackTouch(int finger, int phase, float u, float v) {
+        int q;
+        synchronized (lock) { q = quarterTurns; }
+        float px, py;
+        switch (q & 3) {
+            case 1:  px = 1f - v; py = u;      break;
+            case 2:  px = 1f - u; py = 1f - v; break;
+            case 3:  px = v;      py = 1f - u; break;
+            default: px = u;      py = v;      break;
+        }
+        link.touch(0, finger, phase, px, py, false);
     }
 
     void backMove(float touchX, float touchY) {
@@ -1089,7 +1320,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         backX = Math.max(0f, Math.min(1f, x));
         backY = panelY(touchY);
-        link.touch(0, backFinger, PanelLink.MOVE, backX, backY);
+        sendBackTouch(backFinger, PanelLink.MOVE, backX, backY);
     }
 
     void backEnd(boolean commit) {
@@ -1102,14 +1333,48 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             postDelayed(() -> {
                 if (backFinger != f || !backHeld()) return;
                 backX = from + (to - from) * step / BACK_END_STEPS;
-                link.touch(0, f, PanelLink.MOVE, backX, backY);
+                sendBackTouch(f, PanelLink.MOVE, backX, backY);
                 if (step == BACK_END_STEPS) {
-                    link.touch(0, f, PanelLink.UP, backX, backY);
+                    sendBackTouch(f, PanelLink.UP, backX, backY);
                     pointerOfFinger[f] = -1;
                     backFinger = -1;
                 }
             }, s * BACK_END_STEP_MS);
         }
+    }
+
+    private int switcherPointer = 32;
+
+    void appSwitcher() {
+        if (!showsIos()) return;
+        for (int pointer : pointerOfFinger) if (pointer != -1) return;
+        endFling();
+        final int id = ++switcherPointer;
+        final int f = fingerOf(id, true);
+        if (f < 0) return;
+        fingerX[f] = 0.5f;
+        fingerY[f] = 1f;
+        link.touch(System.nanoTime(), f, PanelLink.DOWN, fingerX[f], fingerY[f], false);
+        for (int i = 1; i <= 28; i++) {
+            float remaining = 1f - i / 28f;
+            final float y = 0.62f + 0.38f * remaining * remaining;
+            postDelayed(() -> {
+                if (pointerOfFinger[f] != id) return;
+                fingerY[f] = y;
+                link.touch(System.nanoTime(), f, PanelLink.MOVE, fingerX[f], y, false);
+            }, i * 16L);
+        }
+        postDelayed(() -> {
+            if (pointerOfFinger[f] != id) return;
+            link.touch(System.nanoTime(), f, PanelLink.UP, fingerX[f], fingerY[f], false);
+            pointerOfFinger[f] = -1;
+        }, 28 * 16L + 300);
+    }
+
+    void home() {
+        if (!showsIos()) return;
+        link.key(PanelLink.USAGE_HOME, true);
+        link.key(PanelLink.USAGE_HOME, false);
     }
 
     boolean showsIos() {
@@ -1155,8 +1420,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         return edge;
     }
 
+    void reloadMacPrefs() {
+        if (mac) naturalScroll = MacDesktop.effectiveNaturalScroll(MacDesktopPrefs.load(getContext()));
+    }
+
     static boolean isMouseEvent(MotionEvent e) {
-        if (e.isFromSource(InputDevice.SOURCE_MOUSE)) return true;
+        if (e.isFromSource(InputDevice.SOURCE_MOUSE)
+                || e.isFromSource(InputDevice.SOURCE_TOUCHPAD)) return true;
         return e.getPointerCount() > 0 && e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE;
     }
 
@@ -1166,6 +1436,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if ((s & MotionEvent.BUTTON_PRIMARY) != 0) mask |= 1;
         if ((s & MotionEvent.BUTTON_SECONDARY) != 0) mask |= 2;
         if ((s & MotionEvent.BUTTON_TERTIARY) != 0) mask |= 4;
+        if ((s & MotionEvent.BUTTON_BACK) != 0) mask |= 8;
+        if ((s & MotionEvent.BUTTON_FORWARD) != 0) mask |= 16;
         return mask;
     }
 
@@ -1198,7 +1470,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (action == MotionEvent.ACTION_SCROLL) {
             float vy = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
             float hx = e.getAxisValue(MotionEvent.AXIS_HSCROLL);
-            if (vy != 0f || hx != 0f) link.wheel(vy * 3.0f, -hx * 3.0f);
+            if (vy != 0f || hx != 0f) {
+                float sign = naturalScroll ? -1f : 1f;
+                link.wheel(vy * 3.0f * sign, -hx * 3.0f * sign);
+            }
             return true;
         }
         if (action == MotionEvent.ACTION_HOVER_EXIT) {
@@ -1245,10 +1520,102 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (action == MotionEvent.ACTION_SCROLL
                 || action == MotionEvent.ACTION_HOVER_ENTER
                 || action == MotionEvent.ACTION_HOVER_MOVE
-                || action == MotionEvent.ACTION_HOVER_EXIT) {
+                || action == MotionEvent.ACTION_HOVER_EXIT
+                || action == MotionEvent.ACTION_BUTTON_PRESS
+                || action == MotionEvent.ACTION_BUTTON_RELEASE) {
             if (handleMouseEvent(e, getWidth(), getHeight())) return true;
         }
         return super.onGenericMotionEvent(e);
+    }
+
+    private static boolean isStylus(MotionEvent e, int pointerIndex) {
+        int tt = e.getToolType(pointerIndex);
+        return tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER;
+    }
+
+    private static float clamp01(float v) {
+        return v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
+    private void sendStylusSample(long nanos, int phase, boolean inRange, boolean touching,
+                                  MotionEvent e, int i, int historyIndex) {
+        float px = historyIndex < 0 ? e.getX(i) : e.getHistoricalX(i, historyIndex);
+        float py = historyIndex < 0 ? e.getY(i) : e.getHistoricalY(i, historyIndex);
+        float pressure = historyIndex < 0 ? e.getPressure(i) : e.getHistoricalPressure(i, historyIndex);
+        float tiltRad = historyIndex < 0
+                ? e.getAxisValue(MotionEvent.AXIS_TILT, i)
+                : e.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, historyIndex);
+        float orientRad = historyIndex < 0
+                ? e.getAxisValue(MotionEvent.AXIS_ORIENTATION, i)
+                : e.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, i, historyIndex);
+        float u, v;
+        int q;
+        synchronized (lock) {
+            float sw = screen.width(), sh = screen.height();
+            u = sw > 0f ? clamp01((px - screen.left) / sw) : 0.5f;
+            v = sh > 0f ? clamp01((py - screen.top) / sh) : 0.5f;
+            q = quarterTurns & 3;
+        }
+        float x, y;
+        switch (q) {
+            case 1:  x = 1f - v; y = u;      break;
+            case 2:  x = 1f - u; y = 1f - v; break;
+            case 3:  x = v;      y = 1f - u; break;
+            default: x = u;      y = v;      break;
+        }
+        float clampedPressure = clamp01(pressure);
+        float halfPi = (float) (Math.PI * 0.5);
+        float twoPi = (float) (Math.PI * 2.0);
+        float tiltFromVerticalRad = Math.max(0f, Math.min(halfPi, tiltRad));
+        float azimuthRad = ((orientRad + (1 + q) * halfPi) % twoPi + twoPi) % twoPi;
+        int flags = 0;
+        if (inRange) flags |= PanelLink.STYLUS_FLAG_IN_RANGE;
+        if (touching) {
+            flags |= PanelLink.STYLUS_FLAG_TOUCH;
+            stylusX = x;
+            stylusY = y;
+        }
+        if (e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER) flags |= PanelLink.STYLUS_FLAG_ERASER;
+        int buttons = e.getButtonState();
+        if ((buttons & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0) {
+            flags |= PanelLink.STYLUS_FLAG_BARREL;
+        }
+        link.stylus(nanos, phase, flags, x, y, clampedPressure, tiltFromVerticalRad, azimuthRad);
+    }
+
+    @Override
+    public boolean onHoverEvent(MotionEvent e) {
+        if (link == null || mac || !showsIos()) return super.onHoverEvent(e);
+        if (e.getPointerCount() <= 0 || !isStylus(e, 0)) return super.onHoverEvent(e);
+        android.graphics.Matrix back = null;
+        if (canPose()) {
+            synchronized (lock) {
+                if (away) return true;
+                if (posed) back = new android.graphics.Matrix(poseBack);
+            }
+        }
+        MotionEvent on = back == null ? e : MotionEvent.obtain(e);
+        if (back != null) on.transform(back);
+        try {
+            switch (on.getActionMasked()) {
+                case MotionEvent.ACTION_HOVER_ENTER:
+                    sendStylusSample(timeOf(on), PanelLink.STYLUS_HOVER_ENTER, true, false, on, 0, -1);
+                    return true;
+                case MotionEvent.ACTION_HOVER_MOVE:
+                    for (int h = 0; h < on.getHistorySize(); ++h) {
+                        sendStylusSample(timeOf(on, h), PanelLink.STYLUS_HOVER_MOVE, true, false, on, 0, h);
+                    }
+                    sendStylusSample(timeOf(on), PanelLink.STYLUS_HOVER_MOVE, true, false, on, 0, -1);
+                    return true;
+                case MotionEvent.ACTION_HOVER_EXIT:
+                    sendStylusSample(timeOf(on), PanelLink.STYLUS_HOVER_EXIT, false, false, on, 0, -1);
+                    return true;
+                default:
+                    return super.onHoverEvent(e);
+            }
+        } finally {
+            if (on != e) on.recycle();
+        }
     }
 
     @Override
@@ -1304,17 +1671,26 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             case MotionEvent.ACTION_POINTER_DOWN: {
                 releaseHeld(false);
                 int i = e.getActionIndex();
-                int f = fingerOf(e.getPointerId(i), true);
-                if (f < 0) break;
-                if (action == MotionEvent.ACTION_DOWN && inTopPull(e.getY(i))) {
-                    heldFinger = f;
-                    heldX = e.getX(i);
-                    heldY = e.getY(i);
-                    heldAt = timeOf(e);
-                    postDelayed(releaseHeld, HOLD_MS);
-                    break;
+                if (!mac && isStylus(e, i)) {
+                    int pid = e.getPointerId(i);
+                    if (stylusPointerId >= 0 && stylusPointerId != pid) {
+                        link.stylus(timeOf(e), PanelLink.STYLUS_CANCEL, 0, stylusX, stylusY, 0f, 0f, 0f);
+                    }
+                    stylusPointerId = pid;
+                    sendStylusSample(timeOf(e), PanelLink.STYLUS_DOWN, true, true, e, i, -1);
+                } else {
+                    int f = fingerOf(e.getPointerId(i), true);
+                    if (f < 0) break;
+                    if (action == MotionEvent.ACTION_DOWN && inTopPull(e.getY(i))) {
+                        heldFinger = f;
+                        heldX = e.getX(i);
+                        heldY = e.getY(i);
+                        heldAt = timeOf(e);
+                        postDelayed(releaseHeld, HOLD_MS);
+                        break;
+                    }
+                    send(timeOf(e), f, PanelLink.DOWN, e.getX(i), atRim(e.getY(i)));
                 }
-                send(timeOf(e), f, PanelLink.DOWN, e.getX(i), atRim(e.getY(i)));
                 break;
             }
             case MotionEvent.ACTION_MOVE:
@@ -1323,6 +1699,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     boolean last = h == e.getHistorySize();
                     long at = last ? timeOf(e) : timeOf(e, h);
                     for (int i = 0; i < e.getPointerCount(); ++i) {
+                        if (!mac && isStylus(e, i)) {
+                            if (stylusPointerId >= 0 && e.getPointerId(i) == stylusPointerId) {
+                                sendStylusSample(at, PanelLink.STYLUS_MOVE, true, true, e, i, last ? -1 : h);
+                            }
+                            continue;
+                        }
                         int f = fingerOf(e.getPointerId(i), false);
                         if (f < 0) continue;
                         if (last) send(at, f, PanelLink.MOVE, e.getX(i), e.getY(i));
@@ -1334,10 +1716,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             case MotionEvent.ACTION_POINTER_UP: {
                 releaseHeld(false);
                 int i = e.getActionIndex();
-                int f = fingerOf(e.getPointerId(i), false);
-                if (f >= 0) {
-                    send(timeOf(e), f, PanelLink.UP, e.getX(i), e.getY(i));
-                    pointerOfFinger[f] = -1;
+                if (!mac && isStylus(e, i)) {
+                    if (stylusPointerId >= 0 && e.getPointerId(i) == stylusPointerId) {
+                        sendStylusSample(timeOf(e), PanelLink.STYLUS_UP, false, false, e, i, -1);
+                        stylusPointerId = -1;
+                    }
+                } else {
+                    int f = fingerOf(e.getPointerId(i), false);
+                    if (f >= 0) {
+                        send(timeOf(e), f, PanelLink.UP, e.getX(i), e.getY(i));
+                        pointerOfFinger[f] = -1;
+                    }
                 }
                 break;
             }
@@ -1348,6 +1737,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     heldFinger = -1;
                 }
                 for (int i = 0; i < e.getPointerCount(); ++i) {
+                    if (!mac && isStylus(e, i)) {
+                        if (stylusPointerId >= 0 && e.getPointerId(i) == stylusPointerId) {
+                            sendStylusSample(timeOf(e), PanelLink.STYLUS_CANCEL, false, false, e, i, -1);
+                            stylusPointerId = -1;
+                        }
+                        continue;
+                    }
                     int f = fingerOf(e.getPointerId(i), false);
                     if (f >= 0) {
                         send(timeOf(e), f, PanelLink.CANCEL, e.getX(i), e.getY(i));

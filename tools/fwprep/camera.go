@@ -21,7 +21,11 @@ type cameraLens struct {
 
 const cameraProfile = "System/Library/PrivateFrameworks/CMCapture.framework/D27/AVCaptureSession.plist"
 
+const padCameraProfile = "System/Library/PrivateFrameworks/CMCapture.framework/J310/AVCaptureSession.plist"
+
 const ultraWideCamera = "Back Ultra Wide Camera"
+
+const padFrontCamera = "Front Ultra Wide Camera"
 
 var cameraLensKinds = map[string]struct {
 	stream int
@@ -64,7 +68,10 @@ func cameraCmd(args []string) error {
 		}
 	}
 	root := args[0]
-	path := filepath.Join(root, cameraProfile)
+	path := filepath.Join(root, padCameraProfile)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		path = filepath.Join(root, cameraProfile)
+	}
 	original := path + ".idroid-original"
 	source, err := os.ReadFile(original)
 	if os.IsNotExist(err) {
@@ -97,6 +104,14 @@ func cameraCmd(args []string) error {
 	if err = writeCameraFile(path, profile); err != nil {
 		return err
 	}
+	if provided := filepath.Join(root, cameraProfile); provided != path {
+		if err = os.MkdirAll(filepath.Dir(provided), 0755); err != nil {
+			return err
+		}
+		if err = writeCameraFile(provided, profile); err != nil {
+			return err
+		}
+	}
 	if err = defaultCameraEncoding(root); err != nil {
 		return err
 	}
@@ -112,17 +127,27 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 	var active []any
 	seen := map[string]bool{}
 	backPresets := map[string]any{}
+	hasFront := false
 	for _, entry := range devices {
 		device, _ := entry.(map[string]any)
-		if unique, _ := device["uniqueName"].(string); unique == "Back Camera" {
+		switch unique, _ := device["uniqueName"].(string); unique {
+		case "Back Camera":
 			multi, _ := device["MultiStream"].(map[string]any)
 			backPresets, _ = multi["AVCaptureSessionPresets"].(map[string]any)
+		case "Front Camera":
+			hasFront = true
 		}
 	}
 	for _, entry := range devices {
 		device, _ := entry.(map[string]any)
 		unique, _ := device["uniqueName"].(string)
 		name := profileLensName(unique)
+		if unique == padFrontCamera && !hasFront {
+			name = "Front Camera"
+			device["uniqueName"] = name
+			delete(device, "geometricDistortionCorrection")
+			delete(device, "GeometricDistortionCorrectionExpandsImageDimensions")
+		}
 		lens, ok := lenses[name]
 		if !ok || seen[name] {
 			continue

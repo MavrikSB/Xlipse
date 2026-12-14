@@ -385,6 +385,53 @@ Haptics gain (0.5-xclipse5), which stay.
 
 The top pull-down zone (24) applies to the iPhone and iPad only, not the watch's smaller screen.
 
+## 0.7-xlipse26
+
+iDroid's main branch up to `f2adafd` (v0.8, 78 commits after `cf073b2`). Taken whole: the Lock
+Screen clock over the Mercury wallpaper (#1605: a surface keeps its bulk attachments, IOSurfaceRoot
+method 27 and trap 9, with #776's key-value attachments), Android's Wi-Fi state on en0 (#235),
+location (#888), Apple Pencil (#1359), landscape boot and rotation (#1360), hold for Home, Back and
+App Switcher in the quick actions (#846), IPA and TIPA installs from the share sheet (#1295, the
+app's and installer's part), an app's `fork()` and `posix_spawn()` refused (#1651),
+`--system-env` (#624), PACGA in software where cores disagree (#1612), Safari's image loss on TCP
+FIN (#1350), `thread_info` (#1271), and the other kernel, fwprep and app fixes of the range.
+
+**Faster GPU paths, a switch.** Upstream's newest render pass changes are in the patch series
+(`metal2vulkan` 0045 to 0050, `reims-vgpu` 0025 to 0028) but run only when gpu-host is started
+with `XLIPSE_GPU_FAST=1` (`metal2vulkan` 0051, `reims-vgpu` 0029): memoryless stores through
+secondary command buffers (#1600's 0044), the render area narrowed to the scissors (#1276), clears
+from `UNDEFINED` (#1276), the inline pass begun at the first draw (#1697) and display swapchain
+images without `INPUT_ATTACHMENT` (#1708). None has run on an Xclipse. Settings → Faster GPU paths
+(off at first) sets it; a boot with it on leaves `ios-gpu-fast-trial` until the Home Screen is up
+(`HomeReady`), and a start that finds the file turns the switch off (`Gpu.fastPathsThisBoot`).
+Without the variable the runtime behaves as in 25. The Qualcomm-only rebind (#1650) and pass
+tracing (#1600's 0043) are in the series as upstream has them; the NEON shadow-chunk compare
+(#1600's `reims-vgpu` 0024) runs on the CPU.
+
+**Sileo could not install tweaks.** `idroid-installd` ran apt with its own descriptors, and Sileo
+asks apt for progress on fd 5 (`-oAPT::Status-Fd=5`, `-oAPT::Keep-Fds::=6`). The child inherited
+the daemon's sockets, so apt's status lines went into the client's framed reply and broke it. apt
+now starts with only a status pipe at fd 5 and `/dev/null` at fd 6
+(`POSIX_SPAWN_CLOEXEC_DEFAULT`), the daemon relays the status as `S` frames, and
+`idroid-pkgclient` writes them to Sileo's fd 5. The daemon's sockets are close-on-exec and a
+client that hangs up no longer raises `SIGPIPE`. Sileo's signature asks for no sandbox, so #1651
+lets it start `giveMeRoot`.
+
+`idroid-location` is built with Theos in WSL beside the installer and carried in the APK; fwprep
+adds its job when the file is there. Not carried: Install.app (the share sheet's iOS half, needs
+`actool`), the PanVK and Turnip drivers (`gpu/patches/mesa` is dropped), the beta update channel
+(Xlipse has no beta builds), and upstream's camera switch, which Xlipse already has as Settings →
+Camera.
+
+Two bridges for Wi-Fi now: upstream's (`--wifi-socket`, `WifiLink`) for every iOS boot, and
+#1370's `WlanLink` (`IDROID_WIFI`) only for wireless CarPlay, when `--wifi-socket` is left out.
+Xlipse's `wifi_ioctl.h` declares `trap::wifi`, so calls to upstream's are written
+`::idroid::wifi::`.
+
+The comment stripper had removed `//go:build` lines and the cgo preamble of
+`tools/fwprep/pacga_*.go`, which Go reads; both are back, and the stripper keeps Go directives and
+a block before `import "C"`.
+
 ## Build
 
 ```
@@ -398,7 +445,8 @@ This needs:
   `aarch64-linux-android` target;
 - `build/upstream/iDroid-v0.7.1.apk` (downloaded when missing);
 - `build/guest-installer/idroid-installd` and `idroid-pkgclient` (`scripts/build-installer.sh`
-  on a Mac, or Theos in WSL) and `build/guest-sileo/jb.tar.gz` (`scripts/build-sileo.sh`);
+  on a Mac, or Theos in WSL), `build/guest-location/idroid-location` (`scripts/build-location.sh`,
+  or Theos in WSL) and `build/guest-sileo/jb.tar.gz` (`scripts/build-sileo.sh`);
 - `work/src/reims-vgpu` and `work/src/metal2vulkan`, with `gpu/patches` applied and nothing
   else changed: `scripts/gpu-sources.sh`. The build stops if either tree is not at
   `refs/idroid/applied`.

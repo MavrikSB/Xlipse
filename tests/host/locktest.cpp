@@ -14,6 +14,7 @@
 #include <sys/mman.h>
 
 #include "../../kernel/bsd_lock.h"
+#include "../../kernel/commpage.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/vm.h"
@@ -33,9 +34,6 @@ void logf(const char* fmt, ...) {
   va_end(ap);
   fputc('\n', stderr);
   abort();
-}
-namespace commpage {
-uint64_t absolute_time() { return 0; }
 }
 }
 
@@ -100,6 +98,19 @@ int main() {
   shm::init();
   Shared* s = shm::make<Shared>();
   int failures = 0;
+
+  timespec before, after;
+  clock_gettime(CLOCK_MONOTONIC_RAW, &before);
+  const auto start = commpage::absolute_time();
+  usleep(100000);
+  const auto elapsed = commpage::absolute_time() - start;
+  clock_gettime(CLOCK_MONOTONIC_RAW, &after);
+  const double wall = after.tv_sec - before.tv_sec + (after.tv_nsec - before.tv_nsec) / 1e9;
+  const double guest = double(elapsed) / commpage::frequency();
+  printf("clock: reported %llu Hz, selected %llu Hz, guest %.6f s, host %.6f s\n",
+         (unsigned long long)commpage::reported_frequency(),
+         (unsigned long long)commpage::host_frequency(), guest, wall);
+  if (guest < wall * 0.98 || guest > wall * 1.02) failures++;
 
   constexpr int kProcs = 8, kRounds = 200000;
   for (int p = 0; p < kProcs; ++p)

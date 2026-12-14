@@ -17,8 +17,10 @@
     <string name="nav_title">快捷操作</string>
     <string name="nav_detail">辅助触控、控制中心、Wi-Fi、定位和重启</string>
     <string name="nav_button">快捷操作按钮</string>
-    <string name="nav_button_detail">轻点打开快捷操作，拖动可移动位置。</string>
+    <string name="nav_button_detail">轻点打开快捷操作，长按回到主屏幕，拖动可移动位置。</string>
     <string name="nav_confirm_restart">现在重启 iOS？已打开应用中未保存的内容将会丢失。</string>
     <string name="nav_restart_hint">重启 iOS。轻点确认，或长按立即重启。</string>
     <string name="nav_home">主屏幕</string>
+    <string name="nav_back">返回</string>
+    <string name="nav_switcher">多任务</string>
 </resources>

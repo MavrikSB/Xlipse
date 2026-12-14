@@ -7,9 +7,8 @@ if you have something new about it, add it with your logs.
 
 - **No cellular service.** iOS has no cellular modem; it reaches the Internet through Android's
   connection either way.
-- **Wi-Fi shows off** unless you allow Settings → **iOS Wi-Fi scan permission** (precise
-  location) and restart iOS; then iOS shows Android's Wi-Fi network. iOS cannot join or change
-  networks itself.
+- **The Wi-Fi network's name** shows in iOS only after you allow Settings → **iOS Wi-Fi scan
+  permission** (precise location) and restart iOS. iOS cannot join or change networks itself.
 - **The lock screen asks for a passcode** that was never set (Settings → Lock screen at start,
   on by default); any code opens it.
 - **Android's navigation gestures** take swipes that start at the very bottom or top edge. Use
@@ -35,6 +34,20 @@ Settings → **Xclipse GPU paths** is off at first. On, iOS starts with Core Ani
 precompiled pipelines and SwiftUI's drawing on the GPU. If iOS cannot draw that way on your
 phone, Xlipse turns the switch off by itself, shows a notice and restarts iOS: share the logs
 afterwards (the previous boot's logs are in them) so it can be fixed.
+
+## Faster GPU paths
+
+Settings → **Faster GPU paths** is off at first. On, the GPU uses iDroid's newest render pass
+changes, which have not run on an Xclipse yet. If iOS does not reach the Home Screen with them on,
+Xlipse turns the switch off before the next start and Settings says so. Closing Xlipse before the
+Home Screen shows counts the same way. If iOS draws wrongly with them on, turn the switch off and
+share the logs.
+
+## Fixed in 0.7-xlipse26, to be confirmed
+
+- **Sileo failed to install tweaks.** The installer's progress messages broke its connection to
+  Sileo.
+- **The lock screen clock was blank** over the wallpaper.
 
 ## How long it takes
 

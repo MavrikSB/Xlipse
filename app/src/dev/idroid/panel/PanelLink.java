@@ -9,13 +9,13 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.concurrent.LinkedBlockingQueue;
 
 final class PanelLink {
     static final int PORT = 27042;
     private static final int FRAME = 0x42464449;
     static final int POWER = 0x57504449;
     private static final int TOUCH = 0x43544449;
+    private static final int TRACKPAD = 0x50544449;
     private static final int POINTER = 0x54504449;
     private static final int KEY = 0x594B4449;
     private static final int WHEEL = 0x52434449;
@@ -24,10 +24,17 @@ final class PanelLink {
     private static final int SENSOR_RATE = 0x52534449;
     private static final int SENSOR = 0x4E534449;
     private static final int DEVICE_MOTION = 0x4D444449;
+    private static final int STYLUS_ATTR = 0x41504449;
+    private static final int STYLUS = 0x4E504449;
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
+    static final int STYLUS_HOVER_ENTER = 0, STYLUS_HOVER_MOVE = 1, STYLUS_HOVER_EXIT = 2,
+            STYLUS_DOWN = 3, STYLUS_MOVE = 4, STYLUS_UP = 5, STYLUS_CANCEL = 6;
+    static final int STYLUS_FLAG_IN_RANGE = 1, STYLUS_FLAG_TOUCH = 2,
+            STYLUS_FLAG_ERASER = 4, STYLUS_FLAG_BARREL = 8;
     static final int POINTER_ABSOLUTE = 1;
     static final int PAGE_KEYBOARD = 0x07, PAGE_CONSUMER = 0x0C;
+    static final int USAGE_RETURN = 0x28;
     static final int USAGE_POWER = 0x30, USAGE_VOLUME_UP = 0xE9, USAGE_VOLUME_DOWN = 0xEA;
     static final int USAGE_HOME = 0x40;
     static final int USAGE_PLAY = 0xB0, USAGE_PAUSE = 0xB1, USAGE_NEXT = 0xB5, USAGE_PREVIOUS = 0xB6,
@@ -43,12 +50,14 @@ final class PanelLink {
     private final Listener listener;
     private final android.content.Context context;
     private MotionSensors sensors;
-    private final LinkedBlockingQueue<byte[]> outgoing = new LinkedBlockingQueue<>();
+    private volatile int displayQuarterTurns;
+    private final Object queueLock = new Object();
+    private final PanelOutbox outbox = new PanelOutbox();
     private volatile boolean running = true;
     private boolean started;
     private int port = PORT;
     private volatile Socket socket;
-    private long touchTime;
+    private boolean firstTouch;
     private volatile boolean ringer = true;
     private volatile boolean ringerSet;
     private Thread reader, writer;
@@ -63,6 +72,7 @@ final class PanelLink {
         this.port = port;
         started = true;
         sensors = new MotionSensors(context, this);
+        sensors.setDisplayQuarterTurns(displayQuarterTurns);
         reader = new Thread(this::readLoop, "panel-link-in");
         writer = new Thread(this::writeLoop, "panel-link-out");
         reader.start();
@@ -80,46 +90,71 @@ final class PanelLink {
             w = writer;
             ms = sensors;
         }
+        synchronized (queueLock) {
+            queueLock.notifyAll();
+        }
+        if (s != null && w != null && w.isAlive() && w != Thread.currentThread()) {
+            try { w.join(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
         }
         if (r != null) r.interrupt();
         if (w != null) w.interrupt();
+        synchronized (queueLock) {
+            queueLock.notifyAll();
+        }
         if (ms != null) ms.quit();
     }
 
-    synchronized void touch(long nanos, int finger, int phase, float x, float y) {
-        if (nanos != touchTime) {
-            touchTime = nanos;
-            send(packet(TIME).putLong(nanos).putLong(0));
+    void touch(long nanos, int finger, int phase, float x, float y, boolean trackpad) {
+        boolean refresh = false;
+        if (!trackpad && phase == DOWN) {
+            synchronized (queueLock) {
+                if (firstTouch) {
+                    firstTouch = false;
+                    refresh = true;
+                }
+            }
         }
-        send(packet(TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
+        if (refresh) sensors.refreshOrientation();
+        sendInput(true, nanos, packet(trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
     }
 
-    synchronized void pointer(long nanos, int buttons, int flags, float x, float y) {
-        time(nanos);
-        send(packet(POINTER).putInt(buttons).putInt(flags).putFloat(x).putFloat(y));
+    void stylus(long nanos, int phase, int flags, float x, float y,
+                float pressure, float tiltRad, float azimuthRad) {
+        ByteBuffer b = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(STYLUS_ATTR).putFloat(pressure).putFloat(tiltRad).putFloat(azimuthRad).putInt(flags)
+                .putInt(STYLUS).putInt(phase).putInt(flags).putFloat(x).putFloat(y);
+        sendInput(true, nanos, b);
     }
 
-    synchronized void sensor(long nanos, int sensor, float x, float y, float z) {
-        if (sensor != MotionSensors.ORIENTATION && outgoing.size() > 8) return;
-        time(nanos);
-        send(packet(SENSOR).putInt(sensor).putFloat(x).putFloat(y).putFloat(z));
+    void setDisplayQuarterTurns(int quarterTurns) {
+        displayQuarterTurns = quarterTurns & 3;
+        MotionSensors ms;
+        synchronized (this) { ms = sensors; }
+        if (ms != null) ms.setDisplayQuarterTurns(displayQuarterTurns);
     }
 
-    synchronized void deviceMotion(long nanos, float[] m) {
-        if (outgoing.size() > 8) return;
-        time(nanos);
+    void resyncOrientation() {
+        MotionSensors ms;
+        synchronized (this) { ms = sensors; }
+        if (ms != null) ms.resyncOrientation();
+    }
+    void pointer(long nanos, int buttons, int flags, float x, float y) {
+        sendInput(true, nanos, packet(POINTER).putInt(buttons).putInt(flags).putFloat(x).putFloat(y));
+    }
+
+    void sensor(long nanos, int sensor, float x, float y, float z) {
+        ByteBuffer b = packet(SENSOR).putInt(sensor).putFloat(x).putFloat(y).putFloat(z);
+        if (sensor == MotionSensors.ORIENTATION) sendInput(true, nanos, b);
+        else sendSensor(nanos, b);
+    }
+
+    void deviceMotion(long nanos, float[] m) {
         ByteBuffer b = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN).putInt(DEVICE_MOTION);
         for (float v : m) b.putFloat(v);
-        send(b.putInt(0));
-    }
-
-    private void time(long nanos) {
-        if (nanos != touchTime) {
-            touchTime = nanos;
-            send(packet(TIME).putLong(nanos).putLong(0));
-        }
+        sendSensor(nanos, b.putInt(0));
     }
 
     void key(int usage, boolean down) {
@@ -154,7 +189,24 @@ final class PanelLink {
     }
 
     private void send(ByteBuffer packet) {
-        if (socket != null) outgoing.offer(packet.array());
+        sendInput(false, 0, packet);
+    }
+
+    private void sendInput(boolean hasTime, long nanos, ByteBuffer packet) {
+        synchronized (queueLock) {
+            if (!running || socket == null) return;
+            outbox.enqueueInput(hasTime, nanos, packet.array());
+            queueLock.notify();
+        }
+    }
+
+    private void sendSensor(long nanos, ByteBuffer packet) {
+        synchronized (queueLock) {
+            if (!running || socket == null) return;
+            if (outbox.enqueueSensor(nanos, packet.array())) {
+                queueLock.notify();
+            }
+        }
     }
 
     private void readLoop() {
@@ -167,12 +219,15 @@ final class PanelLink {
                 s.setTcpNoDelay(true);
                 synchronized (this) {
                     if (!running) break;
-                    outgoing.clear();
-                    touchTime = 0;
-                    socket = s;
+                    synchronized (queueLock) {
+                        outbox.reset();
+                        firstTouch = true;
+                        socket = s;
+                    }
                 }
                 if (DisplayLink.LOADED) send(packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0));
                 sendRinger();
+                sensors.seedHostOrientation();
                 listener.onConnection(this, true);
                 notified = true;
                 DataInputStream in = new DataInputStream(s.getInputStream());
@@ -199,7 +254,10 @@ final class PanelLink {
             } finally {
                 sensors.off();
                 synchronized (this) {
-                    socket = null;
+                    synchronized (queueLock) {
+                        socket = null;
+                        outbox.reset();
+                    }
                 }
                 if (notified) listener.onConnection(this, false);
             }
@@ -212,17 +270,32 @@ final class PanelLink {
     }
 
     private void writeLoop() {
-        while (running) {
+        byte[] batch = new byte[1024];
+        while (true) {
+            int len;
+            Socket s;
+            synchronized (queueLock) {
+                while (running && (socket == null || outbox.isEmpty())) {
+                    try {
+                        queueLock.wait();
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+                s = socket;
+                if (s == null || outbox.isEmpty()) {
+                    if (!running) return;
+                    continue;
+                }
+                len = outbox.drainBatch(batch);
+            }
+            if (len == 0) continue;
             try {
-                byte[] packet = outgoing.take();
-                Socket s = socket;
-                if (s == null) continue;
                 OutputStream out = s.getOutputStream();
-                out.write(packet);
+                out.write(batch, 0, len);
                 out.flush();
-            } catch (InterruptedException e) {
-                return;
             } catch (IOException e) {
+                if (!running) return;
             }
         }
     }

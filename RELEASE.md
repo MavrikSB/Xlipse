@@ -1,8 +1,22 @@
-# Xlipse 0.7-xlipse25
+# Xlipse 0.7-xlipse26
 
-Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
+Xlipse now has everything from iDroid v0.8, still only for Exynos phones with an Xclipse GPU.
 
-I tested this release on my Galaxy S24 and it works: everything works now.
+This release has not been tested on a phone yet.
+
+## New in 26
+
+- **The lock screen clock shows** over the wallpaper again.
+- **Sileo can install tweaks.** Installs failed partway because apt's progress messages broke the connection between Sileo and Xlipse's installer. Sileo now also shows install progress.
+- **Faster GPU paths (experimental, off by default).** Settings → Faster GPU paths turns on iDroid's newest GPU speed-ups. They have not run on an Xclipse GPU yet. If iOS does not reach the Home Screen with them on, Xlipse turns them off by itself before the next start.
+- **Wi-Fi in iOS** follows Android's Wi-Fi on every boot (the network's name still needs Settings → iOS Wi-Fi scan permission).
+- **Location.** iOS apps get Android's location, if you allow it when asked.
+- **Apple Pencil** input from a stylus, with pressure and tilt.
+- **Landscape.** iOS can start and rotate in landscape.
+- **Quick actions:** hold the button for Home, plus Back and App Switcher.
+- Many fixes from iDroid: Safari images, Camera, apps that test `fork()`, memory and timing fixes, and more.
+
+Not included: iDroid's drivers for Adreno and Mali GPUs (Xlipse is Xclipse only), its beta update channel, and installing IPAs from iOS's own share sheet (its iOS part needs a Mac to build).
 
 ## New in 25
 
@@ -92,11 +106,25 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse25
+# Xlipse 0.7-xlipse26
 
-Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
+Xlipse 现已包含 iDroid v0.8 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
 
-这个版本已在我的 Galaxy S24 上测试，运行正常：现在一切都能正常使用。
+这个版本尚未在手机上测试。
+
+## 26 新增
+
+- **锁屏时钟**重新显示在壁纸上。
+- **Sileo 可以安装插件了。**之前 apt 的进度信息会打断 Sileo 与 Xlipse 安装程序之间的连接，导致安装中途失败。现在 Sileo 也会显示安装进度。
+- **更快的 GPU 路径（实验性，默认关闭）。**设置 → 更快的 GPU 路径 可开启 iDroid 最新的 GPU 加速。它们尚未在 Xclipse GPU 上运行过。如果开启后 iOS 没有进入主屏幕，Xlipse 会在下次启动前自动将其关闭。
+- **iOS 中的 Wi-Fi** 每次启动都会跟随 Android 的 Wi-Fi（网络名称仍需在设置中开启 iOS Wi-Fi 扫描权限）。
+- **定位。**在提示时允许后，iOS 应用可以获得 Android 的位置。
+- 手写笔可作为 **Apple Pencil** 使用，支持压感和倾斜。
+- **横屏。**iOS 可以横屏启动和旋转。
+- **快捷操作：**长按按钮回到主屏幕，并新增返回和多任务。
+- 来自 iDroid 的大量修复：Safari 图片、相机、检测 `fork()` 的应用、内存与计时修复等。
+
+未包含：iDroid 针对 Adreno 和 Mali GPU 的驱动（Xlipse 只支持 Xclipse）、测试版更新渠道，以及从 iOS 自带的分享菜单安装 IPA（其 iOS 部分需要 Mac 构建）。
 
 ## 25 新增
 

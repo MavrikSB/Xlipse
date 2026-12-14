@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.Arrays;
+import java.util.Enumeration;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -29,7 +30,7 @@ final class GuestFiles {
 
     private GuestFiles() { }
 
-    static void install(Context c, File root) {
+    static void install(Context c, File root, boolean enableCamera) {
         Device device = Device.current(c);
         if (device == Device.MAC) {
             copy(c, "assets/audio-mac/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
@@ -835,6 +836,21 @@ final class GuestFiles {
             d.setExecutable(true, false);
             if (d.equals(top)) break;
         }
+    }
+
+    static boolean differs(Context c, String prefix, File installed) throws IOException {
+        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
+            for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {
+                ZipEntry e = all.nextElement();
+                if (e.isDirectory() || !e.getName().startsWith(prefix)) continue;
+                File file = new File(installed, e.getName().substring(prefix.length()));
+                if (!file.isFile() || file.length() != e.getSize()) return true;
+                try (InputStream in = apk.getInputStream(e)) {
+                    if (!Arrays.equals(readAll(in), readAll(file))) return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static byte[] readAll(InputStream in) throws IOException {

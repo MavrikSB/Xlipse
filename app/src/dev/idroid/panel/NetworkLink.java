@@ -10,6 +10,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
+import android.os.Build;
 import android.util.Log;
 
 import java.io.DataOutputStream;
@@ -144,6 +145,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             }
             if (!tmp.renameTo(file)) throw new IOException("Cannot publish IPv4 routes");
             writeDns(properties);
+            WifiLink.refresh();
         } catch (IOException e) {
             tmp.delete();
             file.delete();
@@ -172,6 +174,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     }
 
     private static boolean privateDnsActive(LinkProperties properties) {
-        return Build.VERSION.SDK_INT >= 28 && properties.isPrivateDnsActive();
+        return Build.VERSION.SDK_INT >= 28
+                && (properties.getPrivateDnsServerName() != null || properties.isPrivateDnsActive());
     }
 }

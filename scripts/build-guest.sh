@@ -25,6 +25,8 @@ for src in tests/guest/*.c tests/guest/*.m; do
     -fobjc-arc -framework Foundation -framework IOKit $extra -lsqlite3 "$src" -o "build/guest/$name"
   if [ "$name" = csreplace ]; then codesign -f -s - "build/guest/$name"; fi
 done
+cp build/guest/location build/guest/location-reader
+codesign -f -s - --entitlements tests/guest/location-reader.entitlements build/guest/location-reader
 mkdir -p build/abi/xnu
 for src in tests/abi/*.c; do
   name=$(basename "${src%.c}")

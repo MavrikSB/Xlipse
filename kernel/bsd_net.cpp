@@ -4,8 +4,8 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/tcp.h>
 #include <net/if.h>
-#include <sys/ioctl.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
@@ -38,6 +38,7 @@
 #include "log.h"
 #include "proc.h"
 #include "torch.h"
+#include "wifi.h"
 #include "memobj.h"
 #include "network_link.h"
 #include "tcp_info.h"
@@ -554,14 +555,17 @@ void handle_message(CtlSocket& s, const uint8_t* data, size_t len) {
 }
 
 }
+}
 
 bool local_dgram(int fd) {
   int v = 0;
   socklen_t n = sizeof v;
-  if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &v, &n) != 0 || v != AF_UNIX) return false;
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &v, &n) != 0 || v != SOCK_DGRAM) return false;
   n = sizeof v;
-  return getsockopt(fd, SOL_SOCKET, SO_TYPE, &v, &n) == 0 && v == SOCK_DGRAM;
+  return getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &v, &n) == 0 && v == AF_UNIX;
 }
+
+namespace {
 
 Sys sent(bool dgram, long r) {
   if (r < 0 && errno == EAGAIN && dgram) return Sys::fail(d::err(ENOBUFS));
@@ -1227,6 +1231,13 @@ Sys open_socket(int domain, int type, int protocol) {
       wifi_peer[pair[0]] = -peer;
       return Sys::ok(pair[0]);
     }
+    if (::idroid::wifi::enabled()) {
+      int fd = ::idroid::wifi::open_kev_socket();
+      if (fd >= 0) {
+        set_inert_ctl(fd, false);
+        return Sys::ok(fd);
+      }
+    }
     int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (fd >= 0) set_inert_ctl(fd, false);
     return host(fd);
@@ -1329,6 +1340,121 @@ Sys bound_interface(int fd, int level, const uint64_t* a, bool get) {
   return Sys::ok();
 }
 
+template <typename T>
+Sys option_result(const uint64_t* a, const T& value) {
+  socklen_t n = 0;
+  if (a[3] && !copy_in(&n, a[4], sizeof n)) return Sys::fail(d::EFAULT_);
+  n = std::min<socklen_t>(n, sizeof value);
+  if ((n && !copy_out(a[3], &value, n)) || !copy_out(a[4], &n, sizeof n)) return Sys::fail(d::EFAULT_);
+  return Sys::ok();
+}
+
+Sys queued_bytes(int fd, const uint64_t* a, bool read) {
+  int bytes = 0;
+  if (ioctl(fd, read ? FIONREAD : TIOCOUTQ, &bytes) < 0) {
+    int error = errno, listening = 0;
+    socklen_t n = sizeof listening;
+    if (error != EINVAL || getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &n) || !listening)
+      return Sys::fail(d::err(error));
+    bytes = 0;
+  }
+  return option_result(a, bytes);
+}
+
+Sys socket_linger(int fd, const uint64_t* a, bool get, bool ticks) {
+  linger value{};
+  if (get) {
+    socklen_t n = sizeof value;
+    if (getsockopt(fd, SOL_SOCKET, SO_LINGER, &value, &n)) return Sys::fail(d::err(errno));
+    if (ticks) value.l_linger *= 100;
+    return option_result(a, value);
+  }
+  if (a[4] < sizeof value) return Sys::fail(d::EINVAL_);
+  if (!copy_in(&value, a[3], sizeof value)) return Sys::fail(d::EFAULT_);
+  if (value.l_linger < 0 || value.l_linger > (ticks ? INT16_MAX : INT16_MAX / 100))
+    return Sys::fail(d::err(EDOM));
+  if (ticks) value.l_linger = (value.l_linger + 99) / 100;
+  return host(setsockopt(fd, SOL_SOCKET, SO_LINGER, &value, sizeof value));
+}
+
+struct ConnectionInfo {
+  uint8_t state, send_scale, receive_scale, pad;
+  uint32_t options, flags, rto, mss, threshold, cwnd, send_window, queued, receive_window;
+  uint32_t last_rtt, srtt, rtt_var, fast_open;
+  uint64_t sent_packets, sent_bytes, resent_bytes, received_packets, received_bytes, reordered_bytes, resent_packets;
+};
+static_assert(sizeof(ConnectionInfo) == 112);
+
+#pragma pack(push, 4)
+struct TcpInfo {
+  uint8_t state, options, send_scale, receive_scale;
+  uint32_t flags, rto, send_mss, receive_mss, last_rtt, srtt, rtt_var, min_rtt;
+  uint32_t threshold, cwnd, receive_window, send_window, send_next, receive_next, last_interface, queued;
+  uint64_t sent_packets, sent_bytes, resent_bytes, unacked_bytes, received_packets, received_bytes;
+  uint8_t reserved[168];
+  uint64_t resent_packets;
+  uint8_t tail[132];
+};
+#pragma pack(pop)
+static_assert(offsetof(TcpInfo, sent_packets) == 68 && offsetof(TcpInfo, resent_packets) == 284);
+static_assert(sizeof(TcpInfo) == 424);
+
+uint8_t tcp_state(uint8_t state) {
+  constexpr uint8_t states[] = {0, 4, 2, 3, 6, 9, 10, 0, 5, 8, 1, 7, 3};
+  return state < std::size(states) ? states[state] : 0;
+}
+
+Sys tcp_info_option(int fd, const uint64_t* a, bool public_info) {
+  tcp_info t{};
+  socklen_t len = sizeof t;
+  if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &t, &len)) return Sys::fail(d::err(errno));
+  auto ms = [](uint32_t us) { return us / 1000 + (us % 1000 != 0); };
+  auto bytes = [&](uint32_t segments) {
+    return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{segments} * t.tcpi_snd_mss, UINT32_MAX));
+  };
+  TcpInfo info{};
+  info.state = tcp_state(t.tcpi_state);
+  info.options = t.tcpi_options & 0xf;
+  info.send_scale = t.tcpi_snd_wscale;
+  info.receive_scale = t.tcpi_rcv_wscale;
+  info.flags = t.tcpi_ca_state == TCP_CA_Recovery || t.tcpi_ca_state == TCP_CA_Loss;
+  info.rto = ms(t.tcpi_rto);
+  info.send_mss = t.tcpi_snd_mss;
+  info.receive_mss = t.tcpi_rcv_mss;
+  info.srtt = ms(t.tcpi_rtt);
+  info.rtt_var = ms(t.tcpi_rttvar);
+  info.min_rtt = ms(t.tcpi_min_rtt);
+  info.threshold = bytes(t.tcpi_snd_ssthresh);
+  info.cwnd = bytes(t.tcpi_snd_cwnd);
+  auto windows = [&]<typename T>(const T& tcp) {
+    if constexpr (requires { tcp.tcpi_snd_wnd; }) info.send_window = tcp.tcpi_snd_wnd;
+    if constexpr (requires { tcp.tcpi_rcv_wnd; }) info.receive_window = tcp.tcpi_rcv_wnd;
+  };
+  windows(t);
+  int queued = 0;
+  if (info.state >= 4 && !ioctl(fd, TIOCOUTQ, &queued) && queued > 0) info.queued = queued;
+  if (info.queued > t.tcpi_notsent_bytes) info.unacked_bytes = info.queued - t.tcpi_notsent_bytes;
+  info.sent_packets = t.tcpi_data_segs_out;
+  info.sent_bytes = t.tcpi_bytes_sent;
+  info.resent_bytes = t.tcpi_bytes_retrans;
+  info.resent_packets = t.tcpi_total_retrans;
+  info.received_packets = t.tcpi_data_segs_in;
+  info.received_bytes = t.tcpi_bytes_received;
+  if (public_info) {
+    ConnectionInfo result{info.state, info.send_scale, info.receive_scale, 0,
+                          info.options, info.flags, info.rto, info.send_mss, info.threshold, info.cwnd,
+                          info.send_window, info.queued, info.receive_window, info.last_rtt, info.srtt,
+                          info.rtt_var, 0, info.sent_packets, info.sent_bytes, info.resent_bytes,
+                          info.received_packets, info.received_bytes, 0, info.resent_packets};
+    return option_result(a, result);
+  }
+  sockaddr_storage peer{};
+  len = sizeof peer;
+  if (!getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &len))
+    info.last_interface = loopback(peer) ? 1 : kInterfaceIndex;
+  return option_result(a, info);
+}
+
 Sys socket_option(int fd, const uint64_t* a, bool get) {
   int level = a[1], opt = a[2];
   int domain;
@@ -1395,9 +1521,6 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   bool uuid_policy = false;
   bool bytes_policy = false;
   bool is_timeval = false;
-  bool is_linger_ticks = false;
-  bool is_linger_sec = false;
-  unsigned long ioctl_q = 0;
   if (level == 0xffff) {
     constexpr int kSoReuseAddr = 0x0004;
     constexpr int kSoKeepAlive = 0x0008;
@@ -1439,8 +1562,7 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case kSoReuseAddr: opt = SO_REUSEADDR; break;
       case kSoKeepAlive: opt = SO_KEEPALIVE; break;
       case kSoBroadcast: opt = SO_BROADCAST; break;
-      case kSoLinger: opt = SO_LINGER; is_linger_ticks = true; break;
-      case kSoLingerSec: opt = SO_LINGER; is_linger_sec = true; break;
+      case kSoLinger: case kSoLingerSec: return socket_linger(fd, a, get, opt == kSoLinger);
       case kSoOobInline: opt = SO_OOBINLINE; break;
       case kSoReusePort: opt = SO_REUSEPORT; break;
       case kSoSndBuf: opt = SO_SNDBUF; break;
@@ -1452,16 +1574,12 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case kSoError: opt = SO_ERROR; break;
       case kSoType: opt = SO_TYPE; break;
       case kSoNread:
+      case kSoNwrite:
         if (!get) return Sys::fail(d::ENOPROTOOPT_);
-        ioctl_q = FIONREAD;
-        break;
+        return queued_bytes(fd, a, opt == kSoNread);
       case kSoNoSigPipe:
         if (!get) return Sys::ok();
         nosigpipe = true;
-        break;
-      case kSoNwrite:
-        if (!get) return Sys::fail(d::ENOPROTOOPT_);
-        ioctl_q = TIOCOUTQ;
         break;
       case kSoNoAddrErr:
       case kSoRestrictions:
@@ -1524,60 +1642,32 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case kRecvTtl: opt = IP_RECVTTL; break;
       default: return Sys::fail(d::ENOPROTOOPT_);
     }
-  } else if (level == IPPROTO_TCP && opt == 1) {
-    opt = TCP_NODELAY;
-  } else if (level == IPPROTO_TCP && opt == 0x200 && get) {
-    if (!vm::range_in_guest(a[4], 4)) return Sys::fail(d::EFAULT_);
-    uint32_t size = std::min<uint32_t>(*gp<uint32_t>(a[4]), sizeof(DarwinTcpInfo));
-    if (!vm::range_in_guest(a[3], size)) return Sys::fail(d::EFAULT_);
-    struct tcp_info t{};
-    socklen_t length = sizeof t;
-    if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &t, &length)) return Sys::fail(d::err(errno));
-    int queued = 0;
-    if (ioctl(fd, TIOCOUTQ, &queued) || queued < 0) queued = 0;
-    sockaddr_storage peer{};
-    socklen_t n = sizeof peer;
-    uint32_t iface = 0;
-    if (!getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &n))
-      iface = loopback(peer) ? 1 : kInterfaceIndex;
-    auto info = translate_tcp_info(t, queued, iface, length);
-    memcpy(gp<void>(a[3]), &info, size);
-    *gp<uint32_t>(a[4]) = size;
-    return Sys::ok();
+  } else if (level == IPPROTO_TCP) {
+    if (opt == 1) opt = TCP_NODELAY;
+    else if (opt == 0x106 || opt == 0x200 || opt == 0x201) {
+      int type;
+      socklen_t size = sizeof type;
+      if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size)) return Sys::fail(d::err(errno));
+      if (type != SOCK_STREAM) return Sys::fail(d::EINVAL_);
+      if (opt != 0x201) {
+        if (!get) return Sys::fail(d::ENOPROTOOPT_);
+        return tcp_info_option(fd, a, opt == 0x106);
+      }
+      int value;
+      if (!get) {
+        if (a[4] < sizeof value) return Sys::fail(d::EINVAL_);
+        if (!copy_in(&value, a[3], sizeof value)) return Sys::fail(d::EFAULT_);
+        if (value < 0) return Sys::fail(d::EINVAL_);
+        return host(setsockopt(fd, level, TCP_NOTSENT_LOWAT, &value, sizeof value));
+      }
+      size = sizeof value;
+      if (getsockopt(fd, level, TCP_NOTSENT_LOWAT, &value, &size)) return Sys::fail(d::err(errno));
+      return option_result(a, value);
+    } else return Sys::fail(d::ENOPROTOOPT_);
   } else if (level == IPPROTO_IPV6 && opt == 27) {
     opt = IPV6_V6ONLY;
   } else if (!out_if) {
     return Sys::fail(d::ENOPROTOOPT_);
-  }
-  if (is_linger_ticks || is_linger_sec) {
-    if (!get) {
-      if (a[4] != sizeof(linger)) return Sys::fail(d::EINVAL_);
-      if (!vm::range_in_guest(a[3], sizeof(linger))) return Sys::fail(d::EFAULT_);
-      linger l{};
-      memcpy(&l, gp<void>(a[3]), sizeof l);
-      if (l.l_onoff) {
-        if (l.l_linger < 0) return Sys::fail(d::EINVAL_);
-        if (is_linger_ticks && l.l_linger > 0) {
-          l.l_linger = (l.l_linger / 100) + ((l.l_linger % 100) ? 1 : 0);
-        }
-      } else {
-        l.l_linger = 0;
-      }
-      return host(setsockopt(fd, level, opt, &l, sizeof l));
-    }
-    if (!vm::range_in_guest(a[4], sizeof(socklen_t))) return Sys::fail(d::EFAULT_);
-    auto* len = gp<socklen_t>(a[4]);
-    if (*len < sizeof(linger)) return Sys::fail(d::EINVAL_);
-    if (!vm::range_in_guest(a[3], sizeof(linger))) return Sys::fail(d::EFAULT_);
-    linger l{};
-    socklen_t llen = sizeof l;
-    if (getsockopt(fd, level, opt, &l, &llen) < 0) return Sys::fail(d::err(errno));
-    if (is_linger_ticks && l.l_linger > 0) {
-      l.l_linger = l.l_linger > INT_MAX / 100 ? INT_MAX : l.l_linger * 100;
-    }
-    memcpy(gp<void>(a[3]), &l, sizeof l);
-    *len = sizeof l;
-    return Sys::ok();
   }
   if (uuid_policy) {
     constexpr socklen_t kUuidSize = 16;
@@ -1632,14 +1722,12 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   }
   if (!vm::range_in_guest(a[4], sizeof(socklen_t))) return Sys::fail(d::EFAULT_);
   auto* len = gp<socklen_t>(a[4]);
-  if (out_if || nosigpipe || policy || ioctl_q || (level == SOL_SOCKET && opt == SO_ERROR)) {
+  if (out_if || nosigpipe || policy || (level == SOL_SOCKET && opt == SO_ERROR)) {
     if (!vm::range_in_guest(a[3], sizeof(int))) return Sys::fail(d::EFAULT_);
     if (*len < sizeof(int)) return Sys::fail(d::EINVAL_);
     int value = 0;
     *len = sizeof value;
-    if (ioctl_q) {
-      if (ioctl(fd, ioctl_q, &value) < 0) return Sys::fail(d::err(errno));
-    } else if (nosigpipe) {
+    if (nosigpipe) {
       value = 1;
     } else if (policy) {
       value = 0;
@@ -1968,26 +2056,25 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
       ++nservers;
     }
   };
-  {
-    char pathbuf[path::kMax + 32];
-    snprintf(pathbuf, sizeof pathbuf, "%s/../network-dns", path::root());
-    if (FILE* f = fopen(pathbuf, "r")) {
-      char line[128];
+  char dns_path[path::kMax + 32];
+  snprintf(dns_path, sizeof dns_path, "%s/../network-dns", path::root());
+  if (FILE* f = fopen(dns_path, "r")) {
+    char line[128];
+    while (nservers < 4 && fgets(line, sizeof line, f)) {
+      char ip[96];
+      if (sscanf(line, " %95s", ip) == 1) add_server(ip);
+    }
+    fclose(f);
+  } else if (errno == ENOENT) {
+    if (FILE* f = fopen("/etc/resolv.conf", "r")) {
+      char line[256];
       while (nservers < 4 && fgets(line, sizeof line, f)) {
         char ip[96];
-        if (sscanf(line, " %95s", ip) == 1) add_server(ip);
+        if (sscanf(line, " nameserver %95s", ip) != 1) continue;
+        add_server(ip);
       }
       fclose(f);
     }
-  }
-  if (FILE* f = fopen("/etc/resolv.conf", "r")) {
-    char line[256];
-    while (nservers < 4 && fgets(line, sizeof line, f)) {
-      char ip[96];
-      if (sscanf(line, " nameserver %95s", ip) != 1) continue;
-      add_server(ip);
-    }
-    fclose(f);
   }
   if (nservers == 0) return;
 
@@ -2100,6 +2187,16 @@ bool net_route_fd(int fd) {
          !memcmp(&local, &peer, len);
 }
 
+Sys net_dgram_write(int fd, iovec* iov, int count) {
+  msghdr msg{};
+  msg.msg_iov = iov;
+  msg.msg_iovlen = count;
+  constexpr int flags = MSG_DONTWAIT | MSG_NOSIGNAL;
+  long r = sendmsg(fd, &msg, flags);
+  if (r < 0 && net_lo_reconnect(fd)) r = sendmsg(fd, &msg, flags);
+  return sent(true, r);
+}
+
 void necp_route_tick() {
   if (!g_has_necp) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
@@ -2150,6 +2247,7 @@ void net_fd_closed(int fd) {
     int peer = wifi_peer[fd].exchange(0);
     if (peer) close(abs(peer));
   }
+  ::idroid::wifi::on_fd_closed(fd);
   if (!g_has_necp) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
   if (fd == g_route_source) {

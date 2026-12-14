@@ -22,6 +22,7 @@ bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, in
 
 void on_exit(int status);
 void note_tweak_culprit(const char* dylib_name, bool from_backtrace);
+void stay_if_ending();
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a);
 trap::Sys execve(trap::Ctx& c, const uint64_t* a);
@@ -54,6 +55,7 @@ int32_t guest_pid_of_signal_safe(int32_t host_pid);
 void reap_auto_reaped_children();
 bool take_child_exited();
 int32_t memorystatus_level();
+bool host_mem_available_bytes(uint64_t* out);
 bool is_protected_daemon(const char* path);
 bool poll_children();
 int host_pids(int32_t* out, int cap);
@@ -87,6 +89,7 @@ inline constexpr uint32_t kAuthIdNone = UINT32_MAX - 100;
 int assume_identity(uint32_t uid, uint32_t gid);
 bool assumed_identity();
 extern const char* g_guest_env[16];
+extern bool g_guest_env_all[16];
 extern int g_nguest_env;
 extern const char* g_panel_env;
 inline constexpr uint32_t kNoPersona = 0xffffffffu;

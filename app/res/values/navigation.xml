@@ -17,8 +17,10 @@
     <string name="nav_title">Quick actions</string>
     <string name="nav_detail">AssistiveTouch, Control Center, Wi-Fi, location and restart</string>
     <string name="nav_button">Quick actions button</string>
-    <string name="nav_button_detail">Tap to open quick actions. Drag to move it.</string>
+    <string name="nav_button_detail">Tap to open quick actions. Hold to go Home. Drag to move it.</string>
     <string name="nav_confirm_restart">Restart iOS now? Unsaved work in open apps will be lost.</string>
     <string name="nav_restart_hint">Restart iOS. Tap to confirm, or hold to restart now.</string>
     <string name="nav_home">Home</string>
+    <string name="nav_back">Back</string>
+    <string name="nav_switcher">App Switcher</string>
 </resources>

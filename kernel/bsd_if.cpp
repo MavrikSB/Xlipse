@@ -25,6 +25,7 @@
 #include "wifi_ioctl.h"
 
 namespace idroid { extern char g_exe_path[1024]; }
+#include "wifi.h"
 
 namespace idroid::trap {
 void wifi_subscribe(int fd, bool enabled);
@@ -109,6 +110,12 @@ struct NetIfInfo {
     link.flags |= 6;
   }
 };
+
+int en0_flags(const NetIfInfo& info) {
+  bool up = info.addr != 0;
+  if (!up && ::idroid::wifi::enabled()) up = ::idroid::wifi::powered();
+  return up ? 0x8863 : 0x8822;
+}
 
 uint32_t gateway_to(uint32_t dest, uint32_t src, bool& routed) {
   int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
@@ -310,7 +317,7 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
 
   append_if(1, "lo0", 0x18 , 0x8049, 16384, nullptr, 0, true,
             htonl(0x7f000001u), htonl(0xff000000u), false);
-  append_if(4, "en0", 0x06 , info.flags(), 1500, kEn0Mac, 6,
+  append_if(4, "en0", 0x06 , en0_flags(info), 1500, kEn0Mac, 6,
             info.addr != 0, info.addr, info.mask, info.mask != UINT32_MAX);
 
   return read_blob(out.data(), out.size(), oldp, oldlenp);
@@ -371,7 +378,7 @@ Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
     uint8_t* p = dst.data() + base;
     const char* ifn = (idx == 1) ? "lo0" : "en0";
     memcpy(p, ifn, strlen(ifn));
-    uint32_t flags = (idx == 1) ? 0x8049u : static_cast<uint32_t>(info.flags());
+    uint32_t flags = (idx == 1) ? 0x8049u : static_cast<uint32_t>(en0_flags(info));
     memcpy(p + 20, &flags, 4);
     uint8_t* d = p + 52;
     d[0] = (idx == 1) ? 0x18 : 0x06;
@@ -517,6 +524,13 @@ Sys connection_info(int fd, uint64_t arg) {
   return Sys::ok();
 }
 
+bool net_en0_ipv4(uint32_t* addr, uint32_t* mask) {
+  NetIfInfo info = net_if_info();
+  if (addr) *addr = info.addr;
+  if (mask) *mask = info.mask;
+  return info.addr != 0;
+}
+
 bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
   if (cmd == 0x800c6502u && wifi_enabled() && !strcmp(g_exe_path, "/usr/sbin/wifid")) {
     uint32_t filter[3]{};
@@ -555,7 +569,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
   int32_t mtu = lo ? 16384 : 1500;
   switch (cmd) {
     case 0xc0206911u:
-      return answer(static_cast<int16_t>(lo ? 0x8049 : net_if_info().flags()));
+      return answer(static_cast<int16_t>(lo ? 0x8049 : en0_flags(net_if_info())));
     case 0xc0206922u: {
       if (!lo) { *out = Sys::fail(d::EADDRNOTAVAIL_); return true; }
       uint8_t sa[16];
@@ -604,7 +618,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
     case 0xc02069d9u: return answer(uint64_t{1});
     case 0xc02069a0u: return answer(uint32_t{0});
     case 0xc020699fu: {
-      uint32_t kind[] = {lo ? 24u : 6u, lo ? 1u : 2u, !lo && (wifi_enabled() || net_if_info().link.wifi()) ? 3u : 0u};
+      uint32_t kind[] = {lo ? 24u : 6u, lo ? 1u : 2u, !lo && (wifi_enabled() || net_if_info().link.wifi() || ::idroid::wifi::enabled()) ? 3u : 0u};
       return answer(kind);
     }
     case 0xc02069adu: return answer(lo ? 1u : net_functional_type());
@@ -618,12 +632,12 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
         return true;
       }
       const auto info = net_if_info();
-      int32_t media = (wifi_enabled() || info.link.wifi()) ? 0x80 : 0x20;
+      int32_t media = (wifi_enabled() || info.link.wifi() || ::idroid::wifi::enabled()) ? 0x80 : 0x20;
       if (count > 0 && list && !copy_out(list, &media, sizeof media)) {
         *out = Sys::fail(d::EFAULT_);
         return true;
       }
-      bool up = wifi_enabled() ? wlan_state().connected : info.addr != 0;
+      bool up = wifi_enabled() ? wlan_state().connected : (info.addr != 0 || (::idroid::wifi::enabled() && ::idroid::wifi::associated()));
       int32_t result[] = {media, 0, up ? 3 : 1, up ? media : 0, 1};
       return answer(result);
     }

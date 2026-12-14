@@ -535,6 +535,7 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]boo
 
 const installerJobKey = "/System/Library/LaunchDaemons/dev.idroid.installd.plist"
 const dnsJobKey = "/System/Library/LaunchDaemons/dev.idroid.dns.plist"
+const locationJobKey = "/System/Library/LaunchDaemons/dev.idroid.location.plist"
 const mdnsJobKey = "/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist"
 
 func installerJob() map[string]any {
@@ -544,6 +545,17 @@ func installerJob() map[string]any {
 		"UserName":         "root",
 		"RunAtLoad":        true,
 		"KeepAlive":        true,
+		"ProcessType":      "Background",
+	}
+}
+
+func locationJob() map[string]any {
+	return map[string]any{
+		"Label":            "dev.idroid.location",
+		"ProgramArguments": []any{"/usr/libexec/idroid-location"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        map[string]any{"SuccessfulExit": false},
 		"ProcessType":      "Background",
 	}
 }
@@ -606,6 +618,15 @@ func ownJobs(root string, lds map[string]any) bool {
 		services[service] = true
 		changed = true
 	}
+	_, err = os.Stat(filepath.Join(root, "usr/libexec/idroid-location"))
+	if err == nil {
+		job := locationJob()
+		changed = changed || !reflect.DeepEqual(lds[locationJobKey], job)
+		lds[locationJobKey] = job
+	} else if os.IsNotExist(err) && lds[locationJobKey] != nil {
+		delete(lds, locationJobKey)
+		changed = true
+	}
 	return changed
 }
 
@@ -643,11 +664,23 @@ func jobCmd(args []string) error {
 	if err := pruneLaunchdCache(*root); err != nil {
 		return err
 	}
-	if err := refreshWatchCachePatches(*root); err != nil {
+	if err := refreshCachePatches(*root); err != nil {
 		return err
+	}
+	if err := refreshSoftPacga(*root, pacgaByCore); err != nil {
+		return err
+	}
+	if !isWatch(*root) {
+		if err := syncWifiService(*root, true); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot refresh Wi-Fi service: %v\n", err)
+		}
 	}
 	if err := ensureOwnJobs(*root); err != nil {
 		return err
 	}
-	return saveCPUOverlay(filepath.Join(*root, "private/preboot/Cryptexes/OS", iosCacheDir))
+	if err := saveCPUOverlay(filepath.Join(*root, "private/preboot/Cryptexes/OS", iosCacheDir)); err != nil {
+		return err
+	}
+	clearSetAside(*root)
+	return nil
 }

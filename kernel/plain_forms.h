@@ -7,7 +7,7 @@
 namespace idroid::plain_forms {
 
 struct Lacks {
-  bool address_pac, rcpc;
+  bool address_pac, rcpc, cntpct;
 };
 
 inline uint32_t plain_form(uint32_t w, Lacks lacks) {
@@ -31,13 +31,14 @@ inline uint32_t plain_form(uint32_t w, Lacks lacks) {
     }
   }
   if (lacks.rcpc && (w & 0x3ffffc00u) == 0x38bfc000u) return 0x08dffc00u | (w & 0xc00003ffu);
+  if (lacks.cntpct && (w & 0xffffffe0u) == 0xd53be020u) return 0xd53be040u | (w & 31u);
   return 0;
 }
 
 inline bool is_plain(uint32_t w) {
   return w == 0xd65f03c0u || w == 0xd503201fu || (w & 0xffdffc1fu) == 0xd61f0000u ||
          (w & 0xffc00000u) == 0xf9400000u || (w & 0xffe00000u) == 0xf8400000u ||
-         (w & 0x3ffffc00u) == 0x08dffc00u;
+         (w & 0x3ffffc00u) == 0x08dffc00u || (w & 0xffffffe0u) == 0xd53be040u;
 }
 
 struct CodeRanges {
@@ -102,6 +103,18 @@ void each_code_section(uint64_t header, uint64_t len, F each) {
   const uint32_t ncmds = u32(16);
   const uint64_t end = 32ull + u32(20);
   if (end > len) return;
+  static constexpr char kCoreCrypto[] = "/usr/lib/system/libcorecrypto.dylib";
+  for (uint32_t k = 0, cmd_at = 32; k < ncmds && cmd_at + 8 <= end; ++k) {
+    const uint32_t cmd = u32(cmd_at), size = u32(cmd_at + 4);
+    if (size < 8 || cmd_at + size > end) return;
+    if (cmd == 0xd && size >= 24) {
+      const uint32_t name_off = u32(cmd_at + 8);
+      if (name_off >= 24 && name_off + sizeof(kCoreCrypto) <= size &&
+          memcmp(h + cmd_at + name_off, kCoreCrypto, sizeof(kCoreCrypto)) == 0)
+        return;
+    }
+    cmd_at += size;
+  }
   bool have_slide = false;
   uint64_t slide = 0, at = 32;
   for (uint32_t k = 0; k < ncmds && at + 8 <= end; ++k) {

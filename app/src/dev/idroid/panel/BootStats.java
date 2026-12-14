@@ -6,7 +6,7 @@ final class BootStats {
     final long start;
     long launched = -1, connected = -1, ready = -1, first = -1, last = -1;
     long sampled = -1, fps = -1;
-    boolean failed, gpu;
+    boolean failed, gpu, serviceGpu;
     Process child;
 
     static boolean requestsGpu(java.util.List<String> command) {

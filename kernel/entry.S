@@ -18,6 +18,7 @@
 #define MC_SP       256
 #define MC_PC       264
 #define MC_PSTATE   272
+#define TH_FAST_FPSR 5264  // fast_fpsr, beside fast_q in ThreadHost (signals.h)
 
     .globl idroid_enter_guest_regs
     .type idroid_enter_guest_regs, %function
@@ -147,6 +148,10 @@ idroid_fast_svc_entry:
     stp q26, q27, [x1, #13*32]
     stp q28, q29, [x1, #14*32]
     stp q30, q31, [x1, #15*32]
+    mrs x0,  fpsr
+    str w0,  [x17, #TH_FAST_FPSR]
+    mrs x0,  fpcr
+    str w0,  [x17, #(TH_FAST_FPSR + 4)]
 
     add x0,  x17, #0x40, lsl #12
     sub sp,  x0,  #32

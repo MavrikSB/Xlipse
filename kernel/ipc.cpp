@@ -165,6 +165,8 @@ struct Task {
   bool ever_used;
 };
 
+constexpr uint32_t kMaxIoObjects = 8192;
+
 struct Ipc {
   shm::Lock lock;
   uint32_t port_hi;
@@ -173,6 +175,7 @@ struct Ipc {
   uint32_t task_hi;
   uint32_t host_port, host_priv_port, clock_port;
   uint32_t host_special[64];
+  uint64_t io_object[kMaxIoObjects];
   uint32_t port_free_q[kMaxPorts];
   Port ports[kMaxPorts];
   Task tasks[kMaxTasks];
@@ -346,7 +349,7 @@ uint64_t port_key(uint32_t id) {
 
 uint32_t port_for_key(uint64_t key) {
   const uint32_t id = static_cast<uint32_t>(key);
-  if (!id || !g->ports[id].used || !g->ports[id].alive || port_key(id) != key) return 0;
+  if (!id || id >= kMaxPorts || !g->ports[id].used || !g->ports[id].alive || port_key(id) != key) return 0;
   return id;
 }
 
@@ -1843,6 +1846,23 @@ uint32_t kobject_port(mig::Kobj kind, uint64_t data) {
   return insert(id, R_SEND);
 }
 
+static uint32_t io_object_id(uint64_t node) {
+  uint32_t id = node < kMaxIoObjects ? port_for_key(g->io_object[node]) : 0;
+  if (!id) {
+    id = alloc_port(Kind::kKobj);
+    g->ports[id].kobj = mig::Kobj::kIoObject;
+    g->ports[id].kobj_data = node;
+    if (node < kMaxIoObjects) g->io_object[node] = port_key(id);
+  }
+  g->ports[id].srights++;
+  return id;
+}
+
+uint32_t io_object_port(uint32_t node) {
+  IpcHold h;
+  return insert(io_object_id(node), R_SEND);
+}
+
 void kobject_destroy(uint32_t name) {
   IpcHold h;
   Entry* e = entry(name);
@@ -1860,6 +1880,30 @@ mig::Kobj kobject_of(uint32_t name, uint64_t* data) {
   if (p.kind != Kind::kKobj) return mig::Kobj::kNone;
   if (data) *data = p.kobj_data;
   return p.kobj;
+}
+
+uint64_t kobject_key(uint32_t name, mig::Kobj kind) {
+  IpcHold h;
+  Entry* e = entry(name);
+  if (!e || !e->send_urefs || e->dead_urefs || e->port == kDead) return 0;
+  const uint32_t id = e->port;
+  if (!id || id >= kMaxPorts) return 0;
+  const Port& p = g->ports[id];
+  if (!p.used || !p.alive || e->port_gen != p.gen || p.kind != Kind::kKobj || p.kobj != kind ||
+      p.owner_task != g_task)
+    return 0;
+  return port_key(id);
+}
+
+uint32_t kobject_copyout_send(uint64_t key, mig::Kobj kind) {
+  if (!key) return 0;
+  IpcHold h;
+  const uint32_t id = port_for_key(key);
+  if (!id) return 0;
+  Port& p = g->ports[id];
+  if (p.kind != Kind::kKobj || p.kobj != kind || p.owner_task != g_task) return 0;
+  p.srights++;
+  return insert(id, R_SEND);
 }
 
 uint32_t semaphore_create(int32_t value) {
@@ -2480,10 +2524,7 @@ uint64_t io_interest_create(uint32_t wake_port, uint64_t service_node) {
   if (!wake || wake->dead_urefs || (!wake->recv && !wake->send_urefs) ||
       g->ports[wake->port].kind != Kind::kNormal) return 0;
   g->ports[wake->port].srights++;
-  const uint32_t service = alloc_port(Kind::kKobj);
-  g->ports[service].kobj = mig::Kobj::kIoObject;
-  g->ports[service].kobj_data = service_node;
-  g->ports[service].srights = 1;
+  const uint32_t service = io_object_id(service_node);
   const uint32_t id = alloc_port(Kind::kKobj);
   Port& notifier = g->ports[id];
   notifier.kobj = mig::Kobj::kIoInterest;

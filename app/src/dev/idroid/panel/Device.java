@@ -108,15 +108,39 @@ enum Device {
         return new File(home, "root/sbin/launchd").exists();
     }
 
-    static int[] macPanelGeometry(Context c) {
+    @SuppressWarnings("deprecation")
+    static int[] macTargetDisplayMetrics(Context c) {
         android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
         android.hardware.display.DisplayManager dman = c.getSystemService(android.hardware.display.DisplayManager.class);
         android.view.Display disp = MacExternalDisplay.pickBootDisplay(c);
         if (disp == null && dman != null) disp = dman.getDisplay(android.view.Display.DEFAULT_DISPLAY);
-        if (disp != null) disp.getRealMetrics(dm);
-        else dm = c.getResources().getDisplayMetrics();
-        int w = Math.max(dm.widthPixels, dm.heightPixels);
-        int h = Math.min(dm.widthPixels, dm.heightPixels);
+        int rawW, rawH;
+        if (disp != null) {
+            disp.getRealMetrics(dm);
+            android.view.Display.Mode mode = disp.getMode();
+            if (mode != null && mode.getPhysicalWidth() > 0 && mode.getPhysicalHeight() > 0) {
+                rawW = mode.getPhysicalWidth();
+                rawH = mode.getPhysicalHeight();
+            } else {
+                rawW = dm.widthPixels;
+                rawH = dm.heightPixels;
+            }
+        } else {
+            dm = c.getResources().getDisplayMetrics();
+            rawW = dm.widthPixels;
+            rawH = dm.heightPixels;
+        }
+        return new int[] {rawW, rawH, dm.densityDpi};
+    }
+
+    static int[] macPanelGeometry(Context c) {
+        int[] dm = macTargetDisplayMetrics(c);
+        MacDesktop.Config cfg = MacDesktopPrefs.load(c);
+        if (cfg.enabled) {
+            return MacDesktop.resolveGeometry(cfg, dm[0], dm[1], dm[2]);
+        }
+        int w = Math.max(dm[0], dm[1]);
+        int h = Math.min(dm[0], dm[1]);
         if (w < 1280 || h < 720) { w = 1920; h = 1080; }
         if (w > 2560) {
             h = Math.round(h * (2560f / w));
@@ -124,7 +148,7 @@ enum Device {
         }
         w &= ~1;
         h &= ~1;
-        int ppi = dm.densityDpi >= 120 && dm.densityDpi <= 1000 ? dm.densityDpi : 416;
+        int ppi = dm[2] >= 120 && dm[2] <= 1000 ? dm[2] : 416;
         return new int[] {w, h, ppi};
     }
 

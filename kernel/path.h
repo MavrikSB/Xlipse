@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstring>
 
+struct stat;
+
 namespace idroid::path {
 
 inline constexpr size_t kMax = 4096;
@@ -24,6 +26,8 @@ void fork_child();
 
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out = nullptr,
             const char* base_guest = nullptr, bool no_link_anywhere = false);
+int resolve_stat(const char* guest, bool follow_last, char* host_out, struct stat* st_out,
+                 bool* have_st, const char* base_guest = nullptr);
 
 int link_fallback(const char* src, const char* dst, int error);
 int unlink_file(const char* name);

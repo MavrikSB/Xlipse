@@ -35,9 +35,11 @@ long futex(void* addr, int op, int val, const struct timespec* ts = nullptr) {
 }
 
 struct Worker;
+thread_local Worker* t_worker = nullptr;
 struct Start {
   GuestRegs regs;
   uint32_t port;
+  uint64_t port_key = 0;
   uint32_t kevent_flags = 0;
   Worker* worker = nullptr;
   bool has_base_mask = false;
@@ -47,6 +49,7 @@ struct Start {
 };
 void park_until_request(Worker* w);
 bool wq_start_regs(Worker* w, uint32_t flags, GuestRegs* r);
+void sync_worker_port(ThreadHost* th, Worker* w);
 
 void* host_thread_main(void* arg) {
   Start s = *static_cast<Start*>(arg);
@@ -57,22 +60,22 @@ void* host_thread_main(void* arg) {
   }
   ThreadHost* th = thread_prepare();
   guest_signals_set_mask(th, s.sigmask);
-  th->thread_port = s.port;
+  th->thread_port_key = s.port_key;
+  __atomic_store_n(&th->thread_port, s.port, __ATOMIC_RELEASE);
   ILOG(kTrap, "  thread port %#x is host tid %d", s.port, th->host_tid);
-  auto set_port_slot = [&](const GuestRegs& r) {
-    *reinterpret_cast<uint32_t*>(r.x18 + g_reg.mach_thread_self_offset) = s.port;
-  };
   if (s.worker) {
+    t_worker = s.worker;
     bool first = true;
     while (!wq_start_regs(s.worker, s.kevent_flags, &s.regs)) {
       park_until_request(s.worker);
+      sync_worker_port(th, s.worker);
       first = false;
       s.kevent_flags = 0;
     }
     (void)first;
   }
   th->tsd = s.regs.x18;
-  set_port_slot(s.regs);
+  *reinterpret_cast<uint32_t*>(s.regs.x18 + g_reg.mach_thread_self_offset) = th->thread_port;
   idroid_enter_guest_regs(&s.regs.x[0]);
 }
 
@@ -93,6 +96,7 @@ std::atomic<bool> g_manager_busy{false};
 struct Worker {
   uint64_t stack_base;
   uint32_t port;
+  uint64_t port_key = 0;
   std::atomic<int> wake{0};
   Request req{};
   Worker* next_idle = nullptr;
@@ -104,7 +108,6 @@ struct Worker {
 Lock g_wq_lock;
 Worker* g_idle = nullptr;
 constexpr int kMaxWorkers = 4096;
-Worker* g_workers[kMaxWorkers];
 int g_nworkers = 0;
 
 constexpr int kMaxConstrained = 64;
@@ -203,7 +206,8 @@ Worker* new_worker() {
   auto* w = new Worker;
   w->stack_base = base;
   w->port = ipc::kobject_port(mig::Kobj::kThread, 0);
-  g_workers[g_nworkers++] = w;
+  w->port_key = ipc::kobject_key(w->port, mig::Kobj::kThread);
+  ++g_nworkers;
   return w;
 }
 
@@ -233,7 +237,8 @@ void start_worker(const Request& rq) {
     logf("ikernel: workqueue: no worker available");
     return;
   }
-  auto* s = new Start{{}, w->port};
+  const uint32_t init_port = w->port;
+  auto* s = new Start{{}, init_port, w->port_key};
   s->kevent_flags = rq.upcall_flags;
   s->worker = w;
   s->has_base_mask = cpu_topo::capture_baseline(&s->base_mask, &s->base_nice);
@@ -246,14 +251,32 @@ void start_worker(const Request& rq) {
   pthread_t t;
   if (create_host_thread(&t, &attr, host_thread_main, s) != 0) logf("ikernel: workqueue: thread failed");
   pthread_attr_destroy(&attr);
-  ILOG(kTrap, "  workq: new worker port %#x flags %#x", w->port, rq.upcall_flags);
+  ILOG(kTrap, "  workq: new worker port %#x flags %#x", init_port, rq.upcall_flags);
 }
 
-Worker* worker_of(uint32_t port) {
-  Hold h(g_wq_lock);
-  for (int i = 0; i < g_nworkers; ++i)
-    if (g_workers[i]->port == port) return g_workers[i];
-  return nullptr;
+void sync_worker_port(ThreadHost* th, Worker* w) {
+  uint32_t old_port = w->port;
+  uint32_t cur = th->thread_port;
+  uint64_t cur_key = cur ? ipc::kobject_key(cur, mig::Kobj::kThread) : 0;
+  if (!w->port_key || cur_key != w->port_key) {
+    cur = ipc::kobject_copyout_send(w->port_key, mig::Kobj::kThread);
+    if (!cur) {
+      if (cur_key && cur_key == th->thread_port_key) {
+        cur = th->thread_port;
+        w->port_key = cur_key;
+      } else {
+        cur = ipc::kobject_port(mig::Kobj::kThread, 0);
+        w->port_key = ipc::kobject_key(cur, mig::Kobj::kThread);
+      }
+    }
+    th->thread_port_key = w->port_key;
+    __atomic_store_n(&th->thread_port, cur, __ATOMIC_RELEASE);
+  }
+  if (old_port != cur) {
+    if (w->serving_wl && w->serving_wl != ~0ull)
+      kevent::workloop_rebind_thread(w->serving_wl, old_port, cur);
+    w->port = cur;
+  }
 }
 
 void park_until_request(Worker* w) {
@@ -300,9 +323,10 @@ void restart(trap::Ctx& c, const GuestRegs& r) {
   *reinterpret_cast<uint32_t*>(r.x18 + g_reg.mach_thread_self_offset) = c.th->thread_port;
 }
 
-void park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_thread, bool workloop = false) {
-  Worker* w = worker_of(c.th->thread_port);
-  if (!w) fatal("workqueue: unknown worker %#x", c.th->thread_port);
+bool park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_thread, bool workloop = false) {
+  Worker* w = t_worker;
+  if (!w || !c.th) return false;
+  sync_worker_port(c.th, w);
   GuestRegs r;
   if (workloop) {
     uint32_t wl_flags = w->req.upcall_flags | kFlagWorkloop | kFlagKevent;
@@ -310,11 +334,12 @@ void park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
       uint32_t qos = (wl_flags & 0x00004000) ? (wl_flags & 0xfff) : 4;
       cpu_topo::apply_qos(qos, &w->last_tier);
       restart(c, r);
-      return;
+      return true;
     }
     w->serving_wl = 0;
     while (true) {
       park_until_request(w);
+      sync_worker_port(c.th, w);
       if (wq_regs(*w, w->req.upcall_flags, true, &r)) break;
     }
     {
@@ -323,11 +348,11 @@ void park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
       cpu_topo::apply_qos(qos, &w->last_tier);
     }
     restart(c, r);
-    return;
+    return true;
   }
   if (kevent_thread && wq_regs(*w, w->req.upcall_flags | kFlagKevent, true, &r, changes, nchanges)) {
     restart(c, r);
-    return;
+    return true;
   }
   if (!kevent_thread && nchanges) {
     GuestRegs ignored;
@@ -335,6 +360,7 @@ void park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
   }
   while (true) {
     park_until_request(w);
+    sync_worker_port(c.th, w);
     if (wq_regs(*w, w->req.upcall_flags, true, &r)) break;
   }
   {
@@ -343,6 +369,7 @@ void park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
     cpu_topo::apply_qos(qos, &w->last_tier);
   }
   restart(c, r);
+  return true;
 }
 
 }
@@ -358,6 +385,7 @@ void workloop_request(uint64_t id, int32_t qos) {
 }
 
 void reset_after_fork() {
+  t_worker = nullptr;
   new (&g_wq_lock) Lock();
   g_idle = nullptr;
   g_nworkers = 0;
@@ -384,7 +412,7 @@ void kevent_request(bool manager) {
 }
 
 void spawn(const GuestRegs& r, uint32_t port) {
-  auto* s = new Start{r, port};
+  auto* s = new Start{r, port, ipc::kobject_key(port, mig::Kobj::kThread)};
   s->has_base_mask = cpu_topo::capture_baseline(&s->base_mask, &s->base_nice);
   if (ThreadHost* cur = current_thread()) s->sigmask = cur->guest_sigmask;
   pthread_attr_t attr;
@@ -445,13 +473,15 @@ trap::Sys workq_kernreturn(trap::Ctx& c, const uint64_t* a) {
       return trap::Sys::ok();
     }
     case 0x004:
-      park_worker(c, 0, 0, false);
+      if (!park_worker(c, 0, 0, false)) return trap::Sys::fail(darwin::EINVAL_);
       return trap::Sys::ok(c.x()[0], c.x()[1]);
     case 0x100:
-      park_worker(c, a[1], static_cast<int>(a[2]), false, true);
+      if (!park_worker(c, a[1], static_cast<int>(a[2]), false, true))
+        return trap::Sys::fail(darwin::EINVAL_);
       return trap::Sys::ok(c.x()[0], c.x()[1]);
     case 0x040:
-      park_worker(c, a[1], static_cast<int>(a[2]), true);
+      if (!park_worker(c, a[1], static_cast<int>(a[2]), true))
+        return trap::Sys::fail(darwin::EINVAL_);
       return trap::Sys::ok(c.x()[0], c.x()[1]);
     case 0x010:
     case 0x080:

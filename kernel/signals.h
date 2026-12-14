@@ -46,6 +46,9 @@ struct ThreadHost {
   uint64_t restart_x0;
   uint64_t restart_x16;
   uint64_t restart_pstate;
+  uint64_t thread_port_key;
+  uint32_t fast_fpsr;
+  uint32_t fast_fpcr;
 };
 static_assert(__builtin_offsetof(ThreadHost, host_x18) == 8);
 static_assert(__builtin_offsetof(ThreadHost, host_tpidr) == 48);
@@ -56,6 +59,7 @@ static_assert(__builtin_offsetof(ThreadHost, guest_sigmask) == 84);
 static_assert(__builtin_offsetof(ThreadHost, suspend_count) == 88);
 static_assert(__builtin_offsetof(ThreadHost, fast_q) == 96);
 static_assert(__builtin_offsetof(ThreadHost, fast_uc) == 608);
+static_assert(__builtin_offsetof(ThreadHost, fast_fpsr) == 5264);
 static_assert(__builtin_offsetof(ucontext_t, uc_mcontext) == 176);
 static_assert(__builtin_offsetof(mcontext_t, regs) == 8);
 static_assert(__builtin_offsetof(mcontext_t, sp) == 256);
@@ -74,6 +78,7 @@ inline constexpr int kSuspendSignal = 63;
 int thread_suspend_port(uint32_t port);
 int thread_resume_port(uint32_t port);
 int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_t* count);
+int thread_info_port(uint32_t port, int32_t flavor, uint32_t* out, uint32_t* count);
 void stop_if_suspended(ThreadHost* th, ucontext_t* uc);
 
 int guest_sigaction(int dsig, uint64_t nsa_addr, uint64_t osa_addr);

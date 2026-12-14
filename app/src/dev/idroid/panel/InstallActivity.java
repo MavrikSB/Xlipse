@@ -10,7 +10,6 @@ import android.os.Bundle;
 import android.widget.Toast;
 
 import java.util.ArrayList;
-import java.util.Locale;
 
 public final class InstallActivity extends Activity {
     private static final int PICK_IPA = 0x4950;
@@ -75,7 +74,7 @@ public final class InstallActivity extends Activity {
         ClipData clip = null;
         for (Uri u : files(getIntent())) {
             String name = Installer.displayName(this, u);
-            if (name != null && !name.toLowerCase(Locale.ROOT).endsWith(".ipa")) {
+            if (name != null && !InstallJobs.packageName(name)) {
                 Toast.makeText(this, getString(R.string.ipa_not_ipa, name), Toast.LENGTH_LONG).show();
                 continue;
             }

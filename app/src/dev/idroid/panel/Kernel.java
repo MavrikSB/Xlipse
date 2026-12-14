@@ -35,6 +35,8 @@ final class Kernel {
     private static final long PANEL_GONE_MS = 5000;
     static volatile int panelPort = PanelLink.PORT;
     static volatile BootStats stats;
+    private static volatile String activeMacPanelSpec;
+    private static volatile File lastMacPanelFile;
     private static Process process;
     private static volatile int generation;
     private static final Object bootLock = new Object();
@@ -57,7 +59,10 @@ final class Kernel {
         ExitReport.finish();
         NetworkLink.start(c, home(c));
         panelPort = savedPort(c);
-        if (panelAnswers()) return State.RUNNING;
+        if (panelAnswers()) {
+            if (Device.current(c) == Device.MAC) activeMacPanelSpec = savedMacPanelSpec(c);
+            return State.RUNNING;
+        }
         synchronized (bootLock) {
             killAll();
             ++generation;
@@ -70,18 +75,25 @@ final class Kernel {
         int port = override != null ? override : freePorts();
         HomeReady.forget(c);
         SafeModeNotice.forget(c);
+        new InstallJobs(home).discardPreviews();
         String ikernel = c.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
         java.util.List<String> cmd = new java.util.ArrayList<>();
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
+        Device device = Device.current(c);
         cmd.add("--battery-socket");
         cmd.add(BatteryLink.socketPath(c).getPath());
         cmd.add("--torch-socket");
         cmd.add(TorchLink.socketPath(c).getPath());
-        GuestFiles.install(c, new File(home, "root"));
-        Device device = Device.current(c);
+        if (device.ios()) {
+            cmd.add("--wifi-socket");
+            cmd.add(WifiLink.socketPath(c).getPath());
+        }
+        boolean camera = device != Device.PHONE || GuestFiles.cameraOn(c);
+        GuestFiles.install(c, new File(home, "root"), camera);
         PhoneDisplay display = null;
+        String macPanelSpec = null;
         if (device == Device.PHONE) {
             if (!extra.contains("--usb-bluetooth") && BluetoothLink.enabled(c)) cmd.add("--android-bluetooth");
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
@@ -106,22 +118,24 @@ final class Kernel {
             }
         } else if (device == Device.MAC) {
             int[] geom = Device.macPanelGeometry(c);
+            macPanelSpec = MacDesktop.panelSpec(geom);
             cmd.add("--panel");
-            cmd.add(geom[0] + "x" + geom[1] + "@" + geom[2]);
+            cmd.add(macPanelSpec);
             cmd.add("--touch-rotate");
             cmd.add("0");
         }
-        java.util.List<String> gpu = Gpu.start(c, home, display);
+        java.util.List<String> gpu = Gpu.start(c, home, display, camera);
         cmd.addAll(gpu);
-        if (gpu.isEmpty()) {
+        boolean cpuDisplay = gpu.isEmpty() || gpu.contains("--gpu-only");
+        if (cpuDisplay) {
             int limited = Gpu.limitedRate(c);
             if (limited > 0) {
                 cmd.add("--refresh");
                 cmd.add(String.valueOf(limited));
             }
         }
-        if (device.ios() && gpu.isEmpty()) {
-            cmd.add("--guest-env");
+        if (device.ios() && cpuDisplay) {
+            cmd.add("--system-env");
             cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
         }
         if (override == null && port != PanelLink.PORT) {
@@ -149,11 +163,13 @@ final class Kernel {
                     .directory(home)
                     .redirectErrorStream(true)
                     .redirectOutput(new File(home, "ikernel.log"));
-            if (device == Device.PHONE && cmd.contains("--android-bluetooth"))
+            if (device == Device.PHONE && cmd.contains("--android-bluetooth")) {
+                int wifi = cmd.indexOf("--wifi-socket");
+                if (wifi >= 0) {
+                    cmd.remove(wifi + 1);
+                    cmd.remove(wifi);
+                }
                 BluetoothLink.configure(c, builder);
-            else if (device == Device.PHONE && WifiScanPermission.granted(c)) {
-                WlanLink.start(c.getApplicationContext(), home);
-                builder.environment().put("IDROID_WIFI", "1");
             }
             if (device == Device.PHONE) configureAvc(builder);
             process = builder.start();
@@ -161,8 +177,11 @@ final class Kernel {
                 boot.launched = android.os.SystemClock.elapsedRealtime();
                 boot.child = process;
                 boot.gpu = requestsGpu;
+                boot.serviceGpu = gpu.contains("--gpu-only");
             }
             ExitReport.watch(c, process);
+            activeMacPanelSpec = macPanelSpec;
+            saveMacPanelSpec(c, macPanelSpec);
             panelPort = port;
             savePort(c, port);
             Log.i(TAG, "booted: " + ikernel);
@@ -245,10 +264,13 @@ final class Kernel {
     static synchronized void switchTo(Context c, Device d) {
         if (process == null) panelPort = savedPort(c);
         BackgroundService.stop();
+        if (!d.ios()) WifiLink.stop();
         ExitReport.finish();
         killAll();
         stats = null;
         process = null;
+        activeMacPanelSpec = null;
+        saveMacPanelSpec(c, null);
         long deadline = android.os.SystemClock.uptimeMillis() + PANEL_GONE_MS;
         while (panelAnswers() && android.os.SystemClock.uptimeMillis() < deadline)
             android.os.SystemClock.sleep(50);
@@ -264,7 +286,7 @@ final class Kernel {
         File home = d.home(c), trash = trash(c);
         trash.mkdirs();
         boolean moved = true;
-        for (String name : new String[] {"root", "root.new", "firmware"}) {
+        for (String name : new String[] {"root", "root.new", "firmware", "pending-shares"}) {
             File f = new File(home, name);
             if (!f.exists()) continue;
             File to = new File(trash, d.model + "-" + name + "-" + System.nanoTime());
@@ -284,6 +306,52 @@ final class Kernel {
         if (Device.current(c) != Device.PHONE || !hasFirmware(c)) return;
         switchTo(c, Device.PHONE);
         boot(c);
+    }
+
+    static synchronized void restartMac(Context c) {
+        if (Device.current(c) != Device.MAC || !hasFirmware(c)) return;
+        switchTo(c, Device.MAC);
+        boot(c);
+    }
+
+    static String runningMacPanelSpec() {
+        Process p = process;
+        return p != null && p.isAlive() ? activeMacPanelSpec : null;
+    }
+
+    static synchronized String probeRunningMacPanelSpec(Context c) {
+        if (Device.current(c) != Device.MAC) return null;
+        Process p = process;
+        if (p != null && p.isAlive()) {
+            if (activeMacPanelSpec != null && !activeMacPanelSpec.isEmpty()) return activeMacPanelSpec;
+            return savedMacPanelSpec(c);
+        }
+        panelPort = savedPort(c);
+        if (!panelAnswers()) return null;
+        return savedMacPanelSpec(c);
+    }
+
+    private static File macPanelFile(Context c) {
+        return new File(Device.MAC.home(c), "mac-panel");
+    }
+
+    private static String savedMacPanelSpec(Context c) {
+        java.util.List<String> lines = lines(macPanelFile(c));
+        return lines.isEmpty() ? "" : lines.get(0);
+    }
+
+    private static void saveMacPanelSpec(Context c, String spec) {
+        File f = macPanelFile(c);
+        lastMacPanelFile = f;
+        if (spec == null || spec.isEmpty()) {
+            f.delete();
+            return;
+        }
+        try (java.io.FileWriter w = new java.io.FileWriter(f)) {
+            w.write(spec + "\n");
+        } catch (IOException e) {
+            Log.w(TAG, "cannot keep macOS panel geometry", e);
+        }
     }
 
     interface EndListener {
@@ -334,6 +402,9 @@ final class Kernel {
         killAll();
         stats = null;
         process = null;
+        activeMacPanelSpec = null;
+        File f = lastMacPanelFile;
+        if (f != null) f.delete();
     }
 
     private static boolean panelAnswers() {

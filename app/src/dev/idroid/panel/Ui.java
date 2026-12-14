@@ -15,6 +15,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -22,7 +23,7 @@ import java.util.Locale;
 
 final class Ui {
     final Activity a;
-    final int bg, card, line, textPrimary, textSecondary, accent, ok, warn, error;
+    final int bg, card, line, textPrimary, textSecondary, accent, ok, info, warn, error;
     private final int radius, rowHeight;
 
     Ui(Activity a) {
@@ -34,6 +35,7 @@ final class Ui {
         textSecondary = a.getColor(R.color.text_secondary);
         accent = a.getColor(R.color.accent);
         ok = a.getColor(R.color.ok);
+        info = a.getColor(R.color.info);
         warn = a.getColor(R.color.warn);
         error = a.getColor(R.color.error);
         radius = dp(12);
@@ -106,6 +108,10 @@ final class Ui {
     }
 
     TextView row(LinearLayout group, String label, String detail, View.OnClickListener click) {
+        return row(group, label, detail, 0, click);
+    }
+
+    TextView row(LinearLayout group, String label, String detail, int help, View.OnClickListener click) {
         separator(group);
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -119,7 +125,23 @@ final class Ui {
         TextView d = detail != null ? label(texts, detail, 13, textSecondary) : null;
         r.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         r.addView(chevron());
-        group.addView(r);
+        if (help == 0) {
+            group.addView(r);
+        } else {
+            LinearLayout actions = new LinearLayout(a);
+            actions.addView(r, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            ImageButton info = new ImageButton(a);
+            info.setBackground(ripple());
+            info.setImageResource(android.R.drawable.ic_menu_info_details);
+            info.setScaleType(ImageButton.ScaleType.CENTER);
+            info.setColorFilter(accent);
+            info.setContentDescription(a.getString(R.string.settings_help_button, label));
+            info.setTooltipText(info.getContentDescription());
+            info.setOnClickListener(v -> new AlertDialog.Builder(a, R.style.Idroid_Dialog)
+                    .setTitle(label).setMessage(help).setPositiveButton(android.R.string.ok, null).show());
+            actions.addView(info, new LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.MATCH_PARENT));
+            group.addView(actions);
+        }
         return d;
     }
 
@@ -159,7 +181,7 @@ final class Ui {
     void check(LinearLayout body, CharSequence label, String finding, int color) {
         LinearLayout row = new LinearLayout(a);
         TextView mark = new TextView(a);
-        mark.setText(color == ok ? "✓" : color == error ? "✕" : "!");
+        mark.setText(color == ok ? "✓" : color == error ? "✕" : color == info ? "i" : "!");
         mark.setTextColor(color);
         mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         mark.setTypeface(Typeface.DEFAULT_BOLD);

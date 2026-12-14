@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "../../kernel/entry_maps.h"
 #include "../../kernel/maps_reader.h"
 #include "../../kernel/region_notes.h"
 
@@ -44,6 +48,27 @@ Region plain(const std::vector<std::string>& lines, uint64_t at) {
   return {};
 }
 
+std::vector<Region> snap_in_pieces(const std::string& text, std::mt19937& g, size_t piece) {
+  std::vector<Region> out;
+  MapsReader m(0, kLo, kHi);
+  for (size_t i = 0; i < text.size();) {
+    size_t n = text.size() - i;
+    if (piece && n > piece) n = 1 + g() % piece;
+    if (m.take_all(text.data() + i, n, [&](uint64_t lo, uint64_t hi, uint64_t off, int prot, bool sh) {
+          out.push_back({true, lo, hi, off, prot, sh});
+        }))
+      break;
+    i += n;
+  }
+  return out;
+}
+
+Region lookup_snap(const std::vector<Region>& snap, uint64_t at) {
+  auto it = std::upper_bound(snap.begin(), snap.end(), at,
+                             [](uint64_t addr, const Region& r) { return addr < r.hi; });
+  return it == snap.end() ? Region{} : *it;
+}
+
 Region read_in_pieces(const std::string& text, uint64_t at, std::mt19937& g, size_t piece) {
   MapsReader m(at, kLo, kHi);
   for (size_t i = 0; i < text.size();) {
@@ -78,11 +103,45 @@ void test_reader() {
       at.insert(at.end(), {a, b - 1, b});
       a = b;
     }
-    for (uint64_t w : at)
-      for (size_t piece : {size_t{0}, size_t{4096}, size_t{97}, size_t{3}})
-        same = same && plain(lines, w) == read_in_pieces(text, w, g, piece);
+    for (size_t piece : {size_t{0}, size_t{4096}, size_t{97}, size_t{3}}) {
+      std::vector<Region> snap = snap_in_pieces(text, g, piece);
+      for (uint64_t w : at) {
+        Region want = plain(lines, w);
+        same = same && want == read_in_pieces(text, w, g, piece) && want == lookup_snap(snap, w);
+      }
+    }
   }
-  check(same, "the reader finds what sscanf of each line finds");
+  check(same, "the reader and full-snapshot binary search match sscanf");
+}
+
+void test_entry_maps() {
+  const std::string prefix = "/.ikernel-shm/mem-";
+  const std::string text = prefix + "27 (deleted)\n" + std::string(2048, 'x') + prefix + "4095\n" +
+                           prefix + "0\n" + prefix + "4096\n" + prefix + std::string(80, '9') + "\n" + prefix + "1023";
+  auto scan = [&](bool (&mapped)[4096], size_t piece, int error) {
+    size_t pos = 0;
+    return mark_mapped_entries(mapped, [&](char* buf, size_t cap) -> int {
+      if (pos && error) {
+        errno = error;
+        error = 0;
+        return -1;
+      }
+      const size_t n = std::min({cap, piece, text.size() - pos});
+      memcpy(buf, text.data() + pos, n);
+      pos += n;
+      return static_cast<int>(n);
+    });
+  };
+  bool right = true;
+  for (size_t piece = 1; piece <= 128; ++piece) {
+    bool mapped[4096] = {};
+    right = right && scan(mapped, piece, EINTR) && mapped[27] && mapped[1023] && mapped[4095] &&
+            std::count(mapped, mapped + 4096, true) == 3;
+  }
+  check(right, "entry names and ids across short reads, EINTR, long paths and EOF");
+
+  bool partial[4096] = {};
+  check(!scan(partial, 64, EIO) && partial[27], "a read error after a mapping leaves the scan incomplete");
 }
 
 void test_notes() {
@@ -153,6 +212,7 @@ void test_threads() {
 int main() {
   printf("regiontest:\n");
   test_reader();
+  test_entry_maps();
   test_notes();
   test_threads();
   printf("regiontest: %s\n", g_fails ? "FAILED" : "all ok");

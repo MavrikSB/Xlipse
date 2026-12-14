@@ -213,6 +213,12 @@ int clone_tree(const char* src, const char* dst, bool own, int depth = 0) {
     }
     closedir(dir);
     if (e) return e;
+  } else if (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode) || S_ISCHR(st.st_mode) ||
+             S_ISBLK(st.st_mode)) {
+    if (S_ISFIFO(st.st_mode) ? mkfifo(dst, (st.st_mode & 07777) | 0600)
+                             : mknod(dst, (st.st_mode & (S_IFMT | 07777)) | 0600, st.st_rdev)) {
+      if (errno != EPERM) return d::err(errno);
+    }
   } else if (S_ISREG(st.st_mode)) {
     int in = open(src, O_RDONLY | O_CLOEXEC);
     if (in < 0) return d::err(errno);
@@ -223,7 +229,8 @@ int clone_tree(const char* src, const char* dst, bool own, int depth = 0) {
     bool cloned = false;
     if (!g_ficlone_unsupported.load(std::memory_order_relaxed)) {
       if (ioctl(out, 0x40049409 , in) == 0) cloned = true;
-      else if (errno == EOPNOTSUPP || errno == ENOTTY || errno == EINVAL || errno == ENOSYS)
+      else if (errno == EOPNOTSUPP || errno == ENOTTY || errno == EINVAL || errno == ENOSYS ||
+               errno == EACCES || errno == EPERM)
         g_ficlone_unsupported.store(true, std::memory_order_relaxed);
     }
     if (!cloned) {
@@ -667,6 +674,60 @@ Sys do_setattrlist(int held, uint64_t alist, uint64_t buf, uint64_t size, uint64
   return Sys::ok();
 }
 
+}
+
+void note_inode_path(int32_t fsid, uint64_t ino, const char* guest_path) {
+  record_inode_path(fsid, ino, guest_path);
+}
+
+const char* mount_point(int32_t fsid);
+
+namespace {
+bool find_inode_at(const char* host_dir, const char* guest_dir, int32_t fsid, uint64_t ino,
+                   char* out, size_t cap, int depth, int* budget) {
+  if (depth > 8 || *budget <= 0) return false;
+  if (volume_dev(host_dir) != fsid) return false;
+  DIR* d = opendir(host_dir);
+  if (!d) return false;
+  bool found = false;
+  while (dirent* de = readdir(d)) {
+    if (--*budget <= 0) break;
+    if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+    char h[path::kMax], g[path::kMax];
+    if (snprintf(h, sizeof h, "%s/%s", host_dir, de->d_name) >= static_cast<int>(sizeof h) ||
+        snprintf(g, sizeof g, "%s/%s", strcmp(guest_dir, "/") ? guest_dir : "", de->d_name) >= static_cast<int>(sizeof g))
+      continue;
+    struct stat st;
+    if (lstat(h, &st) != 0) continue;
+    record_inode_path(fsid, st.st_ino, g);
+    if (static_cast<uint64_t>(st.st_ino) == ino) {
+      snprintf(out, cap, "%s", g);
+      found = true;
+      break;
+    }
+    if (S_ISDIR(st.st_mode) && find_inode_at(h, g, fsid, ino, out, cap, depth + 1, budget)) {
+      found = true;
+      break;
+    }
+  }
+  closedir(d);
+  return found;
+}
+}
+
+bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap) {
+  if (ino <= 2) return false;
+  if (!mount_point(fsid)) return false;
+  static const char* const kRoots[] = {"/private/var/mobile", "/private/var/containers",
+                                       "/private/var/db", "/private/var/tmp", "/private/tmp"};
+  int budget = 4096;
+  for (const char* r : kRoots) {
+    char h[path::kMax];
+    if (path::resolve(r, true, h) != 0) continue;
+    if (find_inode_at(h, r, fsid, ino, out, cap, 0, &budget)) return true;
+    if (budget <= 0) break;
+  }
+  return false;
 }
 
 const char* mount_point(int32_t fsid) {

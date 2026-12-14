@@ -26,6 +26,9 @@ struct Props {
 
 bool layout(Props& p);
 
+constexpr uint64_t kBulkAttachments = 0x84;
+void set_bulk_attachments(uint8_t* at, const uint8_t* from, uint64_t have, uint64_t changed);
+
 void init();
 void reset();
 void reset_after_fork();

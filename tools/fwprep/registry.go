@@ -415,6 +415,7 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 	services = append(services, hidService(id, "touchscreen", "Touchscreen", 0x0D, 0x04, vDict{{"DisplayIntegrated", vBool(true)}}))
 	services = append(services, hidService(id, "buttons", "Buttons", 0x0C, 0x01, nil))
 	if !watch {
+		services = append(services, stylusService(id))
 		services = append(services, motionServices(id)...)
 		services = append(services, ringerService(id))
 	}
@@ -455,7 +456,8 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		disp0.children = append(disp0.children, &regNode{name: "disp0", class: "IOMobileFramebufferShim",
 			chain: append([]string{"IOMobileFramebufferShim", "IOMobileFramebuffer"}, base...), planes: 1, id: id.take(),
 			props: vDict{{"IOClass", vStr("IOMobileFramebufferShim")}, {"IOProviderClass", vStr("AppleARMIODevice")},
-				{"IOUserClientClass", vStr("IOMobileFramebufferUserClient")}, {"IOMFBDisplayExternal", vBool(false)}}})
+				{"IOUserClientClass", vStr("IOMobileFramebufferUserClient")}, {"IOMFBDisplayExternal", vBool(false)},
+				{"IOMFBNumLayers", framebufferLayers()}}})
 	}
 	if node := find(tree, "backlight"); node != nil && lcd(dt) {
 		node.children = append(node.children, backlightService(node, id))
@@ -479,6 +481,10 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 			{"OSKernelCPUType", vU32(0x0100000C)}, {"OSKernelCPUSubtype", vU32(2)},
 			{"IORegistryPlanes", vDict{{"IOService", vStr("IOService")}, {"IODeviceTree", vStr("IODeviceTree")}}}},
 		children: []*regNode{platform, tree}}
+}
+
+func framebufferLayers() value {
+	return vDict{{"MaxNumLayers", vU32(1)}, {"FullFrameRequired", vBool(true)}}
 }
 
 func lcd(dt *dtNode) bool {
@@ -555,6 +561,16 @@ func hidService(id *ids, name, product string, page, usage uint64, extra vDict) 
 	}
 	return &regNode{name: name, class: "IOHIDEventDriver", chain: cat(base, "IOHIDEventDriver", "IOHIDEventService"),
 		planes: 1, id: id.take(), props: props}
+}
+
+func stylusService(id *ids) *regNode {
+	return hidService(id, "stylus", "Apple Pencil", 0x0D, 0x20, vDict{
+		{"DisplayIntegrated", vBool(true)},
+		{"DeviceUsagePairs", vArray{
+			vDict{{"DeviceUsagePage", vNum(0x0D)}, {"DeviceUsage", vNum(0x20)}},
+			vDict{{"DeviceUsagePage", vNum(0x0D)}, {"DeviceUsage", vNum(0x02)}},
+		}},
+	})
 }
 
 func motionServices(id *ids) []*regNode {
@@ -666,13 +682,13 @@ func makeRegistry(devicetree, out string, camera bool) error {
 	return os.WriteFile(out, serializeRegistry(nodeValue(reg)), 0o644)
 }
 
-const registryVersion = "6\n"
+const registryVersion = "7\n"
 
-const watchRegistryVersion = "3.1\n"
+const watchRegistryVersion = "3.2\n"
 
-const macRegistryVersion = "mac-3\n"
+const macRegistryVersion = "mac-4\n"
 
-const padRegistryVersion = "1\n"
+const padRegistryVersion = "2\n"
 
 func stampFor(dt *dtNode) string {
 	if m, _ := dt.prop("model"); strings.HasPrefix(cstr(m), "Watch") {
@@ -720,7 +736,7 @@ func refreshRegistry(root, tree string) (bool, error) {
 		return false, fmt.Errorf("registry.bin is missing or invalid (%w) and no device tree is available", regErr)
 	}
 	switch string(stamp) {
-	case "", "1\n", "2\n", "3\n", "4\n", "5\n":
+	case "", "1\n", "2\n", "3\n", "4\n", "5\n", "6\n":
 		return true, migrateRegistry(dir)
 	default:
 		return false, fmt.Errorf("cannot migrate registry version %q without its device tree", stamp)

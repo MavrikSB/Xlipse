@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Mon, 14 Dec 2026 15:26:38 +0200
+Subject: [PATCH] Xlipse: display swapchain images keep INPUT_ATTACHMENT
+ without XLIPSE_GPU_FAST=1
+
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ crates/reims-vgpu-vulkan/src/swapchain.rs | 15 ++++++++++-----
+ 1 file changed, 10 insertions(+), 5 deletions(-)
+
+diff --git a/crates/reims-vgpu-vulkan/src/swapchain.rs b/crates/reims-vgpu-vulkan/src/swapchain.rs
+index 4043d45da796ae970e17797cc81f2262ef82a508..630f8547f388db084b07145143f2031d048222f9 100644
+--- a/crates/reims-vgpu-vulkan/src/swapchain.rs
++++ b/crates/reims-vgpu-vulkan/src/swapchain.rs
+@@ -452,7 +452,12 @@ pub(crate) fn present_mode(modes: &[vk::PresentModeKHR]) -> vk::PresentModeKHR {
+ /// The usage of the images of a swapchain over a surface of `caps`: those of [`USAGE`] the
+ /// surface lists (the module doc, "Making it").
+ pub(crate) fn image_usage(caps: &vk::SurfaceCapabilitiesKHR) -> vk::ImageUsageFlags {
+-    caps.supported_usage_flags & USAGE
++    let usage = if metal2vulkan_runtime::xlipse_fast() {
++        USAGE
++    } else {
++        USAGE | vk::ImageUsageFlags::INPUT_ATTACHMENT
++    };
++    caps.supported_usage_flags & usage
+ }
+ 
+ /// The size in pixels of the images of a swapchain for a window of `size` pixels on a surface
+@@ -562,7 +567,7 @@ mod tests {
+     /// `INPUT_ATTACHMENT`, never a usage the surface does not list, nor one the swapchain does not
+     /// ask for.
+     #[test]
+-    fn the_images_omit_input_attachment_usage_even_when_listed() {
++    fn the_images_take_the_input_attachment_usage_where_the_surface_lists_it() {
+         use vk::ImageUsageFlags as U;
+         // The usage taken of a surface listing `listed`, as bits: ash builds its flags without
+         // `Debug`.
+@@ -576,11 +581,11 @@ mod tests {
+         let plain = U::COLOR_ATTACHMENT | U::TRANSFER_SRC | U::TRANSFER_DST | U::SAMPLED;
+         let input = U::INPUT_ATTACHMENT;
+         assert_eq!(taken(plain), plain.as_raw());
+-        assert_eq!(taken(plain | input), plain.as_raw());
+-        assert_eq!(taken(plain | input | U::STORAGE), plain.as_raw());
++        assert_eq!(taken(plain | input), (plain | input).as_raw());
++        assert_eq!(taken(plain | input | U::STORAGE), (plain | input).as_raw());
+         let least = U::COLOR_ATTACHMENT;
+         assert_eq!(taken(least), least.as_raw());
+-        assert_eq!(taken(least | input), least.as_raw());
++        assert_eq!(taken(least | input), (least | input).as_raw());
+     }
+ 
+     /// A present is known complete once an image presented at it or after it is taken again, and

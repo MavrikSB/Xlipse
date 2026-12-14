@@ -11,4 +11,6 @@ uint64_t frequency();
 uint64_t absolute_time();
 void update_fast_time(bool allow);
 void quiescent_tick();
+uint64_t host_frequency();
+uint64_t reported_frequency();
 }

@@ -34,8 +34,9 @@ final class DisplayLink {
         setSurface(surface, parent != null && parent.isValid() ? parent : null);
     }
 
-    static synchronized void panel(PanelView view, int left, int top, int width, int height, boolean on) {
-        if (view == owner) setPanel(left, top, width, height, on);
+    static synchronized void panel(PanelView view, int left, int top, int width, int height,
+                                   int quarterTurns, boolean on) {
+        if (view == owner) setPanel(left, top, width, height, quarterTurns, on);
     }
 
     static synchronized void alpha(PanelView view, float alpha) {
@@ -50,9 +51,18 @@ final class DisplayLink {
         return LOADED ? frameSizeNative() : 0;
     }
 
+    static synchronized boolean onScreen(PanelView view) {
+        return LOADED && view == owner && onScreenNative();
+    }
+
     private static void onFrameSize() {
         PanelView view = owner;
         if (view != null) view.post(view::layoutByFrameSize);
+    }
+
+    private static void onLayerShown() {
+        PanelView view = owner;
+        if (view != null) view.post(view::onLayerShown);
     }
 
     static synchronized void frameRate(PanelView view, float hz) {
@@ -63,16 +73,17 @@ final class DisplayLink {
         if (view != owner || Build.VERSION.SDK_INT < 31) return;
         Display d = view.getDisplay();
         float hz = d == null ? 0 : d.getRefreshRate();
-        setPacing(ScrollPacing.dragWaitNanos(guestHz, hz), ScrollPacing.STOPPED_MS * 1_000_000L);
+        setPacing(ScrollPacing.dragWaitNanos(guestHz, hz), ScrollPacing.STOPPED_MS * 1_000_000L, true);
     }
 
     static synchronized void fling(PanelView view, boolean start) {
         if (view != owner || Build.VERSION.SDK_INT < 31) return;
         Display d = start ? view.getDisplay() : null;
-        setPacing(d == null ? 0 : Math.round(1e9 / Math.max(60, d.getRefreshRate())) / 2, 1_250_000_000L);
+        long period = d == null ? 0 : Math.round(1e9 / Math.max(60, d.getRefreshRate()));
+        setPacing(period, 1_250_000_000L, false);
     }
 
-    private static native void setPacing(long waitNanos, long durationNanos);
+    private static native void setPacing(long periodNanos, long durationNanos, boolean drag);
 
     private static native void setSurface(Surface surface, SurfaceControl parent);
 
@@ -84,7 +95,9 @@ final class DisplayLink {
 
     private static native long frameSizeNative();
 
-    private static native void setPanel(int left, int top, int width, int height, boolean on);
+    private static native boolean onScreenNative();
+
+    private static native void setPanel(int left, int top, int width, int height, int quarterTurns, boolean on);
 
     private DisplayLink() {}
 }

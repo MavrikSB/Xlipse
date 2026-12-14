@@ -13,6 +13,8 @@ inline constexpr uint32_t kBundleClient = 0x52474658;
 bool use_record(const char* host_path);
 bool use_host(const char* socket_path);
 bool present();
+void allow_only(const char* program);
+bool restricted();
 void keep_from(const char* program);
 bool kept_from_here();
 bool kept_from(const char* program);
@@ -47,5 +49,6 @@ bool surface_ram(int* fd, uint64_t* size);
 void surface_lock(uint32_t id, bool read_only);
 bool surface_gone(uint32_t id);
 uint32_t surface_row_alignment();
+void write_corevideo_alignment();
 
 }

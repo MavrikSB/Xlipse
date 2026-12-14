@@ -33,7 +33,7 @@ final class Gpu {
         return Build.VERSION.SDK_INT >= 30;
     }
 
-    static List<String> start(Context c, File home, PhoneDisplay display) {
+    static List<String> start(Context c, File home, PhoneDisplay display, boolean enableCamera) {
         if (!supportsHost()) return Collections.emptyList();
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, HOST);
@@ -51,6 +51,7 @@ final class Gpu {
             }
             keepPrevious(log);
             boolean watch = Device.current(c) == Device.WATCH;
+            boolean fast = device.ios() && fastPathsThisBoot(c);
             boolean stuck = false;
             for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++) {
                 boolean small = pass == 1;
@@ -58,6 +59,7 @@ final class Gpu {
                 cmd.add(host.getPath());
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
                 if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
+                if (fast) Collections.addAll(cmd, "--env", "XLIPSE_GPU_FAST=1");
                 if (device == Device.MAC) {
                     int[] geom = Device.macPanelGeometry(c);
                     Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);
@@ -73,7 +75,7 @@ final class Gpu {
                 Process p = launch(cmd, dir, log, small);
                 if (listens(p, log, from, SOCKET)) {
                     Log.i(TAG, "the GPU's host is up on the Xclipse" + (small ? ", for the apps alone" : ""));
-                    List<String> o = options(c, home);
+                    List<String> o = options(c, home, enableCamera);
                     if (small) Collections.addAll(o, "--gpu-not", "backboardd");
                     return o;
                 }
@@ -88,7 +90,13 @@ final class Gpu {
         return Collections.emptyList();
     }
 
-    enum Probe { YES, APPS, NO_HOST, REFUSED }
+    enum Probe {
+        YES, EXPERIMENTAL, APPS, SERVICES, NO_HOST, REFUSED;
+
+        boolean cpuRendering() {
+            return this == SERVICES || this == NO_HOST || this == REFUSED;
+        }
+    }
 
     static Probe probe(Context c) {
         if (!supportsHost()) return Probe.NO_HOST;
@@ -187,20 +195,20 @@ final class Gpu {
                 ? c.getString(R.string.gpu_detail_missing) : detail.toString());
     }
 
-    private static List<String> options(Context c, File home) {
+    private static List<String> options(Context c, File home, boolean enableCamera) {
         List<String> o = new ArrayList<>();
         Collections.addAll(o, "--gpu", SOCKET);
         File cameraProvider = new File(home, "root/System/Library/MediaCapture/ISP.mediacapture");
-        if (!cameraProvider.isFile())
+        if (!enableCamera || !cameraProvider.isFile())
             Collections.addAll(o, "--gpu-not", "cameracaptured");
         boolean feedback = Device.current(c) == Device.PHONE && feedbackPaths(c);
         if (Device.current(c) != Device.MAC) {
-            if (!feedback) Collections.addAll(o, "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1");
-            Collections.addAll(o, "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
+            if (!feedback) Collections.addAll(o, "--system-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1");
+            Collections.addAll(o, "--system-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
         }
-        if (!feedback) Collections.addAll(o, "--guest-env", "RB_DISABLE_GPU=1");
-        Collections.addAll(o, "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
-                "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
+        if (!feedback) Collections.addAll(o, "--system-env", "RB_DISABLE_GPU=1");
+        Collections.addAll(o, "--system-env", "CA_DISABLE_COMPUTE_BLUR=1",
+                "--system-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
         float allowed = allowedRate(c, false);
         int limit = RefreshMode.current(c).hz;
         if (limit > 0 && allowed > limit) allowed = limit;
@@ -214,6 +222,41 @@ final class Gpu {
 
     static void setFeedbackPaths(Context c, boolean on) {
         keep(new File(c.getFilesDir(), "ios-gpu-feedback"), on);
+    }
+
+    private static final String FAST = "ios-gpu-fast", FAST_TRIAL = "ios-gpu-fast-trial", FAST_UNDONE = "ios-gpu-fast-undone";
+
+    static boolean fastPaths(Context c) {
+        return new File(c.getFilesDir(), FAST).exists();
+    }
+
+    static void setFastPaths(Context c, boolean on) {
+        keep(new File(c.getFilesDir(), FAST), on);
+        keep(new File(c.getFilesDir(), FAST_TRIAL), false);
+        if (on) keep(new File(c.getFilesDir(), FAST_UNDONE), false);
+    }
+
+    static boolean fastPathsUndone(Context c) {
+        return new File(c.getFilesDir(), FAST_UNDONE).exists();
+    }
+
+    private static boolean fastPathsThisBoot(Context c) {
+        if (!fastPaths(c)) return false;
+        File trial = new File(c.getFilesDir(), FAST_TRIAL);
+        if (trial.exists()) {
+            Log.w(TAG, "the last boot with the newest GPU paths never reached the Home Screen: they are off again");
+            keep(new File(c.getFilesDir(), FAST), false);
+            keep(trial, false);
+            keep(new File(c.getFilesDir(), FAST_UNDONE), true);
+            return false;
+        }
+        keep(trial, true);
+        return true;
+    }
+
+    static void fastBooted(Context c) {
+        File trial = new File(c.getFilesDir(), FAST_TRIAL);
+        if (trial.exists()) keep(trial, false);
     }
 
     static void keepPrevious(File log) {

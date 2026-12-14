@@ -134,6 +134,34 @@ int main() {
         "the block from basep is the same");
   check(base2 == base, "the block from basep starts at basep");
 
+  {
+    size_t at = 0;
+    bsd_fd::Listed e;
+    int seen = 0;
+    bool dot = false, dotdot = false;
+    bool names_ok[3] = {};
+    bool bounded = true;
+    while (bsd_fd::listed_at(buf2, static_cast<size_t>(n2), &at, &e)) {
+      ++seen;
+      if (e.namlen == 0 || e.namlen >= 255) bounded = false;
+      if (bsd_fd::listed_is_dot(e)) {
+        if (e.namlen == 1) dot = true;
+        else if (e.namlen == 2) dotdot = true;
+        continue;
+      }
+      for (int k = 0; k < 3; ++k)
+        if (e.namlen == strlen(names[k]) && !memcmp(e.name, names[k], e.namlen)) names_ok[k] = true;
+    }
+    check(seen == 5, "every record of a block is walked");
+    check(dot && dotdot, "the folder's own entries are the ones listed_is_dot names");
+    check(names_ok[0] && names_ok[1] && names_ok[2], "a name is the record's own, whatever its order");
+    check(bounded, "a name is bounded by its record");
+    size_t bad = static_cast<size_t>(n2) - 1;
+    bsd_fd::Listed junk;
+    check(!bsd_fd::listed_at(buf2, static_cast<size_t>(n2), &bad, &junk),
+          "a record past the block's end is not read");
+  }
+
   check(lseek(fd, 0, SEEK_SET) == 0, "rewind");
   uint8_t small[64] = {};
   int64_t sbase = -1;

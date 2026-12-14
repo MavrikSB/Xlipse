@@ -130,7 +130,7 @@ else
   echo "build-apk.sh: no build/guest-audio-mac: macOS will have no sound device"
 fi
 mkdir -p "$O/assets/daemons"
-for daemon in build/guest-installer/idroid-installd build/guest-installer/idroid-pkgclient build/guest-dns/idroid-dns; do
+for daemon in build/guest-installer/idroid-installd build/guest-installer/idroid-pkgclient build/guest-dns/idroid-dns build/guest-location/idroid-location; do
   if [ -f "$daemon" ]; then
     cp "$daemon" "$O/assets/daemons/"
   else
@@ -145,10 +145,10 @@ if [ -f build/guest-dns/idroid-dns-mac ]; then
 else
   echo "build-apk.sh: no build/guest-dns/idroid-dns-mac"
 fi
-if [ -d build/guest-installer/clip ]; then
-  mkdir -p "$O/assets/clip"
-  cp -R build/guest-installer/clip/Payload "$O/assets/clip/"
-  (cd "$O" && zip -q -r base.apk assets/clip)
+if [ -d build/guest-installer/share ]; then
+  mkdir -p "$O/assets/share"
+  cp -R build/guest-installer/share/Payload "$O/assets/share/"
+  (cd "$O" && zip -q -r base.apk assets/share)
 fi
 if [ -f build/guest-sileo/jb.tar.gz ]; then
   mkdir -p "$O/assets/sileo"

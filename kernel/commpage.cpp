@@ -8,8 +8,8 @@
 
 #include <atomic>
 #include <cstring>
-#include <initializer_list>
 #include <ctime>
+#include <initializer_list>
 
 #include "commpage.h"
 #include "log.h"
@@ -28,19 +28,13 @@ void put(uint8_t* page, uint32_t off, T v) {
   memcpy(page + off, &v, sizeof v);
 }
 
-uint64_t cntfrq() {
-  uint64_t f;
-  asm volatile("mrs %0, cntfrq_el0" : "=r"(f));
-  return f;
-}
-
 uint64_t cntvct() {
   uint64_t v;
   asm volatile("isb; mrs %0, cntvct_el0" : "=r"(v));
   return v;
 }
 
-const uint64_t host_frequency = cntfrq();
+const uint64_t host_rate = host_frequency();
 const uint64_t boot_counter = cntvct();
 
 constexpr uint32_t kQuiescentCounter = 0x180;
@@ -91,18 +85,18 @@ uint64_t frequency() { return kFrequency; }
 
 uint64_t absolute_time() {
   const uint64_t elapsed = cntvct() - boot_counter;
-  if (host_frequency == kFrequency) return kFrequency + elapsed;
-  if (host_frequency == 19200000) return kFrequency + elapsed + (elapsed >> 2);
-  return kFrequency + elapsed / host_frequency * kFrequency +
-         elapsed % host_frequency * kFrequency / host_frequency;
+  if (host_rate == kFrequency) return kFrequency + elapsed;
+  if (host_rate == 19200000) return kFrequency + elapsed + (elapsed >> 2);
+  return kFrequency + elapsed / host_rate * kFrequency +
+         elapsed % host_rate * kFrequency / host_rate;
 }
 
 void update_fast_time(bool allow) {
   g_fast_time_boot_cnt = boot_counter;
   uint32_t mode = 0;
   if (allow) {
-    if (host_frequency == kFrequency) mode = 1;
-    else if (host_frequency == 19200000) mode = 2;
+    if (host_rate == kFrequency) mode = 1;
+    else if (host_rate == 19200000) mode = 2;
   }
   __atomic_store_n(&g_fast_time_mode, mode, __ATOMIC_RELEASE);
 }
@@ -115,7 +109,7 @@ void quiescent_tick() {
   };
   auto& counter = *reinterpret_cast<std::atomic<uint64_t>*>(g_shared->page + kQuiescentCounter);
   quiescent::Claim step;
-  if (quiescent::claim(counter, g_shared->pace, now(), host_frequency, &step))
+  if (quiescent::claim(counter, g_shared->pace, now(), host_rate, &step))
     quiescent::publish(counter, g_shared->pace, step, cntvct);
 }
 
@@ -160,7 +154,7 @@ void install() {
     put<uint32_t>(p, 0x080, 0xda33d83d);
     put<uint32_t>(p, 0x084, 0);
   }
-  const bool direct = host_frequency == kFrequency;
+  const bool direct = host_rate == kFrequency;
   put<uint64_t>(rw, 0x088, direct ? kFrequency - boot_counter : 0);
   put<uint8_t>(rw, 0x090, direct ? 1 : 0);
   put<uint8_t>(rw, 0x091, 0);
@@ -173,9 +167,10 @@ void install() {
   mprotect(ro, vm::kPage, PROT_READ);
   update_fast_time(!(log_on(Log::kTrap) || log_on(Log::kEnter) || log_on(Log::kCaller)) &&
                    !probes_configured());
-  ILOG(kLoad, "commpage caps %#llx ncpu %d mem %llu timebase %llu/%llu",
+  ILOG(kLoad, "commpage caps %#llx ncpu %d mem %llu timebase %llu/%llu, host counter %llu Hz (CNTFRQ_EL0 %llu)",
        (unsigned long long)caps, ncpu, (unsigned long long)mem,
-       (unsigned long long)kTimebaseNumer, (unsigned long long)kTimebaseDenom);
+       (unsigned long long)kTimebaseNumer, (unsigned long long)kTimebaseDenom,
+       (unsigned long long)host_rate, (unsigned long long)reported_frequency());
 }
 
 }

@@ -233,13 +233,14 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   if (n != static_cast<ssize_t>(sizeof rq + rq.struct_in_size)) return false;
   const bool small_reply = rq.op != gpulink::kHello && rq.struct_out_max <= 256;
   alignas(gpulink::Reply) uint8_t small_buf[sizeof rp + 256];
-  std::vector<uint8_t> large_buf;
   uint8_t* recv_buf = small_buf;
   size_t recv_cap = sizeof small_buf;
   if (!small_reply) {
-    large_buf.resize(sizeof rp + gpulink::kStructMax);
-    recv_buf = large_buf.data();
-    recv_cap = large_buf.size();
+    static thread_local std::vector<uint8_t> tls_large_buf;
+    constexpr size_t want = sizeof rp + gpulink::kStructMax;
+    if (tls_large_buf.size() < want) tls_large_buf.resize(want);
+    recv_buf = tls_large_buf.data();
+    recv_cap = want;
   }
   iovec in = {recv_buf, recv_cap};
   alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))];
@@ -267,8 +268,9 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   return ok;
 }
 
-int take_connection(uint32_t* generation) {
+int take_connection(uint32_t* generation, bool require_open = false) {
   std::lock_guard<std::mutex> hold(g_lock);
+  if (require_open && g_opens == 0) return -2;
   *generation = g_generation;
   if (!g_idle.empty()) {
     int fd = g_idle.back();
@@ -308,7 +310,10 @@ int take_connection(uint32_t* generation) {
 void give_connection(int fd, uint32_t generation, bool good) {
   std::lock_guard<std::mutex> hold(g_lock);
   auto it = std::find(g_busy.begin(), g_busy.end(), fd);
-  if (it != g_busy.end()) g_busy.erase(it);
+  if (it != g_busy.end()) {
+    *it = g_busy.back();
+    g_busy.pop_back();
+  }
   if (good && generation == g_generation) g_idle.push_back(fd);
   else ::close(fd);
 }
@@ -360,21 +365,29 @@ void tell_gone_ports() {
 
 int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const std::string& struct_in,
                     uint64_t struct_out_max, std::vector<uint64_t>& out,
-                    std::vector<uint8_t>& struct_out, gpulink::Op op = gpulink::kMethod) {
-  if (in.size() > gpulink::kScalars || out.size() > gpulink::kScalars ||
-      struct_in.size() > gpulink::kStructMax)
-    return kIOReturnBadArgument;
-  if (selector == kRgfxSelSurfaceBlock && in.size() == 6 && op == gpulink::kMethod) {
+                    std::vector<uint8_t>& struct_out, gpulink::Op op = gpulink::kMethod,
+                    bool require_open = false) {
+  const bool bad_args = in.size() > gpulink::kScalars || out.size() > gpulink::kScalars ||
+                        struct_in.size() > gpulink::kStructMax;
+  const bool need_surface_prep =
+      !bad_args && selector == kRgfxSelSurfaceBlock && in.size() == 6 && op == gpulink::kMethod;
+  if (require_open && (bad_args || need_surface_prep)) {
+    std::lock_guard<std::mutex> hold(g_lock);
+    if (g_opens == 0) return kIOReturnNotOpen;
+  }
+  if (bad_args) return kIOReturnBadArgument;
+  if (need_surface_prep) {
     uint64_t at = 0, length = 0;
     if (!iosurface::pages_for_gpu(static_cast<uint32_t>(in[4]), in[0], in[1], &at, &length))
       return kIOReturnUnsupported;
     std::vector<uint64_t> more(in);
     more.push_back(at);
     more.push_back(length);
-    return host_method(selector, more, struct_in, struct_out_max, out, struct_out, op);
+    return host_method(selector, more, struct_in, struct_out_max, out, struct_out, op, require_open);
   }
   if (selector == kRgfxSelFree && in.size() == 1) {
     std::lock_guard<std::mutex> hold(g_lock);
+    if (require_open && g_opens == 0) return kIOReturnNotOpen;
     auto it = g_blocks.find(in[0]);
     if (it != g_blocks.end()) {
       if (g_window) {
@@ -386,7 +399,8 @@ int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const st
     }
   }
   uint32_t generation = 0;
-  int fd = take_connection(&generation);
+  int fd = take_connection(&generation, require_open);
+  if (fd == -2) return kIOReturnNotOpen;
   if (fd < 0) return kIOReturnNotReady;
   gpulink::Request rq{};
   rq.magic = gpulink::kMagic;
@@ -630,15 +644,13 @@ int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in
   }
 
   if (!g_host.empty()) {
-    {
-      std::lock_guard<std::mutex> hold(g_lock);
-      if (g_opens == 0) return kIOReturnNotOpen;
-    }
     if (!log_on(Log::kFrames) || selector == kRgfxSelWaitCompletions)
-      return host_method(selector, in, struct_in, struct_out_max, out, struct_out);
+      return host_method(selector, in, struct_in, struct_out_max, out, struct_out, gpulink::kMethod,
+                         true);
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    const int32_t r = host_method(selector, in, struct_in, struct_out_max, out, struct_out);
+    const int32_t r =
+        host_method(selector, in, struct_in, struct_out_max, out, struct_out, gpulink::kMethod, true);
     clock_gettime(CLOCK_MONOTONIC, &t1);
     const uint64_t us = static_cast<uint64_t>((t1.tv_sec - t0.tv_sec) * 1000000ll + (t1.tv_nsec - t0.tv_nsec) / 1000);
     const uint64_t now_us = static_cast<uint64_t>(t1.tv_sec) * 1000000ull + static_cast<uint64_t>(t1.tv_nsec) / 1000;

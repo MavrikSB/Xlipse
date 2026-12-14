@@ -143,8 +143,13 @@ and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start an
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
 - **No comments in code.** Source files carry the SPDX line and nothing else of the kind: no
-  `//`, `/* */`, `/** */` or `#` comments. Shebangs, license lines and functional lines stay.
-  Explain a change in the commit message and in `XLIPSE.md`, not in the code.
+  `//`, `/* */`, `/** */` or `#` comments, anywhere in Xlipse-owned trees (`app/`, `kernel/`,
+  `gpu/host/`, `guest/`, `tools/`, `scripts/`, `tests/`) or in any line we author inside
+  `gpu/patches/` (upstream comment lines inside patch context stay only because patches must
+  apply to upstream sources). Shebangs, license lines and functional lines stay (`//go:build`,
+  the cgo preamble, generated-file provenance). Never add comments; explain a change in the
+  commit message and in the existing `.md` files (`XLIPSE.md`, `RELEASE.md`, this file, `docs/`),
+  and do not create new `.md` files unless absolutely necessary.
 - **Build:** `python scripts/build-xlipse.py` gives `build/xlipse/xlipse.apk`, signed with
   `build/xlipse.keystore` (keep it: every update must be signed with the same key). After every
   build, also copy the APK raw to `C:\Users\asser\OneDrive\Desktop\Android projects\` named
@@ -231,7 +236,10 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 - **Upstream pull requests (as of 0.7-xlipse19):** taken: the rootless jailbreak (#1381, #1442;
   `idroid-installd`/`idroid-pkgclient` built with Theos in WSL, Sileo staged by
   `scripts/build-sileo.sh`) and wireless CarPlay (#1370; Bluetooth only once a phone address is
-  saved, no SBC codec, no WinPlay variant). Since 27: the Vulkan hot-path series (#1374, as
+  saved, no SBC codec, no WinPlay variant). Standing instruction: keep scanning tiann/iDroid's
+  pull requests and new main commits for performance improvements, bug fixes and features that
+  fit Xlipse, on every optimization pass; Xlipse stays Xclipse-only (Exynos 2200 and newer),
+  so Qualcomm/Mali/PowerVR-specific work is never taken. Since 27: the Vulkan hot-path series (#1374, as
   consolidated in #1676) and #1375's texture-size work are taken gated and measured on the S24
   (above); #1341's topology replacement still repeats `kernel/cpu_topo.h`, its QoS-cache,
   create-QoS and capacity-fallback increments are taken into `cpu_topo.h` instead.

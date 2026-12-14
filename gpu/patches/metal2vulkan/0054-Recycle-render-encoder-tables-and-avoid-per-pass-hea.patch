@@ -1,0 +1,285 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Mon, 14 Dec 2026 17:54:40 +0200
+Subject: [PATCH] Recycle render encoder tables and avoid per-pass heap
+ allocations
+
+Store RenderCommandEncoder's 4-stage argument Tables and push-constant
+scratch Vec on Recorder so they are cleared and reused across render
+passes (and released on cold pool reset alongside Hazards). Replace the
+two temporary Vec allocations in inputs_written() with stack arrays
+bounded by IN_PLACE_COLORS.
+
+Xlipse: the recycling runs only with XLIPSE_GPU_FAST=1 on a Samsung
+Xclipse (XLIPSE_FAST_ENCODER); otherwise each encoder allocates fresh
+tables exactly as before. The FramebufferKey part of the upstream patch
+belongs to its framebuffer cache, which never runs on a feedback-loop
+device, and is not taken. From tiann/iDroid PR #1676.
+
+Upstream-Status: Pending
+Signed-off-by: Baran Yilmaz <gereksiz343575@gmail.com>
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ crates/metal2vulkan-runtime/src/command.rs    | 45 ++++++++++
+ crates/metal2vulkan-runtime/src/record.rs     | 17 +++-
+ .../src/render_encoder.rs                     | 82 ++++++++++++-------
+ 3 files changed, 114 insertions(+), 30 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/command.rs b/crates/metal2vulkan-runtime/src/command.rs
+index cdbbf49c107a31b9768c350e9247b27529a2eb20..33d85b29c4caf5d50d91c63287c4a230f3072b41 100644
+--- a/crates/metal2vulkan-runtime/src/command.rs
++++ b/crates/metal2vulkan-runtime/src/command.rs
+@@ -1567,6 +1567,51 @@ impl Building {
+             .hazards
+     }
+ 
++    /// Takes recycled render encoder argument tables and push scratch from the recorder, or
++    /// allocates fresh ones on first use.
++    pub(crate) fn take_render_scratch(
++        &mut self,
++    ) -> ([crate::render_encoder::Tables; crate::render::TABLES], Vec<u8>) {
++        if !crate::xlipse_fast_bit(crate::XLIPSE_FAST_ENCODER) {
++            return (
++                std::array::from_fn(|_| crate::render_encoder::Tables::new()),
++                Vec::new(),
++            );
++        }
++        let Some(recorder) = self.gpu.recorder.as_mut() else {
++            return (
++                std::array::from_fn(|_| crate::render_encoder::Tables::new()),
++                Vec::new(),
++            );
++        };
++        let tables = recorder
++            .render_tables
++            .take()
++            .unwrap_or_else(|| std::array::from_fn(|_| crate::render_encoder::Tables::new()));
++        let push = std::mem::take(&mut recorder.render_push);
++        (tables, push)
++    }
++
++    /// Clears and returns render encoder argument tables and push scratch to the recorder so
++    /// subsequent render encoders reuse the heap allocations.
++    pub(crate) fn return_render_scratch(
++        &mut self,
++        mut tables: [crate::render_encoder::Tables; crate::render::TABLES],
++        mut push: Vec<u8>,
++    ) {
++        if !crate::xlipse_fast_bit(crate::XLIPSE_FAST_ENCODER) {
++            return;
++        }
++        for table in &mut tables {
++            table.clear();
++        }
++        push.clear();
++        if let Some(recorder) = self.gpu.recorder.as_mut() {
++            recorder.render_tables = Some(tables);
++            recorder.render_push = push;
++        }
++    }
++
+     /// Owes a barrier before the next command, for `cause`, kept with the first of the causes
+     /// owed in [`Owed`]'s order. The hazard sets start again where it is paid, which orders
+     /// everything before it: the command that pays it reads them first, to count it by what that
+diff --git a/crates/metal2vulkan-runtime/src/record.rs b/crates/metal2vulkan-runtime/src/record.rs
+index 188f838a3d83ede394663a6a54507fcd69309162..2be8c84f92e5d7d2ac385f04e55b67e85e182125 100644
+--- a/crates/metal2vulkan-runtime/src/record.rs
++++ b/crates/metal2vulkan-runtime/src/record.rs
+@@ -6,6 +6,8 @@ use crate::device::{lock, Core};
+ use crate::error::Error;
+ use crate::hazard::Hazards;
+ use crate::reaper::{Free, Job};
++use crate::render::TABLES;
++use crate::render_encoder::Tables;
+ use crate::times::{self, Pair};
+ use ash::vk;
+ use std::sync::Mutex;
+@@ -29,6 +31,8 @@ pub(crate) struct Recorder {
+     secondary: Vec<vk::CommandBuffer>,
+     secondary_used: usize,
+     pub(crate) hazards: Hazards,
++    pub(crate) render_tables: Option<[Tables; TABLES]>,
++    pub(crate) render_push: Vec<u8>,
+ }
+ 
+ impl Recorder {
+@@ -248,6 +252,8 @@ impl Recorders {
+             secondary: Vec::new(),
+             secondary_used: 0,
+             hazards: Hazards::default(),
++            render_tables: None,
++            render_push: Vec::new(),
+         })
+     }
+ 
+@@ -275,8 +281,15 @@ impl Recorders {
+         recorder.used = 0;
+         recorder.secondary_used = 0;
+         match warm {
+-            true => recorder.hazards.clear(),
+-            false => recorder.hazards = Hazards::default(),
++            true => {
++                recorder.hazards.clear();
++                recorder.render_push.clear();
++            }
++            false => {
++                recorder.hazards = Hazards::default();
++                recorder.render_tables = None;
++                recorder.render_push = Vec::new();
++            }
+         }
+         let mut idle = lock(&self.idle);
+         if reset.is_err() || idle.warm.len() + idle.cold.len() >= IDLE_MAX {
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index 318b5a45665f7e7161fb2a4867686487c2097077..08ac79398df846d0244b29666206d97b0a91ce52 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -580,7 +580,7 @@ enum Bound {
+ 
+ /// One function's argument tables: their objects borrowed from what the command buffer keeps
+ /// (`crate::kept`).
+-struct Tables {
++pub(crate) struct Tables {
+     buffers: Vec<Bound>,
+     textures: Vec<Option<Lent<Texture>>>,
+     samplers: Vec<Option<Lent<SamplerState>>>,
+@@ -589,7 +589,7 @@ struct Tables {
+ }
+ 
+ impl Tables {
+-    fn new() -> Tables {
++    pub(crate) fn new() -> Tables {
+         Tables {
+             buffers: vec![Bound::Empty; BUFFER_SLOTS as usize],
+             textures: vec![None; TEXTURE_SLOTS as usize],
+@@ -598,6 +598,24 @@ impl Tables {
+         }
+     }
+ 
++    /// An empty placeholder with no heap allocation, used when moving tables back to the recorder.
++    fn empty() -> Tables {
++        Tables {
++            buffers: Vec::new(),
++            textures: Vec::new(),
++            samplers: Vec::new(),
++            copied: 0,
++        }
++    }
++
++    /// Resets every slot while retaining the backing `Vec` allocations for reuse.
++    pub(crate) fn clear(&mut self) {
++        self.buffers.fill(Bound::Empty);
++        self.textures.fill(None);
++        self.samplers.fill(None);
++        self.copied = 0;
++    }
++
+     /// Binds `texture` at `slot`, counting it where it is over a buffer in an image of its own.
+     fn set_texture(&mut self, slot: u32, texture: Option<Lent<Texture>>) {
+         let held = &mut self.textures[slot as usize];
+@@ -1041,6 +1059,7 @@ impl CommandBuffer {
+                     ..Raster::default()
+                 };
+                 let pass_open = deferred.is_some() || !crate::xlipse_fast();
++                let (tables, push) = building.take_render_scratch();
+                 Ok(RenderCommandEncoder {
+                     command_buffer: self.clone(),
+                     core,
+@@ -1048,7 +1067,7 @@ impl CommandBuffer {
+                     command,
+                     deferred,
+                     pass_open,
+-                    tables: std::array::from_fn(|_| Tables::new()),
++                    tables,
+                     pipeline: None,
+                     base: None,
+                     words: 0,
+@@ -1102,7 +1121,7 @@ impl CommandBuffer {
+                     inputs_bound: false,
+                     facts: Facts::default(),
+                     declared: Declarations::default(),
+-                    push: Vec::new(),
++                    push,
+                     blocks: Default::default(),
+                     push_filled: false,
+                     dirty_offsets: [0; TABLES],
+@@ -2836,41 +2855,44 @@ impl RenderCommandEncoder {
+             // Binding `c` the view of colour `c` (including second planes below `IN_PLACE_COLORS`)
+             // where the pass renders it as its own input, in the general layout it renders it in;
+             // the others stay unwritten, as no read takes them (a partially bound binding).
+-            let mut infos: Vec<(u32, [vk::DescriptorImageInfo; 1])> = (self.pass.colors.iter())
+-                .take(IN_PLACE_COLORS as usize)
+-                .enumerate()
+-                .filter_map(|(color, t)| {
+-                    let t = t.as_ref().filter(|t| crate::render_pass::own_input(t))?;
+-                    let info = vk::DescriptorImageInfo::default()
+-                        .image_view(t.attachment.view)
+-                        .image_layout(vk::ImageLayout::GENERAL);
+-                    Some((color as u32, [info]))
+-                })
+-                .collect();
++            const MAX_IN_PLACE: usize = IN_PLACE_COLORS as usize;
++            let mut infos = [vk::DescriptorImageInfo::default(); MAX_IN_PLACE];
++            let mut bindings = [0u32; MAX_IN_PLACE];
++            let mut count = 0usize;
++            for (color, t) in self.pass.colors.iter().take(MAX_IN_PLACE).enumerate() {
++                let Some(t) = t.as_ref().filter(|t| crate::render_pass::own_input(t)) else {
++                    continue;
++                };
++                infos[count] = vk::DescriptorImageInfo::default()
++                    .image_view(t.attachment.view)
++                    .image_layout(vk::ImageLayout::GENERAL);
++                bindings[count] = color as u32;
++                count += 1;
++            }
+             let metal = self.pass.colors.len();
+             for (j, t) in self.pass.planes.iter().enumerate() {
+-                if metal + j >= IN_PLACE_COLORS as usize {
++                if metal + j >= MAX_IN_PLACE {
+                     break;
+                 }
+                 if crate::render_pass::own_input(t) {
+-                    let info = vk::DescriptorImageInfo::default()
++                    infos[count] = vk::DescriptorImageInfo::default()
+                         .image_view(t.attachment.view)
+                         .image_layout(vk::ImageLayout::GENERAL);
+-                    infos.push(((metal + j) as u32, [info]));
++                    bindings[count] = (metal + j) as u32;
++                    count += 1;
+                 }
+             }
+-            let writes: Vec<vk::WriteDescriptorSet> = (infos.iter())
+-                .map(|(color, info)| {
+-                    vk::WriteDescriptorSet::default()
+-                        .dst_set(set)
+-                        .dst_binding(*color)
+-                        .descriptor_type(vk::DescriptorType::INPUT_ATTACHMENT)
+-                        .image_info(info)
+-                })
+-                .collect();
++            let mut writes = [vk::WriteDescriptorSet::default(); MAX_IN_PLACE];
++            for i in 0..count {
++                writes[i] = vk::WriteDescriptorSet::default()
++                    .dst_set(set)
++                    .dst_binding(bindings[i])
++                    .descriptor_type(vk::DescriptorType::INPUT_ATTACHMENT)
++                    .image_info(std::slice::from_ref(&infos[i]));
++            }
+             // SAFETY: the set is the command buffer's, which no pending work names; each view is
+             // a colour attachment's of the pass, which the command buffer keeps until it retires.
+-            unsafe { core.device.update_descriptor_sets(&writes, &[]) };
++            unsafe { core.device.update_descriptor_sets(&writes[..count], &[]) };
+             self.inputs = Some(set);
+             self.inputs_bound = false;
+         }
+@@ -5906,6 +5928,10 @@ impl RenderCommandEncoder {
+                 building.owe_pass();
+             }
+         }
++        building.return_render_scratch(
++            std::mem::replace(&mut self.tables, std::array::from_fn(|_| Tables::empty())),
++            std::mem::take(&mut self.push),
++        );
+         self.command_buffer.close_encoder(building);
+     }
+ }

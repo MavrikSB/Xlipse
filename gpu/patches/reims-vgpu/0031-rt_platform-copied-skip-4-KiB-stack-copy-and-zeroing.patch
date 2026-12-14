@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TangYuanqing <22631775+TangYuanqing@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 20:43:27 +0800
+Subject: [PATCH] rt_platform/copied: skip 4 KiB stack copy and zeroing on
+ unchanged chunks
+
+Compare each 4 KiB chunk directly against the baseline with memcmp before snapshotting into uninitialized scratch space, avoiding 4-12 KiB of per-call stack zeroing and 4 KiB stack copies on every unchanged chunk during copy_in_use and merge_back over Shared heaps.
+
+Xlipse: the direct compare runs only with XLIPSE_GPU_FAST=1 on a
+Samsung Xclipse (XLIPSE_FAST_COPIED); without the bit chunk_matches
+answers false and each chunk takes the copy-and-compare path as before,
+with the same result either way. From tiann/iDroid PR #1375.
+
+Upstream-Status: Pending
+Signed-off-by: TangYuanqing <22631775+TangYuanqing@users.noreply.github.com>
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ .../src/rt_platform/copied.rs                 | 62 ++++++++++++++++---
+ 1 file changed, 52 insertions(+), 10 deletions(-)
+
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/copied.rs b/crates/reims-vgpu-vulkan/src/rt_platform/copied.rs
+index cd60c13235f523ffaeb395c5831c8ce5beabbb33..bfe948e057b77e6f5d6017e190958384252721c9 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/copied.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/copied.rs
+@@ -1280,7 +1280,7 @@ impl Copied {
+             Kind::Unchanging { .. } => return (0, 0),
+         }
+         let mut held = self.base.lock();
+-        let mut now = [0_u64; WORDS];
++        let mut scratch = std::mem::MaybeUninit::<[u64; WORDS]>::uninit();
+         let mut written = 0;
+         let mut scanned = 0;
+         let mut runs = Runs::default();
+@@ -1290,8 +1290,14 @@ impl Copied {
+             let was = &mut base[chunk];
+             let at = chunk * CHUNK;
+             // SAFETY: the chunk lies in the pages, mapped until the copy goes (`new`'s contract).
+-            unsafe { read_chunk(self.home.as_ptr().add(at), &mut now) };
+-            if now == *was {
++            let home = unsafe { self.home.as_ptr().add(at) };
++            // SAFETY: as above.
++            if unsafe { chunk_matches(home, was) } {
++                continue;
++            }
++            // SAFETY: as above.
++            let now = unsafe { read_chunk(home, &mut scratch) };
++            if *now == *was {
+                 continue;
+             }
+             runs.add(chunk);
+@@ -1376,7 +1382,8 @@ impl Copied {
+     /// still are the base's, and the base takes the copy's: the bytes written.
+     fn merge_back(&self, chunks: impl Iterator<Item = Range<usize>>) -> (u64, u64) {
+         let mut base = self.base.lock();
+-        let (mut gpu, mut cpu) = ([0_u64; WORDS], [0_u64; WORDS]);
++        let mut gpu_scratch = std::mem::MaybeUninit::<[u64; WORDS]>::uninit();
++        let mut cpu_scratch = std::mem::MaybeUninit::<[u64; WORDS]>::uninit();
+         let mut written = 0;
+         let mut scanned = 0;
+         let base = base.as_chunks_mut::<WORDS>().0;
+@@ -1385,12 +1392,18 @@ impl Copied {
+             let was = &mut base[chunk];
+             let at = chunk * CHUNK;
+             // SAFETY: the chunk lies in the copy's first bytes, the length of the pages.
+-            unsafe { read_chunk(self.copy.as_ptr().add(at), &mut gpu) };
+-            if gpu == *was {
++            let copy = unsafe { self.copy.as_ptr().add(at) };
++            // SAFETY: as above.
++            if unsafe { chunk_matches(copy, was) } {
++                continue;
++            }
++            // SAFETY: as above.
++            let gpu = unsafe { read_chunk(copy, &mut gpu_scratch) };
++            if *gpu == *was {
+                 continue;
+             }
+             // SAFETY: the chunk lies in the pages, mapped until the copy goes.
+-            unsafe { read_chunk(self.home.as_ptr().add(at), &mut cpu) };
++            let cpu = unsafe { read_chunk(self.home.as_ptr().add(at), &mut cpu_scratch) };
+             let words = gpu.iter().zip(cpu.iter()).zip(was.iter_mut());
+             for (i, ((gpu, cpu), was)) in words.enumerate() {
+                 if gpu != was {
+@@ -1478,15 +1491,44 @@ impl Runs {
+     }
+ }
+ 
++/// Whether the `CHUNK` bytes at `from` match `was` without copying `from` onto the stack first.
++///
++/// # Safety
++///
++/// `from` is `CHUNK` readable bytes.
++unsafe fn chunk_matches(from: *const u8, was: &[u64; WORDS]) -> bool {
++    if !metal2vulkan_runtime::xlipse_fast_bit(metal2vulkan_runtime::XLIPSE_FAST_COPIED) {
++        return false;
++    }
++    unsafe extern "C" {
++        fn memcmp(
++            s1: *const std::ffi::c_void,
++            s2: *const std::ffi::c_void,
++            n: usize,
++        ) -> std::ffi::c_int;
++    }
++    // SAFETY: `from` and `was` are both `CHUNK` readable bytes; comparing through raw pointers
++    // avoids forming a Rust slice reference over concurrently written pages and skips copying
++    // unchanged 4 KiB chunks onto the stack.
++    unsafe { memcmp(from.cast(), was.as_ptr().cast(), CHUNK) == 0 }
++}
++
+ /// The chunk at `from` read into `into` with a raw copy, as memory others write at any time is
+ /// read.
+ ///
+ /// # Safety
+ ///
+ /// `from` is `CHUNK` readable bytes.
+-unsafe fn read_chunk(from: *const u8, into: &mut [u64; WORDS]) {
+-    // SAFETY: the caller's, and `into` is `CHUNK` bytes of the caller's own.
+-    unsafe { std::ptr::copy_nonoverlapping(from, into.as_mut_ptr().cast::<u8>(), CHUNK) };
++unsafe fn read_chunk<'a>(
++    from: *const u8,
++    into: &'a mut std::mem::MaybeUninit<[u64; WORDS]>,
++) -> &'a [u64; WORDS] {
++    // SAFETY: the caller's, and `into` is `CHUNK` bytes of the caller's own; copying `CHUNK`
++    // bytes initializes all `WORDS` words.
++    unsafe {
++        std::ptr::copy_nonoverlapping(from, into.as_mut_ptr().cast::<u8>(), CHUNK);
++        into.assume_init_ref()
++    }
+ }
+ 
+ /// Writes into the 8 bytes at `to` each byte of `new` that differs from `was`'s, and where `other`

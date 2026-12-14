@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Mon, 14 Dec 2026 21:48:27 +0200
+Subject: [PATCH] Xlipse: keep unreferenced shapes 16 entries and 120 s with
+ XLIPSE_GPU_FAST
+
+An unreferenced shape survived only 10 s and only 4 per surface, so
+returning Home after a minute in an app re-made every icon's Vulkan
+image and refilled it with a GPU copy. With XLIPSE_GPU_FAST=1 and bit
+128 of XLIPSE_GPU_FAST_MASK (on by default mask) an entry keeps its 16
+most recently used unreferenced shapes for 120 s; the global cache
+budget still trims least-recently-used unreferenced shapes first, and
+without the bit the planner's bound is unchanged. No rendering path
+changes: the same images simply live longer.
+
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ .../src/graphics/decode/surface_cache.rs      | 14 ++++----
+ .../graphics/decode/surface_cache/shapes.rs   | 33 +++++++++++++++++--
+ 2 files changed, 38 insertions(+), 9 deletions(-)
+
+diff --git a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
+index c730987fc9fb6e4ecb83ff73fd9d76eceb7c9943..629bc61d2ef81a1a7a38ce0cf1d1d2b6900b65be 100644
+--- a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
++++ b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
+@@ -1085,7 +1085,9 @@ impl Changed {
+ }
+ 
+ /// [`shapes::UNREFERENCED_FOR`] in nanoseconds, the shapes' clock's unit in the per-shape form.
+-const AGE_PERIOD: u64 = shapes::UNREFERENCED_FOR.as_nanos() as u64;
++fn age_period() -> u64 {
++    shapes::unreferenced_for().as_nanos() as u64
++}
+ 
+ /// The shapes' clock `clock` at a use, a tick past its last: where the platform's clock `now` is
+ /// given, in the per-shape form, at least it in nanoseconds, which the age rule reads
+@@ -2073,7 +2075,7 @@ impl AgeTimer {
+         if state.due.is_some() || state.stopped {
+             return;
+         }
+-        state.due = Some(at.saturating_add(AGE_PERIOD).saturating_add(AGE_SLACK));
++        state.due = Some(at.saturating_add(age_period()).saturating_add(AGE_SLACK));
+         self.armed.store(true, Ordering::Release);
+         drop(state);
+         self.moved.notify_all();
+@@ -4588,7 +4590,7 @@ impl<P: Platform> SurfaceCaches<P> {
+     /// uses none ([`Self::age_on_timer`]).
+     fn tick_shapes(&mut self) -> u64 {
+         let now = tick(&mut self.shape_clock, self.shape_now.as_ref());
+-        if self.shape_now.is_none() || now.saturating_sub(self.aged_at) < AGE_PERIOD {
++        if self.shape_now.is_none() || now.saturating_sub(self.aged_at) < age_period() {
+             return now;
+         }
+         self.take_aged();
+@@ -4633,12 +4635,12 @@ impl<P: Platform> SurfaceCaches<P> {
+         let now = tick(&mut self.shape_clock, self.shape_now.as_ref());
+         if self
+             .oldest_unused()
+-            .is_some_and(|used| used < now.saturating_sub(AGE_PERIOD))
++            .is_some_and(|used| used < now.saturating_sub(age_period()))
+         {
+             self.take_aged();
+         }
+         let next = self.oldest_unused()?;
+-        Some(next.saturating_add(AGE_PERIOD).saturating_add(1))
++        Some(next.saturating_add(age_period()).saturating_add(1))
+     }
+ 
+     /// The shapes' clock at the last use of the least recently used unreferenced shape that is
+@@ -4659,7 +4661,7 @@ impl<P: Platform> SurfaceCaches<P> {
+             return Vec::new();
+         }
+         self.aged_at = self.shape_clock;
+-        let before = self.shape_clock.saturating_sub(AGE_PERIOD);
++        let before = self.shape_clock.saturating_sub(age_period());
+         let counts = &mut self.counts.shapes;
+         (self.by_block.values_mut())
+             .flat_map(|cache| cache.shapes.age_out(before, counts))
+diff --git a/crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs b/crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs
+index 6d2f2bfba2acb9764ac1efc0ed44374e310f7725..3a154c4bd2766afe392e397a459c65fe226a160e 100644
+--- a/crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs
++++ b/crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs
+@@ -437,6 +437,33 @@ pub(crate) const UNREFERENCED_KEPT: usize = 4;
+ /// every host and GPU.
+ pub(crate) const UNREFERENCED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+ 
++fn xlipse_fast_shapes() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| {
++        let fast = std::env::var_os("XLIPSE_GPU_FAST").is_some_and(|v| v == "1");
++        let bit = std::env::var_os("XLIPSE_GPU_FAST_MASK")
++            .and_then(|v| v.to_string_lossy().parse::<u32>().ok())
++            .unwrap_or(u32::MAX);
++        fast && bit & 128 != 0
++    })
++}
++
++pub(crate) fn unreferenced_kept() -> usize {
++    if xlipse_fast_shapes() {
++        16
++    } else {
++        UNREFERENCED_KEPT
++    }
++}
++
++pub(crate) fn unreferenced_for() -> std::time::Duration {
++    if xlipse_fast_shapes() {
++        std::time::Duration::from_secs(120)
++    } else {
++        UNREFERENCED_FOR
++    }
++}
++
+ /// The counts' code of a texture over a plain shape in a format that is neither the shape's nor
+ /// its sRGB sibling, a view of the plain image rt refuses, as Metal's validation refuses a view in
+ /// another format of a texture without `PixelFormatView` usage: the texture takes the storage
+@@ -1637,7 +1664,7 @@ impl<T> ShapeTable<T> {
+         // Past the bound: the unreferenced ones but the [`UNREFERENCED_KEPT`] most recently used,
+         // which the next sweep looks at ([`Self::sweep`]).
+         unreferenced.sort_unstable_by_key(|&(used, _)| std::cmp::Reverse(used));
+-        for &(_, bytes) in unreferenced.iter().skip(UNREFERENCED_KEPT) {
++        for &(_, bytes) in unreferenced.iter().skip(unreferenced_kept()) {
+             live.past_bound += 1;
+             live.past_bound_bytes += bytes;
+         }
+@@ -1807,9 +1834,9 @@ impl<T> ShapeTable<T> {
+                 unreferenced.push(one);
+             }
+         }
+-        if unreferenced.len() > UNREFERENCED_KEPT {
++        if unreferenced.len() > unreferenced_kept() {
+             unreferenced.sort_unstable();
+-            past.extend_from_slice(&unreferenced[..unreferenced.len() - UNREFERENCED_KEPT]);
++            past.extend_from_slice(&unreferenced[..unreferenced.len() - unreferenced_kept()]);
+         }
+         if past.is_empty() {
+             return Vec::new();

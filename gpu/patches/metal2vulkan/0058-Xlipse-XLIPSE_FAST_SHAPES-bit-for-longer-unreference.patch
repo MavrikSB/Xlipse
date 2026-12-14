@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Mon, 14 Dec 2026 21:48:07 +0200
+Subject: [PATCH] Xlipse: XLIPSE_FAST_SHAPES bit for longer unreferenced-shape
+ retention
+
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ crates/metal2vulkan-runtime/src/lib.rs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/crates/metal2vulkan-runtime/src/lib.rs b/crates/metal2vulkan-runtime/src/lib.rs
+index 301931a8f4ca8381be44656fb9959a7b7b5c19da..026fd5a450edf3e57cbdc4823af37f5b2a5f36d9 100644
+--- a/crates/metal2vulkan-runtime/src/lib.rs
++++ b/crates/metal2vulkan-runtime/src/lib.rs
+@@ -23,6 +23,7 @@ pub const XLIPSE_FAST_COHERENCE: u32 = 1 << 3;
+ pub const XLIPSE_FAST_COPIED: u32 = 1 << 4;
+ pub const XLIPSE_FAST_COMPILE_NICE: u32 = 1 << 5;
+ pub const XLIPSE_FAST_SIZE_DIRECT: u32 = 1 << 6;
++pub const XLIPSE_FAST_SHAPES: u32 = 1 << 7;
+ 
+ pub fn xlipse_xclipse(vendor: u32, device: u32, driver: i32) -> bool {
+     vendor == 0x144d

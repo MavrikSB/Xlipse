@@ -146,7 +146,10 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   `//`, `/* */`, `/** */` or `#` comments. Shebangs, license lines and functional lines stay.
   Explain a change in the commit message and in `XLIPSE.md`, not in the code.
 - **Build:** `python scripts/build-xlipse.py` gives `build/xlipse/xlipse.apk`, signed with
-  `build/xlipse.keystore` (keep it: every update must be signed with the same key). The script
+  `build/xlipse.keystore` (keep it: every update must be signed with the same key). After every
+  build, also copy the APK raw to `C:\Users\asser\OneDrive\Desktop\Android projects\` named
+  `Xlipse-<VERSION_NAME>.apk` (for example `Xlipse-0.7-xlipse27.apk`), so the owner can grab it
+  without digging through `build/`. The script
   builds ikernel, fwprep, the display relay, the Java app, `libreims_vgpu.so` and `gpu-host` from
   this tree, and takes the parts that run inside iOS, iPadOS, watchOS and macOS (the Metal bundles,
   the audio drivers, the DNS helper, the camera, the clipboard app) from iDroid's v0.7.1 APK in

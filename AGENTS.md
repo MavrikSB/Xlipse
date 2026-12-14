@@ -138,7 +138,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 plus upstream main to `f2adafd`, v0.8 (0.7-xlipse26), plus 0.7-xlipse27's measured GPU paths, made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `f2adafd`, v0.8 (0.7-xlipse26), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -178,8 +178,8 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   0032) also run only on a Samsung Xclipse 920+ by Vulkan vendor/device/driver (`metal2vulkan`
   0052, `metal2vulkan_runtime::xlipse_fast_bit`, bits in `lib.rs`; a `files/gpu-fast-mask` number
   selects single bits for A/B tests, read by `Gpu.java` and gpu-host's size-direct gate), measured
-  on the S24 in 27 (33.1 vs 26.2 fps, delivery max 82 vs 983 ms, no corruption); still off by
-  default in 27, default-on approved by the owner for the next release. #1676's `!feedback_loop`-only patches
+  on the S24 in 27 (33.1 vs 26.2 fps, delivery max 82 vs 983 ms, no corruption); on by default
+  since 28 (no `ios-gpu-fast-off` marker), with the same trial fallback writing that marker. #1676's `!feedback_loop`-only patches
   and #1375's metal patches never run on an Xclipse (`feedback_loop=true` in the S24 device log)
   and are not taken. Never ship a Vulkan feature path that has not run on an Xclipse turned on: fast pipeline linking (`VK_EXT_graphics_pipeline_library`, 0.5-xlipse13) passed on
   an RTX 3050 and froze the S24 to a black screen.
@@ -198,10 +198,15 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   `fwprep data -lockscreen` does. iOS's lock screen still asks for a passcode none was set for,
   and any code opens it (#1321); the no-passcode AppleKeyStore answer (#1180) is not enough.
 - **Edge gestures:** Android takes swipes that start in its own edge strips and no app can
-  exclude the top or bottom ones, so `PanelView` moves iOS's edges inward: a touch starting
-  within `RIM_MM` (8 mm) of iOS's top or bottom edge is sent as starting on that edge, and one
-  starting between 8 and `TOP_PULL_MM` (14 mm) from the top is held up to 150 ms and sent from
-  the top edge only if it moves down (taps and other moves go through where they are). The left
+  exclude the top or bottom ones (the top system-gesture inset is 0 on the S24; the status-bar
+  window takes rim swipes, and a top exclusion rect changes nothing there), so `PanelView` moves
+  iOS's edges inward: a touch starting within the top `TOP_PULL_MM` (14 mm) is held up to 70 ms
+  and then delivered where it started (taps on buttons in the status-bar row, like jiggle mode's
+  Cancel/Add pills at about 42 px, land on the button), unless it moves down past the touch slop,
+  in which case it is sent from the top edge with interpolated moves so iOS's Control Center and
+  Notification Center edge pans engage; a touch starting within `RIM_MM` (8 mm) of the bottom
+  edge is sent as starting on that edge. Swiping Control Center down from the very top can still
+  be taken by Android's status bar; starting just below it (the pull zone) is reliable. The left
   edge is excluded from Android's Back gesture while iOS shows. Bars stay hidden with
   swipe-to-reveal, so one edge swipe only shows Android's bars.
 - **Display swaps:** a swap with no event to wait on goes to the CPU's panel, as in v0.5; v0.7's

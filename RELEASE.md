@@ -1,3 +1,16 @@
+# Xlipse 0.7-xlipse28
+
+Buttons at the very top can be tapped again, and the faster GPU paths are on by default.
+
+Tested on a Galaxy S24 (Exynos 2400). Still only for Exynos phones with an Xclipse GPU.
+
+## New in 28
+
+- **Cancel/Add buttons at the top work.** Taps on buttons in the top row (like Home Screen edit mode's pills right under the clock) now reach the button instead of the status bar. Swiping down for Control Center or notifications still works — start the swipe just below the status bar, as before.
+- **Faster GPU paths are on by default** (Settings → Faster GPU paths still turns them off). A boot that never reaches the Home Screen still turns them off by itself.
+
+---
+
 # Xlipse 0.7-xlipse27
 
 Opening apps is smoother: iDroid's newest GPU speed-ups now run on the Xclipse GPU, measured one by one on a Galaxy S24.
@@ -117,6 +130,19 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse28
+
+最顶部按钮又可以点了，更快的 GPU 路径改为默认开启。
+
+已在 Galaxy S24（Exynos 2400）上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 28 新增
+
+- **顶部的取消/添加按钮可以点了。** 点按顶部那一行（例如主屏幕编辑模式里时钟正下方的按钮）现在会落到按钮本身，而不是状态栏。下拉控制中心或通知仍然可用——像以前一样从状态栏下方一点开始滑动即可。
+- **更快的 GPU 路径默认开启**（设置 → 更快的 GPU 路径仍可关闭）。如果某次启动没有进入主屏幕，依然会自动关闭。
 
 ---
 

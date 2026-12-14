@@ -87,7 +87,6 @@ with zipfile.ZipFile(ipa_path) as zf:
             os.makedirs(dest, exist_ok=True)
             continue
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        # Keep symlinks only when they resolve inside their .app bundle.
         mode = (info.external_attr >> 16) & 0o170000
         if mode == 0o120000:
             target = zf.read(info).decode("utf-8", errors="surrogateescape")

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Measure a panel layer from successive dumpsys SurfaceFlinger --latency outputs."""
 
 import math
 import statistics
@@ -9,7 +8,6 @@ from collections import Counter
 
 
 def frames(lines):
-    """Keep the first presentation of each ready buffer and one frame per refresh."""
     period = None
     windows = []
     first = {}

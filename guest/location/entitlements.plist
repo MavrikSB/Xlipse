@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- What idroid-location asks of locationd: to simulate the device's location (as Xcode's
-     developer tools do) and to switch Location Services on; and of ikernel, to read the
-     host's fix (net.idroid.location, kernel/sensors.h). ikernel reads entitlements from the
-     signature and verifies nothing, so an ad hoc signature carries them. -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <plist version="1.0">
 <dict>
   <key>platform-application</key><true/>

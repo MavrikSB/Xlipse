@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Run the guest -> Android AVC decoder -> guest IOSurface probe on a prepared iPhone guest."""
 import argparse
 from contextlib import ExitStack
 import os
@@ -16,7 +15,6 @@ ROOT = HERE.parents[1]
 
 
 def sample():
-    """A moving square with non-neutral chroma in a single-slice IP sequence."""
     raw = bytearray()
     for i in range(12):
         for scale, bg, fg in ((1, 32, 192), (2, 128, 64), (2, 128, 192)):

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Exercise install-ipa.sh up to its first adb command, without a device."""
 
 import os
 from pathlib import Path

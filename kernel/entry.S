@@ -18,7 +18,7 @@
 #define MC_SP       256
 #define MC_PC       264
 #define MC_PSTATE   272
-#define TH_FAST_FPSR 5264  // fast_fpsr, beside fast_q in ThreadHost (signals.h)
+#define TH_FAST_FPSR 5264
 
     .globl idroid_enter_guest_regs
     .type idroid_enter_guest_regs, %function

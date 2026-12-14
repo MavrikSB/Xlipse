@@ -36,7 +36,20 @@ public final class FirmwareResumeTest {
         
         byte[] valid = {1, 1, 0, -2, -1, 97};
         try {
-            
+            member.compressedSize = valid.length;
+            Files.write(part.toPath(), Arrays.copyOf(valid, 3));
+            Files.write(list.toPath(), new byte[]{'0', '\n'});
+            for (int attempt = 0; attempt < 2; attempt++) {
+                FirmwareDownload resume = new FirmwareDownload(context);
+                resume.stop();
+                try {
+                    resume.fetch(member);
+                    throw new AssertionError("published truncated input");
+                } catch (IOException expected) {
+                    check(part.length() == valid.length);
+                    check(Arrays.equals(Files.readAllBytes(list.toPath()), new byte[]{'0', '+', '3', '\n'}));
+                }
+            }
             for (byte[] data : new byte[][]{{7, 0}, {1, 0}, {3, 0}, {1, 2, 0, -3, -1, 97, 98}, valid}) {
                 member.compressedSize = data.length;
                 Files.write(part.toPath(), data);

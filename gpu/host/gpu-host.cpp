@@ -356,14 +356,14 @@ struct SurfaceBlock {
   uint64_t offset = 0;
   uint64_t size = 0;
   uint64_t serial = 0;
-  uint64_t ram_offset = 0, length = 0;
-  std::map<uint64_t, int> holds;
-  bool making = true;
-  bool releasing = false;
-  uint64_t cpu_gen = 0;
-  bool syncing = false;
-  bool written = false;
-  std::vector<std::pair<uint64_t, uint64_t>> writes;
+  uint64_t ram_offset = 0, length = 0;  
+  std::map<uint64_t, int> holds;        
+  bool making = true;                   
+  bool releasing = false;               
+  uint64_t cpu_gen = 0;                 
+  bool syncing = false;                 
+  bool written = false;                 
+  std::vector<std::pair<uint64_t, uint64_t>> writes;  
 };
 
 struct EventPort {
@@ -1270,6 +1270,7 @@ class Host {
     const uint32_t status = status_of(reply);
     if (status != RGFX_STATUS_OK)
       say("context %u: its close was answered %u", c.context, status);
+    surfaces_release_unheld(c);
     {
       std::lock_guard<std::mutex> hold(lock_);
       rgfxIdChunksHand(id_owners_, RGFX_RESOURCE_ID_SMALL_CHUNKS, &c, nullptr);
@@ -2706,6 +2707,16 @@ class Host {
     b.releasing = true;
     const uint32_t surface = b.surface;
     hold.unlock();
+    surface_release(c, surface, offset);
+    return kIOReturnSuccess;
+  }
+
+  
+  
+  
+  
+  
+  bool surface_release(Client& c, uint32_t surface, uint64_t offset) {
     RgfxBlockRelease release = {};
     release.header.type = RGFX_CMD_BLOCK_RELEASE;
     release.context = c.context;
@@ -2717,18 +2728,50 @@ class Host {
       if (!asked) asked = present_none("a surface block's release waits", release.offset);
       return false;
     });
-    if (status_of(reply) == RGFX_STATUS_OK) {
+    const uint32_t status = status_of(reply);
+    std::unique_lock<std::mutex> hold(surface_lock_, std::defer_lock);
+    if (status == RGFX_STATUS_OK) {
       std::unique_lock<std::mutex> blocks(blocks_lock_, std::defer_lock);
       std::lock(hold, blocks);
       give_block(offset, kSurfaceTaken);
+      surfaces_.erase(surface);
     } else {
       hold.lock();
-      say("surface %u: the release of its block at %#llx was answered %u; it stays held", surface,
-          (unsigned long long)offset, status_of(reply));
+      surfaces_[surface].releasing = false;
+      VERBOSE("surface %u: the release of its block at %#llx was answered %u; asked again at a context's close",
+              surface, (unsigned long long)offset, status);
     }
-    surfaces_.erase(surface);
     surface_changed_.notify_all();
-    return kIOReturnSuccess;
+    return status == RGFX_STATUS_OK;
+  }
+
+  
+  
+  
+  void surfaces_release_unheld(Client& c) {
+    size_t released = 0, kept = 0;
+    std::unique_lock<std::mutex> hold(surface_lock_);
+    for (auto it = surfaces_.begin(); it != surfaces_.end();) {
+      SurfaceBlock& b = it->second;
+      const uint32_t surface = it->first;
+      if (b.making || b.releasing || !b.holds.empty()) {
+        ++it;
+        continue;
+      }
+      if (b.syncing) {  
+        surface_changed_.wait(hold);
+        it = surfaces_.lower_bound(surface);
+        continue;
+      }
+      b.releasing = true;
+      const uint64_t offset = b.offset;
+      hold.unlock();
+      ++(surface_release(c, surface, offset) ? released : kept);
+      hold.lock();
+      it = surfaces_.upper_bound(surface);
+    }
+    if (released || kept)
+      VERBOSE("context %u: after its close %zu surface blocks released, %zu refused again", c.context, released, kept);
   }
 
   void surface_let_go_all(Client& c) {

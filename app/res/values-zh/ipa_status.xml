@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">IPA 安装记录</string>
+    <string name="ipa_installing">正在安装到 iOS</string>
     <string name="ipa_history_detail">查看解包进度、注册结果和回滚记录</string>
     <string name="ipa_status_error">无法保存安装状态，请检查可用空间。</string>
     <string name="ipa_none">当前环境暂无安装记录</string>

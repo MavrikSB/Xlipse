@@ -176,7 +176,7 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   0052, `metal2vulkan_runtime::xlipse_fast_bit`, bits in `lib.rs`; a `files/gpu-fast-mask` number
   selects single bits for A/B tests, read by `Gpu.java` and gpu-host's size-direct gate), measured
   on the S24 in 27 (33.1 vs 26.2 fps, delivery max 82 vs 983 ms, no corruption); still off by
-  default, default-on proposed to the owner, not flipped. #1676's `!feedback_loop`-only patches
+  default in 27, default-on approved by the owner for the next release. #1676's `!feedback_loop`-only patches
   and #1375's metal patches never run on an Xclipse (`feedback_loop=true` in the S24 device log)
   and are not taken. Never ship a Vulkan feature path that has not run on an Xclipse turned on: fast pipeline linking (`VK_EXT_graphics_pipeline_library`, 0.5-xlipse13) passed on
   an RTX 3050 and froze the S24 to a black screen.

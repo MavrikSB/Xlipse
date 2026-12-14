@@ -481,8 +481,8 @@ Every fast boot reached the Home Screen (no trial was undone), Home Screen, Phot
 rendered cleanly in screenshots, and the only refused pipelines were the widget's pre-existing
 `primitive_gradient_fragment` (0-3 a boot, with the switch off too). All-on is the fastest and
 smoothest measured form, and the delivery-latency spikes of app opens are largely gone. On that
-evidence this build proposes turning Faster GPU paths on by default for Xclipse phones in a
-following release; 27 itself keeps it off by default, and the automatic fallback (a boot that
+evidence the owner approved turning Faster GPU paths on by default for Xclipse phones in the
+next release; 27 itself keeps it off by default, and the automatic fallback (a boot that
 never reaches the Home Screen turns it off) is unchanged. Because `off` here is the new build
 with the switch off, the gpu-host and ikernel rows above are in both `off` and `on`; their gains
 over shipped 26 were not isolated by re-measuring 26.

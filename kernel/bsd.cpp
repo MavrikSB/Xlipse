@@ -2082,7 +2082,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if (cmd == 0x100 && (a[3] & 0x1)) {
         qos = cpu_topo::qos_from_pthread_priority(a[1]);
       }
-      if (qos) cpu_topo::apply_qos(qos);
+      if (qos) cpu_topo::apply_qos_cached(qos);
       return Sys::ok();
     }
     case B___semwait_signal: case B___semwait_signal_nocancel: {

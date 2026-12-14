@@ -45,6 +45,7 @@ struct Start {
   bool has_base_mask = false;
   cpu_set_t base_mask{};
   int base_nice = 0;
+  int8_t create_tier = 1;
   uint32_t sigmask = 0;
 };
 void park_until_request(Worker* w);
@@ -56,7 +57,7 @@ void* host_thread_main(void* arg) {
   delete static_cast<Start*>(arg);
   if (s.has_base_mask) {
     cpu_topo::set_thread_baseline(s.base_mask, s.base_nice);
-    if (!s.worker) cpu_topo::apply_tier(1);
+    if (!s.worker) cpu_topo::apply_tier(s.create_tier);
   }
   ThreadHost* th = thread_prepare();
   guest_signals_set_mask(th, s.sigmask);
@@ -102,7 +103,6 @@ struct Worker {
   Worker* next_idle = nullptr;
   uint64_t serving_wl = 0;
   bool constrained = false;
-  int8_t last_tier = -128;
 };
 
 Lock g_wq_lock;
@@ -294,7 +294,7 @@ void park_until_request(Worker* w) {
       --g_npending;
       if (c) ++g_constrained;
       w->constrained = c;
-      w->last_tier = -128;
+      cpu_topo::forget_applied_tier();
       return;
     }
     w->wake.store(0);
@@ -302,13 +302,13 @@ void park_until_request(Worker* w) {
     g_idle = w;
   }
   while (w->wake.load(std::memory_order_acquire) == 0) futex(&w->wake, FUTEX_WAIT_PRIVATE, 0);
-  w->last_tier = -128;
+  cpu_topo::forget_applied_tier();
 }
 
 bool wq_start_regs(Worker* w, uint32_t flags, GuestRegs* r) {
   if (!flags) flags = w->req.upcall_flags;
   uint32_t qos = (flags & 0x00004000) ? (flags & 0xfff) : ((flags & kFlagManager) ? 5 : 4);
-  cpu_topo::apply_qos(qos, &w->last_tier);
+  cpu_topo::apply_qos_cached(qos);
   return wq_regs(*w, flags, false, r);
 }
 
@@ -332,7 +332,7 @@ bool park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
     uint32_t wl_flags = w->req.upcall_flags | kFlagWorkloop | kFlagKevent;
     if (wq_regs(*w, wl_flags, true, &r, changes, nchanges)) {
       uint32_t qos = (wl_flags & 0x00004000) ? (wl_flags & 0xfff) : 4;
-      cpu_topo::apply_qos(qos, &w->last_tier);
+      cpu_topo::apply_qos_cached(qos);
       restart(c, r);
       return true;
     }
@@ -345,7 +345,7 @@ bool park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
     {
       uint32_t f = w->req.upcall_flags;
       uint32_t qos = (f & 0x00004000) ? (f & 0xfff) : ((f & kFlagManager) ? 5 : 4);
-      cpu_topo::apply_qos(qos, &w->last_tier);
+      cpu_topo::apply_qos_cached(qos);
     }
     restart(c, r);
     return true;
@@ -366,7 +366,7 @@ bool park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
   {
     uint32_t f = w->req.upcall_flags;
     uint32_t qos = (f & 0x00004000) ? (f & 0xfff) : ((f & kFlagManager) ? 5 : 4);
-    cpu_topo::apply_qos(qos, &w->last_tier);
+    cpu_topo::apply_qos_cached(qos);
   }
   restart(c, r);
   return true;
@@ -411,8 +411,9 @@ void kevent_request(bool manager) {
                                : (0x00040000 | 0x00004000 | 4 | kFlagKevent)});
 }
 
-void spawn(const GuestRegs& r, uint32_t port) {
+void spawn(const GuestRegs& r, uint32_t port, int8_t create_tier = 1) {
   auto* s = new Start{r, port, ipc::kobject_key(port, mig::Kobj::kThread)};
+  s->create_tier = create_tier;
   s->has_base_mask = cpu_topo::capture_baseline(&s->base_mask, &s->base_nice);
   if (ThreadHost* cur = current_thread()) s->sigmask = cur->guest_sigmask;
   pthread_attr_t attr;
@@ -426,6 +427,7 @@ void spawn(const GuestRegs& r, uint32_t port) {
 
 trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
   uint32_t flags = static_cast<uint32_t>(a[4]);
+  const int8_t create_tier = cpu_topo::tier_for_create_flags(flags);
   if (!(flags & 0x01000000)) return trap::Sys::fail(darwin::EINVAL_);
   flags &= ~0x20000000u;
   flags |= 0x10000000;
@@ -441,7 +443,7 @@ trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
   r.sp = a[2];
   r.x18 = a[3] + g_reg.tsd_offset;
   *reinterpret_cast<uint32_t*>(r.x18 + g_reg.mach_thread_self_offset) = port;
-  spawn(r, port);
+  spawn(r, port, create_tier);
   ILOG(kTrap, "  bsdthread_create: port %#x pthread %#llx sig %#llx flags %#x", port,
        (unsigned long long)a[3], (unsigned long long)*reinterpret_cast<uint64_t*>(a[3]), flags);
   return trap::Sys::ok(a[3]);

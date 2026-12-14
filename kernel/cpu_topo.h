@@ -45,6 +45,9 @@ inline int g_sched_pid = 0;
 constexpr int kMaxTrackedThreads = 1024;
 inline ThreadSched g_threads[kMaxTrackedThreads];
 inline int g_nthreads = 0;
+inline cpu_set_t g_proc_base_mask;
+inline bool g_proc_base_set = false;
+inline thread_local int8_t t_applied_tier = -128;
 
 inline void parse_cpu_list(const char* s, cpu_set_t* out, int* count) {
   const char* p = s;
@@ -67,6 +70,43 @@ inline void parse_cpu_list(const char* s, cpu_set_t* out, int* count) {
       }
     }
   }
+}
+
+inline bool capacity_fallback(int ncpu) {
+  long caps[CPU_SETSIZE];
+  long lo = 0, hi = 0;
+  for (int i = 0; i < ncpu; ++i) {
+    char path[128];
+    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", i);
+    FILE* f = fopen(path, "r");
+    if (!f) return false;
+    long v = 0;
+    const bool ok = fscanf(f, "%ld", &v) == 1;
+    fclose(f);
+    if (!ok || v <= 0) return false;
+    caps[i] = v;
+    if (lo == 0 || v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (hi <= lo + lo / 10) return false;
+  CPU_ZERO(&g_info.e_mask);
+  CPU_ZERO(&g_info.p_mask);
+  for (int i = 0; i < ncpu; ++i) {
+    if (caps[i] <= lo + lo / 20)
+      CPU_SET(i, &g_info.e_mask);
+    else
+      CPU_SET(i, &g_info.p_mask);
+  }
+  const int pc = CPU_COUNT(&g_info.p_mask), ec = CPU_COUNT(&g_info.e_mask);
+  if (pc <= 0 || ec <= 0) {
+    CPU_ZERO(&g_info.p_mask);
+    CPU_ZERO(&g_info.e_mask);
+    return false;
+  }
+  g_info.p_cpus = pc;
+  g_info.e_cpus = ec;
+  g_info.heterogeneous = true;
+  return true;
 }
 
 inline void init() {
@@ -93,6 +133,13 @@ inline void init() {
   CPU_ZERO(&g_info.p_mask);
   CPU_ZERO(&g_info.e_mask);
   for (int i = 0; i < ncpu; ++i) CPU_SET(i, &g_info.all_mask);
+  if (sched_getaffinity(0, sizeof g_proc_base_mask, &g_proc_base_mask) == 0 &&
+      CPU_COUNT(&g_proc_base_mask) > 0) {
+    g_proc_base_set = true;
+  } else {
+    g_proc_base_mask = g_info.all_mask;
+    g_proc_base_set = true;
+  }
 
   struct Policy {
     long max_khz;
@@ -104,7 +151,10 @@ inline void init() {
   long min_khz = 0, max_khz = 0;
 
   DIR* dir = opendir("/sys/devices/system/cpu/cpufreq");
-  if (!dir) return;
+  if (!dir) {
+    capacity_fallback(ncpu);
+    return;
+  }
   while (dirent* e = readdir(dir)) {
     if (strncmp(e->d_name, "policy", 6) != 0 || npol >= 16) continue;
     char path[256], buf[256];
@@ -135,7 +185,10 @@ inline void init() {
   }
   closedir(dir);
 
-  if (npol < 2 || max_khz <= min_khz + min_khz / 10) return;
+  if (npol < 2 || max_khz <= min_khz + min_khz / 10) {
+    capacity_fallback(ncpu);
+    return;
+  }
 
   cpu_set_t seen;
   CPU_ZERO(&seen);
@@ -160,6 +213,7 @@ inline void init() {
   } else {
     CPU_ZERO(&g_info.p_mask);
     CPU_ZERO(&g_info.e_mask);
+    capacity_fallback(ncpu);
   }
 }
 
@@ -238,7 +292,17 @@ inline bool capture_baseline(cpu_set_t* out, int* out_nice = nullptr) {
   const Info& t = info();
   if (!t.heterogeneous) return false;
   Hold h(g_sched_lock);
-  ThreadSched* s = find_or_add_locked(static_cast<int>(gettid()));
+  const int tid = static_cast<int>(gettid());
+  sched_check_fork_locked();
+  for (int i = 0; i < g_nthreads; ++i) {
+    if (g_threads[i].tid == tid) {
+      *out = g_threads[i].base;
+      if (out_nice) *out_nice = g_threads[i].base_nice;
+      return true;
+    }
+  }
+  const cpu_set_t base = g_proc_base_set ? g_proc_base_mask : g_info.all_mask;
+  ThreadSched* s = find_or_add_locked(tid, &base);
   if (!s) return false;
   *out = s->base;
   if (out_nice) *out_nice = s->base_nice;
@@ -257,7 +321,7 @@ inline void set_thread_baseline(const cpu_set_t& base, int base_nice = 0) {
   }
 }
 
-inline void apply_effective_to(int tid, int8_t eff_tier, const cpu_set_t& base, int base_nice = 0) {
+inline bool apply_effective_to(int tid, int8_t eff_tier, const cpu_set_t& base, int base_nice = 0) {
   const Info& t = info();
   if (t.can_restore_nice) {
     int nv = eff_tier == 1 ? base_nice : nice_for_tier(eff_tier);
@@ -272,12 +336,12 @@ inline void apply_effective_to(int tid, int8_t eff_tier, const cpu_set_t& base, 
   cpu_set_t eff;
   CPU_AND(&eff, want, &base);
   if (CPU_COUNT(&eff) == 0) eff = base;
-  sched_setaffinity(tid, sizeof eff, &eff);
+  return sched_setaffinity(tid, sizeof eff, &eff) == 0;
 }
 
-inline void apply_tier(int8_t tier) {
+inline bool apply_tier(int8_t tier) {
   const Info& t = info();
-  if (!t.heterogeneous) return;
+  if (!t.heterogeneous) return true;
   const int tid = static_cast<int>(gettid());
   cpu_set_t base{};
   int base_nice = 0;
@@ -291,12 +355,13 @@ inline void apply_tier(int8_t tier) {
       ok = true;
     }
   }
-  if (!ok) return;
+  if (!ok) return false;
   const int8_t eff_tier = g_proc_bg.load(std::memory_order_relaxed) ? -1 : tier;
-  apply_effective_to(tid, eff_tier, base, base_nice);
+  return apply_effective_to(tid, eff_tier, base, base_nice);
 }
 
 inline void reset_after_fork(const cpu_set_t* parent_base, int parent_nice = 0) {
+  t_applied_tier = -128;
   new (&g_sched_lock) Lock();
   g_sched_pid = getpid();
   g_nthreads = 0;
@@ -370,14 +435,22 @@ inline void apply_qos(uint32_t qos, int8_t* last_tier = nullptr) {
       }
       return;
     }
-    *last_tier = eff_tier;
   }
-  apply_tier(req_tier);
+  if (apply_tier(req_tier) && last_tier) *last_tier = eff_tier;
 }
+
+inline void apply_qos_cached(uint32_t qos) { apply_qos(qos, &t_applied_tier); }
+
+inline void forget_applied_tier() { t_applied_tier = -128; }
 
 inline uint32_t qos_from_pthread_priority(uint64_t pp) {
   uint32_t bits = static_cast<uint32_t>((pp >> 8) & 0x3fff);
   return bits ? static_cast<uint32_t>(__builtin_ctz(bits)) + 1 : 0;
+}
+
+inline int8_t tier_for_create_flags(uint32_t flags) {
+  if (!(flags & 0x08000000u)) return 1;
+  return tier_for_qos(qos_from_pthread_priority(flags & 0x00ffffffu));
 }
 
 }

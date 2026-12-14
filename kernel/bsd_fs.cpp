@@ -1371,8 +1371,8 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       int prio = static_cast<int>(static_cast<int32_t>(a[2]));
       if (who == 0) {
         if (which == 3) {
-          if (prio == 0x1000) cpu_topo::apply_qos(2);
-          else if (prio == 0) cpu_topo::apply_qos(4);
+          if (prio == 0x1000) cpu_topo::apply_qos_cached(2);
+          else if (prio == 0) cpu_topo::apply_qos_cached(4);
         } else if (which == 4) {
           if (prio == 0x1000) cpu_topo::set_process_background(true);
           else if (prio == 0) cpu_topo::set_process_background(false);

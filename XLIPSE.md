@@ -501,6 +501,30 @@ The first boot after updating flushes the pipeline cache once where the 1 MiB gr
 applies, and the S24's first visit to each screen can still stutter while its pipelines compile;
 the compiled pipelines are kept for every boot after.
 
+## 0.7-xlipse28
+
+Two changes on top of 27, both checked on the S24 with screenshots.
+
+**Buttons at the very top are tappable again.** In jiggle mode the Cancel/Add pills sit at about
+42 px from the top (2 mm), inside the 8 mm rim band that used to remap every touch there to
+`y=0`, so taps landed on the status bar and the buttons could not be hit. The top rim and the
+pull zone are now one hold zone: a touch starting within the top 14 mm is held up to 70 ms
+(was 150 ms) and delivered where it started, so taps and other moves land on the button; a
+downward move past the touch slop instead sends the touch from the top edge, with interpolated
+moves from the edge to the finger so iOS's Control Center and Notification Center pans engage.
+Verified on the S24: both jiggle pills respond to taps, a pull-zone swipe from the right opens
+Control Center, from the left Notification Center, and a rim swipe opened Control Center too
+under injected input. With a real finger, a swipe starting in the status bar itself can still
+be taken by Android's status bar (the top system-gesture inset is 0 on the S24, and a top
+gesture-exclusion rect changes nothing there); starting just below it, in the pull zone, is
+reliable, as before.
+
+**Faster GPU paths are on by default**, as approved after 27's measurements. Absence of files
+now means on: an explicit off is stored as `ios-gpu-fast-off`, and the trial fallback (a boot
+that never reaches the Home Screen) writes that marker, so a failed boot still turns them off
+for good. Verified on the S24 with no setting files present: the boot logs `xclipse=true` with
+the paths active. Settings → Faster GPU paths still toggles them.
+
 ## Build
 
 ```

@@ -42,8 +42,8 @@ final class PanelLink {
 
     interface Listener {
         void onFrame(int width, int height, ByteBuffer pixels);
-        void onPower(boolean on);
-        void onRefreshRate(int hz);
+        
+        void onPower(PanelLink source, boolean on, int hz);
         void onConnection(PanelLink source, boolean connected);
     }
 
@@ -236,8 +236,7 @@ final class PanelLink {
                     ByteBuffer h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
                     int magic = h.getInt(), a = h.getInt(), b = h.getInt();
                     if (magic == POWER) {
-                        if (b > 0) listener.onRefreshRate(b);
-                        listener.onPower(a != 0);
+                        listener.onPower(this, a != 0, b);
                     } else if (magic == SENSOR_RATE) {
                         sensors.rate(a, b);
                     } else if (magic == FRAME && a > 0 && b > 0 && a <= 8192 && b <= 8192) {

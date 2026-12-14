@@ -41,6 +41,10 @@ import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class PanelView extends SurfaceView implements SurfaceHolder.Callback, PanelLink.Listener {
+    
+
+
+
     private volatile int requestedHz;
     private volatile boolean saverOn;
     private final ContentObserver saverObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
@@ -221,8 +225,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         getContext().getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor("low_power"), false, saverObserver);
-        int hz = requestedHz;
-        if (hz > 0) onRefreshRate(hz);
+        if (requestedHz > 0) applyRateNow();
     }
 
     @Override
@@ -992,12 +995,21 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     @Override
-    public void onPower(boolean on) {
-        panelOn = on;
+    public void onPower(PanelLink source, boolean on, int hz) {
+        
+        synchronized (lock) {
+            if (source != link) return;
+            panelOn = on;
+            
+            if (hz > requestedHz) requestedHz = hz;
+        }
+        if (hz > 0) applyRateNow();
         placeLayer();
         draw();
         refreshControls();
-        post(() -> keepScreenOn(on));
+        post(() -> {
+            if (source == link) keepScreenOn(panelOn);
+        });
     }
 
     boolean isPanelOn() {
@@ -1015,12 +1027,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
-    @Override
-    public void onRefreshRate(int hz) {
-        if (hz > requestedHz) requestedHz = hz;
-        applyRateNow();
-    }
-
+    
     private boolean saverOnNow() {
         PowerManager pm = getContext().getSystemService(PowerManager.class);
         return pm != null && pm.isPowerSaveMode();
@@ -1032,6 +1039,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (hz < 10) hz = 60;
         return requestedHz > 0 ? Math.min(hz, requestedHz) : hz;
     }
+
+    
+
+
+
+
+
+
 
     private void applyRateNow() {
         boolean saver = saverOnNow();

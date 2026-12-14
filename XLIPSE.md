@@ -363,6 +363,28 @@ iOS as a swipe from the top edge, for Notification Center and Control Center. Th
 to 150 ms: if it moves down past the touch slop it starts on the edge; if it lifts, stays put or
 moves another way, it starts where it is, so buttons near the top of apps still work.
 
+## 0.7-xlipse25
+
+iDroid's main branch up to `cf073b2` (20 commits after v0.7.1): the commpage's CPU quiescent
+counter moves, so `dispatch_once` tokens finish and typing no longer stops (#1334); a semaphore's
+waiter keeps its signal when the semaphore is destroyed (#1584); `SO_NREAD`, `SO_NWRITE`, NECP
+options, `TASK_VM_INFO` and cached `task_info`/VM lookups (#1362); Darwin POSIX AIO (#1232); NECP
+clients woken when the route's source address changes (#1319); PosterBoard previews without Metal
+(#1626); removable system apps staged into bundle containers (#403); `objc_msgSend` without LSE2
+(#1539); the Metal bundle's file modes set by `BundleAssets` (#1438), Xlipse's own fix done
+upstream's way; Settings deleting an installed system (#1493); macOS geometry matched to the
+launch display (#1415); MobileGestalt's cached scale refreshed (#1388); paced high-refresh Home
+Screen drags (#1600, the app's part: it waits only at 90 Hz and above); Japanese.
+
+Left out: `metal2vulkan` 0043 and 0044 and `reims-vgpu` 0024 from #1600. 0044 records colour
+passes into secondary command buffers to drop memoryless stores, a Vulkan path the Xclipse has
+never run (measured on an Adreno 840); 0043 is pass tracing; 0024 is in the Metal bundle, which
+like the iPad's four-channel speaker (#1551) runs inside iOS and needs Xcode and a new iDroid
+release. #1568's audio and haptics rewrite overlaps Xlipse's own sound-delayed haptics and Music
+Haptics gain (0.5-xclipse5), which stay.
+
+The top pull-down zone (24) applies to the iPhone and iPad only, not the watch's smaller screen.
+
 ## Build
 
 ```

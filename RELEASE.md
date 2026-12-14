@@ -1,8 +1,22 @@
-# Xlipse 0.7-xlipse24
+# Xlipse 0.7-xlipse25
 
 Xlipse now has everything from iDroid v0.7, still only for Exynos phones with an Xclipse GPU, with Liquid Glass and full animations on.
 
 I tested this release on my Galaxy S24 and it works: everything works now.
+
+## New in 25
+
+Xlipse now has iDroid's latest fixes (20 changes after v0.7.1):
+
+- **Typing no longer freezes** partway through a word (seen in Russian at the third letter).
+- **Wallpaper previews** in PosterBoard no longer crash.
+- **Faster kernel answers** to apps asking about their memory and network sockets, and better network change handling.
+- **Smoother Home Screen drags** at 90 Hz and above.
+- **macOS** fits the screen it starts on and follows display density changes.
+- **Delete an installed system** from Settings, to free space.
+- **Japanese** translation of the app.
+
+iDroid's newest GPU change is not included: it uses a rendering path the Xclipse GPU has never run, and that kind of change has frozen the S24 before.
 
 ## New in 24
 
@@ -78,11 +92,25 @@ If something looks wrong, share your logs from Settings → Share logs.
 
 ---
 
-# Xlipse 0.7-xlipse24
+# Xlipse 0.7-xlipse25
 
 Xlipse 现已包含 iDroid v0.7 的全部内容，仍然只支持搭载 Xclipse GPU 的 Exynos 手机，并保持液态玻璃和完整动画开启。
 
 这个版本已在我的 Galaxy S24 上测试，运行正常：现在一切都能正常使用。
+
+## 25 新增
+
+Xlipse 现已包含 iDroid 的最新修复（v0.7.1 之后的 20 项更改）：
+
+- **打字不再卡住**（之前在俄语中输入到单词第三个字母时出现）。
+- PosterBoard 的**壁纸预览**不再崩溃。
+- **内核更快地回应**应用对内存和网络套接字的查询，网络变化处理更好。
+- 90 Hz 及以上时**主屏幕拖动更流畅**。
+- **macOS** 会适配启动时所在的屏幕，并跟随显示密度变化。
+- 可在设置中**删除已安装的系统**以释放空间。
+- 应用新增**日语**翻译。
+
+未包含 iDroid 最新的 GPU 更改：它使用了 Xclipse GPU 从未运行过的渲染路径，此类更改曾导致 S24 卡死。
 
 ## 24 新增
 

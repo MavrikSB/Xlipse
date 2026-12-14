@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 cd "$(dirname "$0")/.."
-TESTS="${*:-foundation installtxn spawn fork xpcreply xpcburst manyports portsets surfacetiles bigdir volattr pwritev setattrlist clone mementry mainpanel panelpower workloops workloop_sync bootfixes fileport killed mincore persona settid isa portchurn devid workgroup remapshare vmcopy sendonce machnotify rwlock condtarget semshare surfaceport network kqclear hidmotion timebase itimer torch quickactions csreplace}"
+TESTS="${*:-foundation installtxn spawn fork xpcreply xpcburst manyports portsets surfacetiles bigdir volattr pwritev setattrlist clone mementry mainpanel panelpower workloops workloop_sync bootfixes fileport killed mincore persona settid isa portchurn devid workgroup remapshare vmcopy sendonce machnotify rwlock condtarget semshare surfaceport network kqclear hidmotion timebase itimer aio torch quickactions csreplace once}"
 if [ -z "$*" ] && [ "${IDROID_TARGET:-shell}" != shell ]; then TESTS="$TESTS loopdgram"; fi
 failed=0
 for t in $TESTS; do

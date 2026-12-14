@@ -217,6 +217,29 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (Build.VERSION.SDK_INT >= 29) updateGestureExclusion(right - left, bottom - top);
     }
 
+    void onDensityChanged() {
+        if (zoomButton != null) {
+            float d = getResources().getDisplayMetrics().density;
+            int size = Math.round(ZOOM_BUTTON_DP * d);
+            int margin = Math.round(ZOOM_BUTTON_MARGIN_DP * d);
+            android.view.ViewGroup.LayoutParams raw = zoomButton.getLayoutParams();
+            if (raw instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+                lp.width = size;
+                lp.height = size;
+                lp.leftMargin = margin;
+                lp.bottomMargin = margin;
+                zoomButton.setLayoutParams(lp);
+            }
+            zoomButton.invalidate();
+        }
+        synchronized (lock) {
+            trackpadDrawn = false;
+        }
+        if (Build.VERSION.SDK_INT >= 29) updateGestureExclusion(getWidth(), getHeight());
+        draw();
+    }
+
     private void updateControls() {
         if (zoomButton != null) zoomButton.setVisibility(!failed && showsIos() ? VISIBLE : INVISIBLE);
         if (Build.VERSION.SDK_INT >= 29) updateGestureExclusion(getWidth(), getHeight());
@@ -903,10 +926,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         refreshControls();
     }
 
-    private static final long POINTER_STOPPED_MS = 40;
+    private final ScrollPacing scroll = new ScrollPacing();
     private VelocityTracker velocity;
-    private float startX, startY;
-    private long lastMoveAt;
 
     private void endFling() {
         DisplayLink.fling(this, false);
@@ -914,30 +935,28 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         velocity = null;
     }
 
-    private void trackFling(MotionEvent e) {
+    private void trackScroll(MotionEvent e) {
         if (mac || watch || !DisplayLink.LOADED || Build.VERSION.SDK_INT < 31) return;
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             endFling();
             velocity = VelocityTracker.obtain();
-            startX = e.getX();
-            startY = e.getY();
-            lastMoveAt = -1;
+            scroll.down(e.getX(), e.getY(), ViewConfiguration.get(getContext()).getScaledTouchSlop());
         } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
             endFling();
         }
         if (velocity == null) return;
         velocity.addMovement(e);
         if (action == MotionEvent.ACTION_MOVE) {
-            lastMoveAt = e.getEventTime();
+            if (scroll.move(e.getX(), e.getY(), e.getEventTime())
+                    && !saverOn && requestedHz >= 90 && hasWindowFocus())
+                DisplayLink.drag(this, requestedHz);
         } else if (action == MotionEvent.ACTION_UP) {
             ViewConfiguration config = ViewConfiguration.get(getContext());
             velocity.computeCurrentVelocity(1000);
             double speed = Math.hypot(velocity.getXVelocity(), velocity.getYVelocity());
-            if (lastMoveAt >= 0 && e.getEventTime() - lastMoveAt <= POINTER_STOPPED_MS
-                    && speed >= config.getScaledMinimumFlingVelocity()
-                    && Math.hypot(e.getX() - startX, e.getY() - startY) > config.getScaledTouchSlop())
-                DisplayLink.fling(this, true);
+            DisplayLink.fling(this, scroll.fling(e.getX(), e.getY(), e.getEventTime(), speed,
+                    config.getScaledMinimumFlingVelocity()));
             velocity.recycle();
             velocity = null;
         }
@@ -987,7 +1006,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     private boolean inTopPull(float py) {
-        if (mac) return false;
+        if (mac || watch) return false;
         float band = mmToPx(RIM_MM), pull = mmToPx(TOP_PULL_MM);
         synchronized (lock) {
             boolean topRim = zoomButton == null || screen.top <= band;
@@ -1279,7 +1298,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             return true;
         }
         if (zoomButton != null && zoomTouch(e)) return true;
-        trackFling(e);
+        trackScroll(e);
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {

@@ -45,6 +45,7 @@ void clear_ro_cache_dirty();
 
 void mark(uint64_t addr, uint64_t len, bool used);
 bool is_free(uint64_t addr, uint64_t len);
+uint64_t mapped_bytes();
 
 uint64_t allocate(uint64_t len, uint64_t hint = kAllocHint, uint64_t align = kPage);
 

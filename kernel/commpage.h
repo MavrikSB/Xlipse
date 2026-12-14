@@ -10,4 +10,5 @@ inline constexpr uint64_t kFrequency = 24000000;
 uint64_t frequency();
 uint64_t absolute_time();
 void update_fast_time(bool allow);
+void quiescent_tick();
 }

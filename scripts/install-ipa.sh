@@ -46,6 +46,8 @@ done
 [ -n "$IPA" ] || { usage >&2; exit 2; }
 [ -f "$IPA" ] || { echo "error: file not found: $IPA" >&2; exit 1; }
 
+python3 "$(dirname "$0")/ipa-preflight.py" "$IPA"
+
 if [ -z "$SERIAL" ]; then
   SERIAL="$(adb devices -l | awk 'NR>1 && $2=="device" && /usb:/ {print $1; exit}')"
   if [ -z "$SERIAL" ]; then

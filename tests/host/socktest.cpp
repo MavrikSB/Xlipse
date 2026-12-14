@@ -27,7 +27,7 @@
 #include "../../kernel/vm.h"
 
 static std::string test_root = "/";
-static bool route_up;
+static uint32_t route_addr;
 static int route_source = -1;
 
 namespace idroid {
@@ -109,6 +109,7 @@ bool net_ipv4_route() { return route_up; }
 uint32_t net_host_index(uint32_t index) { return index == 1 || index == 4 ? index : 0; }
 uint32_t net_guest_index(uint32_t index) { return net_host_index(index); }
 uint32_t net_functional_type() { return 3; }
+uint32_t net_ipv4_source() { return route_addr; }
 }
 
 using namespace idroid;
@@ -167,13 +168,13 @@ static bool readable(int fd, int ms = 0) {
   return poll(&p, 1, ms) == 1 && (p.revents & POLLIN);
 }
 
-static bool publish_route(bool up) {
+static bool publish_route(bool up, uint32_t addr = 0x0a000001) {
   std::string file = test_root + "/../network-v4";
   std::string tmp = file + ".tmp";
   int fd = open(tmp.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
   if (fd < 0) return false;
   close(fd);
-  route_up = up;
+  route_addr = up ? addr : 0;
   if (rename(tmp.c_str(), file.c_str())) return false;
   if (route_source < 0) return true;
   if (!readable(route_source, 1000)) return false;
@@ -208,9 +209,13 @@ static void necp_monitor() {
   check("NECP all clients get the new route", consume(first, true) && readable(first) &&
         consume(first, true) && consume(second, true) && !readable(first) && !readable(second));
   check("NECP same route stays quiet", publish_route(true) && !readable(first) && !readable(second));
+  check("NECP a new source on the same route wakes clients",
+        publish_route(true, 0x0a000002) && readable(first) && readable(second));
+  check("NECP all clients get the route's new source", consume(first, true) && readable(first) &&
+        consume(first, true) && consume(second, true) && !readable(first) && !readable(second));
   int alias = dup(first);
   if (alias >= 0) trap::necp_duplicated(first, alias);
-  route_up = false;
+  route_addr = 0;
   trap::necp_route_tick();
   check("NECP stale panel file", readable(first) && readable(second) && consume(second, false));
   trap::necp_before_fork();

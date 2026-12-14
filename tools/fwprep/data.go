@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"os"
@@ -115,10 +116,158 @@ func moveReplace(src, dst string) error {
 	return os.Rename(src, dst)
 }
 
+const mcmMetadataFile = ".com.apple.mobile_container_manager.metadata.plist"
+
+func randomUUID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08X-%04X-%04X-%04X-%012X", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+func appBundleID(appDir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(appDir, "Info.plist"))
+	if err != nil {
+		return "", err
+	}
+	var info map[string]any
+	if _, err := plist.Unmarshal(b, &info); err != nil {
+		return "", err
+	}
+	id, _ := info["CFBundleIdentifier"].(string)
+	if id == "" {
+		return "", fmt.Errorf("missing CFBundleIdentifier")
+	}
+	return id, nil
+}
+
+func existingBundleContainers(bundlesDir string) map[string]string {
+	existing := map[string]string{}
+	entries, err := os.ReadDir(bundlesDir)
+	if err != nil {
+		return existing
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(bundlesDir, e.Name())
+		b, err := os.ReadFile(filepath.Join(dir, mcmMetadataFile))
+		if err != nil {
+			continue
+		}
+		var meta map[string]any
+		if _, err := plist.Unmarshal(b, &meta); err == nil {
+			if id, _ := meta["MCMMetadataIdentifier"].(string); id != "" {
+				existing[id] = dir
+			}
+		}
+	}
+	return existing
+}
+
+func hasAppBundle(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".app") && e.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func stageIntoBundleContainer(src, bundlesDir string, existing map[string]string, replace bool) error {
+	bundleID, err := appBundleID(src)
+	if err != nil {
+		return fmt.Errorf("read %s Info.plist: %w", filepath.Base(src), err)
+	}
+	name := filepath.Base(src)
+	if dir, ok := existing[bundleID]; ok {
+		if !replace && hasAppBundle(dir) {
+			return os.RemoveAll(src)
+		}
+		if err := moveReplace(src, filepath.Join(dir, name)); err != nil {
+			return err
+		}
+		_ = os.Remove(filepath.Join(dir, "SerializedPlaceholder.ipa"))
+		return nil
+	}
+	uuid, err := randomUUID()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(bundlesDir, uuid)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	meta := map[string]any{
+		"MCMMetadataActiveDPClass": -1,
+		"MCMMetadataContentClass":  1,
+		"MCMMetadataCreator":       "com.apple.mobile.installd",
+		"MCMMetadataIdentifier":    bundleID,
+		"MCMMetadataInfo": map[string]any{
+			"com.apple.MobileInstallation.ContentProtectionClass": -1,
+		},
+		"MCMMetadataOwnership": map[string]any{
+			"gid":     33,
+			"mode":    "u+rwx,g+rx,o+rx",
+			"uid":     33,
+			"version": 1,
+		},
+		"MCMMetadataSchemaVersion": 1,
+		"MCMMetadataUUID":          uuid,
+		"MCMMetadataVersion":       11,
+	}
+	raw, err := plist.Marshal(meta, plist.BinaryFormat)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(dir, mcmMetadataFile), raw); err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	if err := os.Rename(src, filepath.Join(dir, name)); err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	existing[bundleID] = dir
+	return nil
+}
+
+func clearLaunchServicesCaches(root string) {
+	patterns := []string{
+		filepath.Join(root, "private/var/mobile/Containers/Data/InternalDaemon/*/Library/Caches/*.csstore"),
+		filepath.Join(root, "private/var/containers/Data/System/*/Library/Caches/*.csstore"),
+	}
+	for _, pat := range patterns {
+		matches, _ := filepath.Glob(pat)
+		for _, m := range matches {
+			_ = os.Remove(m)
+		}
+	}
+}
+
 func stageSystemApps(root string) error {
 	staged := filepath.Join(root, "private/var/staged_system_apps")
 	pruned := filepath.Join(staged, ".pruned")
 	apps := filepath.Join(root, "Applications")
+	bundles := filepath.Join(root, "private/var/containers/Bundle/Application")
+	placeholders := filepath.Join(root, "System/Library/AppPlaceholders")
+
+	var existing map[string]string
+	loadExisting := func() map[string]string {
+		if existing == nil {
+			existing = existingBundleContainers(bundles)
+		}
+		return existing
+	}
 
 	if entries, err := os.ReadDir(staged); err == nil {
 		for _, e := range entries {
@@ -126,11 +275,13 @@ func stageSystemApps(root string) error {
 				continue
 			}
 			src := filepath.Join(staged, e.Name())
-			dstDir := apps
 			if prunedPosterApps[e.Name()] {
-				dstDir = pruned
+				if err := moveReplace(src, filepath.Join(pruned, e.Name())); err != nil {
+					return err
+				}
+				continue
 			}
-			if err := moveReplace(src, filepath.Join(dstDir, e.Name())); err != nil {
+			if err := stageIntoBundleContainer(src, bundles, loadExisting(), true); err != nil {
 				return err
 			}
 		}
@@ -145,6 +296,31 @@ func stageSystemApps(root string) error {
 				return err
 			}
 		}
+	}
+
+	migratedFromApps := false
+	defer func() {
+		if migratedFromApps {
+			clearLaunchServicesCaches(root)
+		}
+	}()
+	if entries, err := os.ReadDir(placeholders); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if !strings.HasSuffix(name, ".app") || prunedPosterApps[name] {
+				continue
+			}
+			src := filepath.Join(apps, name)
+			if fi, err := os.Lstat(src); err != nil || !fi.IsDir() {
+				continue
+			}
+			if err := stageIntoBundleContainer(src, bundles, loadExisting(), false); err != nil {
+				return err
+			}
+			migratedFromApps = true
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }

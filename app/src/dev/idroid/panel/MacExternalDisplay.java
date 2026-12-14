@@ -42,8 +42,24 @@ final class MacExternalDisplay implements DisplayManager.DisplayListener {
 
     private boolean started;
     private boolean enabled = true;
+    private int lastActivityDisplayId;
     private ExternalPresentation presentation;
     private int activeDisplayId = Display.INVALID_DISPLAY;
+    private static volatile int launchDisplayId = Display.DEFAULT_DISPLAY;
+
+    static void setLaunchDisplayId(int displayId) {
+        launchDisplayId = displayId;
+    }
+
+    static Display pickBootDisplay(Context c) {
+        DisplayManager dm = c.getSystemService(DisplayManager.class);
+        int id = launchDisplayId;
+        if (dm != null && id != Display.DEFAULT_DISPLAY) {
+            Display d = dm.getDisplay(id);
+            if (d != null && d.getState() != Display.STATE_OFF) return d;
+        }
+        return pickDisplay(c);
+    }
 
     MacExternalDisplay(Activity activity, PanelView panel, Listener listener,
                        Predicate<KeyEvent> keyHandler) {
@@ -52,6 +68,8 @@ final class MacExternalDisplay implements DisplayManager.DisplayListener {
         this.listener = listener;
         this.keyHandler = keyHandler;
         this.displayManager = activity.getSystemService(DisplayManager.class);
+        this.lastActivityDisplayId = activityDisplayId(activity);
+        this.enabled = this.lastActivityDisplayId == Display.DEFAULT_DISPLAY;
     }
 
     static Display pickDisplay(Context c) {
@@ -91,6 +109,19 @@ final class MacExternalDisplay implements DisplayManager.DisplayListener {
         sync();
     }
 
+    void onActivityDisplayChanged() {
+        int id = activityDisplayId(activity);
+        if (id != lastActivityDisplayId) {
+            lastActivityDisplayId = id;
+            enabled = (id == Display.DEFAULT_DISPLAY);
+        }
+        if (started) sync();
+    }
+
+    void refreshState() {
+        if (started) sync();
+    }
+
     @Override
     public void onDisplayAdded(int displayId) {
         sync();
@@ -107,7 +138,7 @@ final class MacExternalDisplay implements DisplayManager.DisplayListener {
     }
 
     @SuppressWarnings("deprecation")
-    private static int activityDisplayId(Activity a) {
+    static int activityDisplayId(Activity a) {
         Display d = Build.VERSION.SDK_INT >= 30 ? a.getDisplay() : a.getWindowManager().getDefaultDisplay();
         return d != null ? d.getDisplayId() : Display.DEFAULT_DISPLAY;
     }

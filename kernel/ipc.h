@@ -38,6 +38,7 @@ uint32_t semaphore_create(int32_t value);
 uint64_t semaphore_destroy(uint32_t name);
 uint64_t semaphore_signal(uint32_t name, bool all);
 uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns);
+int semaphore_waiters(uint32_t name);
 
 void eventlink_create(uint32_t names[2]);
 uint64_t eventlink_destroy(uint32_t name);

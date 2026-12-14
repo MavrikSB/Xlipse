@@ -187,6 +187,13 @@ public final class SettingsActivity extends Activity {
             String detail = d.system + " " + d.version + (now ? " · " + getString(R.string.settings_device_current) : "");
             row(g, d.name, detail, v -> { if (!now) switchTo(d); });
         }
+        boolean installed = false;
+        for (Device d : Device.listed()) installed |= d.installed(this);
+        if (installed)
+            row(g, getString(R.string.settings_delete_system), getString(R.string.settings_delete_system_detail),
+                    v -> deleteSystem());
+        if (!deleting && Kernel.trash(this).exists())
+            finishDeleting(null);
         if (current.ios()) {
             row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail, current.system),
                     v -> InstallActivity.pick(this));
@@ -335,6 +342,76 @@ public final class SettingsActivity extends Activity {
                     }, "switch device").start();
                 })
                 .show();
+    }
+
+    private static boolean deleting;
+
+    private void deleteSystem() {
+        if (deleting) return;
+        if (DownloadService.running()) {
+            android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        java.util.List<Device> installed = new java.util.ArrayList<>();
+        for (Device d : Device.listed()) if (d.installed(this)) installed.add(d);
+        String[] names = new String[installed.size()];
+        for (int i = 0; i < names.length; i++) {
+            Device d = installed.get(i);
+            names[i] = d.name + " · " + d.system + " " + d.version;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.settings_delete_system_choose)
+                .setItems(names, (dialog, which) -> confirmDelete(installed.get(which)))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void confirmDelete(Device d) {
+        boolean now = d == Device.current(this);
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.settings_delete_system_confirm, d.system, d.name))
+                .setMessage(getString(R.string.settings_delete_system_confirm_detail, d.name)
+                        + (now ? "\n\n" + getString(R.string.settings_delete_system_running, d.name) : ""))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.settings_delete_system_delete, (dialog, which) -> {
+                    if (DownloadService.running() || deleting) return;
+                    deleting = true;
+                    final android.content.Context app = getApplicationContext();
+                    new Thread(() -> {
+                        boolean moved = Kernel.deleteSystem(app, d);
+                        runOnUiThread(() -> {
+                            if (now) {
+                                startActivity(new android.content.Intent(app, MainActivity.class)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                                finish();
+                            } else if (!isFinishing() && !isDestroyed()) {
+                                render();
+                            }
+                            deleting = false;
+                            finishDeleting(moved ? null : app.getString(R.string.settings_delete_system_failed));
+                        });
+                    }, "delete system").start();
+                })
+                .show();
+    }
+
+    private void finishDeleting(String failed) {
+        deleting = true;
+        final android.content.Context app = getApplicationContext();
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            long before = Setup.freeStorage(app);
+            boolean gone = Kernel.finishDeleting(app);
+            long freed = Math.max(0, Setup.freeStorage(app) - before);
+            main.post(() -> {
+                deleting = false;
+                String said = failed != null ? failed
+                        : gone ? app.getString(R.string.settings_delete_system_done, Setup.bytes(freed))
+                        : app.getString(R.string.settings_delete_system_failed);
+                android.widget.Toast.makeText(app, said, android.widget.Toast.LENGTH_LONG).show();
+            });
+        }, "delete system files").start();
     }
 
     private String qualityLabel(PhoneDisplay mode) {

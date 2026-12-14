@@ -296,16 +296,19 @@ static void on_complete(void* context, ASurfaceTransactionStats* stats) {
 
 static pthread_mutex_t g_pace = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_committed = PTHREAD_COND_INITIALIZER;
-static int64_t g_fling_end, g_wait_ns;
+static int64_t g_pace_end, g_wait_ns;
 static uintptr_t g_ticket, g_pending;
 static void (*g_on_commit)(ASurfaceTransaction*, void*, ASurfaceTransaction_OnCommit);
 
-static void fling(int64_t wait_ns) {
+static void pace(int64_t wait_ns, int64_t duration_ns) {
   pthread_mutex_lock(&g_pace);
+  const int64_t now = mono_ns();
+  if (!wait_ns || wait_ns != g_wait_ns || now >= g_pace_end) {
+    g_pending = 0;
+    pthread_cond_signal(&g_committed);
+  }
   g_wait_ns = wait_ns;
-  g_fling_end = wait_ns ? mono_ns() + 1250000000LL : 0;
-  g_pending = 0;
-  pthread_cond_signal(&g_committed);
+  g_pace_end = wait_ns ? now + duration_ns : 0;
   pthread_mutex_unlock(&g_pace);
 }
 
@@ -321,14 +324,14 @@ static void on_commit(void* context, ASurfaceTransactionStats* stats) {
 
 static int superseded(int fd) {
   pthread_mutex_lock(&g_pace);
-  if (!g_fling_end) {
+  if (!g_pace_end) {
     pthread_mutex_unlock(&g_pace);
     return 0;
   }
   const int64_t now = mono_ns();
-  if (g_pending && now < g_fling_end) {
+  if (g_pending && now < g_pace_end) {
     int64_t limit = now + g_wait_ns;
-    if (limit > g_fling_end) limit = g_fling_end;
+    if (limit > g_pace_end) limit = g_pace_end;
     struct timespec until = {limit / 1000000000, limit % 1000000000};
     while (g_pending) {
       if (pthread_cond_timedwait_monotonic_np(&g_committed, &g_pace, &until) != 0) {
@@ -337,8 +340,8 @@ static int superseded(int fd) {
       }
     }
   }
-  if (mono_ns() >= g_fling_end) g_fling_end = 0;
-  int pacing = g_fling_end != 0;
+  if (mono_ns() >= g_pace_end) g_pace_end = 0;
+  int pacing = g_pace_end != 0;
   pthread_mutex_unlock(&g_pace);
   struct DisplayPacket next;
   return pacing && recv(fd, &next, sizeof next, MSG_PEEK | MSG_DONTWAIT) == sizeof next &&
@@ -358,7 +361,7 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
   ASurfaceTransaction* t = ASurfaceTransaction_create();
   if (buffer) {
     pthread_mutex_lock(&g_pace);
-    uintptr_t ticket = g_fling_end && mono_ns() < g_fling_end ? ++g_ticket : 0;
+    uintptr_t ticket = g_pace_end && mono_ns() < g_pace_end ? ++g_ticket : 0;
     g_pending = ticket;
     pthread_mutex_unlock(&g_pace);
     if (ticket) g_on_commit(t, (void*)ticket, on_commit);
@@ -406,7 +409,7 @@ static void tell_frame_size(void) {
   JNIEnv* env = NULL;
   if (!g_vm || !g_display_link || !g_on_frame_size) return;
   if ((*g_vm)->GetEnv(g_vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) {
-    if ((*g_vm)->AttachCurrentThread(g_vm, (void**)&env, NULL) != JNI_OK) return;
+    if ((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK) return;
     (*env)->CallStaticVoidMethod(env, g_display_link, g_on_frame_size);
     (*g_vm)->DetachCurrentThread(g_vm);
     return;
@@ -518,7 +521,7 @@ static void serve(int fd) {
   ++g_generation;
   shutdown(fd, SHUT_RDWR);
   pthread_mutex_unlock(&g_client_lock);
-  fling(0);
+  pace(0, 0);
   if (g_layer && g_on_screen) {
     SetBufferWithRelease set = buffer_release_api();
     if (set) {
@@ -722,7 +725,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     }
     g_rate_set = 0;
   }
-  fling(0);
+  pace(0, 0);
   send_showing();
   if (!g_started) {
     g_on_commit = dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setOnCommit");
@@ -737,10 +740,11 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
   pthread_mutex_unlock(&g_lock);
 }
 
-JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFling(JNIEnv* env, jclass cls, jlong wait_ns) {
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPacing(JNIEnv* env, jclass cls, jlong wait_ns,
+                                                                   jlong duration_ns) {
   (void)env;
   (void)cls;
-  if (g_on_commit) fling(wait_ns);
+  if (g_on_commit) pace(wait_ns, duration_ns);
 }
 
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFrameRate(JNIEnv* env, jclass cls, jfloat hz) {
@@ -765,7 +769,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPanel(JNIEnv* env, j
   pthread_mutex_lock(&g_lock);
   g_left = left, g_top = top, g_width = width, g_height = height;
   g_shown = on;
-  if (!on) fling(0);
+  if (!on) pace(0, 0);
   if (g_layer) {
     ASurfaceTransaction* t = ASurfaceTransaction_create();
     if (g_on_screen && g_width > 0 && g_height > 0) {

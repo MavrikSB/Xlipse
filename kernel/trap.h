@@ -35,7 +35,7 @@ uint64_t mach(Ctx& c, int num, const uint64_t* a);
 
 void reset_sync_after_fork();
 
-bool net_ipv4_route();
+uint32_t net_ipv4_source();
 void necp_route_event();
 void necp_route_tick();
 void necp_duplicated(int from, int to, bool clofork = false, bool fileport = false);

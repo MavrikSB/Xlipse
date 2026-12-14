@@ -26,7 +26,7 @@ struct ThreadHost {
   uint32_t pending_sigs;
   uint32_t guest_sigmask;
   int32_t suspend_count;
-  uint32_t _fast_pad;
+  uint32_t traps;
   alignas(16) uint64_t fast_q[64];
   alignas(16) ucontext_t fast_uc;
   int32_t stopped;

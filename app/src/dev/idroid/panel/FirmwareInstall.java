@@ -212,8 +212,13 @@ final class FirmwareInstall {
         return -1;
     }
 
-    private static boolean deleteTree(File f) {
+    static boolean deleteTree(File f) {
         if (f.isDirectory() && !java.nio.file.Files.isSymbolicLink(f.toPath())) {
+            if (!f.canWrite() || !f.canExecute() || !f.canRead()) {
+                f.setReadable(true, true);
+                f.setWritable(true, true);
+                f.setExecutable(true, true);
+            }
             File[] all = f.listFiles();
             if (all != null) for (File c : all) deleteTree(c);
         }

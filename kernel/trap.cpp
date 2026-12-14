@@ -52,6 +52,7 @@ const char* mach_name(int n) {
 void dispatch(ucontext_t* uc) {
   probe_tick();
   Ctx c{uc, current_thread()};
+  if (c.th && (c.th->traps++ & 15) == 0) commpage::quiescent_tick();
   uint64_t* x = c.x();
   uint64_t num = x[16];
   constexpr int32_t kArmAbsTime = -3, kArmContTime = -4;

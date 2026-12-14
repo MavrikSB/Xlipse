@@ -787,6 +787,52 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
+  {
+    int ok = 1;
+    task_basic_info_data_t tb = {};
+    mach_msg_type_number_t cnt = TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_BASIC_INFO, (task_info_t)&tb, &cnt) != KERN_SUCCESS ||
+        cnt != TASK_BASIC_INFO_COUNT || tb.virtual_size == 0 || tb.virtual_size > (32ull << 30) ||
+        tb.resident_size == 0) {
+      ok = 0;
+    }
+    task_basic_info_32_data_t tb32 = {};
+    cnt = TASK_BASIC_INFO_32_COUNT;
+    if (task_info(mach_task_self(), TASK_BASIC_INFO_32, (task_info_t)&tb32, &cnt) != KERN_SUCCESS ||
+        cnt != TASK_BASIC_INFO_32_COUNT || tb32.resident_size == 0) {
+      ok = 0;
+    }
+    task_thread_times_info_data_t tt = {};
+    cnt = TASK_THREAD_TIMES_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_THREAD_TIMES_INFO, (task_info_t)&tt, &cnt) != KERN_SUCCESS ||
+        cnt != TASK_THREAD_TIMES_INFO_COUNT) {
+      ok = 0;
+    }
+    task_events_info_data_t te = {};
+    cnt = TASK_EVENTS_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_EVENTS_INFO, (task_info_t)&te, &cnt) != KERN_SUCCESS ||
+        cnt != TASK_EVENTS_INFO_COUNT) {
+      ok = 0;
+    }
+    mach_task_basic_info_data_t mtb = {};
+    cnt = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&mtb, &cnt) != KERN_SUCCESS ||
+        cnt != MACH_TASK_BASIC_INFO_COUNT || mtb.virtual_size == 0 || mtb.virtual_size > (32ull << 30) ||
+        mtb.resident_size == 0 || mtb.resident_size_max < mtb.resident_size) {
+      ok = 0;
+    }
+    task_vm_info_data_t tvm = {};
+    cnt = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&tvm, &cnt) != KERN_SUCCESS ||
+        cnt != TASK_VM_INFO_COUNT || tvm.virtual_size == 0 || tvm.virtual_size > (32ull << 30) ||
+        tvm.resident_size == 0 || tvm.resident_size_peak < tvm.resident_size ||
+        tvm.min_address != 0x100000000ull || tvm.max_address <= tvm.min_address) {
+      ok = 0;
+    }
+    printf("task_info ABI: %s\n", ok ? "ok" : "FAIL");
+    bad += !ok;
+  }
+
   printf(bad ? "FAILED\n" : "done\n");
   return bad ? 1 : 0;
 }

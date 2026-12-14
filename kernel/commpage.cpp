@@ -2,9 +2,11 @@
 
 #include <sys/auxv.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstring>
 #include <initializer_list>
 #include <ctime>
@@ -12,6 +14,7 @@
 #include "commpage.h"
 #include "log.h"
 #include "signals.h"
+#include "quiescent.h"
 #include "vm.h"
 
 extern "C" __attribute__((visibility("hidden"))) uint64_t g_fast_time_boot_cnt = 0;
@@ -39,6 +42,16 @@ uint64_t cntvct() {
 
 const uint64_t host_frequency = cntfrq();
 const uint64_t boot_counter = cntvct();
+
+constexpr uint32_t kQuiescentCounter = 0x180;
+
+struct Shared {
+  uint8_t page[vm::kPage];
+  quiescent::Pace pace;
+};
+constexpr size_t kSharedSize = 2 * vm::kPage;
+static_assert(sizeof(Shared) <= kSharedSize);
+Shared* g_shared = nullptr;
 
 uint64_t capabilities(int ncpu) {
   unsigned long hw = getauxval(AT_HWCAP), hw2 = getauxval(AT_HWCAP2);
@@ -94,14 +107,34 @@ void update_fast_time(bool allow) {
   __atomic_store_n(&g_fast_time_mode, mode, __ATOMIC_RELEASE);
 }
 
+void quiescent_tick() {
+  const auto now = [] {
+    uint64_t v;
+    asm volatile("mrs %0, cntvct_el0" : "=r"(v));
+    return v;
+  };
+  auto& counter = *reinterpret_cast<std::atomic<uint64_t>*>(g_shared->page + kQuiescentCounter);
+  quiescent::Claim step;
+  if (quiescent::claim(counter, g_shared->pace, now(), host_frequency, &step))
+    quiescent::publish(counter, g_shared->pace, step, cntvct);
+}
+
 void install() {
-  for (uint64_t addr : {vm::kCommpage, vm::kCommpageRo}) {
-    if (mmap(reinterpret_cast<void*>(addr), vm::kPage, PROT_READ | PROT_WRITE,
-             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
-      fatal("commpage map failed");
-    vm::mark(addr, vm::kPage, true);
-  }
-  auto* rw = reinterpret_cast<uint8_t*>(vm::kCommpage);
+  const int fd = static_cast<int>(syscall(SYS_memfd_create, "ikernel-commpage", 1 ));
+  void* shared = fd >= 0 && ftruncate(fd, kSharedSize) == 0
+                     ? mmap(g_shared, kSharedSize, PROT_READ | PROT_WRITE, MAP_SHARED | (g_shared ? MAP_FIXED : 0), fd, 0)
+                     : MAP_FAILED;
+  if (shared == MAP_FAILED ||
+      mmap(reinterpret_cast<void*>(vm::kCommpage), vm::kPage, PROT_READ, MAP_SHARED | MAP_FIXED, fd, 0) ==
+          MAP_FAILED ||
+      mmap(reinterpret_cast<void*>(vm::kCommpageRo), vm::kPage, PROT_READ | PROT_WRITE,
+           MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+    fatal("commpage map failed");
+  close(fd);
+  for (uint64_t addr : {vm::kCommpage, vm::kCommpageRo}) vm::mark(addr, vm::kPage, true);
+  g_shared = static_cast<Shared*>(shared);
+  g_shared->pace.store(cntvct() & ~1ull, std::memory_order_relaxed);
+  auto* rw = g_shared->page;
   auto* ro = reinterpret_cast<uint8_t*>(vm::kCommpageRo);
   int ncpu = static_cast<int>(sysconf(_SC_NPROCESSORS_CONF));
   uint64_t caps = capabilities(ncpu);
@@ -138,7 +171,6 @@ void install() {
   put<uint64_t>(rw, 0x0A0, wall_us - absolute_time() / (kFrequency / 1000000));
   put<uint8_t>(rw, 0x0C8, 0);
   mprotect(ro, vm::kPage, PROT_READ);
-  mprotect(rw, vm::kPage, PROT_READ);
   update_fast_time(!(log_on(Log::kTrap) || log_on(Log::kEnter) || log_on(Log::kCaller)) &&
                    !probes_configured());
   ILOG(kLoad, "commpage caps %#llx ncpu %d mem %llu timebase %llu/%llu",

@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <csignal>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <vector>
+
+#include "../../kernel/commpage.h"
+#include "../../kernel/log.h"
+#include "../../kernel/quiescent.h"
+#include "../../kernel/vm.h"
+
+namespace idroid {
+uint32_t g_log_mask = 0;
+void logf(const char*, ...) {}
+void fatal(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vprintf(fmt, ap);
+  va_end(ap);
+  printf("\n");
+  exit(1);
+}
+bool probes_configured() { return false; }
+namespace vm {
+void mark(uint64_t, uint64_t, bool) {}
+}
+}
+
+using namespace idroid;
+
+namespace {
+
+int g_fails;
+
+void check(bool ok, const char* what) {
+  printf("  %-60s %s\n", what, ok ? "ok" : "FAIL");
+  if (!ok) ++g_fails;
+}
+
+uint64_t counter() { return __atomic_load_n(reinterpret_cast<uint64_t*>(vm::kCommpage + 0x180), __ATOMIC_ACQUIRE); }
+
+double ms() {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+uint64_t done_token() { return counter() << 2 | 2; }
+bool for_everybody(uint64_t token) { return counter() - (token >> 2) >= 4; }
+
+void test_order() {
+  constexpr uint64_t kHz = 1000;
+  std::atomic<uint64_t> steps{0};
+  quiescent::Pace pace{0};
+  quiescent::Claim a, b;
+  const bool first = quiescent::claim(steps, pace, 4, kHz, &a);
+  check(first && !quiescent::claim(steps, pace, 8, kHz, &b), "nobody steps while a step is being made");
+  quiescent::publish(steps, pace, a, [] { return 8; });
+  check(steps == 1 && !quiescent::claim(steps, pace, 10, kHz, &b), "a late step puts off the next one");
+  check(quiescent::claim(steps, pace, 12, kHz, &b), "which is due 4 ms after it could be seen");
+  check(!quiescent::claim(steps, pace, 500, kHz, &a) && quiescent::claim(steps, pace, 1014, kHz, &a),
+        "a step left behind is taken over after a second");
+  quiescent::publish(steps, pace, a, [] { return 1014; });
+  quiescent::publish(steps, pace, b, [] { return 1016; });
+  check(steps == 2 && !quiescent::claim(steps, pace, 1016, kHz, &a), "and made once, if its thread comes back");
+}
+
+void trap_for(double time) {
+  for (const double end = ms() + time; ms() < end;) commpage::quiescent_tick();
+}
+
+}
+
+int main() {
+  test_order();
+  commpage::install();
+  check(!memcmp(reinterpret_cast<void*>(vm::kCommpage), "commpage 64-bit", 16) &&
+            !memcmp(reinterpret_cast<void*>(vm::kCommpageRo), "commpage 64-bit", 16),
+        "both pages are there");
+
+  uint64_t token = done_token();
+  for (int i = 0; i < 100; ++i) commpage::quiescent_tick();
+  check(!for_everybody(token), "a token is not for everybody at once");
+  for (int i = 0; i < 5; ++i) {
+    usleep(5000);
+    commpage::quiescent_tick();
+  }
+  check(for_everybody(token), "five traps, 5 ms apart: it is");
+
+  token = counter();
+  usleep(100000);
+  commpage::quiescent_tick();
+  check(counter() == token + 1, "one trap is one step, however late");
+
+  double start = ms();
+  uint64_t from = counter();
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 8; ++i) threads.emplace_back([] { trap_for(400); });
+  for (auto& t : threads) t.join();
+  uint64_t steps = counter() - from;
+  check(steps >= 20 && steps <= (ms() - start) / 4 + 1, "eight threads: no faster than every 4 ms");
+
+  int status = -1;
+  from = counter();
+  pid_t child = fork();
+  if (child == 0) {
+    trap_for(100);
+    _exit(counter() - from >= 5 ? 0 : 1);
+  }
+  const bool went = child > 0 && waitpid(child, &status, 0) == child && status == 0;
+  check(went && counter() - from >= 5, "a forked process moves the counter for both");
+
+  start = ms();
+  from = counter();
+  child = fork();
+  if (child == 0) {
+    trap_for(200);
+    _exit(0);
+  }
+  trap_for(200);
+  check(child > 0 && waitpid(child, &status, 0) == child && status == 0, "both at once: the other one ends well");
+  steps = counter() - from;
+  check(steps >= 10 && steps <= (ms() - start) / 4 + 1, "and the pace is one for the two");
+
+  from = counter();
+  child = fork();
+  if (child == 0) {
+    commpage::install();
+    const bool fresh = counter() == 0;
+    trap_for(50);
+    _exit(fresh && counter() >= 2 ? 0 : 1);
+  }
+  waitpid(child, &status, 0);
+  check(status == 0 && counter() == from, "a program has a counter of its own");
+
+  child = fork();
+  if (child == 0) {
+    signal(SIGSEGV, SIG_DFL);
+    *reinterpret_cast<volatile uint64_t*>(vm::kCommpage + 0x180) = 1;
+    _exit(0);
+  }
+  waitpid(child, &status, 0);
+  check(WIFSIGNALED(status), "the guest cannot write it");
+
+  printf(g_fails ? "%d failures\n" : "done\n", g_fails);
+  return g_fails != 0;
+}

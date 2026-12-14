@@ -1914,34 +1914,44 @@ uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns) {
     int64_t t = now();
     deadline = timeout_ns > INT64_MAX - t ? INT64_MAX : t + timeout_ns;
   }
-  bool waited = false;
-  uint32_t gen = 0;
+  Port* p = nullptr;
+  uint32_t port_gen = 0, broadcast = 0;
+  bool interrupted = false;
   while (true) {
-    Port* p;
     uint32_t seq;
     int64_t left = -1;
     {
       IpcHold h;
-      p = semaphore_port(name);
-      if (!p) return waited ? 37 : not_a_semaphore(name);
-      if (waited && p->seqno != gen) return 0;
+      const bool waited = p != nullptr;
+      if (!waited) {
+        p = semaphore_port(name);
+        if (!p) return not_a_semaphore(name);
+        port_gen = p->gen;
+        broadcast = p->seqno;
+      } else if (p->gen != port_gen) {
+        return 37;
+      }
+      if (p->seqno != broadcast) return 0;
       if (p->kobj_data) {
         --p->kobj_data;
         return 0;
       }
+      if (!p->used || !p->alive) return 37;
+      if (interrupted) return 14;
       if (timeout_ns >= 0 && (left = deadline - now()) <= 0) return 49;
-      if (!waited) {
-        gen = p->seqno;
-        waited = true;
-      }
       seq = p->seq.load(std::memory_order_relaxed);
       p->waiters.fetch_add(1, std::memory_order_relaxed);
     }
-    bool interrupted = false;
     shm::wait(&p->seq, seq, left, &interrupted);
     p->waiters.fetch_sub(1, std::memory_order_relaxed);
-    if (interrupted) return 14;
+    if (interrupted && p->seq.load(std::memory_order_acquire) == seq) return 14;
   }
+}
+
+int semaphore_waiters(uint32_t name) {
+  IpcHold h;
+  Port* p = semaphore_port(name);
+  return p ? static_cast<int>(p->waiters.load(std::memory_order_relaxed)) : -1;
 }
 
 void eventlink_create(uint32_t names[2]) {

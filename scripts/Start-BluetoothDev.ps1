@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Resume a provisioned development phone without replacing the installed APK.
 param([string]$Serial=$env:ANDROID_SERIAL, [switch]$TraceBluetooth, [switch]$Wifi, [switch]$IncomingIap, [switch]$WinPlay, [switch]$UsbBluetooth, [switch]$RestoreOriginal, [int]$DisplayId=0)
 $ErrorActionPreference='Stop'
 $adb=(Get-Command adb.exe -ErrorAction SilentlyContinue).Source
@@ -53,7 +52,6 @@ try {
         Invoke-PhoneAdb shell am start --display $DisplayId -n dev.idroid.ble/dev.idroid.panel.BleSetup --ez usb true
         Start-Sleep -Seconds 1
     } elseif ($Wifi) {
-        # The companion publishes the first Wi-Fi snapshot before wifid probes en0.
         Invoke-PhoneAdb shell am start --display $DisplayId -n dev.idroid.ble/dev.idroid.panel.BleSetup
     }
     $mode = if ($TraceBluetooth) { 'trace' } else { 'normal' }
@@ -68,7 +66,6 @@ try {
     $inbound=if ($IncomingIap) { "iap" } else { "off" }
     $boot=Invoke-PhoneAdb shell run-as $package sh files/dev/bt/start.sh $lib $mode $controller $wireless $region $inbound $phoneId
     if ($boot -notmatch '^[1-9][0-9]*$') { throw 'Invalid development kernel PID' }
-    # Opening the panel before its server is up starts a second, stock kernel.
     $ready=$false
     for ($i=0; $i -lt 40; $i++) {
         Start-Sleep -Milliseconds 500
@@ -90,8 +87,6 @@ try {
 }
 Invoke-PhoneAdb shell am start --display $DisplayId -n dev.idroid.panel/.MainActivity
 
-# Start after the panel. On hosts with background freezing the radio can
-# otherwise be suspended before bluetoothd even opens the first session.
 if (!$UsbBluetooth) {
     Start-Sleep -Seconds 2
     Invoke-PhoneAdb shell am start --display $DisplayId -n dev.idroid.ble/dev.idroid.panel.BleSetup

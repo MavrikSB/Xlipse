@@ -12,15 +12,11 @@ import android.view.Display;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Enumeration;
 import java.util.List;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 final class Gpu {
     private static final String TAG = "iDroid";
@@ -293,42 +289,8 @@ final class Gpu {
     }
 
     private static boolean installBundle(Context c, String from, File to) throws IOException {
-        boolean any = false;
-        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
-            for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {
-                ZipEntry e = all.nextElement();
-                if (e.isDirectory() || !e.getName().startsWith(from)) continue;
-                any = true;
-                File f = new File(to, e.getName().substring(from.length()));
-                if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
-                f.getParentFile().mkdirs();
-                try (InputStream in = apk.getInputStream(e)) {
-                    byte[] bytes = readAll(in);
-                    if (!f.exists() || f.length() != bytes.length || !java.util.Arrays.equals(bytes, readAll(f))) {
-                        File fresh = new File(f.getPath() + ".new");
-                        try (OutputStream out = new FileOutputStream(fresh)) {
-                            out.write(bytes);
-                        }
-                        if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
-                    }
-                }
-                GuestFiles.readableByAll(to, f);
-            }
-        }
-        return any;
-    }
-
-    private static byte[] readAll(InputStream in) throws IOException {
-        java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
-        byte[] buf = new byte[65536];
-        for (int n; (n = in.read(buf)) > 0; ) all.write(buf, 0, n);
-        return all.toByteArray();
-    }
-
-    private static byte[] readAll(File f) throws IOException {
-        try (InputStream in = new java.io.FileInputStream(f)) {
-            return readAll(in);
-        }
+        return BundleAssets.install(
+                new File(c.getApplicationInfo().sourceDir), from, to, false, GuestFiles::chmod) > 0;
     }
 
     private static boolean says(File log, long from, String what) {

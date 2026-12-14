@@ -398,7 +398,7 @@ Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
 
 }
 
-bool net_ipv4_route() { return ipv4_source(htonl(0xc0000201)) != 0; }
+uint32_t net_ipv4_source() { return ipv4_source(htonl(0xc0000201)); }
 
 Sys net_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
   if (n == 6 && name[1] == 17 && name[2] == 0) {

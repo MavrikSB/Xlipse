@@ -20,7 +20,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.Arrays;
-import java.util.Enumeration;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -368,7 +367,7 @@ final class GuestFiles {
         }
     }
 
-    private static void chmod(File f, int mode) {
+    static void chmod(File f, int mode) {
         if (mode <= 0) return;
         try {
             Os.chmod(f.getPath(), mode & 07777);
@@ -820,34 +819,13 @@ final class GuestFiles {
     }
 
     static int copy(Context c, String prefix, File to) {
-        int files = 0;
-        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
-            for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {
-                ZipEntry e = all.nextElement();
-                if (e.isDirectory() || !e.getName().startsWith(prefix)) continue;
-                files++;
-                File f = new File(to, e.getName().substring(prefix.length()));
-                if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
-                f.getParentFile().mkdirs();
-                byte[] bytes;
-                try (InputStream in = apk.getInputStream(e)) {
-                    bytes = readAll(in);
-                }
-                if (!f.exists() || f.length() != bytes.length || !Arrays.equals(bytes, readAll(f))) {
-                    File fresh = new File(f.getPath() + ".new");
-                    try (OutputStream out = new FileOutputStream(fresh)) {
-                        out.write(bytes);
-                    }
-                    if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
-                }
-                f.setExecutable(true, false);
-                readableByAll(to, f);
-            }
+        try {
+            return BundleAssets.install(
+                    new File(c.getApplicationInfo().sourceDir), prefix, to, true, GuestFiles::chmod);
         } catch (IOException e) {
             Log.w(TAG, "cannot install " + prefix, e);
             return 0;
         }
-        return files;
     }
 
     static void readableByAll(File top, File f) {

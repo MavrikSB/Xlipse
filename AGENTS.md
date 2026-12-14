@@ -135,7 +135,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 (merged at upstream `685e403`) made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `cf073b2` (0.7-xlipse25) made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -151,8 +151,8 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   v0.5's: v0.7.1's made iOS laggy on the S24 (0.7-xlipse21). The bundle-to-host wire is version 3 in all, and the
   script checks it. `idroid-installd` and `idroid-pkgclient` are built here with Theos in WSL
   (jailbreak, #1442), and `jb.tar.gz` by `scripts/build-sileo.sh`.
-- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse24`
-  and `360`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
+- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse25`
+  and `370`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).
 - **The Xclipse GPU:** the Xlipse patches are `metal2vulkan/0042` to `0044` (XR10 blends,
   unordered raster order groups, BGRA10_XR shader blend) and `reims-vgpu/0024` (six compile
@@ -187,6 +187,14 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   the GPU. Boot once with `files/ikernel.args` set to `--log trap,missing,load`,
   `--only backboardd`, `--guest-env OS_ACTIVITY_DT_MODE=1` (one per line), read
   `files/ikernel.log`, then delete the args file.
+- **Merging upstream:** Xlipse's sources carry no comments, so nearly every upstream change
+  conflicts beside one. Merge with `-c merge.conflictStyle=diff3`, take upstream's side where
+  Xlipse's differs from the base only by removed comments, then strip comments from every file the
+  merge touched and check that clean files come out unchanged. Left out of the `cf073b2` merge:
+  `metal2vulkan` 0043 (pass tracing, diagnostics only) and 0044 (memoryless stores through
+  secondary command buffers, a path the Xclipse has never run), `reims-vgpu` 0024 and the iPad's
+  four-channel speaker (both inside iOS's bundles, which need Xcode and a new iDroid release),
+  and #1568's audio and haptics rewrite (Xlipse keeps its own sync and Music Haptics gain).
 - **Upstream pull requests (as of 0.7-xlipse19):** taken: the rootless jailbreak (#1381, #1442;
   `idroid-installd`/`idroid-pkgclient` built with Theos in WSL, Sileo staged by
   `scripts/build-sileo.sh`) and wireless CarPlay (#1370; Bluetooth only once a phone address is

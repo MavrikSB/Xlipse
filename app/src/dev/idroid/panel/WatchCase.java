@@ -57,9 +57,9 @@ final class WatchCase extends View {
     private final RectF crownTouch = new RectF(), buttonTouch = new RectF();
     private final Path ring = new Path(), crownShape = new Path();
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final int slop;
+    private int slop;
     private final SharedPreferences kept;
-    private final float dp;
+    private float dp;
 
     private float yaw, pitch;
     private final Matrix face = new Matrix(), faceBack = new Matrix(), middle = new Matrix(), layer = new Matrix();
@@ -104,6 +104,13 @@ final class WatchCase extends View {
         yaw = kept.getFloat("yaw", 0);
         pitch = kept.getFloat("pitch", 0);
         panel.onLayout(this::place);
+    }
+
+    void onDensityChanged() {
+        dp = getResources().getDisplayMetrics().density;
+        slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+        place();
+        invalidate();
     }
 
     private void place() {

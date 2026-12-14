@@ -260,6 +260,28 @@ static int sockopts_and_close_reuse(void) {
   len = sizeof nosig;
   if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof nosig) != 0 ||
       getsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, &len) != 0 || nosig != 1) return 1;
+  struct linger lg = {.l_onoff = 1, .l_linger = 200};
+  if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg) != 0) return 1;
+  struct linger lg_out = {0, 0};
+  len = sizeof lg_out;
+  if (getsockopt(fd, SOL_SOCKET, SO_LINGER, &lg_out, &len) != 0 || len != sizeof lg_out ||
+      !lg_out.l_onoff || lg_out.l_linger != 200) return 1;
+  len = sizeof lg_out;
+  if (getsockopt(fd, SOL_SOCKET, SO_LINGER_SEC, &lg_out, &len) != 0 || len != sizeof lg_out ||
+      !lg_out.l_onoff || lg_out.l_linger != 2) return 1;
+  lg = (struct linger){.l_onoff = 0, .l_linger = 0};
+  if (setsockopt(fd, SOL_SOCKET, SO_LINGER_SEC, &lg, sizeof lg) != 0) return 1;
+  int qbytes = -1;
+  len = sizeof qbytes;
+  if (getsockopt(fd, SOL_SOCKET, SO_NREAD, &qbytes, &len) != 0 || qbytes != 0) return 1;
+  qbytes = -1;
+  len = sizeof qbytes;
+  if (getsockopt(fd, SOL_SOCKET, SO_NWRITE, &qbytes, &len) != 0 || qbytes != 0) return 1;
+  unsigned char uuid[16];
+  memset(uuid, 0x55, sizeof uuid);
+  len = sizeof uuid;
+  if (getsockopt(fd, SOL_SOCKET, 0x1111, uuid, &len) != 0 || len != sizeof uuid) return 1;
+  for (size_t i = 0; i < sizeof uuid; ++i) if (uuid[i] != 0) return 1;
   int kq = kqueue();
   if (kq < 0) return 1;
   struct kevent64_s ev = {.ident = (uint64_t)fd, .filter = EVFILT_WRITE, .flags = EV_ADD, .udata = 0xdeadbeef};

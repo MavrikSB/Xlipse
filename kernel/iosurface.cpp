@@ -78,6 +78,7 @@ struct Local {
 };
 std::mutex g_local_lock;
 std::vector<Local> g_local;
+std::vector<std::pair<uint32_t, int>> g_dying_retry;
 
 void file_of(uint32_t id, char* out, size_t cap) {
   snprintf(out, cap, "%s/ios-%u", path::shm_dir(), id);
@@ -498,6 +499,45 @@ void detach(uint32_t id) {
   }
 }
 
+void finish_dying(uint32_t id, uint64_t ram_at, uint64_t ram_len) {
+  int fd = -1;
+  uint64_t ram_size = 0;
+  if (gpu::surface_ram(&fd, &ram_size))
+    fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(ram_at), static_cast<off_t>(ram_len));
+  shm::Hold h(g->lock);
+  for (auto& s : g->s)
+    if (s.used && s.dying && s.id == id) s.used = false;
+}
+
+void retry_dying() {
+  std::vector<std::pair<uint32_t, int>> ids;
+  {
+    shm::Hold h(g->lock);
+    ids.swap(g_dying_retry);
+  }
+  for (auto& [id, tries] : ids) {
+    uint64_t ram_at = 0, ram_len = 0;
+    bool still = false;
+    {
+      shm::Hold h(g->lock);
+      for (auto& s : g->s) {
+        if (s.used && s.dying && s.refs <= 0 && s.id == id) {
+          still = true;
+          ram_at = s.ram_at;
+          ram_len = s.ram_len;
+        }
+      }
+    }
+    if (!still) continue;
+    if (gpu::surface_gone(id)) {
+      finish_dying(id, ram_at, ram_len);
+    } else if (tries < 3) {
+      shm::Hold h(g->lock);
+      g_dying_retry.emplace_back(id, tries + 1);
+    }
+  }
+}
+
 void drop_global(uint32_t id) {
   bool gone = false, in_ram = false, on_gpu = false;
   uint64_t ram_at = 0, ram_len = 0;
@@ -526,15 +566,11 @@ void drop_global(uint32_t id) {
   if (on_gpu && !gpu::surface_gone(id)) {
     logf("ikernel: IOSurface %u is gone and the GPU's host still uses its pixels: their %llu bytes stay unused",
          id, (unsigned long long)ram_len);
+    shm::Hold h(g->lock);
+    g_dying_retry.emplace_back(id, 0);
     return;
   }
-  int fd = -1;
-  uint64_t ram_size = 0;
-  if (gpu::surface_ram(&fd, &ram_size))
-    fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(ram_at), static_cast<off_t>(ram_len));
-  shm::Hold h(g->lock);
-  for (auto& s : g->s)
-    if (s.used && s.dying && s.id == id) s.used = false;
+  finish_dying(id, ram_at, ram_len);
 }
 
 void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& out) {
@@ -830,6 +866,7 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       uint64_t ram_size = 0, ram_at = 0;
       const uint64_t ram_len = kStatePage + p.alloc_size;
       bool in_ram = gpu::surface_ram(&ram_fd, &ram_size);
+      retry_dying();
       {
         shm::Hold h(g->lock);
         in_ram = in_ram && ram_room(ram_len, ram_size, &ram_at);

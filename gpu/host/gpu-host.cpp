@@ -1723,7 +1723,12 @@ class Host {
                 if (refused_pipelines_.size() >= 512) {
                   for (auto it = refused_pipelines_.begin(); it != refused_pipelines_.end();)
                     it = (now - it->second.at >= kRefusalCacheTtl) ? refused_pipelines_.erase(it) : ++it;
-                  if (refused_pipelines_.size() >= 512) refused_pipelines_.clear();
+                  while (refused_pipelines_.size() >= 512) {
+                    auto oldest = refused_pipelines_.begin();
+                    for (auto it = refused_pipelines_.begin(); it != refused_pipelines_.end(); ++it)
+                      if (it->second.at < oldest->second.at) oldest = it;
+                    refused_pipelines_.erase(oldest);
+                  }
                 }
                 refused_pipelines_[refusal_key] = {reply, now};
               }

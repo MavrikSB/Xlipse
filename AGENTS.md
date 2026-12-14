@@ -138,7 +138,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 plus upstream main to `f2adafd`, v0.8 (0.7-xlipse26), made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `f2adafd`, v0.8 (0.7-xlipse26), plus 0.7-xlipse27's measured GPU paths, made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -154,6 +154,12 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   v0.5's: v0.7.1's made iOS laggy on the S24 (0.7-xlipse21). The bundle-to-host wire is version 3 in all, and the
   script checks it. `idroid-installd` and `idroid-pkgclient` are built here with Theos in WSL
   (jailbreak, #1442), and `jb.tar.gz` by `scripts/build-sileo.sh`.
+- **Pending, start only when the owner says so:** the owner reports that iDroid v0.8 fixed the
+  lag that kept the phone and iPad's Metal bundle on v0.5's. Then: take v0.8's official APK into
+  `build/upstream/` (download needs the owner's OK), switch `scripts/build-xlipse.py` to take every
+  guest part, the phone and iPad's Metal bundle included, from v0.8's APK, check the bundle-to-host
+  wire version still matches `gpu-host`, build, test on the S24 (smooth Home Screen, GPU opened in
+  `gpu-host.log`), and record it as a new release in `XLIPSE.md`, `RELEASE.md` and this file.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
   and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).
@@ -165,7 +171,14 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   `XLIPSE_GPU_FAST=1` (`metal2vulkan` 0051, `reims-vgpu` 0029,
   `metal2vulkan_runtime::xlipse_fast`), which Settings → Faster GPU paths passes to gpu-host with
   `--env`; a boot that never reaches the Home Screen turns it off (`Gpu.fastPathsThisBoot`,
-  `HomeReady`). Never ship a Vulkan feature path that has not run on an Xclipse turned on: fast pipeline linking (`VK_EXT_graphics_pipeline_library`, 0.5-xlipse13) passed on
+  `HomeReady`). Since 27 the #1676/#1375 paths (`metal2vulkan` 0053 to 0057, `reims-vgpu` 0030 to
+  0032) also run only on a Samsung Xclipse 920+ by Vulkan vendor/device/driver (`metal2vulkan`
+  0052, `metal2vulkan_runtime::xlipse_fast_bit`, bits in `lib.rs`; a `files/gpu-fast-mask` number
+  selects single bits for A/B tests, read by `Gpu.java` and gpu-host's size-direct gate), measured
+  on the S24 in 27 (33.1 vs 26.2 fps, delivery max 82 vs 983 ms, no corruption); still off by
+  default, default-on proposed to the owner, not flipped. #1676's `!feedback_loop`-only patches
+  and #1375's metal patches never run on an Xclipse (`feedback_loop=true` in the S24 device log)
+  and are not taken. Never ship a Vulkan feature path that has not run on an Xclipse turned on: fast pipeline linking (`VK_EXT_graphics_pipeline_library`, 0.5-xlipse13) passed on
   an RTX 3050 and froze the S24 to a black screen.
 - **Files the app writes into the iOS root must be readable by iOS.** ikernel answers `access()`
   from the guest's owner and mode bits (v0.7, #887), and the app's files are 0600 by default.
@@ -210,9 +223,10 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 - **Upstream pull requests (as of 0.7-xlipse19):** taken: the rootless jailbreak (#1381, #1442;
   `idroid-installd`/`idroid-pkgclient` built with Theos in WSL, Sileo staged by
   `scripts/build-sileo.sh`) and wireless CarPlay (#1370; Bluetooth only once a phone address is
-  saved, no SBC codec, no WinPlay variant). Not taken: the Vulkan hot-path series (#1374) changes
-  render passes, barriers and framebuffer lifetimes and must run on an Xclipse first; the
-  big.LITTLE QoS rework (#1341) repeats `kernel/cpu_topo.h`.
+  saved, no SBC codec, no WinPlay variant). Since 27: the Vulkan hot-path series (#1374, as
+  consolidated in #1676) and #1375's texture-size work are taken gated and measured on the S24
+  (above); #1341's topology replacement still repeats `kernel/cpu_topo.h`, its QoS-cache,
+  create-QoS and capacity-fallback increments are taken into `cpu_topo.h` instead.
 - **Phones:** more than one phone may be on adb; pass `-s SERIAL`. Never touch a phone the
   owner hasn't named, and ask before changing anything on theirs.
 - **Delivery:** commit on branch `xlipse` with `-s`, then fast-forward the owner's GitHub clone;

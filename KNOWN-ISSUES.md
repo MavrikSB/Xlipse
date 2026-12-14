@@ -38,7 +38,10 @@ afterwards (the previous boot's logs are in them) so it can be fixed.
 ## Faster GPU paths
 
 Settings → **Faster GPU paths** is off at first. On, the GPU uses iDroid's newest render pass
-changes, which have not run on an Xclipse yet. If iOS does not reach the Home Screen with them on,
+changes. Since 0.7-xlipse27 they only run on a Samsung Xclipse (920 or newer, by Vulkan vendor,
+device and driver), and they were measured on a Galaxy S24: smoother, with the long hitches when
+opening an app mostly gone. A `files/gpu-fast-mask` file with one number selects single paths for
+testing. If iOS does not reach the Home Screen with them on,
 Xlipse turns the switch off before the next start and Settings says so. Closing Xlipse before the
 Home Screen shows counts the same way. If iOS draws wrongly with them on, turn the switch off and
 share the logs.

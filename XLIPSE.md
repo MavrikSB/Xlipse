@@ -432,6 +432,75 @@ The comment stripper had removed `//go:build` lines and the cgo preamble of
 `tools/fwprep/pacga_*.go`, which Go reads; both are back, and the stripper keeps Go directives and
 a block before `import "C"`.
 
+## 0.7-xlipse27
+
+Opening an app still lagged on the S24 while steady scrolling was smooth: the first seconds in a
+new screen are pipeline compiles, texture-size questions queued behind other work, and completion
+deliveries waiting on locks. Upstream had fixes for each (#1374's series, consolidated with #1341
+and #1451 as #1676, and #1375's texture-size work). They are in now, measured on the S24
+(SM-S921B) one path at a time behind Settings → Faster GPU paths, which stays off by default.
+
+The new paths run only when the Vulkan driver reports a Samsung Xclipse 920 or newer: device
+creation checks vendor `0x144d`, Samsung's proprietary driver, and the device IDs the stock
+drivers report (920 `0x73a0`, 940 `0x02600200`, 950 `0x03600200`, 960 `0x04600200`), recorded in
+the gpu-host log as `xclipse=true`. A `files/gpu-fast-mask` file (one number) selects single bits
+for measurement; without it every bit follows the switch. Other GPUs record exactly as in 26.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| Pipeline cache: the startup cache merges into the seeded one instead of being discarded, and a warm cache flushes after 1 MiB of growth instead of a quarter of 20-60 MiB | #1676 (`metal2vulkan/0053`, bit 1) | Pipelines compiled before seeding finished used to be lost, and new pipelines in a warm cache could wait for a 25% larger flush that a killed host never reached: recompiles at the next app open |
+| Render encoder argument tables and push scratch are recycled per command buffer instead of allocated per pass | #1676 (`metal2vulkan/0054`, bit 2) | backboardd makes about ten passes a frame; each allocated its tables anew |
+| Render-pass begin/end attachment barriers scoped to their real stages and accesses; the two global `ALL_COMMANDS` memory barriers dropped where the pass opens a fresh command buffer or wrote nothing | #1676 (`metal2vulkan/0055`, bit 4) | A pass cost about 0.8 ms of GPU time beside its draws (0.5-xlipse12), much of it full-GPU stalls at its edges |
+| Shared-memory coherence ranges: larger stack capacity, dedupe against the last four ranges, early-out when nothing is in flight | #1676 (`metal2vulkan/0056`, bit 8) | Less heap churn and fewer redundant flushes of Shared ranges per submission |
+| Copied-buffer chunks compare against the baseline with `memcmp` before any stack copy | #1375 (`reims-vgpu/0031`, bit 16) | `copy_in_use` and `merge_back` zeroed and copied 4-12 KiB per unchanged chunk; upstream measured sync throughput +29-30% |
+| Shader-compile workers run at nice +10 on Android | #1676 (`reims-vgpu/0032`, bit 32) | Background compiles stop contending with the compositor's threads during an app open |
+| `HEAP_TEXTURE_SIZE_AND_ALIGN` cache misses answered in gpu-host straight from the device, and the descriptor's uninitialised `reserved_2c` cleared in the cache key | #1375 (`reims-vgpu/0030`, gpu-host, bit 64) | Core Animation asks these constantly during transitions (735 times in one measured gesture run here); misses queued on ring 0 behind pipeline and surface work |
+| gpu-host: control-ring replies batched under one lock (64 at a time, flushed on a drawn present and at drain) and notified after unlocking; display-ring signals likewise; the `-v` command-buffer scan runs after the wakeups and off `lock_`; presents and submits post without a heap copy each | #1451 and #1676 (gpu-host, always on) | Completion delivery spiked to 983 ms in one measured app-open second here; upstream's Exynos log showed 92 ms max before this batching |
+| Frame hint and GPU placement reuse their scratch vectors instead of allocating per refresh and per scan | #1341 (gpu-host, always on) | Deletes allocations on the frame path during app opens |
+| ikernel: a thread's applied QoS tier is cached, so repeated `libdispatch` QoS updates skip the affinity syscall, and cached only after the syscall succeeds; a new pthread starts from its creation QoS (`PTHREAD_START_QOSCLASS`) instead of its creator's mask; a creator that never recorded a baseline passes the process base affinity captured at start; CPU tiers fall back to `cpu_capacity` where cpufreq yields nothing | #1341 and #1676, into `kernel/cpu_topo.h` (always on) | A utility thread's E-core mask leaked into threads it created, pinning foreground work until it asked again; repeated same-tier updates paid a lock, a table scan and two syscalls each |
+
+Measured on the S24 with one fixed gesture script (Home Screen drags, then Photos, Settings,
+Camera and Clock opened and scrolled, `adb input` gestures, ~1 minute of log per config; a single
+run per config, so treat small differences as noise). `off` is this build with the switch off,
+`mask0` the 26 fast paths alone, `mN` one new bit alone, `on` everything:
+
+| Config | fps (mean) | size queries: total ms / count | delivery p99 mean / max | longest frame |
+| --- | --- | --- | --- | --- |
+| off | 26.2 | 3141 / 735 | 17 ms / 983 ms | 208 ms |
+| mask0 | 25.9 | 3623 / 1551 | 11 ms / 230 ms | 268 ms |
+| m1 pipeline cache | 31.8 | 2591 / 1380 | 12 ms / 123 ms | 290 ms |
+| m2 encoder recycle | 28.8 | 2844 / 1627 | 13 ms / 83 ms | 194 ms |
+| m4 barriers | 26.5 | 3344 / 1617 | 9 ms / 48 ms | 172 ms |
+| m8 coherence | 30.3 | 2568 / 1582 | 7 ms / 67 ms | 169 ms |
+| m16 copied compare | 29.6 | 2141 / 1089 | 7 ms / 57 ms | 308 ms |
+| m32 compile nice | 32.1 | 2021 / 1327 | 10 ms / 147 ms | 164 ms |
+| m64 size direct | 27.0 | 2907 / 1599 | 25 ms / 249 ms | 383 ms |
+| on (all) | 33.1 | 1572 / 1267 | 6 ms / 82 ms | 144 ms |
+
+Every fast boot reached the Home Screen (no trial was undone), Home Screen, Photos and Settings
+rendered cleanly in screenshots, and the only refused pipelines were the widget's pre-existing
+`primitive_gradient_fragment` (0-3 a boot, with the switch off too). All-on is the fastest and
+smoothest measured form, and the delivery-latency spikes of app opens are largely gone. On that
+evidence this build proposes turning Faster GPU paths on by default for Xclipse phones in a
+following release; 27 itself keeps it off by default, and the automatic fallback (a boot that
+never reaches the Home Screen turns it off) is unchanged. Because `off` here is the new build
+with the switch off, the gpu-host and ikernel rows above are in both `off` and `on`; their gains
+over shipped 26 were not isolated by re-measuring 26.
+
+Not taken, with the device log (`feedback_loop=true` on the S24) as the reason: #1676's lazy
+`no_inputs` pipeline, lazy resumed render pass and framebuffer cache, and its Adreno-only
+pass-restart skip (all three run only on devices without the attachment feedback loop, which the
+Xclipse has); #1375's single-pass fetch triangles and unordered two-plane blends (own-inputs
+paths, likewise unreachable here; Xclipse already blends XR10 through 0042-0044); #1375's StandBy
+poster prune (adds a static SQLite to fwprep, about 1.8 MB, for a crash loop not seen in these
+S24 logs); and #1341's topology header as a replacement (it repeats `kernel/cpu_topo.h`; its
+increments above are taken into that file instead). Fast pipeline linking, Turnip, PanVK and Mesa
+stay out, as before.
+
+The first boot after updating flushes the pipeline cache once where the 1 MiB growth bound
+applies, and the S24's first visit to each screen can still stutter while its pipelines compile;
+the compiled pipelines are kept for every boot after.
+
 ## Build
 
 ```

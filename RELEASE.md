@@ -1,3 +1,17 @@
+# Xlipse 0.7-xlipse27
+
+Opening apps is smoother: iDroid's newest GPU speed-ups now run on the Xclipse GPU, measured one by one on a Galaxy S24.
+
+Tested on a Galaxy S24 (Exynos 2400). Still only for Exynos phones with an Xclipse GPU.
+
+## New in 27
+
+- **Faster app opens (Settings → Faster GPU paths, still off by default).** The GPU speed-ups now check that the phone's GPU is an Xclipse (920 or newer) before running. On the S24 they measured smoother scrolling and mostly removed the long hitches when opening an app. The automatic fallback stays: a boot that never reaches the Home Screen turns them off again.
+- **A quicker GPU host and kernel scheduling (always on).** The host no longer copies or waits on locks per frame and per reply, and new threads start on the right CPU cores instead of inheriting a background thread's.
+- **Fewer recompiles and stalls in the GPU driver.** Compiled pipelines are kept across boots instead of being lost, render passes stall less at their edges, and texture-size questions during transitions are answered without waiting behind other work.
+
+---
+
 # Xlipse 0.7-xlipse26
 
 Xlipse now has everything from iDroid v0.8, still only for Exynos phones with an Xclipse GPU.
@@ -103,6 +117,20 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse27
+
+打开应用更流畅了：iDroid 最新的 GPU 加速现在可以在 Xclipse GPU 上运行，并已在 Galaxy S24 上逐项实测。
+
+已在 Galaxy S24（Exynos 2400）上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 27 新增
+
+- **打开应用更快（设置 → 更快的 GPU 路径，仍默认关闭）。** GPU 加速现在会先确认手机的 GPU 是 Xclipse（920 或更新）再运行。在 S24 上实测：滚动更顺滑，打开应用时的大卡顿基本消失。自动回退保留：如果某次启动没有进入主屏幕，它会自动关闭。
+- **更快的 GPU 主程序与内核调度（始终开启）。** 主程序不再每帧、每条回复都拷贝和等待锁，新线程也会从一开始就落到正确的 CPU 核心，而不是继承后台线程的限制。
+- **GPU 驱动里更少的重复编译与停顿。** 编译好的流水线会跨启动保留，不再丢失；渲染过程在边缘的停顿减少；过渡期间的纹理尺寸查询不再排在其它工作后面。
 
 ---
 

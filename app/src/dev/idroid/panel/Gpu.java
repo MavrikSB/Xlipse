@@ -232,14 +232,15 @@ final class Gpu {
         keep(new File(c.getFilesDir(), "ios-gpu-feedback"), on);
     }
 
-    private static final String FAST = "ios-gpu-fast", FAST_TRIAL = "ios-gpu-fast-trial", FAST_UNDONE = "ios-gpu-fast-undone";
+    private static final String FAST = "ios-gpu-fast", FAST_OFF = "ios-gpu-fast-off", FAST_TRIAL = "ios-gpu-fast-trial", FAST_UNDONE = "ios-gpu-fast-undone";
 
     static boolean fastPaths(Context c) {
-        return new File(c.getFilesDir(), FAST).exists();
+        return !new File(c.getFilesDir(), FAST_OFF).exists();
     }
 
     static void setFastPaths(Context c, boolean on) {
         keep(new File(c.getFilesDir(), FAST), on);
+        keep(new File(c.getFilesDir(), FAST_OFF), !on);
         keep(new File(c.getFilesDir(), FAST_TRIAL), false);
         if (on) keep(new File(c.getFilesDir(), FAST_UNDONE), false);
     }
@@ -254,6 +255,7 @@ final class Gpu {
         if (trial.exists()) {
             Log.w(TAG, "the last boot with the newest GPU paths never reached the Home Screen: they are off again");
             keep(new File(c.getFilesDir(), FAST), false);
+            keep(new File(c.getFilesDir(), FAST_OFF), true);
             keep(trial, false);
             keep(new File(c.getFilesDir(), FAST_UNDONE), true);
             return false;

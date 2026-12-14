@@ -71,7 +71,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private boolean posed, away;
     private static final int MAX_FINGERS = 5;
     private static final float RIM_MM = 8f, TOP_PULL_MM = 14f;
-    private static final long HOLD_MS = 150;
+    private static final long HOLD_MS = 70;
     private static final float GESTURE_EXCLUSION_HEIGHT_DP = 200f;
     private static final float GESTURE_EXCLUSION_WIDTH_DP = 48f;
     private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500;
@@ -1197,7 +1197,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private int heldFinger = -1;
     private float heldX, heldY;
     private long heldAt;
-    private final Runnable releaseHeld = () -> releaseHeld(false);
+    private final Runnable releaseHeld = () -> releaseHeld(false, heldX, heldY, heldAt);
 
     private float mmToPx(float mm) {
         android.util.DisplayMetrics m = getResources().getDisplayMetrics();
@@ -1210,32 +1210,40 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         float band = mmToPx(RIM_MM), pull = mmToPx(TOP_PULL_MM);
         synchronized (lock) {
             boolean topRim = zoomButton == null || screen.top <= band;
-            return topRim && py > screen.top + band && py <= screen.top + pull;
+            return topRim && py <= screen.top + pull;
         }
     }
 
-    private void releaseHeld(boolean toEdge) {
+    private void releaseHeld(boolean toEdge, float curX, float curY, long now) {
         int f = heldFinger;
         if (f < 0) return;
         heldFinger = -1;
         removeCallbacks(releaseHeld);
         if (pointerOfFinger[f] < 0 || link == null) return;
         float y = heldY;
-        if (toEdge) synchronized (lock) { y = screen.top; }
+        float top = heldY;
+        if (toEdge) synchronized (lock) { y = screen.top; top = screen.top; }
         send(heldAt, f, PanelLink.DOWN, heldX, y);
+        if (toEdge && now > heldAt) {
+            for (int k = 1; k <= 4; ++k) {
+                float frac = k / 4f;
+                send(heldAt + Math.round((now - heldAt) * frac), f, PanelLink.MOVE,
+                        heldX + (curX - heldX) * frac, top + (curY - top) * frac);
+            }
+        }
     }
 
     private boolean stillHeld(MotionEvent e) {
         if (heldFinger < 0) return false;
         int i = e.findPointerIndex(pointerOfFinger[heldFinger]);
         if (i < 0) {
-            releaseHeld(false);
+            releaseHeld(false, heldX, heldY, heldAt);
             return false;
         }
         float dx = e.getX(i) - heldX, dy = e.getY(i) - heldY;
         float slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
-        if (dy > slop && dy > Math.abs(dx)) releaseHeld(true);
-        else if (dx * dx + dy * dy > slop * slop) releaseHeld(false);
+        if (dy > slop && dy > Math.abs(dx)) releaseHeld(true, e.getX(i), e.getY(i), timeOf(e));
+        else if (dx * dx + dy * dy > slop * slop) releaseHeld(false, e.getX(i), e.getY(i), timeOf(e));
         else return true;
         return false;
     }
@@ -1669,7 +1677,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
-                releaseHeld(false);
+                releaseHeld(false, heldX, heldY, heldAt);
                 int i = e.getActionIndex();
                 if (!mac && isStylus(e, i)) {
                     int pid = e.getPointerId(i);
@@ -1714,7 +1722,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
-                releaseHeld(false);
+                releaseHeld(false, heldX, heldY, heldAt);
                 int i = e.getActionIndex();
                 if (!mac && isStylus(e, i)) {
                     if (stylusPointerId >= 0 && e.getPointerId(i) == stylusPointerId) {

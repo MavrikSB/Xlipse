@@ -1,3 +1,19 @@
+# Xlipse 0.7-xlipse29
+
+Sileo tweaks install again, icons stop being redrawn, and a dozen upstream fixes are in.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 29
+
+- **Jailbreak tweaks install from Sileo.** ElleKit (the mobilesubstrate provider tweaks depend on) is now included, and tweak injection turns on by itself when ElleKit is present.
+- **Icons are not redrawn.** Returning to the Home Screen no longer remakes every icon's GPU image after a minute away, and two slow leaks that forced re-uploads are fixed.
+- **No more ten-minute freezes from a stuck shader compile.** A compile the Samsung driver never finishes is now given up on after thirty seconds.
+- **The IPA install popup matches the app** — same background, buttons and progress bar as Settings, titled for installing, and it no longer stacks when opened twice.
+- **Fixes from iDroid:** IPA files with `./` inside now install, shares that carry only a clip are accepted, firmware downloads resume correctly, and several kernel and touch fixes.
+
+---
+
 # Xlipse 0.7-xlipse28
 
 Buttons at the very top can be tapped again, and the faster GPU paths are on by default.
@@ -130,6 +146,22 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse29
+
+Sileo 插件可以安装了，图标不再重复重绘，并合入了上游的十余项修复。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 29 新增
+
+- **Sileo 里可以安装越狱插件了。** 现在内置了 ElleKit（插件所依赖的 mobilesubstrate 提供者），安装了 ElleKit 后会自动启用插件注入。
+- **图标不再重绘。** 回到主屏幕时，不再因为离开一分钟就把每个图标的 GPU 图像重新生成；两个导致重复上传的缓慢泄漏已修复。
+- **卡住的着色器编译不再冻结十分钟。** Samsung 驱动永远编译不完的着色器现在三十秒后放弃。
+- **IPA 安装弹窗与应用风格统一了**——与设置相同的背景、按钮和进度条，标题改为“正在安装”，连续打开两次也不会叠加。
+- **来自 iDroid 的修复：**包含 `./` 的 IPA 现在能正确安装、只携带剪贴的分享可被接受、固件下载断点续传更可靠，以及若干内核与触摸修复。
 
 ---
 

@@ -28,7 +28,7 @@ public final class IpaSpaceTest {
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(ipa.toPath()))) {
                 zip.putNextEntry(new ZipEntry("Payload/App.app/large"));
                 zip.write(new byte[2 << 20]);
-                zip.putNextEntry(new ZipEntry("Payload/App.app/small"));
+                zip.putNextEntry(new ZipEntry("././Payload/App.app/small"));
                 zip.write(new byte[10]);
                 zip.putNextEntry(new ZipEntry("Other/ignored"));
                 zip.write(new byte[5000]);

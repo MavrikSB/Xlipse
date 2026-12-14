@@ -59,7 +59,15 @@ final class Gpu {
                 cmd.add(host.getPath());
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
                 if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
-                if (fast) Collections.addAll(cmd, "--env", "XLIPSE_GPU_FAST=1");
+                if (fast) {
+                    Collections.addAll(cmd, "--env", "XLIPSE_GPU_FAST=1");
+                    File maskFile = new File(home, "gpu-fast-mask");
+                    if (maskFile.exists()) {
+                        List<String> maskLines = Kernel.lines(maskFile);
+                        if (!maskLines.isEmpty())
+                            Collections.addAll(cmd, "--env", "XLIPSE_GPU_FAST_MASK=" + maskLines.get(0).trim());
+                    }
+                }
                 if (device == Device.MAC) {
                     int[] geom = Device.macPanelGeometry(c);
                     Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);

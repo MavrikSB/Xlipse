@@ -87,6 +87,7 @@ var codePatches = []codePatch{
 		0x35000440, branch(0x197471A74, 0x197471AFC), insnNop, insnNop, insnNop,
 	}},
 	{addr: 0x184301BB4, expect: []uint32{0xD503237F}, words: []uint32{branch(0x184301BB4, 0x1846713D8)}},
+	{addr: 0x1843D6800, sum: "8b3b581f56412ca9ec38b6012a149fedef4e60d9e607670a29d4c888a4babdca", words: []uint32{0x8B000E75}},
 	{addr: 0x1846BA540, words: []uint32{0xD2800000, 0xD65F03C0}},
 	{addr: 0x1CADFADFC, expect: []uint32{0xD503237F}, words: []uint32{cbz64(0x1CADFADFC, 1, 0x1CAE33654)}},
 	{addr: 0x18434F8C4, sum: "f783863af5fa4cb48aa0e3fcba49ef2d8018c10b258a43a90c3eccf467d8e7c6",
@@ -941,8 +942,8 @@ func patchCache(dir string) error {
 }
 
 const (
-	watchCachePatchVersion = "2\n"
-	phoneCachePatchVersion = "phone-1\n"
+	watchCachePatchVersion = "2\n"       
+	phoneCachePatchVersion = "phone-2\n" 
 )
 
 func refreshCachePatches(root string) error {

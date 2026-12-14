@@ -6,6 +6,7 @@ import android.content.Context;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -252,7 +253,8 @@ final class FirmwareDownload {
         return m.contains("ENOSPC") || m.contains("No space left");
     }
 
-    private static final class Member {
+
+    static final class Member {
         String name;
         int method;
         long crc, size, compressedSize, header;
@@ -322,7 +324,10 @@ final class FirmwareDownload {
         return plan;
     }
 
-    private void fetch(Member m) throws IOException {
+
+    void fetch(Member m) throws IOException {
+        if (m.method == 8 && m.size > (256L << 20))
+            throw new Failed("deflated member of " + m.size + " bytes", false);
         File part = part(context, m.name), whole = file(context, m.name), list = chunks(context, m.name);
         long size = m.compressedSize;
         long[] got = chunksGot(context, m.name, size);
@@ -360,12 +365,17 @@ final class FirmwareDownload {
         if (m.method == 8) {
             File inflated = new File(part.getPath() + ".inflated");
             try {
-                if (inflateToFile(part, inflated, m.size) != m.crc) {
-                    inflated.delete();
-                    part.delete();
-                    list.delete();
+                if (inflateToFile(part, inflated, m.size) != m.crc)
                     throw new Failed(m.name + ": wrong checksum", false);
-                }
+            } catch (Failed corrupt) {
+                
+                
+                
+                inflated.delete();
+                part.delete();
+                list.delete();
+                status.done = have(context);
+                throw corrupt;
             } catch (IOException e) {
                 inflated.delete();
                 throw e;
@@ -513,7 +523,6 @@ final class FirmwareDownload {
     }
 
     private long inflateToFile(File src, File dst, long size) throws IOException {
-        if (size > (256L << 20)) throw new Failed("deflated member of " + size + " bytes", false);
         CRC32 crc = new CRC32();
         Inflater inf = new Inflater(true);
         long total = 0;
@@ -527,7 +536,7 @@ final class FirmwareDownload {
                 crc.update(buf, 0, n);
                 out.write(buf, 0, n);
             }
-        } catch (ZipException e) {
+        } catch (ZipException | EOFException e) {
             throw new Failed("bad deflated member", false);
         } finally {
             inf.end();

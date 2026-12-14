@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.idroid.panel;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.zip.CRC32;
+
+
+public final class FirmwareResumeTest {
+    private static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+
+    public static void main(String[] args) throws IOException {
+        File home = Files.createTempDirectory("resume").toFile();
+        Context context = new ContextWrapper(null) {
+            @Override public Context getApplicationContext() { return this; }
+            @Override public File getFilesDir() { return home; }
+        };
+        File dir = FirmwareDownload.dir(context);
+        check(dir.mkdir());
+        FirmwareDownload.Member member = new FirmwareDownload.Member();
+        member.name = "sample";
+        member.method = 8;
+        member.size = 1;
+        File whole = new File(dir, member.name);
+        File part = new File(dir, "sample.part");
+        File list = new File(dir, "sample.part.chunks");
+        File output = new File(dir, "sample.part.inflated");
+        File other = new File(dir, "complete");
+        check(other.createNewFile());
+        
+        byte[] valid = {1, 1, 0, -2, -1, 97};
+        try {
+            
+            for (byte[] data : new byte[][]{{7, 0}, {1, 0}, {3, 0}, {1, 2, 0, -3, -1, 97, 98}, valid}) {
+                member.compressedSize = data.length;
+                Files.write(part.toPath(), data);
+                Files.write(list.toPath(), new byte[]{'0', '\n'});
+                try {
+                    new FirmwareDownload(context).fetch(member);
+                    throw new AssertionError("accepted invalid data");
+                } catch (IOException expected) {
+                    check(!part.exists() && !list.exists() && !output.exists());
+                    check(other.exists() && !whole.exists());
+                }
+            }
+
+            CRC32 crc = new CRC32();
+            crc.update(97);
+            member.crc = crc.getValue();
+            Files.write(part.toPath(), valid);
+            Files.write(list.toPath(), new byte[]{'0', '\n'});
+            
+            check(output.mkdir());
+            try {
+                new FirmwareDownload(context).fetch(member);
+                throw new AssertionError("published without writing output");
+            } catch (IOException expected) {
+                check(part.exists() && list.exists() && !whole.exists());
+            }
+            FirmwareDownload paused = new FirmwareDownload(context);
+            paused.stop();
+            try {
+                paused.fetch(member);
+                throw new AssertionError("published while paused");
+            } catch (IOException expected) {
+                check(part.exists() && list.exists() && !output.exists());
+            }
+            new FirmwareDownload(context).fetch(member);
+            check(Arrays.equals(Files.readAllBytes(whole.toPath()), new byte[]{97}));
+            check(!part.exists() && !list.exists() && other.exists());
+            System.out.println("FirmwareResumeTest passed");
+        } finally {
+            for (File f : new File[]{whole, part, list, output, other, dir, home}) f.delete();
+        }
+    }
+}

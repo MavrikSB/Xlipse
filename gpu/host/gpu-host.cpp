@@ -448,6 +448,8 @@ class Host {
     }).detach();
   }
 
+  void place_thread(int32_t tid, const char* comm) { perf_.place_thread(tid, comm); }
+
   void serve(int fd) {
     bool display = false;
     SwapTimes swaps;
@@ -876,7 +878,7 @@ class Host {
     pthread_setname_np(pthread_self(), "gpu-service");
     {
       int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
-      perf_.boost_tid(tid, -8, true);
+      perf_.place_thread(tid, "gpu-service");
       perf_.apply_placement();
     }
     const uint64_t data = RGFX_CONTROL_RING_DATA_SIZE;
@@ -3883,6 +3885,7 @@ int main(int argc, char** argv) {
       char name[16];
       snprintf(name, sizeof name, "gpu-client-%u", id);
       pthread_setname_np(pthread_self(), name);
+      host.place_thread(static_cast<int32_t>(syscall(SYS_gettid)), name);
       host.serve(fd);
     }).detach();
   }

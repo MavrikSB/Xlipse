@@ -7,6 +7,8 @@
 #include <netinet/in.h>
 #include <linux/tcp.h>
 #include <signal.h>
+#include <string>
+#include <string_view>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/random.h>
@@ -28,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include "avc.h"
 #include "bsd_aio.h"
 #include "bsd_lock.h"
 #include "bluetooth.h"
@@ -35,6 +38,7 @@
 #include "bsd_fd.h"
 #include "vt_bridge.h"
 #include "commpage.h"
+#include "cpu_topo.h"
 #include "fileport.h"
 #include "hostlink.h"
 #include "identity.h"
@@ -78,9 +82,6 @@ Sys net_ctl_write(int fd, const void* buf, size_t len);
 bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out);
 bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out);
 const char* mount_point(int32_t fsid);
-bool lookup_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
-void note_inode_path(int32_t fsid, uint64_t ino, const char* guest_path);
-bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
 bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out);
 Sys csops(Ctx& c, const uint64_t* a);
 
@@ -244,12 +245,29 @@ int idroid::bluetooth::connect_radio() {
 
 namespace idroid::trap {
 namespace {
-Sys open_camera(int flags, uint8_t stream) {
-  if (strcmp(g_exe_path, "/usr/libexec/cameracaptured") || (flags & O_ACCMODE) != O_RDWR)
-    return Sys::fail(d::EACCES_);
+bool folder_provider() {
+  constexpr char suffix[] = "/Install.app/PlugIns/Folder.appex/Folder";
+  if (!std::string_view(g_exe_path).ends_with(suffix)) return false;
+  proc::ExecImage image;
+  if (!proc::image_of(proc::self_pid(), nullptr, 0, &image) || image.fd < 0) return false;
+  std::string path = std::string(path::root()) + "/../folder-provider/Folder";
+  int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  struct stat st;
+  bool match = !fstat(fd, &st) && st.st_size > 0 && static_cast<uint64_t>(st.st_size) == image.size;
+  char a[4096], b[4096];
+  for (off_t pos = 0; match && pos < st.st_size; pos += sizeof a) {
+    ssize_t n = std::min<off_t>(sizeof a, st.st_size - pos);
+    match = pread(fd, a, n, pos) == n && pread(image.fd, b, n, pos) == n && !memcmp(a, b, n);
+  }
+  close(fd);
+  return match;
+}
+
+Sys open_bridge(int flags, const char* name, uint8_t stream, unsigned decoder = 0) {
   sockaddr_un address{};
   address.sun_family = AF_UNIX;
-  if (snprintf(address.sun_path, sizeof(address.sun_path), "%s/../camera.sock", path::root()) >=
+  if (snprintf(address.sun_path, sizeof(address.sun_path), "%s/../%s", path::root(), name) >=
       static_cast<int>(sizeof(address.sun_path))) return Sys::fail(d::ENAMETOOLONG_);
   int fd = socket(AF_UNIX, SOCK_STREAM | ((flags & O_CLOEXEC) ? SOCK_CLOEXEC : 0), 0);
   if (fd < 0) return host(fd);
@@ -264,11 +282,27 @@ Sys open_camera(int flags, uint8_t stream) {
     close(fd);
     return Sys::fail(d::EACCES_);
   }
-  const ssize_t sent = send(fd, &stream, sizeof(stream), MSG_NOSIGNAL);
-  if (sent != sizeof(stream)) {
-    const int err = sent < 0 ? errno : EIO;
-    close(fd);
-    return Sys::fail(d::err(err));
+  if (stream) {
+    const ssize_t sent = send(fd, &stream, sizeof(stream), MSG_NOSIGNAL);
+    if (sent != sizeof(stream)) {
+      const int err = sent < 0 ? errno : EIO;
+      close(fd);
+      return Sys::fail(d::err(err));
+    }
+  } else if (decoder) {
+    
+    timeval timeout{4, 0};
+    if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ||
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))) {
+      const int err = errno;
+      close(fd);
+      return Sys::fail(d::err(err));
+    }
+    uint8_t admitted;
+    if (recv(fd, &admitted, 1, 0) != 1 || !avc::admitted(admitted, decoder)) {
+      close(fd);
+      return Sys::fail(d::EBUSY_);
+    }
   }
   if ((flags & O_NONBLOCK) && fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
     const int err = errno;
@@ -277,6 +311,16 @@ Sys open_camera(int flags, uint8_t stream) {
   }
   return host(fd);
 }
+
+Sys open_camera(int flags, uint8_t stream) {
+  if (strcmp(g_exe_path, "/usr/libexec/cameracaptured") || (flags & O_ACCMODE) != O_RDWR)
+    return Sys::fail(d::EACCES_);
+  return open_bridge(flags, "camera.sock", stream);
+}
+
+
+
+
 
 Sys open_haptic(int flags) {
   if (strcmp(g_exe_path, "/usr/libexec/audiomxd") || (flags & O_ACCMODE) != O_WRONLY)
@@ -407,6 +451,17 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
       return Sys::fail(d::err(err));
     }
     return host(fd);
+  }
+  if (avc::requested && (!strcmp(host_path, avc::kDevice) || !strcmp(host_path, avc::kHevcDevice))) {
+    unsigned codec = !strcmp(host_path, avc::kDevice) ? avc::kAvc : avc::kHevc;
+    if (!(avc::registered.load() & codec)) return Sys::fail(d::EACCES_);
+    if (strcmp(g_exe_path, avc::kService) || (lflags & O_ACCMODE) != O_RDWR)
+      return Sys::fail(d::EACCES_);
+    return open_bridge(lflags | O_CLOEXEC, "avc.sock", 0, codec);
+  }
+  if (!strcmp(host_path, "/dev/idroid-folder")) {
+    if ((lflags & O_ACCMODE) != O_RDWR || !folder_provider()) return Sys::fail(d::EACCES_);
+    return open_bridge(lflags, "folder.sock", 0);
   }
   if (!strcmp(host_path, "/dev/idroid-camera-stream")) return open_camera(lflags, 5);
   if (!strcmp(host_path, "/dev/idroid-camera-front-stream")) return open_camera(lflags, 7);
@@ -2204,6 +2259,12 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         qos = cpu_topo::qos_from_pthread_priority(a[1]);
       }
       if (qos) cpu_topo::apply_qos_cached(qos);
+      if (a[0] == 0x800 ) {
+        if (a[3] != 0) return Sys::fail(d::EINVAL_);
+        int n = cpu_topo::qos_max_parallelism(cpu_topo::info(), a[1], a[2]);
+        if (n == -2) return Sys::fail(d::ENOTSUP_);
+        return n < 0 ? Sys::fail(d::EINVAL_) : Sys::ok(static_cast<uint64_t>(n));
+      }
       return Sys::ok();
     }
     case B___semwait_signal: case B___semwait_signal_nocancel: {
@@ -2280,27 +2341,80 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       memcpy(&ino, gp<uint8_t>(a[1]), 8);
       int dflags = static_cast<int>(a[2]);
       dflags &= ~d::O_EVTONLY_;
-      char guest[path::kMax], host[path::kMax];
-      if (!lookup_inode_path(fsid, ino, guest, sizeof guest) &&
-          !find_inode_path(fsid, ino, guest, sizeof guest)) {
-        ILOG(kMissing, "openbyid_np dev %#x ino %llu: not seen", fsid, (unsigned long long)ino);
-        return Sys::fail(d::ENOENT_);
-      }
-      if (int e = path::resolve(guest, true, host)) return Sys::fail(e);
-      int lflags = d::open_flags_to_linux(dflags);
-      if (((lflags & O_ACCMODE) != O_RDONLY || (lflags & (O_CREAT | O_TRUNC | O_APPEND))) &&
-          d::is_macos_sealed_host_path(host)) {
-        return Sys::fail(d::EROFS_);
-      }
+      
+      const int lflags = d::open_flags_to_linux(dflags);
+      
+      
+      
+      
+      
+      
+      
+      
+      
       const int destructive = lflags & (O_TRUNC | O_APPEND);
-      int fd = open(host, (lflags & ~(O_CREAT | O_TRUNC)) | O_CLOEXEC, 0);
-      if (fd < 0) return Sys::fail(d::err(errno));
-      struct stat got;
-      if (fstat(fd, &got) != 0 || static_cast<uint64_t>(got.st_ino) != ino ||
-          volume_dev(host) != fsid) {
-        close(fd);
-        return Sys::fail(d::ENOENT_);
+      auto try_open = [&](const char* guest, int* err_out, bool* stale_out) -> int {
+        *stale_out = false;
+        char host[path::kMax];
+        if (int e = path::resolve(guest, true, host)) {
+          *err_out = e;
+          *stale_out = (e == d::ENOENT_ || e == d::ENOTDIR_);
+          return -1;
+        }
+        auto path_stale = [&]() {
+          struct stat st;
+          int rc = (lflags & O_NOFOLLOW) ? lstat(host, &st) : stat(host, &st);
+          if (rc != 0) return errno == ENOENT || errno == ENOTDIR;
+          return static_cast<uint64_t>(st.st_ino) != ino || volume_dev(host) != fsid;
+        };
+        if (((lflags & O_ACCMODE) != O_RDONLY || (lflags & (O_CREAT | O_TRUNC | O_APPEND))) &&
+            d::is_macos_sealed_host_path(host)) {
+          *err_out = d::EROFS_;
+          *stale_out = path_stale();
+          return -1;
+        }
+        int fd = open(host, (lflags & ~(O_CREAT | O_TRUNC)) | O_CLOEXEC, 0);
+        if (fd < 0) {
+          const int e = errno;
+          *err_out = d::err(e);
+          *stale_out = (e == ENOENT || e == ENOTDIR) || path_stale();
+          return -1;
+        }
+        
+        
+        
+        
+        
+        struct stat got;
+        if (fstat(fd, &got) != 0 || static_cast<uint64_t>(got.st_ino) != ino ||
+            volume_dev(host) != fsid) {
+          close(fd);
+          *err_out = d::ENOENT_;
+          *stale_out = true;
+          return -1;
+        }
+        return fd;
+      };
+      char guest[path::kMax], local[path::kMax];
+      int fd = -1;
+      int err = d::ENOENT_;
+      bool stale = true;
+      if (lookup_inode_path(fsid, ino, guest, sizeof guest)) {
+        fd = try_open(guest, &err, &stale);
+        if (fd < 0 && stale && lookup_local_inode_path(fsid, ino, local, sizeof local) &&
+            strcmp(local, guest) != 0) {
+          fd = try_open(local, &err, &stale);
+        }
       }
+      if (fd < 0 && stale) {
+        if (find_inode_path(fsid, ino, guest, sizeof guest)) {
+          fd = try_open(guest, &err, &stale);
+        } else {
+          ILOG(kMissing, "openbyid_np dev %#x ino %llu: not seen", fsid, (unsigned long long)ino);
+          err = d::ENOENT_;
+        }
+      }
+      if (fd < 0) return Sys::fail(err);
       if ((destructive & O_TRUNC) && ftruncate(fd, 0) != 0) {
         const int e2 = errno;
         close(fd);
@@ -2313,15 +2427,21 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_fsgetpath_ext: {
       uint32_t fsid[2];
       memcpy(fsid, gp<uint8_t>(a[2]), 8);
-      char cached[path::kMax];
-      const char* known = loader::known_path(fsid[0], a[3]);
-      if (!known && lookup_inode_path(static_cast<int32_t>(fsid[0]), a[3], cached, sizeof cached)) {
+      const int32_t dev = static_cast<int32_t>(fsid[0]);
+      auto matches_live = [&](const char* candidate) {
         char hp[path::kMax];
         struct stat st;
-        if (path::resolve(cached, false, hp) == 0 && lstat(hp, &st) == 0 &&
-            volume_dev(hp) == static_cast<int32_t>(fsid[0]) &&
-            static_cast<uint64_t>(st.st_ino) == a[3]) {
+        return path::resolve(candidate, false, hp) == 0 && lstat(hp, &st) == 0 &&
+               volume_dev(hp) == dev && static_cast<uint64_t>(st.st_ino) == a[3];
+      };
+      char cached[path::kMax], local[path::kMax];
+      const char* known = loader::known_path(fsid[0], a[3]);
+      if (!known && lookup_inode_path(dev, a[3], cached, sizeof cached)) {
+        if (matches_live(cached)) {
           known = cached;
+        } else if (lookup_local_inode_path(dev, a[3], local, sizeof local) &&
+                   strcmp(local, cached) != 0 && matches_live(local)) {
+          known = local;
         }
       }
       char walked[path::kMax];

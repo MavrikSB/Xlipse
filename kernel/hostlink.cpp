@@ -980,7 +980,15 @@ void* volume_main(void* arg) {
           have_pending = false;
           have_in = 0;
           fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-          if (have_last) send(client, last, sizeof last, MSG_DONTWAIT | MSG_NOSIGNAL);
+          
+          
+          if (have_last) {
+            uint8_t replay[8];
+            memcpy(replay, &kVolumeReplayMagic, sizeof kVolumeReplayMagic);
+            memcpy(replay + sizeof kVolumeReplayMagic, last + sizeof kVolumeReplayMagic,
+                   sizeof replay - sizeof kVolumeReplayMagic);
+            send(client, replay, sizeof replay, MSG_DONTWAIT | MSG_NOSIGNAL);
+          }
         }
       }
     }
@@ -1017,7 +1025,14 @@ void* volume_main(void* arg) {
         if (have_in == static_cast<int>(sizeof inrec)) {
           uint32_t magic;
           memcpy(&magic, inrec, 4);
-          if (magic == kVolumeMagic) send(in, inrec, sizeof inrec, MSG_DONTWAIT | MSG_NOSIGNAL);
+          
+          if (magic == kVolumeMagic) {
+            send(in, inrec, sizeof inrec, MSG_DONTWAIT | MSG_NOSIGNAL);
+            
+            
+            memcpy(last, inrec, sizeof last);
+            have_last = true;
+          }
           have_in = 0;
         }
       } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {

@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+
+
+
+
+
+#   - SPDX-License-Identifier headers and license zones on newly added source/script/app XML files
+
+
+
+name: PR hygiene
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'ci/**']
+  workflow_dispatch:
+
+concurrency:
+  group: pr-hygiene-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: PR hygiene self-tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Check PR hygiene and gpu/patches
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+
+
+
+
+
+            if [ -n "$PR_HEAD_SHA" ] \
+              && [ "$(git rev-parse HEAD)" != "$PR_HEAD_SHA" ] \
+              && [ "$(git rev-parse -q --verify HEAD^2 2>/dev/null || true)" = "$PR_HEAD_SHA" ]; then
+              BASE=$(git rev-parse HEAD^1)
+              HEAD_REF=$(git rev-parse HEAD^2)
+            else
+              BASE=$PR_BASE_SHA
+              HEAD_REF=$PR_HEAD_SHA
+            fi
+            if [ -z "$BASE" ] || [ -z "$HEAD_REF" ]; then
+              echo "::error::could not determine PR base/head refs" >&2
+              exit 1
+            fi
+            python3 scripts/check-pr-hygiene.py --base "$BASE" --head "$HEAD_REF"
+          else
+            python3 scripts/check-pr-hygiene.py --patches-only
+          fi

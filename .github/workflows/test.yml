@@ -19,20 +19,160 @@ permissions:
 
 env:
   NDK_VERSION: 29.0.14206865
+  XCODE_VERSION: "27.2"
   IPSW_URL: https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      guest: ${{ steps.filter.outputs.guest }}
+      bench: ${{ steps.filter.outputs.bench }}
+      host: ${{ steps.filter.outputs.host }}
+      fwprep: ${{ steps.filter.outputs.fwprep }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+      android: ${{ steps.filter.outputs.android }}
+      bash32: ${{ steps.filter.outputs.bash32 }}
+      gpu_perf: ${{ steps.filter.outputs.gpu_perf }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 2
+      - id: filter
+        run: |
+          all() {
+            for k in guest bench host fwprep scripts android bash32 gpu_perf; do
+              echo "$k=true" >> "$GITHUB_OUTPUT"
+            done
+            echo "plan: all jobs enabled ($1)"
+            exit 0
+          }
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            all "event=$GITHUB_EVENT_NAME"
+          fi
+          if ! git rev-parse -q --verify HEAD^1 >/dev/null 2>&1; then
+            all "no HEAD^1"
+          fi
+          FILES=$(git diff --no-renames --name-only HEAD^1 HEAD)
+          if [ -z "$FILES" ]; then
+            all "empty diff"
+          fi
+          guest=false; bench=false; host=false; fwprep=false
+          scripts=false; android=false; bash32=false; gpu_perf=false
+          while IFS= read -r f; do
+            case "$f" in
+              .github/workflows/test.yml) all "workflow changed" ;;
+              kernel/*|CMakeLists.txt|scripts/build.sh)
+                guest=true; bench=true; host=true ;;
+              scripts/bench-compare.py|tests/guest/bench.c)
+                guest=true; bench=true ;;
+              tools/fwprep/*|scripts/build-fwprep.sh)
+                fwprep=true; guest=true ;;
+              tests/guest/*|tests/abi/*|guest/panel/*|scripts/build-guest.sh|scripts/test-guest.sh|scripts/test-abi.sh|scripts/abi-compare.py|scripts/run.sh|scripts/prepare-data.sh)
+                guest=true ;;
+              scripts/device.sh|guest/installer/*)
+                guest=true; host=true ;;
+              tests/host/*Test.java)
+                android=true ;;
+              tests/host/*|scripts/test-host.sh|scripts/triage-log.sh|gpu/host/*)
+                host=true ;;
+              app/*|tests/android/*|scripts/check-translations.py)
+                android=true ;;
+              gpu/perf/*)
+                gpu_perf=true ;;
+              .github/scripts/*)
+                scripts=true ;;
+            esac
+            case "$f" in
+              scripts/*.sh|gpu/*.sh) bash32=true ;;
+            esac
+          done <<< "$FILES"
+          echo "plan: changed files:"
+          echo "$FILES" | sed 's/^/  /'
+          echo "plan: jobs:"
+          for k in guest bench host fwprep scripts android bash32 gpu_perf; do
+            eval "v=\$$k"
+            echo "$k=$v" >> "$GITHUB_OUTPUT"
+            echo "  $k=$v"
+          done
+
+  checks:
+    needs: plan
+    if: >-
+      needs.plan.outputs.android == 'true'
+      || needs.plan.outputs.bash32 == 'true'
+      || needs.plan.outputs.gpu_perf == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
       - name: Android translations
+        if: needs.plan.outputs.android == 'true'
         run: |
           python3 tests/android/test_translations.py
           python3 scripts/check-translations.py
+
+
+      - name: Scripts as bash 3.2 reads them
+        if: needs.plan.outputs.bash32 == 'true'
+        run: |
+          docker run --rm -v "$PWD":/r:ro bash:3.2 bash -c '
+            status=0
+            for f in $(find /r/scripts /r/gpu -name "*.sh"); do bash -n "$f" || status=1; done
+            exit $status'
+      - name: SurfaceFlinger timestamp tests
+        if: needs.plan.outputs.gpu_perf == 'true'
+        run: python3 -m unittest discover -s gpu/perf
+      - name: Java unit tests
+        if: needs.plan.outputs.android == 'true'
+        run: |
+          mkdir -p build/host/java-classes
+          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
+            app/src/dev/idroid/panel/PhoneDisplay.java tests/android/PhoneDisplayTest.java \
+            app/src/dev/idroid/panel/PosterCache.java tests/android/PosterCacheTest.java \
+            app/src/dev/idroid/panel/MacDesktop.java tests/android/MacDesktopTest.java \
+            app/src/dev/idroid/panel/ScrollPacing.java tests/android/ScrollPacingTest.java \
+            app/src/dev/idroid/panel/MacKeyMap.java tests/android/MacKeyMapTest.java \
+            app/src/dev/idroid/panel/ExternalTrackpad.java tests/android/ExternalTrackpadTest.java \
+            app/src/dev/idroid/panel/AvcProtocol.java tests/android/AvcProtocolTest.java \
+            app/src/dev/idroid/panel/TorchLinkState.java tests/host/TorchLinkTest.java \
+            app/src/dev/idroid/panel/FirmwareChunkLog.java tests/host/FirmwareChunkLogTest.java \
+            app/src/dev/idroid/panel/IpaPayload.java app/src/dev/idroid/panel/IpaSpace.java \
+            tests/host/IpaSpaceTest.java tests/host/IpaPayloadTest.java \
+            app/src/dev/idroid/panel/InstallJobs.java tests/host/InstallJobsTest.java \
+            app/src/dev/idroid/panel/MotionAxes.java tests/host/MotionAxesTest.java \
+            app/src/dev/idroid/panel/BundleAssets.java tests/host/BundleAssetsTest.java \
+            app/src/dev/idroid/panel/FirmwareRange.java tests/host/FirmwareRangeTest.java \
+            app/src/dev/idroid/panel/PanelOutbox.java tests/host/PanelOutboxTest.java \
+            app/src/dev/idroid/panel/OrientationLockSyncState.java tests/host/OrientationLockSyncTest.java \
+            app/src/dev/idroid/panel/IosFileTree.java tests/host/IosFileTreeTest.java \
+            app/src/dev/idroid/panel/FirmwareStaging.java tests/host/FirmwareStagingTest.java \
+            app/src/dev/idroid/panel/AppCrashes.java tests/android/AppCrashesTest.java \
+            app/src/dev/idroid/panel/BootStats.java tests/android/BootStatsTest.java \
+            app/src/dev/idroid/panel/CameraYuv.java tests/android/CameraYuvTest.java \
+            app/src/dev/idroid/panel/ExitSummary.java tests/android/ExitSummaryTest.java \
+            app/src/dev/idroid/panel/HapticDetector.java tests/android/HapticDetectorTest.java \
+            app/src/dev/idroid/panel/NetworkReport.java tests/android/NetworkReportTest.java \
+            app/src/dev/idroid/panel/NetworkSummary.java tests/host/NetworkSummaryTest.java
+          for cls in PhoneDisplayTest PosterCacheTest MacDesktopTest ScrollPacingTest MacKeyMapTest \
+                     ExternalTrackpadTest AvcProtocolTest TorchLinkTest FirmwareChunkLogTest IpaSpaceTest IpaPayloadTest \
+                     InstallJobsTest MotionAxesTest BundleAssetsTest FirmwareRangeTest PanelOutboxTest \
+                     OrientationLockSyncTest IosFileTreeTest FirmwareStagingTest AppCrashesTest \
+                     BootStatsTest CameraYuvTest ExitSummaryTest HapticDetectorTest NetworkReportTest \
+                     NetworkSummaryTest; do
+            java -cp build/host/java-classes "dev.idroid.panel.$cls"
+          done
+
+  build-ikernel:
+    needs: plan
+    if: needs.plan.outputs.guest == 'true' || needs.plan.outputs.host == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ needs.plan.outputs.bench == 'true' && '0' || '1' }}
       - name: NDK
         run: |
           NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
@@ -40,72 +180,14 @@ jobs:
           test -d "$NDK"
           echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
           command -v ninja >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q ninja-build; }
-      - name: Scripts as bash 3.2 reads them
-        run: |
-          docker run --rm -v "$PWD":/r:ro bash:3.2 bash -c '
-            status=0
-            for f in $(find /r/scripts /r/gpu -name "*.sh"); do bash -n "$f" || status=1; done
-            exit $status'
       - name: ikernel
         run: scripts/build.sh
-      - name: Host tests
-        run: scripts/test-host.sh build
-      - name: SurfaceFlinger timestamp tests
-        run: python3 -m unittest discover -s gpu/perf
-      - name: Java unit tests
-        run: |
-          mkdir -p build/host/java-classes
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/PhoneDisplay.java tests/android/PhoneDisplayTest.java
-          java -cp build/host/java-classes dev.idroid.panel.PhoneDisplayTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/PosterCache.java tests/android/PosterCacheTest.java
-          java -cp build/host/java-classes dev.idroid.panel.PosterCacheTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/MacDesktop.java tests/android/MacDesktopTest.java
-          java -cp build/host/java-classes dev.idroid.panel.MacDesktopTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/ScrollPacing.java tests/android/ScrollPacingTest.java
-          java -cp build/host/java-classes dev.idroid.panel.ScrollPacingTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/MacKeyMap.java tests/android/MacKeyMapTest.java
-          java -cp build/host/java-classes dev.idroid.panel.MacKeyMapTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/ExternalTrackpad.java tests/android/ExternalTrackpadTest.java
-          java -cp build/host/java-classes dev.idroid.panel.ExternalTrackpadTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/TorchLinkState.java tests/host/TorchLinkTest.java
-          java -cp build/host/java-classes dev.idroid.panel.TorchLinkTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/FirmwareChunkLog.java tests/host/FirmwareChunkLogTest.java
-          java -cp build/host/java-classes dev.idroid.panel.FirmwareChunkLogTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/IpaPayload.java app/src/dev/idroid/panel/IpaSpace.java tests/host/IpaSpaceTest.java
-          java -cp build/host/java-classes dev.idroid.panel.IpaSpaceTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/IpaPayload.java tests/host/IpaPayloadTest.java
-          java -cp build/host/java-classes dev.idroid.panel.IpaPayloadTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/InstallJobs.java tests/host/InstallJobsTest.java
-          java -cp build/host/java-classes dev.idroid.panel.InstallJobsTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/MotionAxes.java tests/host/MotionAxesTest.java
-          java -cp build/host/java-classes dev.idroid.panel.MotionAxesTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/BundleAssets.java tests/host/BundleAssetsTest.java
-          java -cp build/host/java-classes dev.idroid.panel.BundleAssetsTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/FirmwareRange.java tests/host/FirmwareRangeTest.java
-          java -cp build/host/java-classes dev.idroid.panel.FirmwareRangeTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/PanelOutbox.java tests/host/PanelOutboxTest.java
-          java -cp build/host/java-classes dev.idroid.panel.PanelOutboxTest
-          javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/OrientationLockSyncState.java tests/host/OrientationLockSyncTest.java
-          java -cp build/host/java-classes dev.idroid.panel.OrientationLockSyncTest
 
 
-      - name: ikernel of the base
+
+      - name: Base commit
+        id: base
+        if: needs.plan.outputs.bench == 'true'
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
@@ -121,6 +203,20 @@ jobs:
           esac
           [ "$BASE" != "$(git rev-parse HEAD)" ] || BASE=$(git rev-parse HEAD^)
           echo "base: $(git log -1 --format='%h %s' "$BASE")"
+          TREE=$(git rev-parse "$BASE:kernel" "$BASE:CMakeLists.txt" "$BASE:scripts/build.sh" 2>/dev/null | sha256sum | cut -d' ' -f1)
+          echo "sha=$BASE" >> "$GITHUB_OUTPUT"
+          echo "key=ikernel-base-${NDK_VERSION}-${TREE}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: base-cache
+        if: needs.plan.outputs.bench == 'true'
+        with:
+          path: build/android/ikernel-base
+          key: ${{ steps.base.outputs.key }}
+      - name: ikernel of the base
+        if: needs.plan.outputs.bench == 'true' && steps.base-cache.outputs.cache-hit != 'true'
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
           git worktree add -q --detach "$RUNNER_TEMP/base" "$BASE"
           if "$RUNNER_TEMP/base/scripts/build.sh"; then
             cp "$RUNNER_TEMP/base/build/android/ikernel" build/android/ikernel-base
@@ -129,24 +225,59 @@ jobs:
           fi
       - uses: actions/upload-artifact@v7
         with:
-          name: android-arm64
+          name: ikernel
           path: |
             build/android/ikernel
             build/android/ikernel-base
-            build/host/locktest
-            build/host/pathtest
-            build/host/waittest
-            build/host/credtest
-            build/host/stattest
-            build/host/torchtest
-            build/host/iokittest
-            build/host/semtest
-            build/host/threadinfotest
-            build/host/vulkanadapttest
-            build/host/gpuperftest
+          if-no-files-found: error
+
+
+      - name: Head ikernel cache key
+        id: head-key
+        if: github.event_name != 'pull_request'
+        run: |
+          TREE=$(git rev-parse HEAD:kernel HEAD:CMakeLists.txt HEAD:scripts/build.sh | sha256sum | cut -d' ' -f1)
+          echo "key=ikernel-base-${NDK_VERSION}-${TREE}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: head-cache
+        if: github.event_name != 'pull_request'
+        with:
+          path: build/android/ikernel-base
+          key: ${{ steps.head-key.outputs.key }}
+          lookup-only: true
+      - name: Stage head ikernel for cache
+        if: github.event_name != 'pull_request' && steps.head-cache.outputs.cache-hit != 'true'
+        run: cp build/android/ikernel build/android/ikernel-base
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && steps.head-cache.outputs.cache-hit != 'true'
+        with:
+          path: build/android/ikernel-base
+          key: ${{ steps.head-key.outputs.key }}
+
+  build-host:
+    needs: plan
+    if: needs.plan.outputs.host == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: NDK
+        run: |
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [ -d "$NDK" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          test -d "$NDK"
+          echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
+      - name: Host tests
+        run: scripts/test-host.sh build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: host-tests
+          path: build/host/
           if-no-files-found: error
 
   scripts:
+    needs: plan
+    if: needs.plan.outputs.scripts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -155,6 +286,8 @@ jobs:
         run: node --test .github/scripts/*.test.cjs
 
   fwprep:
+    needs: plan
+    if: needs.plan.outputs.fwprep == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -171,7 +304,8 @@ jobs:
           ./with-apfs.sh test -run '^TestReader' github.com/blacktop/go-apfs
 
   local:
-    needs: build
+    needs: [plan, build-ikernel, build-host]
+    if: needs.plan.outputs.host == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     env:
@@ -180,8 +314,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: android-arm64
-          path: build
+          name: ikernel
+          path: build/android
+      - uses: actions/download-artifact@v8
+        with:
+          name: host-tests
+          path: build/host
       - name: Runner
         run: |
           uname -srm
@@ -205,6 +343,8 @@ jobs:
           exit 0
 
   guest-kept:
+    needs: plan
+    if: needs.plan.outputs.guest == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -214,10 +354,10 @@ jobs:
       - uses: actions/checkout@v7
       - id: key
         run: |
-          INPUTS=$(git ls-files -s -- tests/guest tests/abi 'guest/installer/*.h' \
-            scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py .github/workflows/test.yml)
+          INPUTS=$(git ls-files -s -- tests/guest tests/abi 'guest/installer/*.h' guest/panel \
+            scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py)
           [ -n "$INPUTS" ]
-          echo "key=guest-$(echo "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "key=guest-xcode-${XCODE_VERSION}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: kept
         with:
@@ -226,14 +366,15 @@ jobs:
           lookup-only: true
 
   guest-build:
-    needs: guest-kept
-    if: needs.guest-kept.outputs.hit != 'true'
+    needs: [plan, guest-kept]
+    if: needs.plan.outputs.guest == 'true' && needs.guest-kept.outputs.hit != 'true'
     runs-on: xcode-27
     timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+      - name: Xcode
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Installer transaction tests (macOS)
         run: |
           mkdir -p build/host
@@ -255,9 +396,11 @@ jobs:
           if-no-files-found: error
 
   guest:
-    needs: [build, guest-kept, guest-build]
+    needs: [plan, build-ikernel, guest-kept, guest-build]
+
     if: >-
-      !cancelled() && needs.build.result == 'success' && needs.guest-kept.result == 'success'
+      !cancelled() && needs.plan.outputs.guest == 'true'
+      && needs.build-ikernel.result == 'success' && needs.guest-kept.result == 'success'
       && (needs.guest-build.result == 'success' || needs.guest-build.result == 'skipped')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
@@ -272,8 +415,12 @@ jobs:
           cache-dependency-path: tools/fwprep/go.sum
       - uses: actions/download-artifact@v8
         with:
-          name: android-arm64
-          path: build
+          name: ikernel
+          path: build/android
+
+
+
+
       - uses: actions/cache/restore@v6
         id: kept
         with:
@@ -301,7 +448,12 @@ jobs:
           scripts/build-fwprep.sh host
       - name: IPSW
         run: |
-          time curl -fsSL --retry 5 --retry-all-errors -C - -o "$IDROID_LOCAL_DIR/fw.ipsw" "$IPSW_URL"
+          if ! command -v aria2c >/dev/null; then
+            sudo apt-get update -q && sudo apt-get install -y -q aria2
+          fi
+          time aria2c -x 8 -s 8 -k 16M --file-allocation=none --max-tries=5 --retry-wait=3 \
+            --console-log-level=warn --summary-interval=0 \
+            -d "$IDROID_LOCAL_DIR" -o fw.ipsw "$IPSW_URL"
           ls -l "$IDROID_LOCAL_DIR/fw.ipsw"
       - name: Install the firmware
         run: |
@@ -317,13 +469,27 @@ jobs:
           IDROID_PREPARE=skip scripts/run.sh /usr/local/bin/hello 2>&1 | tail -20 || true
 
           time IDROID_PREPARE=skip scripts/test-guest.sh --no-host
-      - name: Wallpaper preview on the CPU
+      - name: Wallpaper preview and ABI tests
         run: |
           test -s "$IDROID_LOCAL_DIR/root/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld/idroid-cpu"
-          IDROID_PREPARE=skip scripts/test-guest.sh postersnapshot
-      - name: ABI tests, ikernel against XNU's records
-        run: IDROID_PREPARE=skip scripts/test-abi.sh
+          POSTER_SCRATCH="$RUNNER_TEMP/poster-scratch"
+          mkdir -p "$POSTER_SCRATCH"
+          "$IDROID_LOCAL_DIR/ikernel" --root "$IDROID_LOCAL_DIR/root" --scratch "$POSTER_SCRATCH" \
+            --panel-port 0 /usr/local/bin/postersnapshot > "$RUNNER_TEMP/poster.log" 2>&1 &
+          poster_pid=$!
+          abi_rc=0
+          time IDROID_PREPARE=skip scripts/test-abi.sh || abi_rc=$?
+          poster_rc=0
+          wait "$poster_pid" || poster_rc=$?
+          cat "$RUNNER_TEMP/poster.log"
+          if [ "$poster_rc" -ne 0 ] || ! grep -q '^done$' "$RUNNER_TEMP/poster.log"; then
+            echo "FAILED  postersnapshot (exit $poster_rc)"
+            exit 1
+          fi
+          echo "ok      postersnapshot"
+          exit "$abi_rc"
       - name: Basic operations, base against head
+        if: needs.plan.outputs.bench == 'true'
         run: |
           [ -e build/android/ikernel-base ] || { echo "no ikernel of the base: nothing to compare"; exit 0; }
           scripts/bench-compare.py --summary "$GITHUB_STEP_SUMMARY" "$IDROID_LOCAL_DIR/root" \

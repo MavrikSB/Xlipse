@@ -203,6 +203,11 @@ int audio_open(bool cloexec);
 
 inline constexpr char kVolumeDevice[] = "/dev/idroid-volume";
 inline constexpr uint32_t kVolumeMagic = 0x4C564449;  
+
+
+
+
+inline constexpr uint32_t kVolumeReplayMagic = 0x52564449;  
 extern const char* g_volume_socket;
 int volume_open(bool cloexec);
 void volume_before_fork();

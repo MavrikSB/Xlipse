@@ -3,8 +3,9 @@ package dev.idroid.panel;
 
 final class PhoneDisplay {
     static final String PREFS = "phone-display", WIDTH = "points", SCALE = "scale";
+    static final String PIXEL_PERFECT = "pixel-perfect";
     static final int AUTO = -1;
-    static final int[] WIDTHS = {320, 346, 390, 460, 520};
+    static final int[] WIDTHS = {320, 346, 390, 406, 460, 520};
     private final int shortSide, longSide;
     final int points, quality, scale, width, height;
 
@@ -38,6 +39,13 @@ final class PhoneDisplay {
     }
 
     String spec() { return mode() + "@" + scale; }
+
+    
+    static float snapToHostRim(float y, int hostHeight, float top, float bottom, float band) {
+        if (y >= hostHeight - band) return bottom;
+        if (y <= band) return top;
+        return y;
+    }
 
     PhoneDisplay effective(java.util.List<String> args) {
         int i = args.lastIndexOf("--phone-display");

@@ -406,13 +406,31 @@ uint64_t limit_bytes_remaining_for_rss(uint64_t rss) {
   return remaining;
 }
 
-uint32_t task_info(int task, int32_t flavor, int32_t* out, uint32_t cap) {
+uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
   memset(out, 0, cap * 4);
   switch (flavor) {
-    case 2:
+    case 1: case 21: case 26: {  
+      int hp = proc::host_pid_of(pid);
+      if (hp <= 0) return 0;
+      uint8_t counters[96] = {};
+      trap::task_counters(hp, counters, false);
+      uint32_t count = flavor == 1 ? 8 : flavor == 21 ? 12 : 26;
+      if (count > cap) count = cap;
+      memcpy(out, counters + 16, count < 4 ? count * 4 : 16);
+      if (flavor == 1 && count >= 8)
+        memcpy(out + 4, counters + 16, 16);  
+      if (flavor == 26 && count >= 22) {
+        uint64_t u = 0, s = 0;
+        memcpy(&u, counters + 16, 8);
+        memcpy(&s, counters + 24, 8);
+        uint64_t energy = (u + s) * 40;  
+        memcpy(out + 20, &energy, 8);    
+      }
+      return count;
+    }
+    case 2:  
       return cap < 8 ? cap : 8;
-    case 3: {
-      int32_t pid = ipc::pid_of_task(task);
+    case 3: {  
       rusage ru{};
       if (pid <= 0 || pid == proc::self_pid()) getrusage(RUSAGE_SELF, &ru);
       int32_t v[4] = {static_cast<int32_t>(ru.ru_utime.tv_sec), static_cast<int32_t>(ru.ru_utime.tv_usec),
@@ -421,10 +439,9 @@ uint32_t task_info(int task, int32_t flavor, int32_t* out, uint32_t cap) {
       memcpy(out, v, n * 4);
       return n;
     }
-    case 4:
-    case 5:
-    case 18: {
-      int32_t pid = ipc::pid_of_task(task);
+    case 4:    
+    case 5:    
+    case 18: { 
       int32_t hpid = (pid > 0 && pid != proc::self_pid()) ? proc::host_pid_of(pid) : 0;
       uint64_t vsize = 0, rss = 0, rss_peak = 0;
       read_task_mem(hpid, &vsize, &rss, &rss_peak);
@@ -459,7 +476,6 @@ uint32_t task_info(int task, int32_t flavor, int32_t* out, uint32_t cap) {
     }
     case 15: {
       if (cap < 8) return 0;
-      int32_t pid = ipc::pid_of_task(task);
       proc::Cred cr{};
       if (pid < 0 || !proc::cred_of_pid(pid, &cr)) return 0;
       int32_t asid = proc::asid_of_pid(pid);
@@ -468,12 +484,25 @@ uint32_t task_info(int task, int32_t flavor, int32_t* out, uint32_t cap) {
       memcpy(out, v, 32);
       return 8;
     }
-    case 17:
-      return cap < 5 ? cap : 5;
-    case 25:
+    case 17: {  
+      
+      
+      
+      
+      
+      uint64_t addr = 0, size = 0;
+      if (pid < 0 || !proc::dyld_info_of_pid(pid, &addr, &size)) return 0;
+      if (cap < 4) return 0;
+      memcpy(out, &addr, 8);
+      memcpy(out + 2, &size, 8);
+      if (cap == 4) return 4;
+      int32_t format = 1;  
+      memcpy(out + 4, &format, 4);
+      return 5;
+    }
+    case 25:  
       return cap < 8 ? 0 : 8;
-    case 20: {
-      int32_t pid = ipc::pid_of_task(task);
+    case 20: {  
       int32_t hpid = (pid > 0 && pid != proc::self_pid()) ? proc::host_pid_of(pid) : 0;
       uint64_t vsize = 0, rss = 0, rss_peak = 0;
       read_task_mem(hpid, &vsize, &rss, &rss_peak);
@@ -493,8 +522,7 @@ uint32_t task_info(int task, int32_t flavor, int32_t* out, uint32_t cap) {
       memcpy(out, raw, n * 4);
       return n;
     }
-    case 22: {
-      int32_t pid = ipc::pid_of_task(task);
+    case 22: case 23: {  
       int32_t hpid = (pid > 0 && pid != proc::self_pid()) ? proc::host_pid_of(pid) : 0;
       uint64_t vsize = 0, rss = 0, rss_peak = 0;
       read_task_mem(hpid, &vsize, &rss, &rss_peak);
@@ -586,6 +614,12 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
     return 0;
   }
   int32_t buf[128];
+  
+  
+  if (kind == Kobj::kTaskName && rq.id != gen::MIG_task_info_from_user) {
+    n = r.simple(KERN_INVALID_ARGUMENT);
+    return 0;
+  }
   switch (rq.id) {
     case gen::MIG_host_processor_sets: {
       if ((kind != Kobj::kHost && kind != Kobj::kHostPriv) ||
@@ -701,20 +735,33 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_task_info_from_user: {
+      
+      if ((rq.bits & MACH_MSGH_BITS_COMPLEX) || rq.data_size != 8) {
+        n = r.simple(-304 );
+        return 0;
+      }
+      if (kind != Kobj::kTask && kind != Kobj::kTaskName && kind != Kobj::kTaskInfo) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
       int32_t flavor = arg<int32_t>(rq, 0);
+      
+      if (flavor == 17 && kind == Kobj::kTaskName) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
       uint32_t cnt = arg<uint32_t>(rq, 4);
       if (cnt > 128) cnt = 128;
-      int task = static_cast<int>(rq.kobj_data);
+      int32_t pid = rq.kobj_pid;
       if (kind == Kobj::kTaskInfo) {
-        int32_t want_pid = static_cast<int32_t>(rq.kobj_data >> 32);
-        int want_task = static_cast<int>(static_cast<uint32_t>(rq.kobj_data));
-        task = (want_pid > 0 && proc::task_of_pid(want_pid) == want_task &&
-                ipc::pid_of_task(want_task) == want_pid)
-                   ? want_task
-                   : -1;
+        if (resolve_task() < 0) {
+          n = r.simple(KERN_INVALID_ARGUMENT);
+          return 0;
+        }
+        pid = static_cast<int32_t>(rq.kobj_data >> 32);
       }
-      uint32_t got = task < 0 ? 0 : task_info(task, flavor, buf, cnt);
-      if (!got) {
+      uint32_t got = task_info(pid, flavor, buf, cnt);
+      if (!got) {  
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
       }

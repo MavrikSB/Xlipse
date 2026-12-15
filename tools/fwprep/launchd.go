@@ -16,7 +16,7 @@ import (
 
 
 
-const launchdPruneVersion = "p1-2-v19\n"
+const launchdPruneVersion = "p1-2-v20\n"
 
 
 
@@ -164,7 +164,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.ManagedSettingsAgent",
 	"com.apple.familycircled",
 	"com.apple.askpermissiond",
-	"com.apple.dmd",
 	"com.apple.deviceconfigurationd",
 	"com.apple.DeviceConfigurationAgent",
 	"com.apple.appmanagedfeaturesd",
@@ -286,6 +285,9 @@ var accountServiceLabels = []string{
 
 
 
+
+
+
 var launchdReenabledLabels = append([]string{
 	"com.apple.rapportd",
 	"com.apple.accessoryd",
@@ -316,6 +318,7 @@ var launchdReenabledLabels = append([]string{
 	"com.apple.bookassetd",
 	"com.apple.financed",
 	"com.apple.ScreenTimeAgent",
+	"com.apple.dmd",
 }, accountServiceLabels...)
 
 var launchdDisabledAppExtensions = []string{
@@ -736,6 +739,13 @@ func jobCmd(args []string) error {
 		}
 		if err := ensureMacDNSJob(*root); err != nil {
 			return err
+		}
+		if err := ensureMacDisplayOverride(*root); err != nil {
+			return err
+		}
+		
+		if err := syncMacEthernet(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot set macOS's Ethernet address: %v\n", err)
 		}
 		if err := preferMacLoginJPEG(*root); err != nil {
 			return err

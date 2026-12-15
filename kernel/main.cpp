@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 
+#include "avc.h"
 #include "battery.h"
 #include "cpu_topo.h"
 #include "darwin.h"
@@ -47,8 +48,9 @@ namespace {
 void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--android-bluetooth|--usb-bluetooth] [--ble-bridge] [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
-          "[--phone-display WxH@SCALE] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
+          "[--phone-display WxH@SCALE] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--serial SERIAL] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
           "[--scratch DIR] [--battery-socket PATH] [--torch-socket PATH] [--wifi-socket PATH] "
+          "[--avc-decoder] [--hevc-decoder] "
           "/guest/program [args...]\n");
   exit(2);
 }
@@ -103,6 +105,8 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--ble-bridge")) g_ble_bridge = true;
     else if (!strcmp(argv[i], "--android-bluetooth")) setenv("IDROID_BT_CONTROLLER", "panel", 1);
     else if (!strcmp(argv[i], "--usb-bluetooth")) setenv("IDROID_BT_CONTROLLER", "panel-usb", 1);
+    else if (!strcmp(argv[i], "--avc-decoder")) avc::requested |= avc::kAvc;
+    else if (!strcmp(argv[i], "--hevc-decoder")) avc::requested |= avc::kHevc;
     else if (!strcmp(argv[i], "--log") && i + 1 < argc) g_log_mask |= parse_log(argv[++i]);
     else if (!strcmp(argv[i], "-e") && i + 1 < argc && nenv < 62) envs[nenv++] = argv[++i];
     else if ((!strcmp(argv[i], "--guest-env") || !strcmp(argv[i], "--system-env")) && i + 1 < argc &&
@@ -154,6 +158,7 @@ int main(int argc, char** argv) {
     }
     else if (!strcmp(argv[i], "--torch-socket") && i + 1 < argc) torch_socket = argv[++i];
     else if (!strcmp(argv[i], "--wifi-socket") && i + 1 < argc) wifi_socket = argv[++i];
+    else if (!strcmp(argv[i], "--serial") && i + 1 < argc) iokit::set_serial(argv[++i]);
     else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {
       const int hz = atoi(argv[++i]);
       static char beat[40];
@@ -250,6 +255,7 @@ int main(int argc, char** argv) {
   }
   cpu_topo::init();
   shm::init();
+  trap::init_ino_cache();  
   iokit::init_panel_power();
   battery::init();
   sensors::init();

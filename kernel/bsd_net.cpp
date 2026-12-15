@@ -83,7 +83,10 @@ Sys open_route_socket(int type) {
   return Sys::ok(fd);
 }
 
-constexpr int kInertBits = 1024;
+
+
+
+constexpr int kInertBits = 65536;
 constexpr uint32_t kNstatCtlId = 2;
 std::atomic<uint64_t> g_inert_ctl[kInertBits / 64];
 
@@ -1250,6 +1253,7 @@ Sys open_socket(int domain, int type, int protocol) {
     if (keep < 0) { close(pair[0]); return Sys::fail(d::EMFILE_); }
     set_inert_ctl(pair[0], true);
     ctl_register(pair[0], keep);
+    kevent::socket_waiting(pair[0]);
     return Sys::ok(pair[0]);
   }
   ILOG(kMissing, "socket domain %d type %d protocol %d (%s)", domain, type, protocol, g_exe_path);
@@ -1516,18 +1520,26 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   if (level == IPPROTO_IP && (opt == kRecvDst || opt == kRecvIf || opt == kPktInfo))
     return ip_receive_option(fd, a, get);
   const bool out_if = get && level == IPPROTO_IP && opt == kIpOutIf;
+  const int darwin_level = level, darwin_opt = opt;
   bool nosigpipe = false;
   bool policy = false;
   bool uuid_policy = false;
   bool bytes_policy = false;
   bool is_timeval = false;
-  if (level == 0xffff) {
+  bool known = true;
+  if (out_if) {
+  } else if (level == 0xffff) {
+    
+    constexpr int kSoAcceptConn = 0x0002;
     constexpr int kSoReuseAddr = 0x0004;
     constexpr int kSoKeepAlive = 0x0008;
+    constexpr int kSoDontRoute = 0x0010;
     constexpr int kSoBroadcast = 0x0020;
     constexpr int kSoLinger = 0x0080;
     constexpr int kSoOobInline = 0x0100;
     constexpr int kSoReusePort = 0x0200;
+    constexpr int kSoTimestamp = 0x0400;
+    constexpr int kSoTimestampMonotonic = 0x0800;
     constexpr int kSoSndBuf = 0x1001;
     constexpr int kSoRcvBuf = 0x1002;
     constexpr int kSoSndLowat = 0x1003;
@@ -1559,8 +1571,10 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
     constexpr int kSoNoApnFallbk = 0x20000;
     level = SOL_SOCKET;
     switch (opt) {
+      case kSoAcceptConn: opt = SO_ACCEPTCONN; break;
       case kSoReuseAddr: opt = SO_REUSEADDR; break;
       case kSoKeepAlive: opt = SO_KEEPALIVE; break;
+      case kSoDontRoute: opt = SO_DONTROUTE; break;
       case kSoBroadcast: opt = SO_BROADCAST; break;
       case kSoLinger: case kSoLingerSec: return socket_linger(fd, a, get, opt == kSoLinger);
       case kSoOobInline: opt = SO_OOBINLINE; break;
@@ -1581,6 +1595,8 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
         if (!get) return Sys::ok();
         nosigpipe = true;
         break;
+      case kSoTimestamp:
+      case kSoTimestampMonotonic:
       case kSoNoAddrErr:
       case kSoRestrictions:
       case kSoTrafficClass:
@@ -1605,68 +1621,74 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case kSoNecpAttributes:
         bytes_policy = true;
         break;
-      default: return Sys::fail(d::ENOPROTOOPT_);
+      default: known = false; break;
     }
-  } else if (level == IPPROTO_IP && !out_if) {
+  } else if (level == IPPROTO_IP) {
     switch (opt) {
       case 3: opt = IP_TOS; break;
       case 4: opt = IP_TTL; break;
-      case 9:
-      case 12:
-      case 13: {
-        int native = opt == 9 ? IP_MULTICAST_IF : opt == 12 ? IP_ADD_MEMBERSHIP : IP_DROP_MEMBERSHIP;
-        if (get) {
-          if (opt != 9) return Sys::fail(d::ENOPROTOOPT_);
-          opt = native;
-          break;
-        }
-        if (a[4] == sizeof(ip_mreqn)) {
-          ip_mreqn req{};
-          if (!vm::range_in_guest(a[3], sizeof req)) return Sys::fail(d::EFAULT_);
-          memcpy(&req, gp<void>(a[3]), sizeof req);
-          if (req.imr_ifindex) {
-            req.imr_ifindex = net_host_index(req.imr_ifindex);
-            if (!req.imr_ifindex) return Sys::fail(d::ENXIO_);
-          }
-          return host(setsockopt(fd, level, native, &req, sizeof req));
-        }
-        if (a[4] != (opt == 9 ? sizeof(in_addr) : sizeof(ip_mreq))) return Sys::fail(d::EINVAL_);
-        opt = native;
+      case 25: case 28:  
+        if (!get) return Sys::ok();
+        policy = true;
         break;
-      }
-      case 10:
-      case 11:
-        if (!get && a[4] != 1 && a[4] != sizeof(int)) return Sys::fail(d::EINVAL_);
-        opt = opt == 10 ? IP_MULTICAST_TTL : IP_MULTICAST_LOOP;
-        break;
-      case kRecvTtl: opt = IP_RECVTTL; break;
-      default: return Sys::fail(d::ENOPROTOOPT_);
+      default: known = false; break;
     }
   } else if (level == IPPROTO_TCP) {
-    if (opt == 1) opt = TCP_NODELAY;
-    else if (opt == 0x106 || opt == 0x200 || opt == 0x201) {
-      int type;
-      socklen_t size = sizeof type;
-      if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size)) return Sys::fail(d::err(errno));
-      if (type != SOCK_STREAM) return Sys::fail(d::EINVAL_);
-      if (opt != 0x201) {
-        if (!get) return Sys::fail(d::ENOPROTOOPT_);
-        return tcp_info_option(fd, a, opt == 0x106);
+    switch (opt) {
+      case 1: opt = TCP_NODELAY; break;
+      case 2: opt = TCP_MAXSEG; break;
+      case 0x10: opt = TCP_KEEPIDLE; break;  
+      case 0x101: opt = TCP_KEEPINTVL; break;
+      case 0x102: opt = TCP_KEEPCNT; break;
+      case 0x106: case 0x200: case 0x201: {
+        int type;
+        socklen_t size = sizeof type;
+        if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size)) return Sys::fail(d::err(errno));
+        if (type != SOCK_STREAM) return Sys::fail(d::EINVAL_);
+        if (opt != 0x201) {
+          if (!get) return Sys::fail(d::ENOPROTOOPT_);
+          return tcp_info_option(fd, a, opt == 0x106);
+        }
+        
+        int value;
+        if (!get) {
+          if (a[4] < sizeof value) return Sys::fail(d::EINVAL_);
+          if (!copy_in(&value, a[3], sizeof value)) return Sys::fail(d::EFAULT_);
+          if (value < 0) return Sys::fail(d::EINVAL_);
+          return host(setsockopt(fd, level, TCP_NOTSENT_LOWAT, &value, sizeof value));
+        }
+        size = sizeof value;
+        if (getsockopt(fd, level, TCP_NOTSENT_LOWAT, &value, &size)) return Sys::fail(d::err(errno));
+        return option_result(a, value);
       }
-      int value;
-      if (!get) {
-        if (a[4] < sizeof value) return Sys::fail(d::EINVAL_);
-        if (!copy_in(&value, a[3], sizeof value)) return Sys::fail(d::EFAULT_);
-        if (value < 0) return Sys::fail(d::EINVAL_);
-        return host(setsockopt(fd, level, TCP_NOTSENT_LOWAT, &value, sizeof value));
-      }
-      size = sizeof value;
-      if (getsockopt(fd, level, TCP_NOTSENT_LOWAT, &value, &size)) return Sys::fail(d::err(errno));
-      return option_result(a, value);
-    } else return Sys::fail(d::ENOPROTOOPT_);
-  } else if (level == IPPROTO_IPV6 && opt == 27) {
-    opt = IPV6_V6ONLY;
-  } else if (!out_if) {
+      
+      
+      case 4: case 8: case 0x20: case 0x80: case 0x100: case 0x103: case 0x104: case 0x105:
+        if (!get) return Sys::ok();
+        policy = true;
+        break;
+      default: known = false; break;
+    }
+  } else if (level == IPPROTO_IPV6) {
+    switch (opt) {
+      case 4: opt = IPV6_UNICAST_HOPS; break;
+      case 27: opt = IPV6_V6ONLY; break;
+      case 36: opt = IPV6_TCLASS; break;
+      case 62: case 125:  
+        if (!get) return Sys::ok();
+        policy = true;
+        break;
+      default: known = false; break;
+    }
+  } else {
+    known = false;
+  }
+  if (!known) {
+    
+    
+    
+    ILOG(kMissing, "%ssockopt fd %d level %#x option %#x: refused", get ? "get" : "set", fd, darwin_level,
+         darwin_opt);
     return Sys::fail(d::ENOPROTOOPT_);
   }
   if (uuid_policy) {
@@ -1841,9 +1863,34 @@ void stop_unused_route_watch() {
   g_route_source = -1;
 }
 
+
+
+
+
+constexpr uint64_t kRouteGraceTicks = 15ull * commpage::kFrequency;
+uint64_t g_route_last_up = 0;      
+uint32_t g_route_last_source = 0;  
+bool g_route_seen_up = false;      
+
 void refresh_route() {
-  const uint32_t source = net_ipv4_source();
-  const bool up = source != 0;
+  uint32_t source = net_ipv4_source();
+  const uint64_t now = commpage::absolute_time();
+  bool up = source != 0;
+  if (up) {
+    g_route_seen_up = true;
+    g_route_last_up = now;
+    g_route_last_source = source;
+  } else if (g_route_seen_up) {
+    const bool recent = now >= g_route_last_up && now - g_route_last_up < kRouteGraceTicks;
+    ILOG(kMissing, "necp: no IPv4 route%s", recent ? ", seen recently: still up" : "");
+    if (recent) {
+      up = true;
+      source = g_route_last_source;
+    } else {
+      g_route_seen_up = false;
+      g_route_last_source = 0;
+    }
+  }
   for (auto& desc : g_necp) {
     auto& state = *desc.state;
     shm::Hold hold(state.lock);
@@ -2249,6 +2296,18 @@ Sys net_ctl_write(int fd, const void* buf, size_t len) {
   return Sys::fail(d::EBADF_);
 }
 
+bool net_is_internal_fd(int fd) {
+  if (fd < 0) return false;
+  {
+    std::lock_guard<std::mutex> lock(g_necp_lock);
+    if (fd == g_route_source) return true;
+  }
+  std::lock_guard<std::mutex> lock(g_ctl_lock);
+  for (const auto& s : g_ctl_sockets)
+    if (s.peer == fd) return true;
+  return false;
+}
+
 void net_fd_closed(int fd) {
   set_inert_ctl(fd, false);
   ctl_close(fd);
@@ -2481,7 +2540,8 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
           memcpy(&ctl_id, gp<uint8_t>(a[1]) + 4, 4);
           ctl_connect(fd, ctl_id);
         }
-        *out = Sys::ok();
+        kevent::socket_connecting(fd);
+        *out = Sys::ok();  
       } else if (e) *out = Sys::fail(e);
       else {
         bool done = false;
@@ -2548,6 +2608,38 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         return true;
       }
       *out = socket_message(fd, a[1], message_flags(a[2]), recv);
+      return true;
+    }
+    case B_recvmsg_x: case B_sendmsg_x: {
+      
+      
+      
+      constexpr uint64_t kSize = 56;
+      const bool receive = n == B_recvmsg_x;
+      if (!receive && torch::is_inherited_writable(fd)) {
+        *out = Sys::fail(d::EPERM_);
+        return true;
+      }
+      uint64_t count = std::min<uint64_t>(a[2], 256);
+      if (!count || !vm::range_in_guest(a[1], count * kSize)) {
+        *out = Sys::fail(count ? d::EFAULT_ : d::EINVAL_);
+        return true;
+      }
+      int flags = message_flags(a[3]);
+      uint64_t done = 0;
+      for (; done < count; ++done) {
+        uint64_t m = a[1] + done * kSize;
+        Sys r = socket_message(fd, m, done ? flags | MSG_DONTWAIT : flags, receive);
+        if (r.err) {
+          if (!done) *out = r;
+          break;
+        }
+        if (!copy_out(m + 48, &r.v0, sizeof r.v0)) {
+          if (!done) *out = Sys::fail(d::EFAULT_);
+          break;
+        }
+      }
+      if (done) *out = Sys::ok(done);
       return true;
     }
     case B_listen:

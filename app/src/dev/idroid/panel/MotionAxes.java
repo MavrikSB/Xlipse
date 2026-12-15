@@ -10,6 +10,11 @@ final class MotionAxes {
 
     private MotionAxes() { }
 
+    static int portraitRotation(int physicalWidth, int physicalHeight) {
+        return physicalWidth > physicalHeight ? ROTATION_270 : ROTATION_0;
+    }
+
+    
     static float remapX(int rotation, float x, float y) {
         switch (rotation) {
             case ROTATION_90:  return -y;

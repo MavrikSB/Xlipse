@@ -57,7 +57,7 @@ final class FirmwareInstall {
     }
 
     static File staging(Context c) {
-        return new File(Kernel.home(c), "root.new");
+        return FirmwareStaging.dir(Kernel.home(c));
     }
 
     static String stepName() {
@@ -141,6 +141,7 @@ final class FirmwareInstall {
                 return false;
             }
             if (exit != 0 || !finished) throw new IOException(lastError != null ? lastError : "fwprep exited with " + exit);
+            AndroidFolder.stop(device);
             if (root.exists() && !deleteTree(root)) throw new IOException("cannot remove the old " + root);
             if (!staging.renameTo(root)) throw new IOException("cannot rename " + staging);
             status.done = total();

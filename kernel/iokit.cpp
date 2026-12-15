@@ -21,6 +21,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <new>
@@ -40,6 +41,7 @@
 #include "object_list.h"
 #include "path.h"
 #include "proc.h"
+#include "scaler.h"
 #include "shm.h"
 #include "signals.h"
 #include "vm.h"
@@ -468,6 +470,8 @@ int g_carplay_touch = -1;
 int g_battery = -1;
 std::atomic<bool> g_loaded{false};
 Lock g_load_lock;
+char g_serial_override[64];
+std::string g_default_serial;
 
 int add_node(const Value& v, int parent) {
   int idx = static_cast<int>(g_nodes.size());
@@ -968,6 +972,75 @@ void size_disk() {
   }
 }
 
+
+
+
+
+
+void configure_platform() {
+  int platform = -1;
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    if (g_nodes[i].cls == "AppleARMPE" || conforms(g_nodes[i], "IOPlatformExpert")) {
+      platform = static_cast<int>(i);
+      break;
+    }
+  }
+  if (platform < 0 && g_dt_root < 0) return;
+
+  if (g_default_serial.empty()) {
+    if (g_dt_root >= 0) {
+      if (const Value* v = g_nodes[g_dt_root].props.get("serial-number"); v && !v->s.empty()) {
+        std::string s = v->s;
+        while (!s.empty() && s.back() == 0) s.pop_back();
+        if (!s.empty()) g_default_serial = std::move(s);
+      }
+    }
+    if (g_default_serial.empty() && platform >= 0) {
+      if (const Value* v = g_nodes[platform].props.get("IOPlatformSerialNumber"); v && !v->s.empty())
+        g_default_serial = v->s;
+    }
+    if (g_default_serial.empty()) g_default_serial = "F2LXJ0NN0D27";
+  }
+
+  const std::string serial = g_serial_override[0] ? std::string(g_serial_override) : g_default_serial;
+  Value serial_str;
+  serial_str.t = Value::kString;
+  serial_str.s = serial;
+  Value serial_data;
+  serial_data.t = Value::kData;
+  serial_data.s = serial;
+  serial_data.s.push_back('\0');
+
+  if (platform >= 0) {
+    if (g_nodes[platform].cls == "AppleARMPE") {
+      g_nodes[platform].chain = {"AppleARMPE", "IODTPlatformExpert", "IOPlatformExpert",
+                                 "IOService", "IORegistryEntry", "OSObject"};
+      if (g_dt_root < 0)
+        g_nodes[platform].chain.insert(g_nodes[platform].chain.begin() + 3, "IOPlatformExpertDevice");
+    } else if (g_dt_root < 0 && !conforms(g_nodes[platform], "IOPlatformExpertDevice")) {
+      g_nodes[platform].chain.push_back("IOPlatformExpertDevice");
+    }
+    set_prop(g_nodes[platform].props, "IOPlatformSerialNumber", serial_str);
+    set_prop(g_nodes[platform].props, "serial-number", serial_data);
+  }
+
+  if (g_dt_root >= 0) {
+    Node& dt = g_nodes[g_dt_root];
+    dt.cls = "IOPlatformExpertDevice";
+    dt.chain = {"IOPlatformExpertDevice", "IOService", "IORegistryEntry", "OSObject"};
+    dt.planes |= 1;  
+    set_prop(dt.props, "IOPlatformSerialNumber", serial_str);
+    set_prop(dt.props, "serial-number", serial_data);
+    if (platform >= 0) {
+      for (const char* k : {"IOPlatformUUID", "model", "compatible"}) {
+        if (!dt.props.get(k)) {
+          if (const Value* v = g_nodes[platform].props.get(k)) set_prop(dt.props, k, *v);
+        }
+      }
+    }
+  }
+}
+
 void load() {
   if (g_loaded.load(std::memory_order_acquire)) return;
   Hold hold(g_load_lock);
@@ -1001,6 +1074,7 @@ void load() {
     }
   }
   sync_display_timing();
+  configure_platform();
   size_disk();
   add_virtual_services();
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
@@ -1091,6 +1165,12 @@ bool conforms(const Node& n, const std::string& cls) {
 }
 
 int plane_bit(const std::string& plane) { return plane == "IODeviceTree" ? 2 : 1; }
+
+int registered_plane_bit(const std::string& plane) {
+  if (plane == "IOService") return 1;
+  if (plane == "IODeviceTree") return 2;
+  return 0;
+}
 
 std::vector<int> children_in(int i, int bit) {
   std::vector<int> r;
@@ -1426,6 +1506,9 @@ void present(uint32_t swap_id, uint32_t surface_id, bool by_host = false, bool* 
   hostlink::set_scanout(front_lock, front_unlock);
   const uint64_t period_ns = hostlink::g_refresh_hz > 0 ? 1000000000ull / hostlink::g_refresh_hz : 0;
   const bool on_host = by_host && gpu::present_surface(surface_id, copied, since_ns, period_ns);
+  
+  
+  if (!by_host && g_front_on_host.load()) gpu::present_surface(0);
   g_front_on_host.store(on_host);
   if (!on_host) hostlink::changed();
 }
@@ -1434,14 +1517,140 @@ struct SwapEvent {
   uint64_t name;
   uint64_t value;
 };
+
+
+struct SwapLayer {
+  uint32_t surface;
+  uint32_t src[4], dst[4];
+  
+  
+  std::shared_ptr<void> held;
+  bool ycbcr = false;  
+};
 struct Swap {
   uint32_t id = 0;
   uint32_t surface = 0;
+  std::vector<SwapLayer> layers;  
   std::vector<SwapEvent> waits, signals;
   uint64_t queued_ns = 0;
   bool blank = false;
+  bool held = false;
 };
 constexpr uint32_t kSwapWaitMs = 1000;
+
+
+
+
+
+
+
+
+class Composer {
+ public:
+  
+  
+  
+  static bool composes(const Swap& swap) {
+    for (const SwapLayer& l : swap.layers)
+      if (l.ycbcr) return true;
+    return false;
+  }
+
+  
+  uint32_t shown(const Swap& swap) {
+    if (!composes(swap)) return swap.surface;
+    std::lock_guard<std::mutex> hold(lock_);
+    if (pid_ != getpid()) {  
+      pid_ = getpid();
+      for (Target& t : targets_) t = {};
+    }
+    Target& t = targets_[next_];
+    if (!t.id && !make(&t)) return swap.surface;
+    next_ = (next_ + 1) % kTargets;
+    iosurface::cpu_writes(t.id);
+    bool first = true;
+    for (const SwapLayer& l : swap.layers) {
+      iosurface::Props lp;
+      void* base;
+      if (!iosurface::hold(l.surface, &lp, &base)) continue;
+      if (!scaler::knows(lp)) {
+        ILOG(kMissing, "framebuffer: swap %u layer surface %u of format %#x is not shown", swap.id, l.surface,
+             lp.pixel_format);
+        iosurface::unhold(l.surface);
+        continue;
+      }
+      scaler::Rect from{float(l.src[0]), float(l.src[1]), float(l.src[2]), float(l.src[3])};
+      if (!l.src[2] || !l.src[3]) from = {0, 0, float(lp.width), float(lp.height)};
+      from.w = std::min(from.w, float(lp.width) - from.x), from.h = std::min(from.h, float(lp.height) - from.y);
+      scaler::Box to{l.dst[0], l.dst[1], l.dst[2], l.dst[3]};
+      if (!to.w || !to.h) to = {0, 0, uint32_t(t.p.width), uint32_t(t.p.height)};
+      if (from.w > 0 && from.h > 0 && to.x < t.p.width && to.y < t.p.height) {
+        to.w = std::min<uint32_t>(to.w, uint32_t(t.p.width) - to.x);
+        to.h = std::min<uint32_t>(to.h, uint32_t(t.p.height) - to.y);
+        iosurface::cpu_reads(l.surface);
+        
+        
+        if (first) black_around(t, to);
+        scaler::copy(lp, static_cast<const uint8_t*>(base), from, t.p, t.base, to, 0, !first);
+        first = false;
+      }
+      iosurface::unhold(l.surface);
+    }
+    if (first) black_around(t, {0, 0, 0, 0});  
+    return t.id;
+  }
+
+ private:
+  static constexpr int kTargets = 3;
+  struct Target {
+    uint32_t id = 0;
+    iosurface::Props p{};
+    uint8_t* base = nullptr;
+  };
+
+  
+  static void black_around(const Target& t, scaler::Box inside) {
+    const uint64_t row = t.p.width * 4;
+    for (uint32_t y = 0; y < t.p.height; ++y) {
+      uint8_t* r = t.base + t.p.offset + y * t.p.bytes_per_row;
+      if (y < inside.y || y >= inside.y + inside.h || !inside.w) {
+        memset(r, 0, row);
+        continue;
+      }
+      memset(r, 0, uint64_t(inside.x) * 4);
+      memset(r + uint64_t(inside.x + inside.w) * 4, 0, row - uint64_t(inside.x + inside.w) * 4);
+    }
+  }
+
+  static bool make(Target* t) {
+    iosurface::Props p{};
+    p.width = kPanelWidth, p.height = kPanelHeight;
+    p.pixel_format = 0x42475241;  
+    p.bytes_per_element = 4, p.element_width = 1, p.element_height = 1;
+    std::vector<uint64_t> out;
+    std::vector<uint8_t> reply;
+    if (iosurface::method(0, {}, std::string(), &p, out, reply) || reply.size() < 0x1c) {
+      ILOG(kMissing, "framebuffer: no surface to put a swap's layers together in");
+      return false;
+    }
+    uint32_t id;
+    memcpy(&id, reply.data() + 0x18, 4);
+    void* base;
+    if (!iosurface::hold(id, &t->p, &base)) return false;
+    if (!scaler::knows(t->p)) {  
+      iosurface::unhold(id);
+      return false;
+    }
+    t->id = id, t->base = static_cast<uint8_t*>(base);
+    return true;
+  }
+
+  std::mutex lock_;
+  int pid_ = 0;
+  int next_ = 0;
+  Target targets_[kTargets];
+};
+Composer g_composer;
 
 std::mutex g_swaps_lock;
 std::condition_variable g_swaps_changed;
@@ -1509,8 +1718,21 @@ void* show_swaps(void*) {
         ILOG(kMissing, "framebuffer: swap %u is shown before its event %llu reached %llu", swap.id,
              (unsigned long long)e.name, (unsigned long long)e.value);
     bool copied = false;
-    if (swap.surface) present(swap.id, swap.surface, true, &copied, swap.queued_ns);
-    if (log_on(Log::kFrames)) frames_note(taken_ms, swap.queued_ns / 1000000);
+    
+    
+    
+    const bool composed = Composer::composes(swap);
+    if (composed) {
+      for (const SwapEvent& e : shown) gpu::event_signal(e.name, e.value);
+      shown.clear();
+    }
+    
+    
+    if (uint32_t shown = g_composer.shown(swap)) present(swap.id, shown, !composed, &copied, swap.queued_ns);
+    if (swap.held) iosurface::unhold(swap.surface);
+    copied = copied || composed;
+    if (trace_frames) frames_note(taken_ms, swap.queued_ns / 1000000);
+    
     for (const SwapEvent& e : shown) gpu::event_signal(e.name, e.value);
     shown = std::move(swap.signals);
     if (copied) {
@@ -1542,7 +1764,7 @@ void swap_end(Swap swap) {
   if (g_swaps_pid != getpid()) {
     if (swap.waits.empty() && swap.signals.empty()) {
       hold.unlock();
-      if (swap.surface) present(swap.id, swap.surface);
+      if (uint32_t shown = g_composer.shown(swap)) present(swap.id, shown);
       return;
     }
     g_swaps.clear();
@@ -1550,7 +1772,7 @@ void swap_end(Swap swap) {
     if (create_host_thread(&thread, nullptr, show_swaps, nullptr) != 0) {
       logf("ikernel: no thread for the display's swaps (errno %d)", errno);
       hold.unlock();
-      if (swap.surface) present(swap.id, swap.surface);
+      if (uint32_t shown = g_composer.shown(swap)) present(swap.id, shown);
       return;
     }
     pthread_detach(thread);
@@ -1567,16 +1789,11 @@ uint64_t g_cursor_hash = 0;
 uint32_t g_cursor_hash_w = 0;
 uint32_t g_cursor_hash_h = 0;
 
-void update_cursor_layer(const std::string& inband, const uint32_t ids[5]) {
+void update_cursor_layer(const std::string& inband, uint32_t sid) {
   const uint32_t panel_w = static_cast<uint32_t>(kPanelWidth);
   const uint32_t panel_h = static_cast<uint32_t>(kPanelHeight);
-  if (inband.size() < 0x150) return;
-  uint32_t active_mask = 0;
-  memcpy(&active_mask, inband.data() + 0x14c, sizeof active_mask);
-  const uint32_t sid = ids[2];
   int32_t dst[4] = {};
   memcpy(dst, inband.data() + 0x11c, sizeof dst);
-  if (!(active_mask & 2u)) return;
   if (!sid || dst[2] <= 0 || dst[3] <= 0) {
     hostlink::cursor_pos(0, 0, 0, 0, panel_w, panel_h, false);
     return;
@@ -1636,15 +1853,19 @@ void reset_after_fork() {
   new (&g_load_lock) Lock();
   if (!g_loaded.load(std::memory_order_relaxed)) {
     new (&g_nodes) std::vector<Node>();
+    new (&g_default_serial) std::string();
     g_dt_root = g_battery = -1;
   }
   new (&g_swaps_lock) std::mutex();
   new (&g_swaps_changed) std::condition_variable();
-  g_swaps.clear();
+  
+  new (&g_swaps) std::deque<Swap>();
   g_swaps_pid = 0;
   g_cursor_hash = 0;
   g_cursor_hash_w = 0;
   g_cursor_hash_h = 0;
+  
+  new (&g_composer) Composer();
 }
 
 namespace {
@@ -2917,8 +3138,34 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       }
       const Value* v = nullptr;
       Value snapshot;
-      for (int c = node; c >= 0 && !v; c = (options & 2) ? g_nodes[c].parent : -1)
-        v = node_properties(c, snapshot).get(nm.c_str());
+      if (options & 2) {
+        for (int c = node; c >= 0 && !v; c = g_nodes[c].parent)
+          v = node_properties(c, snapshot).get(nm.c_str());
+      } else if (options & 1) {
+        v = node_properties(node, snapshot).get(nm.c_str());
+        const int bit = registered_plane_bit(plane);
+        if (!v && bit && (g_nodes[node].planes & bit)) {
+          std::vector<uint8_t> visited(g_nodes.size(), 0);
+          std::deque<int> q;
+          q.push_back(node);
+          visited[static_cast<size_t>(node)] = 1;
+          while (!q.empty() && !v) {
+            int c = q.front();
+            q.pop_front();
+            for (int ch : children_in(c, bit)) {
+              if (visited[static_cast<size_t>(ch)]) continue;
+              visited[static_cast<size_t>(ch)] = 1;
+              v = node_properties(ch, snapshot).get(nm.c_str());
+              if (v) break;
+              q.push_back(ch);
+            }
+          }
+        }
+      } else {
+        v = node_properties(node, snapshot).get(nm.c_str());
+      }
+      
+      
       if (log_on(Log::kMissing) &&
           (log_on(Log::kTrap) || !said_before(std::hash<std::string>()(nm) * 31 + static_cast<uint64_t>(node))))
         logf("IOKit property %s of %s: %s", nm.c_str(), g_nodes[node].name.c_str(), v ? "found" : "not found");
@@ -3313,6 +3560,9 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           obytes = so;
           inband_out = static_cast<uint32_t>(so.size());
         }
+      } else if (cls == "AppleM2ScalerCSCDriver" && !async) {
+        out.ret = scaler::method(selector, inband);
+        if (out.ret) return true;
       } else if (cls == "IOSurfaceRoot" && async) {
         ILOG(kMissing, "IOSurface async method %u: accepted", selector);
       } else if (cls == "IOSurfaceRoot") {
@@ -3397,10 +3647,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           oscal[1] = kPanelHeight;
         } else if (selector == 28 && scalar_out >= 1) {
           oscal[0] = kPanelPpi;
-        } else if (selector == 29 && inband_out >= 8) {
-          float mm[2] = {kPanelWidth * 25.4f / kPanelPpi, kPanelHeight * 25.4f / kPanelPpi};
-          memcpy(obytes.data(), mm, 8);
-        } else if (selector == 12 && !scalars.empty()) {
+        } else if (selector == 29 && inband_out >= 8) {  
+          const uint32_t ppi = kPanelPpi ? kPanelPpi : 227;
+          float area_in[2] = {static_cast<float>(kPanelHeight) / ppi,
+                              static_cast<float>(kPanelWidth) / ppi};
+          memcpy(obytes.data(), area_in, 8);
+        } else if (selector == 12 && !scalars.empty()) {  
           const bool on = scalars[0] != 0;
           g_panel_on->store(on, std::memory_order_release);
           hostlink::power(on);
@@ -3429,11 +3681,21 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           }
           uint32_t ids[5];
           memcpy(ids, inband.data() + 0x98, sizeof ids);
+          const bool mac = identity::mac();
+          constexpr uint32_t kCursorLayer = 1u << 1;
+          uint32_t active_mask = 0;
+          if (mac && inband.size() >= 0x150) {
+            memcpy(&active_mask, inband.data() + 0x14c, sizeof active_mask);
+          }
+          
+          
+          
+          const bool cursor_only = active_mask == kCursorLayer;
           Swap swap;
           swap.id = ids[0];
-          for (int l = 1; l <= 4 && !swap.surface; ++l) {
+          for (int l = 1; !cursor_only && l <= 4 && !swap.surface; ++l) {
             if (!ids[l]) continue;
-            if (identity::mac() && l == 2) continue;
+            if (mac && l == 2) continue;
             if (l > 1) {
               iosurface::Props lay;
               void* base = nullptr;
@@ -3449,6 +3711,24 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             }
             swap.surface = ids[l];
           }
+          
+          
+          if (!cursor_only && inband.size() >= 0x14c)
+            for (int l = 0; l < 4; ++l) {
+              if (!ids[l + 1]) continue;
+              if (mac && l == 1) continue;
+              SwapLayer layer{ids[l + 1], {}, {}, nullptr, false};
+              memcpy(layer.src, inband.data() + 0xac + 0x10 * l, 16);
+              memcpy(layer.dst, inband.data() + 0x10c + 0x10 * l, 16);
+              iosurface::Props lp;
+              void* base;
+              const uint32_t id = layer.surface;
+              if (iosurface::hold(id, &lp, &base)) {
+                layer.held = std::shared_ptr<void>(base, [id](void*) { iosurface::unhold(id); });
+                layer.ycbcr = lp.plane_count != 0 && scaler::knows(lp);
+              }
+              swap.layers.push_back(layer);
+            }
           if (inband.size() >= 0x2d0) {
             for (int slot = 0; slot < 5; ++slot) {
               uint32_t ports[2];
@@ -3461,8 +3741,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
               if (uint64_t name = swap_event_name(ports[1])) swap.signals.push_back({name, values[1]});
             }
           }
-          if (identity::mac()) update_cursor_layer(inband, ids);
-          if (!(identity::mac() && !swap.surface && swap.waits.empty() && swap.signals.empty())) {
+          if (active_mask & kCursorLayer) update_cursor_layer(inband, ids[2]);
+          if (!mac || swap.surface || Composer::composes(swap) || !swap.waits.empty() || !swap.signals.empty()) {
             swap_end(std::move(swap));
           }
         }
@@ -3597,6 +3877,16 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
   }
   (void)kIOReturnUnsupported;
   (void)kIOReturnNoDevice;
+}
+
+void set_serial(const char* serial) {
+  Hold hold(g_load_lock);
+  if (!serial || !serial[0]) {
+    g_serial_override[0] = '\0';
+  } else {
+    snprintf(g_serial_override, sizeof g_serial_override, "%s", serial);
+  }
+  if (g_loaded.load(std::memory_order_acquire)) configure_platform();
 }
 
 void init() { g_latest_motion = shm::make<LatestMotion>(); }

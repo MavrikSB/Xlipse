@@ -22,7 +22,6 @@ import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -54,7 +53,11 @@ public final class SetupActivity extends Activity {
     private ProgressBar progress;
     private TextView progressText, progressDetail;
     private String firmwareShape;
+    private boolean shownCleaning, shownStaging;
+    
     private boolean switching;
+    
+    private ImmersiveMode immersive;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -72,15 +75,6 @@ public final class SetupActivity extends Activity {
         root.setBackgroundColor(ui.bg);
         int pad = dp(24);
         root.setPadding(pad, dp(32), pad, dp(16));
-        
-        if (Build.VERSION.SDK_INT >= 35) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets safe = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                v.setPadding(pad + safe.left, dp(32) + safe.top, pad + safe.right, dp(16) + safe.bottom);
-                return insets;
-            });
-        }
 
         stepLabel = text(root, "", 13, GREY);
         title = text(root, "", 28, WHITE);
@@ -112,8 +106,12 @@ public final class SetupActivity extends Activity {
         bar.addView(next);
         root.addView(bar);
         setContentView(root);
+        
+        immersive = ImmersiveMode.attach(this, root);
 
         if (saved != null) step = Step.valueOf(saved.getString("step", Step.WELCOME.name()));
+        else if (DownloadService.cleaning())
+            step = getIntent().getBooleanExtra(FIRMWARE_STEP, false) ? Step.FIRMWARE : Step.DEVICE;
         else if (DownloadService.running() || getIntent().getBooleanExtra(FIRMWARE_STEP, false)) step = Step.FIRMWARE;
         else if (Kernel.hasFirmware(this) && Setup.phantom(this) == Setup.Phantom.ON) step = Step.BACKGROUND;
         else if (Setup.needsMacGuide(this)) step = Step.FIRST_BOOT;
@@ -129,13 +127,23 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        render();
+        if (immersive != null) immersive.apply();  
+        render();  
         main.post(tick);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (immersive == null) return;
+        if (hasFocus) immersive.apply();
+        else immersive.cancel();
     }
 
     @Override
     protected void onPause() {
         main.removeCallbacks(tick);
+        if (immersive != null) immersive.cancel();
         super.onPause();
     }
 
@@ -145,7 +153,11 @@ public final class SetupActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if (step == Step.FIRMWARE) {
+            if (shownCleaning != DownloadService.cleaning()
+                    || (!shownCleaning && DownloadService.running() && step != Step.FIRMWARE)
+                    || (!shownCleaning && step == Step.DEVICE && shownStaging != hasStaging())) {
+                render();
+            } else if (step == Step.FIRMWARE && !shownCleaning) {
                 if (!firmwareShape().equals(firmwareShape)) render();
                 else updateProgress();
             } else if (step == Step.BACKGROUND && ++ticks % 2 == 0) {
@@ -164,19 +176,26 @@ public final class SetupActivity extends Activity {
     private void render() {
         body.removeAllViews();
         progress = null;
+        
+        shownCleaning = DownloadService.cleaning();
+        if (DownloadService.running() && !shownCleaning) step = Step.FIRMWARE;
         java.util.List<Step> steps = steps();
         int n = steps.indexOf(step), of = steps.size() - 1;
         stepLabel.setText(n <= 0 ? "" : getString(R.string.setup_step, n, of));
         stepLabel.setVisibility(n <= 0 ? View.GONE : View.VISIBLE);
         back.setVisibility(n <= 0 ? View.INVISIBLE : View.VISIBLE);
+        back.setEnabled(!DownloadService.running());
         next.setText(R.string.next);
-        next.setEnabled(true);
+        next.setEnabled(!shownCleaning);
         next.setOnClickListener(v -> {
             java.util.List<Step> now = steps();
             int at = now.indexOf(step);
             if (at >= 0 && at + 1 < now.size()) go(now.get(at + 1));
         });
-        switch (step) {
+        if (shownCleaning) {
+            title.setText(words(getText(R.string.firmware_title)));
+            text(body, getText(R.string.staging_working), 16, WHITE);
+        } else switch (step) {
             case WELCOME: welcome(); break;
             case DEVICE: device(); break;
             case GPU: gpu(); break;
@@ -310,6 +329,7 @@ public final class SetupActivity extends Activity {
                 : storageLocal ? getString(R.string.device_storage_local, free, Setup.bytes(Setup.storageNeeded(this)))
                 : getString(R.string.device_storage_low, free, Setup.bytes(Setup.storageNeededLocal(this))),
                 storage ? GREEN : storageLocal ? AMBER : RED);
+        offerCleanup();
 
         if (!ok) {
             boolean onlySpace = missing == null && kernel && xclipse != null;
@@ -440,6 +460,10 @@ public final class SetupActivity extends Activity {
             case ON: item(R.string.phantom_item, getString(R.string.phantom_on), RED); break;
         }
         if (p == Setup.Phantom.ON) {
+            
+            text(body, getString(R.string.phantom_adb_verify, getString(R.string.phantom_did_adb)), 15, WHITE);
+            code("adb shell \"dumpsys activity settings | grep max_phantom_processes\"");
+            
             if (Build.VERSION.SDK_INT >= 33) {
                 if (!Setup.developerOptions(this)) {
                     text(body, getText(R.string.phantom_how_devoptions), 15, WHITE);
@@ -496,7 +520,25 @@ public final class SetupActivity extends Activity {
         return Kernel.hasFirmware(this) + "/" + FirmwareDownload.downloaded(this) + "/" + DownloadService.running()
                 + "/" + (s.phase == FirmwareDownload.Phase.FAILED) + "/" + DownloadService.installing()
                 + "/" + FirmwareInstall.status.phase + "/" + DownloadService.localRunning()
-                + "/" + (FirmwareDownload.have(this) == 0);
+                + "/" + (FirmwareDownload.have(this) == 0) + "/" + hasStaging();
+    }
+
+    private boolean hasStaging() {
+        return !DownloadService.running() && !Kernel.hasFirmware(this) && FirmwareStaging.exists(Kernel.home(this));
+    }
+
+    private void offerCleanup() {
+        shownStaging = hasStaging();
+        if (!shownStaging) return;
+        Device device = Device.current(this);
+        button(body, getString(R.string.staging_clean), v -> new android.app.AlertDialog.Builder(this)
+                .setTitle(getString(R.string.staging_title, device.name))
+                .setMessage(R.string.staging_detail)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.staging_clean, (dialog, which) -> {
+                    if (device == Device.current(this) && hasStaging()) DownloadService.clean(this, device);
+                    else render();
+                }).show());
     }
 
     static String installStep(android.content.Context c) {
@@ -522,6 +564,7 @@ public final class SetupActivity extends Activity {
         String total = Setup.bytes(FirmwareDownload.total(this));
         Device device = Device.current(this);
         text(body, getString(R.string.firmware_body, device.version, device.build, device.name, total, device.system), 16, WHITE);
+        offerCleanup();
         if (DownloadService.localRunning()) {
             text(body, getString(R.string.local_install), 15, WHITE);
             progress = ui.progress(body, dp(20));
@@ -542,7 +585,8 @@ public final class SetupActivity extends Activity {
             });
             text(body, getString(R.string.local_hint), 14, GREY);
         }
-        if (FirmwareDownload.downloaded(this)) {
+        if (DownloadService.installing() || FirmwareDownload.downloaded(this)) {
+            
             item(R.string.firmware_title, getString(R.string.firmware_downloaded), GREEN);
             text(body, getString(R.string.install_body), 15, WHITE);
             if (DownloadService.installing() || DownloadService.running()) {
@@ -557,7 +601,7 @@ public final class SetupActivity extends Activity {
                     main.postDelayed(this::render, 100);
                 });
                 button(body, getString(R.string.firmware_delete), v -> {
-                    FirmwareDownload.delete(this);
+                    if (!DownloadService.running()) FirmwareDownload.delete(this);
                     render();
                 });
             }
@@ -596,7 +640,7 @@ public final class SetupActivity extends Activity {
     }
 
     private void cancelDownload() {
-        new android.app.AlertDialog.Builder(this)
+        Dialogs.danger(Dialogs.builder(this)
                 .setTitle(getString(R.string.firmware_cancel))
                 .setMessage(getString(R.string.firmware_cancel_detail, Setup.bytes(FirmwareDownload.have(this))))
                 .setNegativeButton(android.R.string.cancel, null)
@@ -604,7 +648,7 @@ public final class SetupActivity extends Activity {
                     if (!DownloadService.running()) FirmwareDownload.delete(this);
                     render();
                 })
-                .show();
+                .show());
     }
 
     @Override
@@ -621,7 +665,7 @@ public final class SetupActivity extends Activity {
 
     private void updateProgress() {
         if (progress == null) return;
-        if (FirmwareDownload.downloaded(this) || DownloadService.localRunning()) {
+        if (DownloadService.installing() || FirmwareDownload.downloaded(this) || DownloadService.localRunning()) {
             FirmwareInstall.Status i = FirmwareInstall.status;
             boolean on = DownloadService.installing();
             int permille = on ? (int) (i.done * 1000 / FirmwareInstall.total()) : 0;

@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 
 public final class InstallActivity extends Activity {
     private static final int PICK_IPA = 0x4950;
@@ -117,8 +118,11 @@ public final class InstallActivity extends Activity {
                 if (stream instanceof Uri) out.add((Uri) stream);
             } else {
                 ArrayList<?> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                
+                LinkedHashSet<Uri> unique = new LinkedHashSet<>();
                 if (streams != null) for (Object stream : streams)
-                    if (stream instanceof Uri) out.add((Uri) stream);
+                    if (stream instanceof Uri) unique.add((Uri) stream);
+                out.addAll(unique);
             }
         }
         return out;

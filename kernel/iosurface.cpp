@@ -654,10 +654,11 @@ void compress_normalize(Props& p) {
     p.element_height = 1;
   };
   switch (p.pixel_format) {
-    case 0x26424741: clear_compressed_single(0x42475241, 4); break;
-    case 0x26526841: clear_compressed_single(0x52476841, 8); break;
-    case 0x26773372: clear_compressed_single(0x77333072, 4); break;
-    case 0x26623338: {
+    case 0x26424741: clear_compressed_single(0x42475241, 4); break;  
+    case 0x26526841: clear_compressed_single(0x52476841, 8); break;  
+    case 0x26773372: clear_compressed_single(0x77333072, 4); break;  
+    case 0x26323068: clear_compressed_single(0x32433068, 4); break;  
+    case 0x26623338: {  
       p.pixel_format = 0x62336138;
       p.alloc_size = 0;
       p.bytes_per_row = 0;
@@ -1170,6 +1171,13 @@ bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, ui
 void cpu_reads(uint32_t id) {
   Local l;
   if (local(id, &l) && word(l, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, true);
+}
+
+void cpu_writes(uint32_t id) {
+  Local l;
+  if (!local(id, &l)) return;
+  if (word(l, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, false);
+  word(l, kStSeed)->fetch_add(1);
 }
 
 namespace {

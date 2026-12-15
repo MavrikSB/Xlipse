@@ -31,7 +31,29 @@ class FrameHint {
   using NotifyWorkloadIncrease = int (*)(void* session, bool cpu, bool gpu, const char* debug_name);
 
  public:
-  enum class ThreadKind { kWindow, kFrame, kHost, kLibrary };
+  
+  
+  
+  enum class ThreadKind { kWindow, kFrame, kVgpu, kHost, kLibrary };
+
+  
+  static ThreadKind classify_comm(const char* comm) {
+    const auto matches_worker = [comm](const char* prefix, size_t length) {
+      return strncmp(comm, prefix, length) == 0 &&
+             (comm[length] == '-' || comm[length] == '\n' || comm[length] == '\0');
+    };
+    if (strncmp(comm, "reims-vgpu.wind", 15) == 0) return ThreadKind::kWindow;
+    if (strncmp(comm, "m2v-submit", 10) == 0 || strncmp(comm, "m2v-complete", 12) == 0 ||
+        strncmp(comm, "gpu-service", 11) == 0 || strncmp(comm, "display-link", 12) == 0)
+      return ThreadKind::kFrame;
+    if (strncmp(comm, "rvg-control", 11) == 0 || strncmp(comm, "rvg-refresh", 11) == 0 ||
+        strncmp(comm, "rvg-ring0-", 10) == 0 || matches_worker("rvg-queue", 9) ||
+        matches_worker("rvg-lane", 8) || strncmp(comm, "rvg-surfaces-", 13) == 0)
+      return ThreadKind::kVgpu;
+    if (strncmp(comm, "reims-vgpu", 10) == 0 || strncmp(comm, "rvg-", 4) == 0)
+      return ThreadKind::kLibrary;
+    return ThreadKind::kHost;
+  }
 
   struct Seams {
     std::vector<int32_t> (*threads)() = nullptr;
@@ -136,12 +158,7 @@ class FrameHint {
   static ThreadKind thread_kind(int32_t tid) {
     char comm[64] = {};
     if (!thread_comm(tid, comm)) return ThreadKind::kHost;
-    if (strncmp(comm, "reims-vgpu.wind", 15) == 0) return ThreadKind::kWindow;
-    if (strncmp(comm, "m2v-submit", 10) == 0 || strncmp(comm, "m2v-complete", 12) == 0 ||
-        strncmp(comm, "gpu-service", 11) == 0 || strncmp(comm, "display-link", 12) == 0)
-      return ThreadKind::kFrame;
-    if (strncmp(comm, "reims-vgpu", 10) == 0) return ThreadKind::kLibrary;
-    return ThreadKind::kHost;
+    return classify_comm(comm);
   }
 
   bool load() {
@@ -195,11 +212,15 @@ class FrameHint {
     return tids;
   }
 
-  void preferred(std::vector<int32_t>& chosen) {
-    for (auto* v : {&scratch_held_window_, &scratch_fresh_window_, &scratch_held_frame_, &scratch_fresh_frame_,
-                    &scratch_held_host_, &scratch_fresh_host_, &scratch_held_library_, &scratch_fresh_library_})
-      v->clear();
-    chosen.clear();
+  
+  
+  
+  
+  
+  std::vector<int32_t> preferred() const {
+    std::vector<int32_t> held_window, fresh_window, held_frame, fresh_frame, held_vgpu,
+        fresh_vgpu, held_host, fresh_host, held_library, fresh_library;
+    std::vector<int32_t> chosen;
     const int32_t self = seams_.self();
     for (int32_t tid : all_) {
       if (tid == self) {
@@ -210,23 +231,27 @@ class FrameHint {
       std::vector<int32_t>* list = nullptr;
       switch (seams_.thread_kind(tid)) {
         case ThreadKind::kWindow:
-          list = held ? &scratch_held_window_ : &scratch_fresh_window_;
+          list = held ? &held_window : &fresh_window;
           break;
         case ThreadKind::kFrame:
-          list = held ? &scratch_held_frame_ : &scratch_fresh_frame_;
+          list = held ? &held_frame : &fresh_frame;
+          break;
+        case ThreadKind::kVgpu:
+          list = held ? &held_vgpu : &fresh_vgpu;
           break;
         case ThreadKind::kLibrary:
-          list = held ? &scratch_held_library_ : &scratch_fresh_library_;
+          list = held ? &held_library : &fresh_library;
           break;
         case ThreadKind::kHost:
-          list = held ? &scratch_held_host_ : &scratch_fresh_host_;
+          list = held ? &held_host : &fresh_host;
           break;
       }
       list->push_back(tid);
     }
-    for (const auto* list : {&scratch_held_window_, &scratch_fresh_window_, &scratch_held_frame_, &scratch_fresh_frame_,
-                             &scratch_held_host_, &scratch_fresh_host_, &scratch_held_library_, &scratch_fresh_library_})
+    for (const auto* list : {&held_window, &fresh_window, &held_frame, &fresh_frame, &held_vgpu,
+                             &fresh_vgpu, &held_host, &fresh_host, &held_library, &fresh_library})
       chosen.insert(chosen.end(), list->begin(), list->end());
+    return chosen;
   }
 
   bool try_threads(const std::vector<int32_t>& want, size_t count) {
@@ -257,13 +282,13 @@ class FrameHint {
     size_t n = all_.size();
     scratch_ranked_.clear();
     if (n > kMaxSessionThreads) {
-      preferred(scratch_ranked_);
+      scratch_ranked_ = preferred();
       n = kMaxSessionThreads;
       if (try_threads(scratch_ranked_, n)) return;
     } else if (try_threads(all_, n)) return;
     const size_t first = n;
     if (n > 1) {
-      if (scratch_ranked_.empty()) preferred(scratch_ranked_);
+      if (scratch_ranked_.empty()) scratch_ranked_ = preferred();
       const size_t cap = platform_limit();
       while (n > 1) {
         n = cap && cap < n ? cap : (n + 1) / 2;

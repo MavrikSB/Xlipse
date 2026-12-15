@@ -178,10 +178,10 @@ final class GuestQuickActions {
         title.setPadding(dp(6), 0, dp(6), 0);
         box.addView(title);
         TextView net = new TextView(activity);
+        net.setGravity(Gravity.CENTER);
         net.setTextSize(13);
-        net.setTextColor(ui.textSecondary);
-        net.setCompoundDrawablePadding(dp(8));
-        net.setPadding(dp(6), dp(4), dp(6), dp(10));
+        net.setTextColor(ui.textPrimary);
+        net.setPadding(0, dp(2), 0, dp(8));
         box.addView(net);
         Runnable refresh = new Runnable() {
             public void run() {
@@ -225,9 +225,9 @@ final class GuestQuickActions {
         scroll.addView(box);
         dialog.setContentView(scroll);
         Window w = dialog.getWindow();
-        w.setBackgroundDrawable(fill(SURFACE, dp(24)));
-        w.setLayout(Math.min(dp(320), activity.getResources().getDisplayMetrics().widthPixels - dp(32)),
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        w.setBackgroundDrawable(ui.sheet(dp(28)));
+        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(20));
+        w.setLayout(dp(206), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
         dialog.show();
         updateButton();
     }
@@ -258,10 +258,10 @@ final class GuestQuickActions {
 
         HoldPower() {
             super(activity);
-            setOnClickListener(v -> new android.app.AlertDialog.Builder(activity)
+            setOnClickListener(v -> Dialogs.danger(Dialogs.builder(activity)
                     .setMessage(R.string.nav_confirm_restart)
                     .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.nav_restart, (d, which) -> restart()).show());
+                    .setPositiveButton(android.R.string.ok, (d, which) -> restart()).show()));
         }
 
         @Override public CharSequence getContentDescription() {

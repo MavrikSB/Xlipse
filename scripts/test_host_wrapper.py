@@ -19,6 +19,7 @@ EXPECTED_HOST_ORDER = [
     "pathtest",
     "credtest",
     "fdtest",
+    "procsignaltest",
     "waittest",
     "socktest",
     "stattest",

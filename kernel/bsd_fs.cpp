@@ -1026,8 +1026,18 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       if (d::is_macos_sealed_host_path(hp)) { *out = Sys::fail(d::EXDEV_); return true; }
       if (link(hp, hp2) == 0) *out = Sys::ok();
       else {
-        e = path::link_fallback(hp, hp2, errno);
-        *out = e ? Sys::fail(d::err(e)) : Sys::ok();
+        int le = errno;
+        e = path::link_fallback(hp, hp2, le);
+        if (e && (le == EACCES || le == EPERM || le == EXDEV || le == ENOSYS || le == EOPNOTSUPP)) {
+          struct stat lst;
+          if (::lstat(hp, &lst) == 0 && S_ISREG(lst.st_mode) && ::lstat(hp2, &lst) != 0 && errno == ENOENT)
+            e = clone_tree(hp, hp2, false);
+          else
+            e = d::err(le);
+        } else if (e) {
+          e = d::err(e);
+        }
+        *out = e ? Sys::fail(e) : Sys::ok();
       }
       return true;
     }

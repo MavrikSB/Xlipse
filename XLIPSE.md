@@ -845,6 +845,24 @@ project does not circumvent Apple's encryption or activation (see
 CONTRIBUTING.md). The supported path remains sideloading unencrypted IPAs,
 which installs apps that then sign in to their own accounts.
 
+## 0.7-xlipse36
+
+Correction to 35's dpkg diagnosis: the permissions were never the blocker
+(the tar dirs are already 0777, and the error survived the 35 chmods).
+dpkg's atomic status rewrite creates its backup with a hard link
+(lib/dpkg/atomic-file.c, "error creating new backup file"), and Android
+refuses link() for app processes with EACCES. dpkg falls back to copying
+only on EXDEV/EPERM, so EACCES was fatal. ikernel's B_link/B_linkat handler
+now falls back to a copy for regular files when the host link refuses
+(EACCES, EPERM, EXDEV, ENOSYS, EOPNOTSUPP), reusing clone_tree with mode,
+owner and flags preserved; the existing WebKit blob fallback still runs
+first, and directories still fail as they should. Version 0.7-xlipse36
+(480). The 35 chmods stay (harmless, and the status merge needs a writable
+status for its own appends on some uid mappings). Built here, not yet run
+on a phone: if Sileo still fails at the same line, the next suspects are
+the rename and fsync steps after the backup, and ikernel.log's path log
+will show which call returns what.
+
 ## Build
 
 ```

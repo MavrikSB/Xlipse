@@ -2,6 +2,7 @@
 <resources>
     <string name="status_first_boot">Starting iOS for the first time</string>
     <string name="status_first_boot_detail">This takes about a minute. Later starts are faster.</string>
+    <string name="boot_lag_note">iOS may lag a little when it first appears — it turns smooth about 5–15 seconds after the Home Screen.</string>
     <string name="status_failed">iOS did not start</string>
     <string name="status_failed_detail">Its log is files/ikernel.log</string>
 

@@ -371,8 +371,8 @@ public final class SettingsActivity extends Activity {
                     (button, checked) -> { GuestFiles.setLiquidGlass(this, checked); button.post(this::render); });
             boolean motion = GuestFiles.reducedMotion(this);
             ui.switchRow(g, getString(R.string.settings_motion),
-                    getString(motion ? R.string.settings_motion_reduced : R.string.settings_motion_full), motion,
-                    (button, checked) -> { GuestFiles.setReducedMotion(this, checked); button.post(this::render); });
+                    getString(motion ? R.string.settings_motion_reduced : R.string.settings_motion_full), !motion,
+                    (button, checked) -> { GuestFiles.setReducedMotion(this, !checked); button.post(this::render); });
             boolean feedback = Gpu.feedbackPaths(this);
             ui.switchRow(g, getString(R.string.settings_gpu_paths),
                     getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off), feedback,

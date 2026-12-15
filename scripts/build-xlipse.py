@@ -11,11 +11,15 @@ PHONE_GPU_URL = "https://github.com/tiann/iDroid/releases/download/v0.5/iDroid-v
 PHONE_GPU = os.path.join(ROOT, "build", "upstream", "iDroid-v0.5.apk")
 PHONE_GPU_SHA256 = "6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd0860c8"
 PHONE_GPU_ASSET = "assets/gpu/"
+SHARE_URL = "https://github.com/tiann/iDroid/releases/download/v0.9/iDroid-v0.9.apk"
+SHARE_APK = os.path.join(ROOT, "build", "upstream", "iDroid-v0.9.apk")
+SHARE_SHA256 = "49f8665ef99dd0d9f5d407e0a7d55725eb0d819b5b9f0d488eff7c5fd57e9a4b"
+SHARE_ASSETS = ("assets/share/", "assets/daemons/idroid-sensors.dylib", "assets/daemons/idroid-map-snapshot.dylib")
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse32")
-VERSION_CODE = os.environ.get("VERSION_CODE", "440")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse33")
+VERSION_CODE = os.environ.get("VERSION_CODE", "450")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -112,6 +116,13 @@ def main():
     digest = hashlib.sha256(open(PHONE_GPU, "rb").read()).hexdigest()
     if digest != PHONE_GPU_SHA256:
         sys.exit("build-xlipse: %s is not the v0.5 release (sha256 %s)" % (PHONE_GPU, digest))
+    if not os.path.exists(SHARE_APK):
+        print("downloading", SHARE_URL)
+        urllib.request.urlretrieve(SHARE_URL, SHARE_APK + ".part")
+        os.replace(SHARE_APK + ".part", SHARE_APK)
+    digest = hashlib.sha256(open(SHARE_APK, "rb").read()).hexdigest()
+    if digest != SHARE_SHA256:
+        sys.exit("build-xlipse: %s is not the v0.9 release (sha256 %s)" % (SHARE_APK, digest))
 
     cm = open(os.path.join(ROOT, "CMakeLists.txt"), encoding="utf-8").read()
     srcs = re.search(r"add_executable\(ikernel\s+(.*?)\)", cm, re.S).group(1).split()
@@ -228,6 +239,11 @@ def main():
                 if i.filename.startswith(PHONE_GPU_ASSET) and not i.is_dir():
                     z.writestr(i.filename, phone.read(i.filename), zipfile.ZIP_DEFLATED)
                     taken.append(i.filename)
+        with zipfile.ZipFile(SHARE_APK) as share:
+            for i in share.infolist():
+                if not i.is_dir() and (i.filename.startswith(SHARE_ASSETS[0]) or i.filename in SHARE_ASSETS[1:]):
+                    z.writestr(i.filename, share.read(i.filename), zipfile.ZIP_DEFLATED)
+                    taken.append(i.filename)
         z.write(os.path.join(ROOT, "LICENSE"), "assets/LICENSE")
         missing = [n for n in up.namelist() if n.startswith("lib/") and n not in z.namelist()
                    and os.path.basename(n) not in NOT_CARRIED]
@@ -235,7 +251,7 @@ def main():
     if missing:
         sys.exit("build-xlipse: upstream libraries not carried: " + ", ".join(missing))
     for need in ("lib/arm64-v8a/libgpuhost.so", "assets/gpu/", "assets/audio/", "assets/daemons/", "assets/camera/", "assets/clip/",
-                 "assets/gpu-mac/", "assets/gpu-watch/", "assets/audio-mac/", "assets/daemons-mac/"):
+                 "assets/share/", "assets/gpu-mac/", "assets/gpu-watch/", "assets/audio-mac/", "assets/daemons-mac/"):
         if not any(t.startswith(need) for t in taken) and not os.path.exists(os.path.join(lib, os.path.basename(need))):
             sys.exit("build-xlipse: upstream APK has no " + need)
 

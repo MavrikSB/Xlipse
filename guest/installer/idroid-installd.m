@@ -511,7 +511,7 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   if (!bundle || !container(@"MCMAppDataContainer", bundleID, &err)) {
     pthread_mutex_unlock(&g_install_lock);
     return [NSString stringWithFormat:@"No container for it: %@", err.localizedDescription];
-  
+  }
   if ([bundleID isEqual:@"dev.idroid.install"]) {
     NSString* groupID = @"group.dev.idroid.install.folder";
     NSString* extID = @"dev.idroid.install.folder";
@@ -592,7 +592,7 @@ static void registerJBApps(void) {
           @autoreleasepool {
             NSString* full = [dstApp stringByAppendingPathComponent:rel];
             chmod(full.fileSystemRepresentation, 0755);
-            if (signBinary(full, infoCache) == ADHOC_SIGN_SIGNED) ++signedCount;
+            if (signBinary(full, infoCache, ![bundleID isEqual:@"dev.idroid.install"]) == ADHOC_SIGN_SIGNED) ++signedCount;
           }
         }
         if (signedCount > 0) NSLog(@"JB app %@: ad-hoc signed %u Mach-O file(s)", bundleID, signedCount);

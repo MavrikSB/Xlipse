@@ -1127,6 +1127,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             c.translate(screen.centerX() - room / 2, y + scale * 0.07f - line.getTextSize());
             detail.draw(c);
             c.restore();
+            android.text.TextPaint notePaint = new android.text.TextPaint(textPaint);
+            notePaint.setTextAlign(Paint.Align.LEFT);
+            notePaint.setAlpha((int) (170 * told));
+            notePaint.setTextSize(scale * 0.028f);
+            String note = getContext().getString(R.string.boot_lag_note);
+            android.text.StaticLayout noteLayout = android.text.StaticLayout.Builder
+                    .obtain(note, 0, note.length(), notePaint, (int) room)
+                    .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
+                    .setMaxLines(2)
+                    .setEllipsize(android.text.TextUtils.TruncateAt.END)
+                    .build();
+            c.save();
+            c.translate(screen.centerX() - room / 2,
+                    y + scale * 0.07f + detail.getHeight() + scale * 0.03f);
+            noteLayout.draw(c);
+            c.restore();
         }
         c.restoreToCount(saved);
     }

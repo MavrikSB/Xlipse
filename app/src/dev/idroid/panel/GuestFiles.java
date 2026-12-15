@@ -494,11 +494,13 @@ final class GuestFiles {
             "Library/dpkg/info",
             "Library/dpkg/updates",
             "Library/dpkg/triggers",
+            "Library/MobileSubstrate/DynamicLibraries",
+            "Library/PreferenceBundles",
         };
         for (String rel : rootOwnedDirs) {
             File dir = new File(jb, rel);
             dir.mkdirs();
-            chmod(dir, 0755);
+            chmod(dir, 0777);
         }
         String[] mobileCacheDirs = {
             "var/lib/apt/sileolists",
@@ -518,7 +520,11 @@ final class GuestFiles {
             } catch (IOException ignored) {
             }
         }
-        ensureSileoVirtualPackages(new File(jb, "Library/dpkg/status"));
+        File dpkgStatus = new File(jb, "Library/dpkg/status");
+        ensureSileoVirtualPackages(dpkgStatus);
+        if (dpkgStatus.isFile()) chmod(dpkgStatus, 0666);
+        File dpkgStatusOld = new File(jb, "Library/dpkg/status-old");
+        if (dpkgStatusOld.exists()) chmod(dpkgStatusOld, 0666);
         byte[] respringHelper = (
             "#!/var/jb/bin/sh\n"
             + "export PATH=\"/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:$PATH\"\n"
@@ -526,12 +532,20 @@ final class GuestFiles {
             + "  name=\"$1\"\n"
             + "  hit=0\n"
             + "  if command -v killall >/dev/null 2>&1; then\n"
-            + "    killall -9 \"$name\" 2>/dev/null && hit=1 || true\n"
+            + "    killall \"$name\" 2>/dev/null && hit=1 || true\n"
             + "  fi\n"
             + "  if [ \"$hit\" = \"0\" ] && command -v pkill >/dev/null 2>&1; then\n"
-            + "    pkill -9 -x \"$name\" 2>/dev/null && hit=1 || true\n"
+            + "    pkill -x \"$name\" 2>/dev/null && hit=1 || true\n"
             + "  fi\n"
             + "  if [ \"$hit\" = \"0\" ]; then\n"
+            + "    for pid in $(ps -ax -o pid=,comm= 2>/dev/null | awk -v n=\"$name\" '$2 == n || $2 ~ (\"/\" n \"$\") { print $1 }'); do\n"
+            + "      kill \"$pid\" 2>/dev/null && hit=1 || true\n"
+            + "    done\n"
+            + "  fi\n"
+            + "  if [ \"$hit\" = \"1\" ]; then\n"
+            + "    sleep 2\n"
+            + "    killall -9 \"$name\" 2>/dev/null || true\n"
+            + "    pkill -9 -x \"$name\" 2>/dev/null || true\n"
             + "    for pid in $(ps -ax -o pid=,comm= 2>/dev/null | awk -v n=\"$name\" '$2 == n || $2 ~ (\"/\" n \"$\") { print $1 }'); do\n"
             + "      kill -9 \"$pid\" 2>/dev/null || true\n"
             + "    done\n"
@@ -547,12 +561,20 @@ final class GuestFiles {
             + "  name=\"$1\"\n"
             + "  hit=0\n"
             + "  if command -v killall >/dev/null 2>&1; then\n"
-            + "    killall -9 \"$name\" 2>/dev/null && hit=1 || true\n"
+            + "    killall \"$name\" 2>/dev/null && hit=1 || true\n"
             + "  fi\n"
             + "  if [ \"$hit\" = \"0\" ] && command -v pkill >/dev/null 2>&1; then\n"
-            + "    pkill -9 -x \"$name\" 2>/dev/null && hit=1 || true\n"
+            + "    pkill -x \"$name\" 2>/dev/null && hit=1 || true\n"
             + "  fi\n"
             + "  if [ \"$hit\" = \"0\" ]; then\n"
+            + "    for pid in $(ps -ax -o pid=,comm= 2>/dev/null | awk -v n=\"$name\" '$2 == n || $2 ~ (\"/\" n \"$\") { print $1 }'); do\n"
+            + "      kill \"$pid\" 2>/dev/null && hit=1 || true\n"
+            + "    done\n"
+            + "  fi\n"
+            + "  if [ \"$hit\" = \"1\" ]; then\n"
+            + "    sleep 2\n"
+            + "    killall -9 \"$name\" 2>/dev/null || true\n"
+            + "    pkill -9 -x \"$name\" 2>/dev/null || true\n"
             + "    for pid in $(ps -ax -o pid=,comm= 2>/dev/null | awk -v n=\"$name\" '$2 == n || $2 ~ (\"/\" n \"$\") { print $1 }'); do\n"
             + "      kill -9 \"$pid\" 2>/dev/null || true\n"
             + "    done\n"
@@ -663,7 +685,7 @@ final class GuestFiles {
                 try (OutputStream out = new FileOutputStream(statusFile, true)) {
                     out.write(add.toString().getBytes(StandardCharsets.UTF_8));
                 }
-                chmod(statusFile, 0644);
+                chmod(statusFile, 0666);
                 Log.i(TAG, "registered missing bootstrap packages in " + statusFile.getName());
             }
         } catch (IOException ignored) {

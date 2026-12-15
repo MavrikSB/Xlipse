@@ -952,18 +952,32 @@ static void pkgKillByExactPath(const char* const* targets, size_t nTargets) {
   if (!pids) return;
   int got = proc_listpids(1, 0, pids, (int)(count * sizeof(int32_t)));
   size_t n = got > 0 ? (size_t)got / sizeof(int32_t) : 0;
+  size_t hits = 0;
   for (size_t t = 0; t < nTargets; ++t) {
     for (size_t i = 0; i < n; ++i) {
       if (pids[i] <= 1) continue;
+      BOOL dup = NO;
+      for (size_t h = 0; h < hits; ++h)
+        if (pids[h] == pids[i]) dup = YES;
+      if (dup) continue;
       char p[PATH_MAX];
       if (proc_pidpath(pids[i], p, (uint32_t)sizeof p) > 0) {
         if (strcmp(p, targets[t]) == 0 ||
             (strcmp(targets[t], "Sileo") == 0 && strstr(p, "/Sileo.app/Sileo") != NULL)) {
-          kill(pids[i], SIGKILL);
+          pids[hits++] = pids[i];
         }
       }
     }
   }
+  for (size_t h = 0; h < hits; ++h) kill(pids[h], SIGTERM);
+  for (int grace = 0; grace < 20; ++grace) {
+    BOOL alive = NO;
+    for (size_t h = 0; h < hits; ++h)
+      if (kill(pids[h], 0) == 0) alive = YES;
+    if (!alive) break;
+    usleep(100000);
+  }
+  for (size_t h = 0; h < hits; ++h) kill(pids[h], SIGKILL);
   free(pids);
 }
 

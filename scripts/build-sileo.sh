@@ -149,12 +149,20 @@ kill_proc() {
   name="$1"
   hit=0
   if command -v killall >/dev/null 2>&1; then
-    killall -9 "$name" 2>/dev/null && hit=1 || true
+    killall "$name" 2>/dev/null && hit=1 || true
   fi
   if [ "$hit" = "0" ] && command -v pkill >/dev/null 2>&1; then
-    pkill -9 -x "$name" 2>/dev/null && hit=1 || true
+    pkill -x "$name" 2>/dev/null && hit=1 || true
   fi
   if [ "$hit" = "0" ]; then
+    for pid in $(ps -ax -o pid=,comm= 2>/dev/null | awk -v n="$name" '$2 == n || $2 ~ ("/" n "$") { print $1 }'); do
+      kill "$pid" 2>/dev/null && hit=1 || true
+    done
+  fi
+  if [ "$hit" = "1" ]; then
+    sleep 2
+    killall -9 "$name" 2>/dev/null || true
+    pkill -9 -x "$name" 2>/dev/null || true
     for pid in $(ps -ax -o pid=,comm= 2>/dev/null | awk -v n="$name" '$2 == n || $2 ~ ("/" n "$") { print $1 }'); do
       kill -9 "$pid" 2>/dev/null || true
     done
@@ -172,12 +180,20 @@ kill_proc() {
   name="$1"
   hit=0
   if command -v killall >/dev/null 2>&1; then
-    killall -9 "$name" 2>/dev/null && hit=1 || true
+    killall "$name" 2>/dev/null && hit=1 || true
   fi
   if [ "$hit" = "0" ] && command -v pkill >/dev/null 2>&1; then
-    pkill -9 -x "$name" 2>/dev/null && hit=1 || true
+    pkill -x "$name" 2>/dev/null && hit=1 || true
   fi
   if [ "$hit" = "0" ]; then
+    for pid in $(ps -ax -o pid=,comm= 2>/dev/null | awk -v n="$name" '$2 == n || $2 ~ ("/" n "$") { print $1 }'); do
+      kill "$pid" 2>/dev/null && hit=1 || true
+    done
+  fi
+  if [ "$hit" = "1" ]; then
+    sleep 2
+    killall -9 "$name" 2>/dev/null || true
+    pkill -9 -x "$name" 2>/dev/null || true
     for pid in $(ps -ax -o pid=,comm= 2>/dev/null | awk -v n="$name" '$2 == n || $2 ~ ("/" n "$") { print $1 }'); do
       kill -9 "$pid" 2>/dev/null || true
     done

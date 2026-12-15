@@ -70,6 +70,18 @@ share the logs.
   and compile-verified here only. If networking, memory pressure or the macOS profile
   regresses after updating, share the logs from that boot.
 
+## Fixed in 0.7-xlipse35, to be confirmed
+
+- **Sileo installs died in dpkg** ("error creating new backup file
+  var/jb/Library/dpkg/status-old: Permission denied"): the bootstrap's dpkg
+  state is now writable by the unpacking process.
+- **Respring froze the app.** Every respring path used to SIGKILL
+  SpringBoard instantly; they now send SIGTERM first, wait two seconds,
+  and only then SIGKILL what is left. If a respring still freezes your
+  phone, share the logs from that moment (`ikernel.log` and
+  `gpu-host.log`): they show whether SpringBoard exited cleanly and
+  whether launchd brought it back.
+
 ## Fixed in 0.7-xlipse26, to be confirmed
 
 - **Sileo failed to install tweaks.** The installer's progress messages broke its connection to

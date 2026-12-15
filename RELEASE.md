@@ -1,3 +1,20 @@
+# Xlipse 0.7-xlipse35
+
+Tweak installs in Sileo get past dpkg now, and respringing asks SpringBoard to exit politely before forcing it.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 35
+
+- **Sileo tweak installs fixed.** Installing a tweak could fail with "error creating new backup file ... Permission denied" because dpkg could not write its package database backup. The jailbreak's package folders are writable now.
+- **Respring is gentler.** Respringing used to kill SpringBoard instantly, which could freeze Xlipse. It now asks SpringBoard to shut down first, waits two seconds, and only forces it if it does not go. If a respring still freezes your phone, share the logs right after (Settings, Share logs), and say so in the report.
+
+On Apple ID sign-in and the App Store: this is still not possible here, and it is a hardware limit, not a missing setting. App Store downloads are locked with keys that Apple's servers only give to genuine Apple hardware proving itself with Secure Enclave keys. Xlipse runs on Samsung hardware, so there is no way to pass that check in software. Unencrypted IPAs installed from Settings work as before, and apps installed that way can sign in to their own accounts.
+
+The GPU drivers are unchanged from 32 (the proven ones).
+
+---
+
 # Xlipse 0.7-xlipse34
 
 A big fix release built from your reports. The iDroid Assistant works again, Sileo tweaks install again, sideloaded apps get the current installer, and the Motion switch shows the right state. The boot screen also tells you about the normal first seconds of lag, in bigger text.
@@ -237,6 +254,23 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse35
+
+Sileo 里的插件安装现在可以走完 dpkg 了，重新启动桌面（respring）也会先礼貌地请 SpringBoard 退出，实在不行才强制结束。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 35 新增
+
+- **Sileo 插件安装修复。** 安装插件时可能报“无法创建新备份文件……权限被拒绝”，因为 dpkg 写不了它的软件包数据库备份。现在越狱环境里的软件包目录可以正常写入了。
+- **重新启动桌面更温和。** 以前重新启动桌面会瞬间杀死 SpringBoard，可能把 Xlipse 卡住。现在会先请 SpringBoard 自行退出，等两秒，还不退出才强制结束。如果你的手机重新启动桌面时仍然卡住，请马上分享日志（设置，分享日志），并在反馈里说明。
+
+关于 Apple ID 登录和 App Store：这里仍然无法实现，这是硬件限制，不是少了某个设置。App Store 下载的软件用一种只有真 Apple 硬件、凭安全隔区（Secure Enclave）密钥证明身份后，苹果服务器才肯交出的密钥加密。Xlipse 运行在三星硬件上，没有任何软件办法能通过这个检查。用设置安装未加密的 IPA 仍然可用，这样安装的软件可以登录它们自己的账号。
+
+GPU 驱动与 32 相同，都是验证过的版本。
 
 ---
 

@@ -808,6 +808,43 @@ the short edge instead of 0.028. Version 0.7-xlipse34 (460). This is the combine
 public release for the 33 fix round plus this polish; everything else is 33, GPU
 drivers unchanged. RELEASE.md carries the full user facing draft for this release.
 
+## 0.7-xlipse35
+
+Two on-device jailbreak bugs. First, Sileo installs died in dpkg with
+"error creating new backup file var/jb/Library/dpkg/status-old: Permission
+denied": dpkg could not create its status backup because the bootstrap's
+dpkg and apt state directories and status file carried guest modes the
+unpacking process may not write under ikernel's synthesized ownership
+(Android-side chmod sets host modes only, and guest uid mapping does not
+make the app's files root-owned in the guest). `ensureSileoRuntimeDirs`
+now marks the apt and dpkg trees (and the tweak landing dirs,
+MobileSubstrate DynamicLibraries and PreferenceBundles) 0777, the status
+file and any stale status-old 0666, and the status merge chmods 0666 too.
+Second, respringing froze the app (and could wedge the phone): every
+respring path SIGKILLed SpringBoard outright, so it died as "host signal 9"
+with no teardown, leaving launchd, backboardd and the GPU host to recover
+from a corpse. All respring paths now ask politely first: pkgd sends
+SIGTERM, waits up to two seconds for the processes to exit, then SIGKILLs
+survivors; the sbreload and ldrestart shell helpers do the same
+(killall/pkill TERM, ps fallback TERM, sleep 2, then KILL). SpringBoard
+exiting through its own handler gives mach port teardown and the
+finishedstartup cycle a clean path. Version 0.7-xlipse35 (470). Built and
+compile-verified here, not yet run on a phone; if a respring still freezes,
+the logs to share are ikernel.log (what SpringBoard's exit looked like,
+whether launchd respawned it) and gpu-host.log from that moment.
+
+On the renewed request for App Store and Apple ID sign-in support, the
+answer stays no, and it is a hardware fact rather than missing work:
+App Store downloads are FairPlay-encrypted with keys Apple's servers hand
+only to devices whose Secure Enclave proves genuine Apple hardware with
+factory-provisioned keys, and Apple ID sign-in (Anisette provisioning) is
+bound to the same hardware root of trust. A software-emulated SEP inside
+ikernel cannot forge signatures from keys that exist only inside real
+enclaves, so no amount of ikernel work passes attestation, and this
+project does not circumvent Apple's encryption or activation (see
+CONTRIBUTING.md). The supported path remains sideloading unencrypted IPAs,
+which installs apps that then sign in to their own accounts.
+
 ## Build
 
 ```

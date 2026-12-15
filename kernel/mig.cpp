@@ -985,9 +985,9 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
       }
-      uint64_t bytes = 0;
-      int kr = vm::reclaim_flush(arg<uint32_t>(rq, 0), &bytes);
-      n = kr ? r.simple(kr) : r.simple(KERN_SUCCESS, &bytes, sizeof bytes);
+      uint64_t out[2] = {};
+      int kr = vm::reclaim_flush(arg<uint32_t>(rq, 0), &out[0], &out[1]);
+      n = kr ? r.simple(kr) : r.simple(KERN_SUCCESS, out, sizeof out);
       return 0;
     }
     case gen::MIG_mach_vm_deferred_reclamation_buffer_resize: {
@@ -1000,9 +1000,9 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
       }
-      uint64_t bytes = 0;
-      int kr = vm::reclaim_resize(arg<uint32_t>(rq, 0), &bytes);
-      n = kr ? r.simple(kr) : r.simple(KERN_SUCCESS, &bytes, sizeof bytes);
+      uint64_t out[2] = {};
+      int kr = vm::reclaim_resize(arg<uint32_t>(rq, 0), &out[0], &out[1]);
+      n = kr ? r.simple(kr) : r.simple(KERN_SUCCESS, out, sizeof out);
       return 0;
     }
     case gen::MIG_mach_vm_deferred_reclamation_buffer_query: {

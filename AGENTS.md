@@ -179,7 +179,17 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   conflicts explode. In 32 the rebase was started (December 15 pins fetched, upstream's
   new series applied cleanly onto the metal pin) and aborted at our 0042's semantic
   conflicts with upstream's #1812 blend rework; work trees were restored to the proven
-  applied refs. It needs a phone-attached session, not more blind merging.
+  applied refs. It was then completed with the S24 attached: the December series plus
+  our patches grafted on (looped XR10/BGRA10 blends hand-merged, gating reapplied, 0060
+  dropped as superseded) built and installed, but rendered corrupted, offset wallpaper
+  tiles on the Xclipse 940 — with the fast paths off and with the v0.9 bundle alike, so
+  neither our gating nor a bundle mismatch explains it: the December series (or our
+  Windows-side prepare step) misrenders on this driver. The phone was restored to the
+  proven ea3ae5c drivers (clean Home Screen verified by screenshot) and the work trees
+  put back on the applied refs; the rebased branches (`idroid-new` in both work repos,
+  plus the semantics-bump/fixup commits on top) are kept for a future bisect against a
+  fixed upstream or a newer pin. Do not ship the December series on Xclipse until a
+  bisect identifies the corrupting change.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
   and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).

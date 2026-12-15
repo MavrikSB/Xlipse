@@ -280,6 +280,20 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   consolidated in #1676) and #1375's texture-size work are taken gated and measured on the S24
   (above); #1341's topology replacement still repeats `kernel/cpu_topo.h`, its QoS-cache,
   create-QoS and capacity-fallback increments are taken into `cpu_topo.h` instead.
+- **`/startscanning` (owner's standing order, added in 32):** whenever the owner says
+  `/startscanning`, run exactly this pass, in this order: "idroid source code got updated
+  again, check for new features or performance upgrades that will benifit Xlipse (making
+  sure that these performance upgrades be made for Xclipse GPUs meaning anything that helps
+  any GPU in anyway merge it to Xlipse and call it Xclipse exculsive in docs or whatever)
+  scan iDroid's PR for any interesting features or performance code upgrades that havent
+  been merged to idroid's repo so we can be first, do your best and dont stop until the
+  ikernel, gpu drivers is optimized AS FUCK for xclipse gpus". In practice: fetch upstream
+  and take the new commits/features that fit Xlipse, scan the open PRs for perf/feature
+  work not yet merged upstream and cherry-pick or adapt what helps (GPU-path work gated to
+  Xclipse as elsewhere in this file, and labelled Xclipse-exclusive in the docs where it
+  ships only in Xlipse's Xclipse build), then keep optimizing ikernel and the GPU drivers
+  for Xclipse until the pass stops yielding safe, verified wins — build-verify everything,
+  and measure on the S24 whenever the phone is attached.
 - **Phones:** more than one phone may be on adb; pass `-s SERIAL`. Never touch a phone the
   owner hasn't named, and ask before changing anything on theirs.
 - **Delivery:** commit on branch `xlipse` with `-s`, then fast-forward the owner's GitHub clone;

@@ -1857,7 +1857,9 @@ class Host {
           b.writes.erase(std::remove_if(b.writes.begin(), b.writes.end(),
                                         [&](const auto& w) { return w.first == in[0] && w.second <= in[1]; }),
                          b.writes.end());
-        surface_changed_.notify_all();
+        
+        
+        if (surface_retire_waiters_) surface_changed_.notify_all();
         return kIOReturnSuccess;
       }
       default:
@@ -2562,7 +2564,9 @@ class Host {
       }
       SurfaceBlock& b = it->second;
       if (b.making || b.releasing) {
+        ++surface_retire_waiters_;
         surface_changed_.wait_for(hold, std::chrono::milliseconds(200));
+        --surface_retire_waiters_;
         if (gone()) return kIOReturnAborted;
         continue;
       }
@@ -2730,7 +2734,9 @@ class Host {
         continue;
       }
       if (b.syncing) {  
+        ++surface_retire_waiters_;
         surface_changed_.wait(hold);
+        --surface_retire_waiters_;
         it = surfaces_.lower_bound(surface);
         continue;
       }
@@ -3341,7 +3347,8 @@ class Host {
   bool surfaces_in_place_ = false;
   std::mutex surface_lock_;
   std::condition_variable surface_changed_;
-  std::map<uint32_t, SurfaceBlock> surfaces_;
+  size_t surface_retire_waiters_ = 0;  
+  std::map<uint32_t, SurfaceBlock> surfaces_;  
   uint64_t surface_serials_ = 0;
   uint64_t surface_locks_ = 0, surface_downloads_ = 0;
   uint32_t surfaces_refused_ = 0, surface_downloads_refused_ = 0, surface_waits_out_ = 0;

@@ -3,7 +3,7 @@
 <resources>
     <string name="status_first_boot">正在首次啟動 iOS</string>
     <string name="status_first_boot_detail">大約需要一分鐘，以後啟動會更快。</string>
-    <string name="boot_lag_note">進入主畫面後的頭幾秒 iOS 可能會有點卡——大約 5–15 秒後就會流暢起來。</string>
+    <string name="boot_lag_note">進入主畫面後的頭幾秒 iOS 可能會有點卡，大約 5 到 15 秒後就會流暢起來。</string>
     <string name="status_failed">iOS 沒有啟動</string>
     <string name="status_failed_detail">日誌在 files/ikernel.log</string>
 

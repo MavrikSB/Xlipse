@@ -1,3 +1,20 @@
+# Xlipse 0.7-xlipse32
+
+Latest upstream fixes plus the best of the still-open pull requests: faster DNS, a leaner macOS profile, and fewer GPU-host wakeups.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 32
+
+- **Network stalls fixed.** Names that resolve through CNAME chains (many CDNs and music services) no longer fail, and apps no longer hang for up to a minute trying unreachable IPv6 on IPv4-only networks or VPNs.
+- **macOS runs leaner:** four XPC services that used to spawn dozens of copies now share one instance (about 120 fewer guest processes and half the swap in upstream's Exynos measurement).
+- **Kernel correctness:** the deferred-reclamation ring now matches your firmware's exact layout, `vm_read_overwrite` works, and thread-identifier queries answer like XNU.
+- **GPU host:** retiring a surface no longer wakes every waiter, only the ones listening for it.
+
+Not included, as before: iDroid's Adreno/Mali GPU drivers and its newest GPU library rebase, which still needs measuring on an Xclipse first.
+
+---
+
 # Xlipse 0.7-xlipse31
 
 iDroid v0.9 is merged in, the on/off settings are real switches, and sideloaded apps install more reliably.
@@ -181,6 +198,23 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse32
+
+合入上游最新修复和仍在审阅的 PR 中最好的部分：更快的 DNS、更精简的 macOS 配置，以及更少的 GPU 主机唤醒。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 32 新增
+
+- **网络卡顿修复。** 通过 CNAME 链解析的域名（许多 CDN 和音乐服务）不再失败；在纯 IPv4 网络或 VPN 上，应用也不会再因尝试不可达的 IPv6 而挂起长达一分钟。
+- **macOS 运行更精简：**四个原本会spawn几十个副本的 XPC 服务现在共享单个实例（上游在 Exynos 设备上的测量显示，访客进程减少约 120 个，交换空间减半）。
+- **内核正确性修复：**延迟回收环现在与固件的准确布局一致，`vm_read_overwrite` 可用，线程标识查询按 XNU 方式回答。
+- **GPU 主机进程：**退役 surface 时不再唤醒每一个等待者，只唤醒正在监听的那一个。
+
+与以往一样不包含：iDroid 的 Adreno/Mali GPU 驱动，以及它的最新 GPU 库重基——后者仍需要先在 Xclipse 上实测。
 
 ---
 

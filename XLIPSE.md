@@ -719,6 +719,48 @@ before reopening it) or the crash report from iOS Settings → Privacy & Securit
 Analytics: the exception and backtrace separate a dyld/framework load failure from a
 missing-container abort, and that decides the fix.
 
+## 0.7-xlipse32
+
+Merged upstream main to `c47c1ea8` (the quick-actions grid landed and was reverted
+upstream within those three commits, plus a CI change — net code change is the
+cherry-picks below), and cherry-picked the still-open PRs that help on an Xclipse.
+`gpu/patches/` and `gpu/sources.lock` are byte-identical to 31 again: the Phase 2
+rebase was started this round — the December 15 pins (`metal2vulkan` `13d88d6e`,
+reims `35ae0d81` from upstream's rebase PR) were fetched and upstream's new series
+applied cleanly onto the metal pin — but our first Xlipse patch (0042, XR10
+feedback-loop blends) then conflicted semantically with upstream's #1812 blend
+rework in five files. Resolving shader-lowering conflicts blind, with no phone
+attached to check a single frame, risks wrong colors or a black screen, so the work
+trees were restored to the proven applied refs. Phase 2 stays pending a
+phone-attached session; nothing Vulkan-side changed in 32. Compile-verified here
+(ikernel, gpu-host at `-Werror`, fwprep, Java app, signed APK), not yet run on a
+phone. Everything GPU-adjacent here ships only in Xlipse's Xclipse build and changes
+host bookkeeping, not device feature paths.
+
+**Cherry-picked from open PRs, adapted and rebuilt here:** #2256 (gpu-host skips
+surface-retire wake broadcasts when no surface waiter is listening — fewer unrelated
+wakeups on the retire path); #2245 (the mach_vm deferred-reclamation ring ABI fixed
+for exactly our firmware, 27.2.1 — wrong offsets meant guest reclamation accounting
+read the wrong ring slots); #2235 (`THREAD_IDENTIFIER_INFO` now populates
+`dispatch_qaddr` from the pthread registration, `vm_read_overwrite` implemented,
+and the missing `task_info` flavors answered as XNU does); #2248 (fwprep consolidates
+four per-client macOS XPC services into shared `User` instances and drops five
+x86-64-only bundles from the launchd tree state — measured upstream on an Exynos
+tablet at 293 → ~170 guest processes and swap 5.5 → ~3 GiB, which is the macOS
+profile on our phones too); #2224 (DNS: `dnsproxyd` CNAME drains no longer abort
+resolution, unreachable global IPv6 fast-fails instead of stalling 26–75 s on
+IPv4-only networks, and VPN/464XLAT DNS is forwarded so configd elects en0 — our
+CarPlay `accessory_route` in `connect_socket` is preserved alongside).
+
+**Looked at and not taken:** #2227 (stalled-present reporting and service-loop lock
+changes fight the reply batching measured in 27 for an unmeasured micro-win),
+#2258 (ARM Mali only), the patch-series PRs (#2247 ordered BGRA10_XR blends, #1253
+fetching-draw instance splitting, #1835 vertex work beside fragments, #1833
+colour-read store, #2198/#1963/#1760 XR10 feedback blends, #1834 decode branch) and
+the rest of #2140's stack — all Phase 2, on the new pins, with the phone attached.
+#2259 is 27.3/macOS-profile compatibility for a firmware we do not ship; #2257 and
+#2251 are macOS UI toggles, not performance.
+
 ## Build
 
 ```

@@ -138,7 +138,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 plus upstream main to `aece28c` (v0.9, merged in 0.7-xlipse31; `18505b66` in 30, `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `c47c1ea8` (merged in 0.7-xlipse32; `aece28c`/v0.9 in 31, `18505b66` in 30, `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -176,7 +176,10 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   metal 0042-0044 and 0051-0060 and reims 0024/0029-0035 adapted, export with
   `scripts/gpu-sources.sh save`, update `gpu/sources.lock`, build, and measure each fast
   bit on the S24 before anything becomes default. Abandon and document instead if the
-  conflicts explode.
+  conflicts explode. In 32 the rebase was started (December 15 pins fetched, upstream's
+  new series applied cleanly onto the metal pin) and aborted at our 0042's semantic
+  conflicts with upstream's #1812 blend rework; work trees were restored to the proven
+  applied refs. It needs a phone-attached session, not more blind merging.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
   and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).
@@ -261,7 +264,12 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   AudioLink keeps Xlipse's loop/haptics sync over upstream's rework; the v0.9 APK was
   inspected (still wire 3) but its bundles are not carried until measured on the S24;
   open-PR cherry-picks taken: #2188, #2204, #2196 (swizzle), #2140 tip only (the rest of
-  its stack reworks the ring drain our batching depends on — deferred), #2197.
+  its stack reworks the ring drain our batching depends on — deferred), #2197. In the
+  `c47c1ea8` merge (32; the quick-actions grid landed and was reverted upstream, net
+  clean): cherry-picks #2256 (retire wakes), #2245 (reclamation ring ABI for 27.2.1),
+  #2235 (thread identifier/vm_read_overwrite), #2248 (macOS XPC consolidation), #2224
+  (net/dns, with CarPlay `accessory_route` preserved in `connect_socket`); #2227 was
+  skipped (fights the measured batching), #2258 is Mali-only.
 - **Upstream pull requests (as of 0.7-xlipse19):** taken: the rootless jailbreak (#1381, #1442;
   `idroid-installd`/`idroid-pkgclient` built with Theos in WSL, Sileo staged by
   `scripts/build-sileo.sh`) and wireless CarPlay (#1370; Bluetooth only once a phone address is

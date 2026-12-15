@@ -131,16 +131,14 @@ EOF
 fi
 
 mkdir -p "$JB/usr/bin"
-if [ ! -e "$JB/usr/bin/uicache" ]; then
-    cat > "$JB/usr/bin/uicache" << 'EOF'
+cat > "$JB/usr/bin/uicache" << 'EOF'
 #!/var/jb/bin/sh
 if [ -p /private/var/mobile/Media/iDroidInbox/.wake ]; then
   printf '1' > /private/var/mobile/Media/iDroidInbox/.wake 2>/dev/null || true
 fi
 exit 0
 EOF
-    chmod 0755 "$JB/usr/bin/uicache"
-fi
+chmod 0755 "$JB/usr/bin/uicache"
 
 cat > "$JB/usr/bin/sbreload" << 'EOF'
 #!/var/jb/bin/sh

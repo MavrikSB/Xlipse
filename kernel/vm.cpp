@@ -335,6 +335,15 @@ uint64_t allocate(uint64_t len, uint64_t hint, uint64_t align) {
   } else {
     r = search(h, pref_hi);
   }
+  
+  
+  
+  
+  
+  if (r == UINT64_MAX && hint == kAllocHint && h) {
+    uint64_t lo_hi = h + n < pref_hi ? h + n : pref_hi;
+    r = search(0, lo_hi);
+  }
   if (r == UINT64_MAX && pref_hi < top) r = search(pref_hi, top);
   if (r == UINT64_MAX && h) r = search(0, h + n < top ? h + n : top);
   if (r == UINT64_MAX) return 0;
@@ -739,12 +748,17 @@ bool all_used(uint64_t addr, uint64_t len) {
 
 
 
+
+
+
+
+
 constexpr uint64_t kReclaimMaxBufferSize = 128ull << 20;
-constexpr uint64_t kReclaimHeaderSize = 112;
+constexpr uint64_t kReclaimHeaderSize = 128;
 constexpr uint64_t kReclaimEntrySize = 16;
-constexpr uint64_t kReclaimHeadOff = 80;
-constexpr uint64_t kReclaimBusyOff = 88;
-constexpr uint64_t kReclaimTailOff = 96;
+constexpr uint64_t kReclaimHeadOff = 88;
+constexpr uint64_t kReclaimBusyOff = 96;
+constexpr uint64_t kReclaimTailOff = 104;
 constexpr uint8_t kReclaimActionFree = 1;
 constexpr uint8_t kReclaimActionDeallocate = 2;
 constexpr int kReclaimResourceShortage = static_cast<int>((0x8u << 26) | (1u << 14) | 6u);
@@ -830,7 +844,7 @@ int reclaim_flush_locked(uint32_t max_entries, uint64_t* bytes_reclaimed_out) {
 }  
 
 int reclaim_allocate(uint32_t len, uint32_t max_len, uint64_t* addr_out,
-                     uint64_t* sampling_period_out) {
+                     uint64_t* timestamp_out) {
   if (!len || !max_len || max_len < len) return 4;  
   constexpr uint64_t kMaxCap = (kReclaimMaxBufferSize - kReclaimHeaderSize) / kReclaimEntrySize;
   if (max_len > kMaxCap) return 3;  
@@ -843,17 +857,22 @@ int reclaim_allocate(uint32_t len, uint32_t max_len, uint64_t* addr_out,
   if (kr) return kr;
   g_reclaim = {addr, bytes, len, max_len};
   *addr_out = addr;
-  *sampling_period_out = 10ull * commpage::kFrequency;
+  *timestamp_out = commpage::absolute_time();
   return 0;
 }
 
-int reclaim_flush(uint32_t max_entries, uint64_t* bytes_reclaimed_out) {
+int reclaim_flush(uint32_t max_entries, uint64_t* bytes_reclaimed_out,
+                  uint64_t* timestamp_out) {
   ReclaimGuard g;
-  return reclaim_flush_locked(max_entries, bytes_reclaimed_out);
+  int kr = reclaim_flush_locked(max_entries, bytes_reclaimed_out);
+  if (!kr && timestamp_out) *timestamp_out = commpage::absolute_time();
+  return kr;
 }
 
-int reclaim_resize(uint32_t new_len, uint64_t* bytes_reclaimed_out) {
+int reclaim_resize(uint32_t new_len, uint64_t* bytes_reclaimed_out,
+                   uint64_t* timestamp_out) {
   *bytes_reclaimed_out = 0;
+  if (timestamp_out) *timestamp_out = 0;
   if (!new_len) return 4;  
   ReclaimGuard g;
   if (!g_reclaim.addr) return 16;  
@@ -863,6 +882,7 @@ int reclaim_resize(uint32_t new_len, uint64_t* bytes_reclaimed_out) {
   int kr = reclaim_flush_locked(UINT32_MAX, bytes_reclaimed_out);
   if (kr) return kr;
   g_reclaim.len = new_len;
+  if (timestamp_out) *timestamp_out = commpage::absolute_time();
   return 0;
 }
 
@@ -875,10 +895,11 @@ int reclaim_query(uint64_t* addr_out, uint64_t* size_out) {
 
 
 
-int reclaim_update_accounting(uint64_t* bytes_reclaimed_out) {
+int reclaim_update_accounting(uint64_t* bytes_reclaimed_out, uint64_t* timestamp_out) {
   ReclaimGuard g;
   if (!g_reclaim.addr) return 56;  
   *bytes_reclaimed_out = 0;
+  if (timestamp_out) *timestamp_out = commpage::absolute_time();
   return 0;
 }
 

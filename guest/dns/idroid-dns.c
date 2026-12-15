@@ -212,6 +212,10 @@ extern Boolean store_set(SCDynamicStoreRef, CFDictionaryRef, CFArrayRef, CFArray
 extern CFPropertyListRef store_copy(SCDynamicStoreRef, CFStringRef) __asm__("_SCDynamicStoreCopyValue");
 extern int sc_error(void) __asm__("_SCError");
 extern const char* sc_error_string(int) __asm__("_SCErrorString");
+extern int necp_open(int flags) __asm__("_necp_open");
+extern int necp_client_action(int necp_fd, uint32_t action, uint8_t* client_id,
+                              size_t client_id_len, uint8_t* buffer, size_t buffer_size)
+    __asm__("_necp_client_action");
 
 #define SERVICE_KEY "State:/Network/Service/dev.idroid.en0/"
 enum { kRecheckSeconds = 10 };
@@ -230,6 +234,26 @@ _Static_assert(sizeof(struct RouteMessage) == 92, "struct rt_msghdr");
 struct Lease {
   struct in_addr addr, mask, router;
 };
+
+struct DnsServers {
+  size_t count;
+  struct in_addr addrs[2];  
+};
+
+static void read_host_dns4(struct DnsServers* out) {
+  memset(out, 0, sizeof *out);
+  uint32_t raw[4] = {0, 0, 0, 0};
+  size_t len = sizeof raw;
+  if (sysctlbyname("net.idroid.dns4", raw, &len, NULL, 0) != 0) return;
+  size_t total = len / sizeof(uint32_t);
+  for (size_t i = 0; i < total && out->count < 2; ++i) {
+    uint32_t h = ntohl(raw[i]);
+    if (h == 0 || (h >> 24) == 127) continue;
+    out->addrs[out->count++].s_addr = raw[i];
+  }
+}
+
+
 
 static int read_lease(struct Lease* lease) {
   memset(lease, 0, sizeof *lease);
@@ -288,12 +312,32 @@ static CFArrayRef one_address(struct in_addr addr) {
   return array;
 }
 
+static CFArrayRef server_addresses(const struct DnsServers* dns) {
+  CFStringRef items[3] = {NULL, NULL, NULL};
+  CFIndex count = 0;
+  char text[INET_ADDRSTRLEN];
+  if (dns) {
+    for (size_t i = 0; i < dns->count && i < 2; ++i) {
+      if (inet_ntop(AF_INET, &dns->addrs[i], text, sizeof text)) {
+        CFStringRef s = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
+        if (s) items[count++] = s;
+      }
+    }
+  }
+  CFStringRef lo = CFStringCreateWithCString(NULL, "127.0.0.1", kCFStringEncodingUTF8);
+  if (lo) items[count++] = lo;
+  CFArrayRef array = CFArrayCreate(NULL, (const void**)items, count, &kCFTypeArrayCallBacks);
+  for (CFIndex i = 0; i < count; ++i) CFRelease(items[i]);
+  return array;
+}
+
 static CFDictionaryRef dictionary(const void** keys, const void** values, CFIndex count) {
   return CFDictionaryCreate(NULL, keys, values, count, &kCFTypeDictionaryKeyCallBacks,
                             &kCFTypeDictionaryValueCallBacks);
 }
 
-static int publish(SCDynamicStoreRef store, const struct Lease* lease) {
+
+static int publish(SCDynamicStoreRef store, const struct Lease* lease, const struct DnsServers* dns_list) {
   CFStringRef ipv4_key = CFSTR(SERVICE_KEY "IPv4"), dns_key = CFSTR(SERVICE_KEY "DNS");
   Boolean done;
   if (!lease) {
@@ -303,7 +347,7 @@ static int publish(SCDynamicStoreRef store, const struct Lease* lease) {
     CFRelease(gone);
   } else {
     CFArrayRef addresses = one_address(lease->addr), masks = one_address(lease->mask),
-               router = one_address(lease->router), servers = one_address((struct in_addr){htonl(INADDR_LOOPBACK)});
+               router = one_address(lease->router), servers = server_addresses(dns_list);
     const void* ipv4_keys[] = {CFSTR("Addresses"), CFSTR("SubnetMasks"), CFSTR("InterfaceName"), CFSTR("Router")};
     const void* ipv4_values[] = {addresses, masks, CFSTR("en0"), CFArrayGetValueAtIndex(router, 0)};
     const void* root = CFSTR("");
@@ -329,10 +373,33 @@ static int publish(SCDynamicStoreRef store, const struct Lease* lease) {
   return done;
 }
 
-static int still_published(SCDynamicStoreRef store) {
+
+static int still_published(SCDynamicStoreRef store, const struct DnsServers* dns_list) {
   CFPropertyListRef dns = store_copy(store, CFSTR(SERVICE_KEY "DNS"));
   if (!dns) return 0;
+  int ok = 0;
+  if (CFGetTypeID(dns) == CFDictionaryGetTypeID()) {
+    CFArrayRef arr = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)dns, CFSTR("ServerAddresses"));
+    CFIndex want_n = (CFIndex)(dns_list ? dns_list->count : 0) + 1;
+    if (arr && CFGetTypeID(arr) == CFArrayGetTypeID() && CFArrayGetCount(arr) == want_n) {
+      CFTypeRef last = CFArrayGetValueAtIndex(arr, want_n - 1);
+      if (last && CFEqual(last, CFSTR("127.0.0.1"))) {
+        ok = 1;
+        for (size_t i = 0; dns_list && i < dns_list->count; ++i) {
+          char text[INET_ADDRSTRLEN];
+          if (!inet_ntop(AF_INET, &dns_list->addrs[i], text, sizeof text)) { ok = 0; break; }
+          CFStringRef want = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
+          if (!want) { ok = 0; break; }
+          CFTypeRef got = CFArrayGetValueAtIndex(arr, (CFIndex)i);
+          if (!got || !CFEqual(got, want)) ok = 0;
+          CFRelease(want);
+          if (!ok) break;
+        }
+      }
+    }
+  }
   CFRelease(dns);
+  if (!ok) return 0;
   CFPropertyListRef ipv4 = store_copy(store, CFSTR(SERVICE_KEY "IPv4"));
   if (!ipv4) return 0;
   CFRelease(ipv4);
@@ -341,11 +408,15 @@ static int still_published(SCDynamicStoreRef store) {
 
 static void publish_service(void) {
   dispatch_queue_t queue = dispatch_queue_create("dev.idroid.dns.service", NULL);
-  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+  
+  
   __block SCDynamicStoreRef store = NULL;
   __block struct Lease last;
-  __block int have = -1;
-  dispatch_source_set_event_handler(timer, ^{
+  __block struct DnsServers last_dns;
+  memset(&last, 0, sizeof last);
+  memset(&last_dns, 0, sizeof last_dns);
+  __block int have = -1;  
+  void (^sync_now)(void) = ^{
     if (!store && !(store = store_create(NULL, CFSTR("dev.idroid.dns"), NULL, NULL))) {
       fprintf(stderr, "idroid-dns: no configd store: %s\n", sc_error_string(sc_error()));
       return;
@@ -353,17 +424,54 @@ static void publish_service(void) {
     struct Lease now;
     int up = read_lease(&now);
     if (up < 0) return;
-    if (up == have && (!up || (!memcmp(&now, &last, sizeof now) && still_published(store)))) return;
-    if (!publish(store, up ? &now : NULL)) {
+    struct DnsServers dns;
+    memset(&dns, 0, sizeof dns);
+    if (up) read_host_dns4(&dns);
+    if (up == have &&
+        (!up || (!memcmp(&now, &last, sizeof now) && !memcmp(&dns, &last_dns, sizeof dns) &&
+                 still_published(store, &dns)))) {
+      return;
+    }
+    
+    if (!publish(store, up ? &now : NULL, &dns)) {
       CFRelease(store);
       store = NULL;
       have = -1;
       return;
     }
     last = now;
+    last_dns = dns;
     have = up;
-  });
+  };
+
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+  dispatch_source_set_event_handler(timer, sync_now);
   dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), kRecheckSeconds * NSEC_PER_SEC,
                             NSEC_PER_SEC);
   dispatch_resume(timer);
+
+  
+  int necp_fd = necp_open(0);
+  if (necp_fd >= 0) {
+    static uint8_t client_id[16];
+    uint8_t dummy = 0;
+    if (necp_client_action(necp_fd, 1 , client_id, sizeof client_id, &dummy, 1) == 0) {
+      dispatch_source_t necp_src =
+          dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)necp_fd, 0, queue);
+      if (necp_src) {
+        dispatch_source_set_event_handler(necp_src, ^{
+          uint8_t buf[128];
+          while (necp_client_action(necp_fd, 16 , client_id,
+                                    sizeof client_id, buf, sizeof buf) > 0) {
+          }
+          sync_now();
+        });
+        dispatch_resume(necp_src);
+      } else {
+        close(necp_fd);
+      }
+    } else {
+      close(necp_fd);
+    }
+  }
 }

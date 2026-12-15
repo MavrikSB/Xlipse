@@ -203,9 +203,10 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       if (ipc::kobject_of(static_cast<uint32_t>(a[0]), &data) != mig::Kobj::kTask ||
           static_cast<int>(data) != ipc::current_task())
         return 16;  
-      uint64_t bytes = 0;
-      int kr = vm::reclaim_update_accounting(&bytes);
+      uint64_t bytes = 0, ts = 0;
+      int kr = vm::reclaim_update_accounting(&bytes, &ts);
       if (!kr && a[1] && !copy_out(a[1], &bytes, sizeof bytes)) return 1;  
+      if (!kr && a[2] && !copy_out(a[2], &ts, sizeof ts)) return 1;        
       return static_cast<uint64_t>(kr);
     }
 

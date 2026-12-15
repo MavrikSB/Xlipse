@@ -47,7 +47,7 @@ Xlipse turns the switch off before the next start and Settings says so. Closing 
 Home Screen shows counts the same way. If iOS draws wrongly with them on, turn the switch off and
 share the logs.
 
-## Fixed in 0.7-xlipse28, 29, 30 and 31, to be confirmed
+## Fixed in 0.7-xlipse28, 29, 30, 31 and 32, to be confirmed
 
 - **Buttons at the very top could not be tapped** (Home Screen edit mode's Cancel/Add pills):
   fixed in 28.
@@ -64,6 +64,11 @@ share the logs.
   (#36): the installer creates no App Groups container for a sideloaded app's declared
   groups. If it still crashes, share the logs right after the crash (before reopening):
   the crash report separates a framework load failure from a missing-container abort.
+- **The 32 cherry-picks are untested on a phone.** The network/DNS rework (#2224), the
+  mach_vm reclamation ABI fix (#2245), the thread-identifier/vm_read changes (#2235), the
+  macOS XPC consolidation (#2248) and the gpu-host retire-wake skip (#2256) were built
+  and compile-verified here only. If networking, memory pressure or the macOS profile
+  regresses after updating, share the logs from that boot.
 
 ## Fixed in 0.7-xlipse26, to be confirmed
 

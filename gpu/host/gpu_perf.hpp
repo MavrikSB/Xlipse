@@ -257,6 +257,13 @@ class GpuPerf {
 
 
 
+  void forget_thread(int32_t tid) {
+    std::lock_guard<std::mutex> hold(lock_);
+    boosted_.erase(tid);
+  }
+
+
+
 
   void apply_placement() {
     std::lock_guard<std::mutex> hold(lock_);

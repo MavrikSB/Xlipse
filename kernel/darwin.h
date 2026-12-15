@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+
 #pragma once
 #include <cerrno>
 #include <cstdint>
 
 namespace idroid::darwin {
+
 
 enum : int {
   EPERM_ = 1, ENOENT_ = 2, ESRCH_ = 3, EINTR_ = 4, EIO_ = 5, EBADF_ = 9, ECHILD_ = 10,
@@ -18,7 +20,9 @@ enum : int {
   EOWNERDEAD_ = 105,
 };
 
+
 int err(int linux_errno);
+
 
 enum : int {
   O_RDONLY_ = 0, O_WRONLY_ = 1, O_RDWR_ = 2, O_ACCMODE_ = 3, O_NONBLOCK_ = 0x4,
@@ -29,6 +33,7 @@ enum : int {
 };
 int open_flags_to_linux(int darwin_flags, const char* host_path = nullptr);
 
+
 enum : int {
   MAP_SHARED_ = 0x1, MAP_PRIVATE_ = 0x2, MAP_FIXED_ = 0x10, MAP_NORESERVE_ = 0x40,
   MAP_JIT_ = 0x800, MAP_ANON_ = 0x1000, MAP_TPRO_ = 0x80000,
@@ -38,6 +43,7 @@ inline constexpr int AT_FDCWD_ = -2;
 inline constexpr int AT_EACCESS_ = 0x10;
 inline constexpr int AT_SYMLINK_NOFOLLOW_ = 0x20;
 inline constexpr int AT_REMOVEDIR_ = 0x80;
+
 
 struct timespec_ { int64_t sec; int64_t nsec; };
 struct stat64_ {
@@ -60,21 +66,40 @@ struct stat64_ {
 };
 static_assert(sizeof(stat64_) == 144);
 
-}
+}  
 
 struct stat;
 namespace idroid::darwin {
 void stat_from_linux(const struct ::stat& in, stat64_* out);
 inline constexpr char kBlobLinks[] = "user.idroid.bloblinks";
+
 int32_t dev_from_linux(uint64_t dev);
 
+
+
+
+
 int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow = true);
+
 void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool follow = true,
                       bool need_owner = true, bool need_mode = true);
+
+
+
 int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool follow = true, bool is_new = false);
+
+
+
+int app_bundle_denies(const char* host_path, uint32_t euid, uint32_t egid, bool existing);
+
+int app_bundle_denies_rename(const char* from, const char* to, uint32_t euid, uint32_t egid);
+
 int set_guest_flags(const char* host_path, int fd, uint32_t flags, bool follow = true);
 uint32_t get_guest_flags(const char* host_path, int fd, bool follow = true);
+
 extern bool g_macos_ssv;
+
+
 bool is_macos_sealed_guest_path(const char* guest_path);
 bool is_macos_sealed_host_path(const char* host_path);
 bool is_macos_sealed_fd(int fd);

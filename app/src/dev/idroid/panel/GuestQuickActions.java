@@ -138,6 +138,16 @@ final class GuestQuickActions {
         if (!Installer.quickAction(activity, (byte)command)) unavailable();
     }
 
+    private void mediaOutput() {
+        try {
+            if (android.media.MediaRouter2.getInstance(activity).showSystemOutputSwitcher()) return;
+        } catch (SecurityException denied) {
+            
+        }
+        unavailable();
+    }
+
+
     private NetworkCapabilities capabilities() {
         ConnectivityManager cm = activity.getSystemService(ConnectivityManager.class);
         return cm.getNetworkCapabilities(cm.getActiveNetwork());
@@ -204,9 +214,11 @@ final class GuestQuickActions {
         LinearLayout middle = row(box);
         button(middle, R.drawable.nav_assist, R.string.nav_enable_assist, () -> guest('E'));
         button(middle, R.drawable.nav_wifi, R.string.nav_wifi, () -> guest('W'));
-        LinearLayout lower = row(box);
-        button(lower, R.drawable.nav_location, R.string.nav_location, () -> guest('L'));
-        button(lower, R.drawable.nav_switch, R.string.nav_switch,
+        button(middle, R.drawable.nav_location, R.string.nav_location, () -> guest('L'));
+        if (Build.VERSION.SDK_INT >= 34)
+            button(row(box), R.drawable.nav_output, R.string.nav_output, this::mediaOutput);
+        LinearLayout bottom = row(box);
+        button(bottom, R.drawable.nav_switch, R.string.nav_switch,
                 () -> activity.startActivity(new Intent(activity, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         tile(new HoldPower(), row(box), R.drawable.nav_restart, R.string.nav_restart, ui.error);
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity);

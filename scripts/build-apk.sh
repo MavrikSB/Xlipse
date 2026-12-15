@@ -5,8 +5,9 @@ set -e
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
 BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
-JAR="$SDK/platforms/android-36/android.jar"
-[ -f "$JAR" ] || JAR="$(ls "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)"
+JAR="$SDK/platforms/android-37.0/android.jar"
+[ -f "$JAR" ] || JAR="$SDK/platforms/android-37/android.jar"
+[ -f "$JAR" ] || { echo "Install Android SDK Platform 37" >&2; exit 1; }
 O=build/apk
 if [ -z "$VERSION_NAME" ]; then
   VERSION_NAME="$(git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null | sed 's/^v//')"
@@ -16,6 +17,20 @@ if [ -z "$VERSION_CODE" ]; then
   VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null)"
   [ -n "$VERSION_CODE" ] || { VERSION_CODE=1; echo "build-apk.sh: no git history: version code 1"; }
 fi
+
+
+
+tool() {
+  for cand in "$1" "$1.bat" "$1.exe"; do
+    if [ -f "$cand" ]; then printf '%s\n' "$cand"; return 0; fi
+  done
+  echo "build-apk.sh: no $1" >&2
+  return 1
+}
+D8="$(tool "$BT/d8")"
+APKSIGNER="$(tool "$BT/apksigner")"
+
+command -v zip >/dev/null || { echo "build-apk.sh: no zip: it packs the APK (install zip, or zip.exe on Windows)"; exit 1; }
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 appdir=app
 set --
@@ -38,11 +53,9 @@ fi
 "$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest "$appdir/AndroidManifest.xml" --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$@" "$O/res.zip"
 javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find "$appdir/src" "$O/gen" -name '*.java')
-set --
-if [ "${IDROID_WINPLAY_VARIANT:-0}" = 1 ]; then
-  set -- '-DIDROID_DISPLAY_LINK_NAME="idroid-winplay-display"'
-fi
-"$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
+
+find "$O/classes" -name '*.class' > "$O/dex-args.txt"
+"$D8" --lib "$JAR" --min-api 26 --output "$O/dex" "@$O/dex-args.txt"
 (cd "$O/dex" && zip -q -j ../base.apk classes.dex)
 mkdir -p "$O/lib/arm64-v8a"
 cp build/android/ikernel "$O/lib/arm64-v8a/libikernel.so"
@@ -163,6 +176,6 @@ mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
   -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
+"$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
 ls -l "$O/idroid.apk"
 echo "build-apk.sh: version $VERSION_NAME ($VERSION_CODE)"

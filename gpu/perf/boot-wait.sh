@@ -1,17 +1,27 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+
+
+
+
+
+
+
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 S=$HERE/../../scripts
 . "$HERE/../env.sh"
 gpu_target
+
+
 if ! adb shell 'dumpsys activity activities | grep -a topResumedActivity' | grep -q -E 'dev\.idroid\.panel/|launcher|Launcher'; then
   echo "boot-wait.sh: something else is in front; nothing started" >&2
   exit 1
 fi
 if [ "${IDROID_TARGET:-shell}" = app ]; then
   dkill
-  dsh "cd $D && { [ ! -e ikernel.args ] || mv ikernel.args ikernel.args.kept; } && printf '%s\n' --log frames $* > ikernel.args && rm -f ikernel.log"
+  dsh "cd $D && { [ ! -e ikernel.args ] || mv ikernel.args ikernel.args.kept; } && printf '%s\n' --log frames --panel-port 27042 $* > ikernel.args && rm -f ikernel.log"
 else
   timeout 170 bash "$S/boot-gpu.sh" --log frames "$@" 2>&1 | tail -1
 fi

@@ -2,9 +2,12 @@
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
+#include <crt_externs.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
+#include <spawn.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <notify.h>
@@ -38,6 +41,8 @@ extern int proc_listpids(uint32_t type, uint32_t typeinfo, void* buffer, int buf
 + (instancetype)server;
 - (BOOL)showControlCenter:(BOOL)show;
 - (BOOL)showNotificationCenter:(BOOL)show;
+- (BOOL)isOrientationLocked;
+- (void)setOrientationLocked:(BOOL)locked;
 @end
 
 @interface MCMContainer : NSObject
@@ -57,6 +62,115 @@ static const char kHomeReady[] = "/private/var/idroid/home-ready";
 static pthread_mutex_t g_install_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void registerJBApps(void);
+static IDroidAXServer* axSpringBoardServer(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dlopen("/System/Library/PrivateFrameworks/AccessibilityUtilities.framework/AccessibilityUtilities", RTLD_LAZY);
+  });
+  Class cls = NSClassFromString(@"AXSpringBoardServer");
+  return [cls respondsToSelector:@selector(server)] ? [cls server] : nil;
+}
+
+static dispatch_queue_t orientationLockQueue(void) {
+  static dispatch_queue_t q;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    q = dispatch_queue_create("dev.idroid.orientation-lock", DISPATCH_QUEUE_SERIAL);
+  });
+  return q;
+}
+
+static BOOL gSpringBoardReady = NO;
+static int gLastOrientationLock = -1;
+
+
+
+
+
+
+static const char kSelf[] = "/usr/libexec/idroid-installd";
+static const char kOrientationHelper[] = "--orientation-lock";
+
+
+static int orientationLockHelper(const char *what) {
+  IDroidAXServer *server = axSpringBoardServer();
+  if (![server respondsToSelector:@selector(isOrientationLocked)]) return 2;
+  if (strcmp(what, "query") != 0) {
+    BOOL want = strcmp(what, "lock") == 0;
+    if (![server respondsToSelector:@selector(setOrientationLocked:)]) return 2;
+    if ([server isOrientationLocked] != want) {
+      [server setOrientationLocked:want];
+      
+      for (int i = 0; i < 20 && [server isOrientationLocked] != want; ++i) usleep(50000);
+    }
+  }
+  return [server isOrientationLocked] ? 1 : 0;
+}
+
+
+static int runOrientationHelper(const char *what) {
+  char *argv[] = {(char *)kSelf, (char *)kOrientationHelper, (char *)what, NULL};
+  pid_t pid;
+  int err = posix_spawn(&pid, kSelf, NULL, NULL, argv, *_NSGetEnviron());
+  if (err != 0) {
+    NSLog(@"orientation-lock helper: %s", strerror(err));
+    return -1;
+  }
+  int status = 0;
+  for (int waited = 0;; waited += 20) {
+    pid_t r = waitpid(pid, &status, WNOHANG);
+    if (r == pid) break;
+    if (r < 0 && errno != EINTR) return -1;
+    if (waited >= 5000) {
+      kill(pid, SIGKILL);
+      while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+      NSLog(@"orientation-lock helper: no answer");
+      return -1;
+    }
+    usleep(20000);
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) <= 1 ? WEXITSTATUS(status) : -1;
+}
+
+static void reportOrientationLock(BOOL locked) {
+  int fd = open("/dev/idroid-orientation-lock", O_WRONLY | O_CLOEXEC);
+  if (fd < 0) {
+    NSLog(@"orientation-lock: %s", strerror(errno));
+    return;
+  }
+  const char *val = locked ? "1\n" : "0\n";
+  ssize_t n = write(fd, val, 2);
+  int err = errno;
+  close(fd);
+  if (n != 2) {
+    NSLog(@"orientation-lock write: %s", strerror(err));
+    return;
+  }
+  gLastOrientationLock = locked ? 1 : 0;
+}
+
+static void publishOrientationLock(BOOL force) {
+  if (!gSpringBoardReady) return;
+  int locked = runOrientationHelper("query");
+  if (locked >= 0 && (force || gLastOrientationLock != locked)) reportOrientationLock(locked == 1);
+}
+
+static void watchOrientationLock(void) {
+  dispatch_queue_t q = orientationLockQueue();
+  dispatch_async(q, ^{
+    if (access(kHomeReady, F_OK) == 0) {
+      gSpringBoardReady = YES;
+      publishOrientationLock(YES);
+    }
+  });
+  static int token;
+  notify_register_dispatch("com.apple.backboardd.orientationlock", &token, q, ^(int t) {
+    (void)t;
+    publishOrientationLock(NO);
+  });
+}
+
+
 
 static void watchHome(void) {
   static int token;
@@ -71,11 +185,16 @@ static void watchHome(void) {
     if (fd >= 0 && close(fd) != 0) written = false;
     if (!written || rename(part, kHomeReady) != 0)
       NSLog(@"%s: %s", kHomeReady, strerror(errno));
-    else
+    else {
       NSLog(@"the Home Screen is up");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       @autoreleasepool { registerJBApps(); }
     });
+      dispatch_async(orientationLockQueue(), ^{
+        gSpringBoardReady = YES;
+        publishOrientationLock(YES);  
+      });
+    }
   });
 }
 
@@ -509,13 +628,18 @@ static void scan(void) {
 
 static void runAction(char command) {
   if (command == 'D') { checkNetwork(); return; }
-  if (command == 'C' || command == 'N') {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      dlopen("/System/Library/PrivateFrameworks/AccessibilityUtilities.framework/AccessibilityUtilities", RTLD_LAZY);
+  if (command == 'R' || command == 'r') {
+    const char *what = command == 'R' ? "lock" : "unlock";
+    dispatch_async(orientationLockQueue(), ^{
+      
+      int locked = runOrientationHelper(what);
+      if (locked >= 0) reportOrientationLock(locked == 1);
     });
-    Class cls = NSClassFromString(@"AXSpringBoardServer");
-    IDroidAXServer *server = [cls respondsToSelector:@selector(server)] ? [cls server] : nil;
+    return;
+  }
+  if (command == 'C' || command == 'N') {
+    
+    IDroidAXServer *server = axSpringBoardServer();
     BOOL ok = command == 'C'
         ? ([server respondsToSelector:@selector(showControlCenter:)] && [server showControlCenter:YES])
         : ([server respondsToSelector:@selector(showNotificationCenter:)] && [server showNotificationCenter:YES]);
@@ -1167,10 +1291,14 @@ static void watchPkgService(void) {
   });
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc == 3 && strcmp(argv[1], kOrientationHelper) == 0) {
+    @autoreleasepool { return orientationLockHelper(argv[2]); }
+  }
   @autoreleasepool {
     watchControls();
     watchPkgService();
+    watchOrientationLock();
     watchHome();
     dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW);
     [NSFileManager.defaultManager createDirectoryAtPath:kInbox withIntermediateDirectories:YES attributes:nil error:nil];

@@ -83,6 +83,9 @@ final class Gpu {
                 Process p = launch(cmd, dir, log, small);
                 if (listens(p, log, from, SOCKET)) {
                     Log.i(TAG, "the GPU's host is up on the Xclipse" + (small ? ", for the apps alone" : ""));
+                    if (device == Device.PHONE) {
+                        try { PosterCache.refresh(new File(home, "root")); } catch (IOException e) { Log.w(TAG, "cannot refresh wallpaper thumbnails", e); }
+                    }
                     List<String> o = options(c, home, enableCamera);
                     if (small) Collections.addAll(o, "--gpu-not", "backboardd");
                     return o;

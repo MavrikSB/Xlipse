@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import math
@@ -8,6 +8,12 @@ from collections import Counter
 
 
 def frames(lines):
+    period, pairs = presentations(lines)
+    return period, [shown for shown, _ in pairs]
+
+
+def presentations(lines):
+    ready_at = {}
     period = None
     windows = []
     first = {}
@@ -28,6 +34,11 @@ def frames(lines):
         _, shown, ready = fields
         windows[-1].add(shown)
         first[ready] = min(shown, first.get(ready, shown))
+
+        if ready > shown or (shown in ready_at and ready_at[shown] != ready):
+            ready_at[shown] = None
+        else:
+            ready_at[shown] = ready
     previous = None
     for current in windows:
         if previous and previous.isdisjoint(current):
@@ -36,7 +47,7 @@ def frames(lines):
     times = sorted(set(first.values()))
     if len(times) < 2:
         raise ValueError("fewer than two frames")
-    return period, times
+    return period, [(shown, ready_at[shown]) for shown in times]
 
 
 def report(period, times):

@@ -9,9 +9,9 @@ import android.media.AudioTrack;
 import android.os.SystemClock;
 
 import java.io.DataInputStream;
+import java.io.File;
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -26,20 +26,25 @@ final class AudioLink {
 
     private volatile boolean running = true;
     private boolean started;
-    private int port = PanelLink.PORT + 1;
-    private volatile Socket socket;
+    private File path;
+    private volatile HostSocket socket;
     private Thread thread;
 
-    synchronized void start(int port) {
-        if (!running || started || port <= 0) return;
-        this.port = port;
+    
+    static File socketPath(android.content.Context c) {
+        return new File(Kernel.home(c), "audio.sock");
+    }
+
+    synchronized void start(File path) {
+        if (!running || started || path == null) return;
+        this.path = path;
         started = true;
         thread = new Thread(this::run, "audio-link");
         thread.start();
     }
 
     void stop() {
-        Socket s;
+        HostSocket s;
         Thread t;
         synchronized (this) {
             running = false;
@@ -56,9 +61,7 @@ final class AudioLink {
         byte[] header = new byte[16];
         while (running) {
             AudioTrack track = null;
-            try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", port), 1000);
-                s.setTcpNoDelay(true);
+            try (HostSocket s = HostSocket.connect(path)) {
                 synchronized (this) {
                     if (!running) break;
                     socket = s;

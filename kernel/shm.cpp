@@ -22,12 +22,18 @@
 namespace idroid::shm {
 namespace {
 
-constexpr uint64_t kArenaSize = 8ull << 30;
-constexpr int kClasses = 16;
 
-struct Block {
-  uint64_t size;
-  Block* next;
+
+
+constexpr uint64_t kArenaSize = 8ull << 30;  
+constexpr int kClasses = 16;                 
+
+
+constexpr uint64_t kPunchedBit = 1;
+
+struct Block {  
+  uint64_t size;  
+  Block* next;    
 };
 
 struct alignas(64) SizeClass {
@@ -37,7 +43,7 @@ struct alignas(64) SizeClass {
 
 struct Header {
   Lock lock;
-  uint64_t bump;
+  uint64_t bump;  
   SizeClass classes[kClasses];
   Block* free_large;
 };
@@ -52,13 +58,14 @@ int class_of(size_t n) {
   return -1;
 }
 
-}
+}  
 
 namespace {
 
 constexpr uint32_t kWaiters = FUTEX_WAITERS, kTid = FUTEX_TID_MASK;
+
 constexpr long kOwnerCheckNs = 100 * 1000 * 1000;
-constexpr uint64_t kLookUs = 4;
+constexpr uint64_t kLookUs = 4;  
 
 inline uint64_t ticks() {
   uint64_t t;
@@ -67,11 +74,13 @@ inline uint64_t ticks() {
 }
 inline uint64_t tick_rate() { return commpage::host_frequency(); }
 
+
+
 bool thread_alive(uint32_t tid) {
   char path[40], buf[256];
   snprintf(path, sizeof path, "/proc/%u/stat", tid);
   int fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return errno != ENOENT && errno != ESRCH;
+  if (fd < 0) return errno != ENOENT && errno != ESRCH;  
   ssize_t n = read(fd, buf, sizeof buf - 1);
   close(fd);
   if (n <= 0) return false;
@@ -80,7 +89,7 @@ bool thread_alive(uint32_t tid) {
   return !(paren && paren[1] == ' ' && (paren[2] == 'Z' || paren[2] == 'X'));
 }
 
-}
+}  
 
 void Lock::lock() {
   uint32_t tid = static_cast<uint32_t>(gettid());
@@ -88,11 +97,14 @@ void Lock::lock() {
   while (true) {
     uint32_t v = s_.load(std::memory_order_relaxed);
     if ((v & kTid) == 0) {
+      
       uint32_t nv = tid | (waited || (v & kWaiters) ? kWaiters : 0);
       if (s_.compare_exchange_weak(v, nv, std::memory_order_acquire)) return;
       continue;
     }
     if (!looked) {
+      
+      
       looked = true;
       static const uint64_t kLimit = [] {
         uint64_t l = tick_rate() * kLookUs / 1000000;
@@ -113,6 +125,8 @@ void Lock::lock() {
     long r = syscall(SYS_futex, &s_, FUTEX_WAIT, v, &ts, nullptr, 0);
     waited = true;
     if (r < 0 && errno == ETIMEDOUT && !thread_alive(v & kTid)) {
+      
+      
       if (s_.compare_exchange_strong(v, tid | kWaiters, std::memory_order_acquire)) {
         logf("ikernel: recovered a lock whose owner (thread %u) died", v & kTid);
         return;
@@ -162,10 +176,14 @@ void init() {
   g_hdr->bump = (sizeof(Header) + 63) & ~63ull;
 }
 
-void* alloc(size_t n) {
+namespace {
+
+void* alloc_impl(size_t n, bool zero_fill) {
+  if (n > SIZE_MAX - sizeof(Block) - 4096) fatal("shared arena allocation overflow");
   int c = class_of(n + sizeof(Block));
   Block* b = nullptr;
-  bool fresh = false;
+  bool fresh = false;    
+  bool punched = false;  
   if (c >= 0) {
     uint64_t size = 32ull << c;
     {
@@ -195,6 +213,8 @@ void* alloc(size_t n) {
           extra_head = e;
         }
         if (extra_head) {
+          
+          
           Hold ch(g_hdr->classes[c].lock);
           extra_tail->next = g_hdr->classes[c].head;
           g_hdr->classes[c].head = extra_head;
@@ -212,8 +232,13 @@ void* alloc(size_t n) {
     Hold h(g_hdr->lock);
     uint64_t size = (n + sizeof(Block) + 4095) & ~4095ull;
     Block** prev = &g_hdr->free_large;
-    for (b = g_hdr->free_large; b; prev = &b->next, b = b->next)
-      if (b->size == size) { *prev = b->next; break; }
+    for (b = g_hdr->free_large; b; prev = &b->next, b = b->next) {
+      if ((b->size & ~kPunchedBit) == size) {
+        *prev = b->next;
+        punched = (b->size & kPunchedBit) != 0;
+        break;
+      }
+    }
     if (!b) {
       fresh = true;
       g_hdr->bump = (g_hdr->bump + 4095) & ~4095ull;
@@ -223,11 +248,25 @@ void* alloc(size_t n) {
     }
     b->size = size;
   }
+  
+  
   b->next = nullptr;
   void* r = b + 1;
-  if (!fresh) memset(r, 0, b->size - sizeof(Block));
+  if (zero_fill && !fresh && n > 0) {
+    if (punched) {
+      constexpr size_t kHeadZero = 4096 - sizeof(Block);
+      memset(r, 0, n < kHeadZero ? n : kHeadZero);
+    } else {
+      memset(r, 0, n);
+    }
+  }
   return r;
 }
+
+}  
+
+void* alloc(size_t n) { return alloc_impl(n, true); }
+void* alloc_raw(size_t n) { return alloc_impl(n, false); }
 
 void zero(void* p, size_t len) {
   uintptr_t a = reinterpret_cast<uintptr_t>(p), e = a + len;
@@ -244,16 +283,22 @@ void free(void* p) {
   Block* b = static_cast<Block*>(p) - 1;
   int c = class_of(b->size);
   const bool small = c >= 0 && (32ull << c) == b->size;
-  if (!small) madvise(reinterpret_cast<uint8_t*>(b) + 4096, b->size > 4096 ? b->size - 4096 : 0, MADV_REMOVE);
+  
+  
+  bool punched = false;
+  if (!small && b->size > 4096) {
+    punched = madvise(reinterpret_cast<uint8_t*>(b) + 4096, b->size - 4096, MADV_REMOVE) == 0;
+  }
   if (small) {
     Hold h(g_hdr->classes[c].lock);
     b->next = g_hdr->classes[c].head;
     g_hdr->classes[c].head = b;
   } else {
     Hold h(g_hdr->lock);
+    if (punched) b->size |= kPunchedBit;
     b->next = g_hdr->free_large;
     g_hdr->free_large = b;
   }
 }
 
-}
+}  

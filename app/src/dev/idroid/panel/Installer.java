@@ -36,8 +36,39 @@ final class Installer {
     static final String ACTION = "dev.xlipse.panel.INSTALL";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
+    
+    private static final java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger();
+
     private Installer() { }
 
+    
+
+
+
+
+    private static void run(File home, Runnable task) {
+        pending.incrementAndGet();
+        worker.execute(() -> {
+            try {
+                if (new File(home, "root/sbin/launchd").exists()) task.run();
+                else Log.w(TAG, "IPA work for " + home + " dropped: its system is deleted");
+            } finally {
+                pending.decrementAndGet();
+            }
+        });
+    }
+
+    
+    static boolean busy() {
+        return pending.get() > 0;
+    }
+
+    
+    static <T> T between(java.util.concurrent.Callable<T> task) throws Exception {
+        return worker.submit(task).get();
+    }
+
+    
     static String displayName(Context c, Uri u) {
         if ("file".equals(u.getScheme())) return u.getLastPathSegment();
         try (Cursor cur = c.getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -52,7 +83,7 @@ final class Installer {
         Device device = Device.current(c);
         if (!device.ios()) return;
         File home = device.home(c);
-        worker.execute(() -> {
+        run(home, () -> {
             try { new InstallJobs(home).recover(); }
             catch (IOException e) { Log.w(TAG, "Cannot recover IPA jobs", e); }
         });
@@ -65,7 +96,7 @@ final class Installer {
         if (!device.ios()) return;
         File home = device.home(app);
         ClipData clip = intent.getClipData();
-        worker.execute(() -> {
+        run(home, () -> {
             try {
                 InstallJobs store = new InstallJobs(home);
                 try { store.recover(); }
@@ -135,8 +166,12 @@ final class Installer {
     }
 
     static void manageHelper(Activity activity, Device device) {
+        if (!device.installed(activity)) {  
+            toast(activity, activity.getString(R.string.ipa_no_ios));
+            return;
+        }
         File home = device.home(activity);
-        worker.execute(() -> {
+        run(home, () -> {
             try {
                 File info = helperInfo(home);
                 boolean installed = info != null;
@@ -186,7 +221,7 @@ final class Installer {
 
     private static void installHelper(Context context, Device device) {
         Context c = context.getApplicationContext();
-        worker.execute(() -> {
+        run(device.home(c), () -> {
             File inbox = new InstallJobs(device.home(c)).inbox;
             File entry = new File(inbox, InstallJobs.newId());
             File stage = new File(entry + ".part");
@@ -203,7 +238,7 @@ final class Installer {
     }
 
     static void shared(Context app, InstallJobs store, String key) {
-        worker.execute(() -> {
+        run(store.home, () -> {
             try {
                 File file = store.claimShare(key);
                 if (file == null) return;
@@ -288,6 +323,11 @@ final class Installer {
     static boolean checkNetwork(Context c, Device device) {
         return device.ios() && Device.current(c) == device && device.installed(c)
                 && signal(new File(device.home(c), "quick-actions.fifo"), (byte)'D');
+    }
+
+    static boolean setOrientationLocked(Context c, Device device, boolean locked) {
+        return device.ios() && Device.current(c) == device && device.installed(c)
+                && signal(new File(device.home(c), "quick-actions.fifo"), (byte)(locked ? 'R' : 'r'));
     }
 
     private static boolean signal(File fifo, byte command) {

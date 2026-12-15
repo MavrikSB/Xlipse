@@ -698,6 +698,16 @@ int thread_info_port(uint32_t port, int32_t flavor, uint32_t* out, uint32_t* cou
     return 0;
   }
 
+  if (flavor == 10) {  
+    if (*count < 5 || (!self && thread_gone(host_tid))) return 4;
+    
+    
+    const int32_t info[5] = {63, 31, 31, 0, -1};
+    memcpy(out, info, sizeof info);
+    *count = 5;
+    return 0;
+  }
+
   if (flavor != 3 && flavor != 5) {
     ILOG(kMissing, "thread_info: flavor %d count %u", flavor, *count);
     return 4;

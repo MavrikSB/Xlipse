@@ -59,7 +59,10 @@ final class HapticDetector {
     boolean active() { return started >= 0; }
 
     void end() {
-        if (started >= 0 && sustained) sink.sustainEnd();
+        if (started < 0) return;
+        
+        if (tapPeak == 0 && previousPeak > FAINT / 2) tap(previousPeak, pitch);
+        if (sustained) sink.sustainEnd();
         started = -1;
     }
 
@@ -78,7 +81,6 @@ final class HapticDetector {
             ringUntil = 0;
             pitch = 0;
         } else if (t - lastLoud > ms(QUIET_MS)) {
-            if (tapPeak == 0 && previousPeak > FAINT / 2) tap(previousPeak, pitch);
             end();
             return;
         }

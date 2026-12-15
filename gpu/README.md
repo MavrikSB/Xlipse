@@ -77,6 +77,28 @@ The host's log is `files/gpu-host.log`; the previous boot's is kept as `gpu-host
 both are in the shared logs. An empty file `no-gpu` in the app's `files` directory boots iOS on
 the CPU.
 
+### Vulkan adapter
+
+To include the adapter without building Mesa, use these GPU build steps before
+`scripts/build-apk.sh`. The `driver` target also includes the adapter.
+
+```sh
+scripts/gpu-sources.sh reims-vgpu metal2vulkan libadrenotools
+scripts/build-gpu.sh lib bundle host shim
+```
+
+For a phone, setup and boot try each driver at the normal floor first. If none
+qualifies, the app retries the system driver with `M2V_SMALL_FLOOR=1` and
+`gpu-host --adapt`. On success it passes `--gpu-not backboardd` to ikernel.
+The CPU compositor needs the same standard-gamut PNG snapshots in this mode
+as in services-only mode.
+
+On Vulkan 1.1 and 1.2, the adapter implements the Vulkan 1.3 operations used by
+metal2vulkan through extensions or equivalent older commands. Device creation
+still checks features such as buffer device addresses, timeline semaphores
+and descriptor indexing, and the small floor still needs 512 invocations per
+compute workgroup. A version number alone cannot establish compatibility.
+
 ## The development boot
 
 ```sh
@@ -127,9 +149,73 @@ gpu/perf/cpu.sh                 # until it shows the system quiet (a few minutes
 gpu/perf/drag.sh                # Home Screen pages; `drag.sh settings` scrolls Settings
 ```
 
-`drag.sh` prints ikernel's swaps a second, the frames on the glass, and Samsung's GPU clock and
-load (`/sys/kernel/gpu`). It needs root, and its coordinates are one phone's. Without root,
-`gpu-host`'s log counts the frames sent to the app's layer each second.
+All three take `IDROID_TARGET`: with `app`, `boot-wait.sh` has the app boot its own
+system anew (the frame log, and the panel link on TCP for `scripts/panel.sh`, through
+`files/ikernel.args`, for that boot), and the other two read the app's log and processes.
+
+`drag.sh` prints ikernel's swaps a second and the frames on the glass. It needs root on
+the phone, and its coordinates are one phone's. It saves overlapping snapshots of the
+panel layer's SurfaceFlinger timestamps in `build/gpu/latency.txt`. Run
+`python3 gpu/perf/present.py build/gpu/latency.txt` to measure them again. The rate is
+the number of intervals from the first new frame to the last divided by their span,
+including stops between swipes. The first presentation of a ready buffer counts once,
+as does a refresh. A changing period or a lost window invalidates the run. This measures
+presentation cadence. Timing from finger down to lift also needs the input timestamps.
+
+Run `python3 gpu/perf/gaps.py build/gpu/latency.txt --min-ms 50` to count gaps at least
+50 ms long and locate the five longest. The offsets start at the first presentation.
+The final timestamp is the next frame's actual presentation in nanoseconds. Its
+ready-to-present time can start before the gap. It is unknown when several buffers
+share that refresh or the reported ready time follows presentation. Those frames still
+count towards cadence. A pause between gestures also produces a gap, so compare with
+the input or rendering trace before attributing one to the GPU.
+
+For a sustained 120 Hz check, keep the app in front, confirm the actual period in each
+snapshot (about 8.33 ms) and keep the same guest size and scale across builds. Record the
+temperature at both ends. Compare a drag between pages separately from a drag past the
+first page, where Today and its widgets also appear.
+
+On Android 12 and later, a phone's single-finger drag past touch slop can wait for
+SurfaceFlinger to commit the preceding buffer. Only the display listener waits, for
+at most one refresh, when the guest and display rates match at 90 Hz or above. Each
+move renews this policy for 40 ms without extending a pending wait. A flick at lift
+gets the existing half-refresh limit. A new touch or another finger cancels the wait.
+Compare ready-to-present time as well as frame rate when testing the policy. That
+interval excludes the input, guest and rendering work before the buffer became ready.
+
+Things that make the numbers lie: a system just booted (busy for minutes); a warm phone
+(it holds its processors' clocks down); a vendor that caps the refresh rate (MIUI: 60 Hz
+at night, and 60 Hz whenever the screen is not being touched through Android's input).
+
+Without root, `gpu-host`'s log counts the frames the window sent to the app's layer each second
+(`the display: N frames to the app`), and `adb shell input swipe` drags
+(the Pixel 11 Pro says how).
+
+`gpu-host -v` (the default) logs once a second per client its calls and the GPU's time,
+and each second's frames from the compositor's swap to the window's picture (the frame hint);
+`HOST_FLAGS=--trace` a line per command buffer; `kill -USR1` of the host dumps its rings
+and queues to its log. In the line of calls, `asleep for completions` is no load and no
+stall by itself: the process's completion thread sleeps in that call (`4/0x107`) until a
+command buffer completes, so it takes about a second of every second at any frame rate.
+`--no-frame-hint` runs the host with no performance hint session
+(`gpu/host/frame_hint.hpp`), which keeps the CPUs of the host's threads fast while frames run
+long: compare the two on a phone whose governor holds its CPUs slow.
+
+`gpu-host --env M2V_TRACE_PASSES=16` samples one in 16 Metal command buffers. The
+`m2v-passes` line on retirement gives CPU recording, commit, scheduling and retirement
+times, GPU start and duration, then render encoders (`R`) and compute dispatches (`C`).
+Times are in nanoseconds. Without calibrated command-buffer timestamps, `start=? ns=?`
+leaves the per-pass durations available from their own query pairs. A missing pair
+shows `?` for that interval. Each colour lists its slot, texture index, format, storage,
+Metal load and store, then initial Vulkan load and store numbers. For example
+`DontCare+DontCare>1+0~6@0` means clear and initially store, final discard mask 0x6
+(slots 1 and 2), no interruptions. The mask and interruption count apply to the whole
+render encoder. Each interval includes preceding GPU stalls. A sample fits 256 intervals
+and reports truncation. Leave the variable unset for frame-rate comparisons.
+
+`--trace-draws` is `--trace` with each render pass opened up: the fragment function of
+every pipeline the pass sets, with `*N` for the draws made with it, the scissors, the
+fragment textures and every colour attachment. A pass reads
 
 Things that make the numbers lie: a system just booted (busy for minutes), a warm phone (it holds
 its clocks down), and Samsung's adaptive refresh rate when the screen is not being touched.
@@ -150,6 +236,35 @@ performance hint session. In the app these go in `files/gpu-host.args`, one per 
 - `ikernel --log frames`: besides the swaps, the calls made to the host a second, with their time.
 - A refused pipeline is logged by the host as `pipeline refused: client N PROGRAM, render pipeline
   NAME`, with the translator's reason just before it.
+
+## Two-plane textures and buffer copies
+
+The runtime renders into `RGB8_444_2P` and `RGB8_420_2P` through an `RGBA16Float`
+image allocated on first use. For [4:2:0](https://github.com/steelbrain/metal2vulkan/pull/57),
+the store writes the green plane at full size and averages blue and red over each
+2 × 2 group for the other plane. The converted `YCBCR8_420_2P` and `YCBCR8_444_2P`
+formats support reading and sampling. On Adreno 840 the [integer conversion
+fix](https://github.com/steelbrain/metal2vulkan/pull/55) covers reads, nearest samples
+and gathers. Linear filtering uses the device's plane samples.
+
+Photos requests `ShaderRead | ShaderWrite | RenderTarget` on a two-plane photo.
+Camera requests `ShaderWrite | RenderTarget | PixelFormatView` on an `RGB8_420_2P`
+target. The [texture keeps the declared usage](https://github.com/steelbrain/metal2vulkan/pull/60).
+Its planes support reads, and the two RGB formats support rendering. A shader
+write through a slot still lacks a storage element. A converted format can be read
+with render usage declared, but a pass into it fails.
+
+For a WebKit mask that multiplies an `RGB10A8_2P_XR10` destination, the
+[fixed-function blend](https://github.com/steelbrain/metal2vulkan/pull/58)
+clips the mask to `[0, 1]`. Where the device orders colour attachment reads,
+iDroid multiplies in the fragment shader to preserve the wider range.
+With destination codes `(512, 256, 984, 191)` and a mask of
+`(1.25, 0.25, -0.25, 0.5)`, that path on Adreno 840 and native Metal on M4 Pro
+both produced `(544, 352, 234, 96)`. The alpha plane blends separately.
+
+A `set_bytes` copy read as a 64-bit integer exposed a separate compiler issue on
+Adreno 840. See [splitting a 64-bit integer on Adreno 840](../docs/gpu/adreno-integer-words.md)
+for the two Vulkan operations that separate the words without losing bits.
 
 ## What does not work yet
 
@@ -180,6 +295,12 @@ scripts/gpu-sources.sh save     # the working copy's commits -> gpu/patches/NAME
 - **A newer upstream commit:** change the source's line in `gpu/sources.lock` and run
   `scripts/gpu-sources.sh`. Where a patch no longer applies, `git am` stops at it: resolve it,
   `git am --continue`, and `save` once the series is through.
+
+The runtime's `one_path` source check also runs under `cargo test`. In this series
+it reports the existing Qualcomm and ARM driver checks and the `M2V_DUMP_SPIRV`
+diagnostic in pipeline creation. Upstream requires a single path selected by
+Vulkan capabilities. Keep the driver workarounds separate from changes submitted
+upstream. The device-specific reasons are recorded in [GPU notes](../docs/gpu/README.md).
 
 ## Licenses
 

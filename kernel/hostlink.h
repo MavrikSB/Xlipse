@@ -1,5 +1,98 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -7,40 +100,51 @@
 namespace idroid::hostlink {
 
 inline constexpr int kDefaultPort = 27042;
-extern int g_port;
-extern int g_refresh_hz;
+extern int g_port;        
+extern const char* g_panel_socket;  
+extern const char* g_audio_socket;  
+extern int g_refresh_hz;  
+
 
 enum Sensor : int { kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMotion = 4, kOrientation = 5 };
 inline constexpr int kSensors = 5;
 
 struct Input {
   enum Kind : uint32_t { kTouch, kTrackpad, kKey, kStylus, kDisconnected, kWheel, kSensor, kDeviceMotion, kPointer } kind;
-  int source;
-  uint32_t a, b;
-  float x, y, z;
-  float pressure;
-  float altitude;
-  float azimuth;
-  float motion[10];
-  uint64_t time_ns;
+  int source;  
+  uint32_t a, b;  
+  float x, y, z;  
+  float pressure;  
+  float altitude;  
+  float azimuth;   
+  float motion[10];  
+  uint64_t time_ns;  
 };
 using InputSink = void (*)(const Input&);
 
+
 void start();
 void set_input_sink(InputSink sink);
+
+
+
 
 bool serve_battery(const char* path);
 void battery_before_fork();
 void battery_after_fork(bool child);
 
+
+
 bool serve_torch(const char* path);
 void torch_before_fork();
 void torch_after_fork(bool child);
+
 
 bool serve_wifi(const char* path);
 void serve_wifi_client(int fd);
 void wifi_before_fork();
 void wifi_after_fork(bool child);
+
 
 struct TorchSession {
   int ls = -1;
@@ -50,7 +154,7 @@ struct TorchSession {
   int client = -1;
   int owner_pidfd = -1;
   int32_t watched_pid = 0;
-  bool allow_pidfd = true;
+  bool allow_pidfd = true;  
   uint8_t rec[16] = {};
   size_t have = 0;
   uint32_t sent_cmd_gen = 0;
@@ -64,9 +168,15 @@ struct TorchSession {
   void shutdown();
 };
 
+
 void power(bool on);
 
+
 void sensor_interval(Sensor sensor, uint32_t us);
+
+
+
+
 
 struct Picture {
   const uint8_t* pixels;
@@ -76,16 +186,26 @@ struct Picture {
 };
 inline constexpr int kMaxFps = 30;
 void set_scanout(bool (*lock)(Picture*), void (*unlock)());
+
+
 void changed(bool shown_by_host = false);
+void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba);
+void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w, uint32_t panel_h,
+                bool visible);
+
+
 
 inline constexpr char kAudioDevice[] = "/dev/idroid-audio";
 int audio_open(bool cloexec);
 
+
+
+
 inline constexpr char kVolumeDevice[] = "/dev/idroid-volume";
-inline constexpr uint32_t kVolumeMagic = 0x4C564449;
+inline constexpr uint32_t kVolumeMagic = 0x4C564449;  
 extern const char* g_volume_socket;
 int volume_open(bool cloexec);
 void volume_before_fork();
 void volume_after_fork(bool child);
 
-}
+}  

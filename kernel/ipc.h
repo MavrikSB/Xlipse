@@ -24,10 +24,15 @@ int watch_fileports();
 void notify_fileport_drop(int task);
 
 int32_t pid_of_task(int t);
-int task_create_for_spawn(int32_t pid, int parent_task);
+int task_create_for_spawn(int32_t pid, int parent_task, bool inherit_vm = false);
 void become_task(int task);
 void task_destroy(int task, int32_t pid);
 uint32_t task_port_name(int task, int32_t pid = -1);
+
+void set_reclaim_buffer(uint64_t addr, uint64_t size);
+bool get_reclaim_buffer(int task, uint64_t* addr, uint64_t* size);
+
+
 int special_port_get(int task, int which, uint32_t* name);
 int special_port_set(int task, int which, uint32_t name);
 int host_special_get(int which, uint32_t* name);
@@ -38,7 +43,9 @@ int registered_set(int task, int which, uint32_t name);
 uint32_t semaphore_create(int32_t value);
 uint64_t semaphore_destroy(uint32_t name);
 uint64_t semaphore_signal(uint32_t name, bool all);
+
 uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns, std::optional<uint32_t> signal_name = std::nullopt);
+
 int semaphore_waiters(uint32_t name);
 
 void eventlink_create(uint32_t names[2]);
@@ -122,7 +129,7 @@ using ReadyHook = void (*)(uint64_t cookie);
 using ReadyBatchHook = void (*)(const uint64_t* cookies, int n);
 void set_ready_hook(uint32_t name, ReadyHook hook, uint64_t cookie);
 void set_ready_batch_hook(ReadyBatchHook hook);
-void clear_ready_hook(uint32_t name);
+void clear_ready_hook(uint32_t name, uint64_t cookie);
 
 uint32_t mk_timer_create();
 int mk_timer_destroy(uint32_t name);

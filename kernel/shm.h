@@ -11,6 +11,8 @@ namespace idroid::shm {
 void init();
 
 void* alloc(size_t size);
+
+void* alloc_raw(size_t size);
 void free(void* p);
 void zero(void* p, size_t len);
 template <typename T>

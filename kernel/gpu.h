@@ -22,6 +22,10 @@ bool kept_from(const char* program);
 int32_t open(uint32_t type);
 void close(uint32_t type);
 void reset();
+
+void before_fork();
+void after_fork(bool child);
+
 void reset_after_fork();
 
 int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in,

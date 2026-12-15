@@ -603,10 +603,18 @@ final class GuestFiles {
             + "    ;;\n"
             + "esac\n"
         ).getBytes(StandardCharsets.UTF_8);
+        byte[] uicacheHelper = (
+            "#!/var/jb/bin/sh\n"
+            + "if [ -p /private/var/mobile/Media/iDroidInbox/.wake ]; then\n"
+            + "  printf '1' > /private/var/mobile/Media/iDroidInbox/.wake 2>/dev/null || true\n"
+            + "fi\n"
+            + "exit 0\n"
+        ).getBytes(StandardCharsets.UTF_8);
         writeWrapper(new File(jb, "usr/bin/sbreload"), respringHelper);
         writeWrapper(new File(jb, "usr/bin/ldrestart"), userspaceRebootHelper);
         writeWrapper(new File(jb, "sbin/reboot"), userspaceRebootHelper);
         writeWrapper(new File(jb, "usr/bin/launchctl"), launchctlShim);
+        writeWrapper(new File(jb, "usr/bin/uicache"), uicacheHelper);
 
         File pkgClient = new File(root, "usr/libexec/idroid-pkgclient");
         if (pkgClient.isFile()) {
@@ -757,6 +765,14 @@ final class GuestFiles {
             } else if (add.length() > 0) {
                 try (OutputStream out = new FileOutputStream(statusFile, true)) {
                     out.write(add.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            File infoDir = new File(statusFile.getParent(), "info");
+            for (String[] pkg : pkgs) {
+                File list = new File(infoDir, pkg[0] + ".list");
+                if (!list.exists()) {
+                    try (OutputStream out = new FileOutputStream(list)) {
+                    }
                 }
             }
         } catch (IOException ignored) {

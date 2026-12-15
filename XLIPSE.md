@@ -863,6 +863,27 @@ on a phone: if Sileo still fails at the same line, the next suspects are
 the rename and fsync steps after the backup, and ikernel.log's path log
 will show which call returns what.
 
+## 0.7-xlipse37
+
+The 36 link fix worked: Sileo installs now unpack and set up (Cylinder and
+preferenceloader completed), and the failure moved to the next step.
+"Error: Unable to register /var/jb/Applications/Sileo.app" came from the
+real uikittools uicache binary, which dpkg runs directly during trigger
+processing (bypassing pkgd's uicache handler, which only sees giveMeRoot
+calls) and which cannot register apps through MobileContainerManager in
+the guest. Registration is our installd's job (registerJBApps on every
+inbox scan and at finishedstartup), so `ensureSileoRuntimeDirs` now
+overwrites /var/jb/usr/bin/uicache every boot with the .wake stub:
+writing to the inbox FIFO wakes installd, whose scan registers the JB
+apps, and the stub exits 0 so dpkg triggers succeed. build-sileo.sh's stub
+was conditional on the path being absent, so the bootstrap's real binary
+always won; it now writes unconditionally for future tar builds. Also:
+the virtual stub packages (firmware, cy+os.ios, cy+cpu.arm64,
+org.swift.libswift, libkrw0-plugin) now get empty .list files, silencing
+dpkg's "files list file missing" warnings on every install (they also
+flood Sileo's log view, which renders the whole log at once; with the
+warnings gone the remaining log is short). Version 0.7-xlipse37 (490).
+
 ## Build
 
 ```

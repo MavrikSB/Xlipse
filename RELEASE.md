@@ -1,3 +1,20 @@
+# Xlipse 0.7-xlipse31
+
+iDroid v0.9 is merged in, the on/off settings are real switches, and sideloaded apps install more reliably.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 31
+
+- **Settings switches.** The camera, Liquid Glass, reduced motion, Xclipse GPU paths and Faster GPU paths settings are proper switches now, like the others.
+- **Everything from iDroid v0.9:** a performance overlay, tall-screen and pixel-perfect display modes, safe mode, files shared both ways between iOS and Android, a serial-number setting, and many kernel and network fixes. iOS now follows Android's auto-rotate (with it off, iOS starts locked to portrait — unlock in Control Center).
+- **Sideloaded apps install better.** Apps whose frameworks use links inside the IPA now unpack correctly, and already-signed apps are re-signed so they keep their login/keychain entitlements. If an app such as Discord still crashes on launch, reinstall it on this build and share the logs right after the crash.
+- **Smoother GPU host:** the frame-hint reporter sleeps instead of waking ten times a second while idle, present diagnostics no longer run on the frame path, and the refresh rate is re-asserted when you return to iOS.
+
+Not included, as before: iDroid's Adreno/Mali GPU drivers and its newest GPU library rebase, which still needs measuring on an Xclipse first.
+
+---
+
 # Xlipse 0.7-xlipse30
 
 iDroid's latest upstream work is merged in: a private panel link, a smarter GPU host, and many kernel fixes.
@@ -164,6 +181,23 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse31
+
+合入了 iDroid v0.9，开关设置变成了真正的开关，侧载应用的安装也更可靠了。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 31 新增
+
+- **设置开关是真正的开关了。** 相机、Liquid Glass、减弱动态效果、Xclipse GPU 路径和更快的 GPU 路径设置现在和其他设置一样是开关。
+- **iDroid v0.9 的全部内容：**性能浮层、长屏幕和高清 1:1 显示模式、安全模式、iOS 与安卓双向文件共享、序列号设置，以及许多内核和网络修复。iOS 现在会跟随安卓的自动旋转（关闭时 iOS 启动后锁定竖屏——可在控制中心解锁）。
+- **侧载应用安装得更可靠了。** 框架内使用符号链接的应用现在能正确解包，已签名的应用会重新签名以保留登录/钥匙串权限。如果某个应用（例如 Discord）打开就崩溃，请在这一版上重新安装，并把崩溃后立即分享的日志发来。
+- **更流畅的 GPU 主机进程：**帧提示报告线程在空闲时改为睡眠，不再每秒醒十次；呈现诊断不再跑在帧路径上；回到 iOS 时会重新设置刷新率。
+
+与以往一样不包含：iDroid 的 Adreno/Mali GPU 驱动，以及它的最新 GPU 库重基——后者仍需要先在 Xclipse 上实测。
 
 ---
 

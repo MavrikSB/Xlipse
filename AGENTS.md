@@ -138,7 +138,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 plus upstream main to `18505b66` (merged in 0.7-xlipse30; `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `aece28c` (v0.9, merged in 0.7-xlipse31; `18505b66` in 30, `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -254,7 +254,14 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   S24/drag text. Watch for merge auto-takes that bypass conflict handling: renumbered
   patch adds/deletes and duplicated functions (`panel_key`, a second
   `onRequestPermissionsResult`, a dropped `mem_level` field) all appeared that way in 30
-  and only the build caught them.
+  and only the build caught them. In the `aece28c` merge (31): upstream's `cpu_topo.h`
+  replacement was reverted to ours with their `qos_max_parallelism` ported in (their
+  header dropped the tier machinery our QoS paths call); `scripts/gpu-sources.sh`,
+  `scripts/test-gpu-patches.sh` and `gpu-patches.yml` stay at HEAD (numbered series);
+  AudioLink keeps Xlipse's loop/haptics sync over upstream's rework; the v0.9 APK was
+  inspected (still wire 3) but its bundles are not carried until measured on the S24;
+  open-PR cherry-picks taken: #2188, #2204, #2196 (swizzle), #2140 tip only (the rest of
+  its stack reworks the ring drain our batching depends on — deferred), #2197.
 - **Upstream pull requests (as of 0.7-xlipse19):** taken: the rootless jailbreak (#1381, #1442;
   `idroid-installd`/`idroid-pkgclient` built with Theos in WSL, Sileo staged by
   `scripts/build-sileo.sh`) and wireless CarPlay (#1370; Bluetooth only once a phone address is

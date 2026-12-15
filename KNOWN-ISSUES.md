@@ -47,7 +47,7 @@ Xlipse turns the switch off before the next start and Settings says so. Closing 
 Home Screen shows counts the same way. If iOS draws wrongly with them on, turn the switch off and
 share the logs.
 
-## Fixed in 0.7-xlipse28, 29 and 30, to be confirmed
+## Fixed in 0.7-xlipse28, 29, 30 and 31, to be confirmed
 
 - **Buttons at the very top could not be tapped** (Home Screen edit mode's Cancel/Add pills):
   fixed in 28.
@@ -58,6 +58,12 @@ share the logs.
   when it is not the default), and the GPU host gained its peer watcher. If iOS does not
   draw after updating, share the logs: `files/ikernel.log` says which panel link listened,
   and `files/gpu-host.log` shows whether iOS opened the GPU.
+- **A sideloaded app crashes at launch** (Discord, for one): 31 fixes two installer causes
+  (symlinks inside the IPA unpacked as text files, and XML-only-entitlement signatures
+  left without DER entitlements) — reinstall the IPA on 31 first. Still open upstream
+  (#36): the installer creates no App Groups container for a sideloaded app's declared
+  groups. If it still crashes, share the logs right after the crash (before reopening):
+  the crash report separates a framework load failure from a missing-container abort.
 
 ## Fixed in 0.7-xlipse26, to be confirmed
 

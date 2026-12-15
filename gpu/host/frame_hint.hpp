@@ -81,8 +81,79 @@ class FrameHint {
     loaded_ = true;
   }
 
+  
+  
+  
   void report(int64_t actual_ns, int64_t period_ns, int64_t start_ns = 0, int64_t cpu_ns = 0,
               int64_t gpu_ns = 0) {
+    report_frame(actual_ns, period_ns, seams_.self(), 0, start_ns, cpu_ns, gpu_ns);
+  }
+
+  
+  
+  
+  
+  
+  
+  void report_later(int64_t actual_ns, int64_t period_ns) {
+    if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
+    {
+      std::lock_guard<std::mutex> hold(later_lock_);
+      later_actual_ = actual_ns;
+      later_period_ = period_ns;
+      later_presenter_ = seams_.self();
+      later_pending_ = true;
+    }
+    later_changed_.notify_one();
+  }
+
+  
+  
+  void report_next() {
+    int64_t actual_ns = 0, period_ns = 0;
+    int32_t presenter = 0;
+    {
+      std::unique_lock<std::mutex> hold(later_lock_);
+      later_changed_.wait(hold, [&] { return later_pending_; });
+      actual_ns = later_actual_;
+      period_ns = later_period_;
+      presenter = later_presenter_;
+      later_pending_ = false;
+    }
+    report_frame(actual_ns, period_ns, presenter, seams_.self());
+  }
+
+  
+  
+  bool report_next(std::chrono::milliseconds timeout) {
+    int64_t actual_ns = 0, period_ns = 0;
+    int32_t presenter = 0;
+    {
+      std::unique_lock<std::mutex> hold(later_lock_);
+      later_changed_.wait_for(hold, timeout, [&] { return later_pending_; });
+      if (!later_pending_) return false;
+      actual_ns = later_actual_;
+      period_ns = later_period_;
+      presenter = later_presenter_;
+      later_pending_ = false;
+    }
+    report_frame(actual_ns, period_ns, presenter, seams_.self());
+    return true;
+  }
+
+ private:
+  static constexpr int64_t kSecondNs = 1000000000;
+  static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
+  static constexpr int64_t kIdleGapNs = 250000000;
+  static constexpr size_t kTimes = 256;  
+  
+  static constexpr size_t kMaxSessionThreads = 32;
+
+  
+  
+  
+  void report_frame(int64_t actual_ns, int64_t period_ns, int32_t presenter, int32_t reporter,
+                  int64_t start_ns = 0, int64_t cpu_ns = 0, int64_t gpu_ns = 0) {
     if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
     std::lock_guard<std::mutex> hold(lock_);
     if (!load()) return;
@@ -123,12 +194,6 @@ class FrameHint {
     if (!components_++) say_("the frame hint: accepted CPU and GPU durations");
     return true;
   }
-
-  static constexpr int64_t kSecondNs = 1000000000;
-  static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
-  static constexpr int64_t kIdleGapNs = 250000000;
-  static constexpr size_t kTimes = 256;
-  static constexpr size_t kMaxSessionThreads = 32;
 
   void defaults() {
     if (!seams_.threads) seams_.threads = &FrameHint::process_threads;
@@ -334,4 +399,9 @@ class FrameHint {
   std::vector<int64_t> times_;
   std::vector<int32_t> scratch_held_window_, scratch_fresh_window_, scratch_held_frame_, scratch_fresh_frame_,
       scratch_held_host_, scratch_fresh_host_, scratch_held_library_, scratch_fresh_library_, scratch_ranked_;
+  std::mutex later_lock_;
+  std::condition_variable later_changed_;
+  int64_t later_actual_ = 0, later_period_ = 0;
+  int32_t later_presenter_ = 0;
+  bool later_pending_ = false;
 };

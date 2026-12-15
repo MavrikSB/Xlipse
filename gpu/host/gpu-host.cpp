@@ -169,6 +169,7 @@ bool g_trace = false;
 bool g_trace_draws = false;
 bool g_batch = true;
 bool g_frame_hint = true;
+bool g_hint_async = true;
 
 void say(const char* fmt, ...) {
   va_list ap;
@@ -387,6 +388,48 @@ class Host {
     return true;
   }
 
+  
+  
+  
+  
+  void start_hint_reporter() {
+    std::thread([this] {
+      pthread_setname_np(pthread_self(), "hint-report");
+      for (;;) frame_hint_.report_next();
+    }).detach();
+  }
+
+  
+  
+  void start_present_logger() {
+    std::thread([this] {
+      pthread_setname_np(pthread_self(), "present-log");
+      std::unique_lock<std::mutex> hold(present_times_lock_);
+      for (;;) {
+        present_times_changed_.wait(hold, [&] { return present_log_running_; });
+        const auto since = present_times_since_;
+        const auto due = since + std::chrono::seconds(1);
+        while (std::chrono::steady_clock::now() < due) present_times_changed_.wait_until(hold, due);
+        const auto now = std::chrono::steady_clock::now();
+        present_before_log_.swap(present_before_ns_);
+        present_wait_log_.swap(present_wait_ns_);
+        present_before_ns_.clear();
+        present_wait_ns_.clear();
+        present_log_running_ = false;
+        hold.unlock();
+        if (!present_before_log_.empty() || !present_wait_log_.empty())
+          say("presents: %zu frames in %.2f s took %.1f ms from the swap to this call, and %.1f ms in the wait "
+              "for the window's draw, at the median",
+              present_before_log_.size(), std::chrono::duration<double>(now - since).count(),
+              median_ms(present_before_log_), median_ms(present_wait_log_));
+        present_before_log_.clear();
+        present_wait_log_.clear();
+        hold.lock();
+      }
+    }).detach();
+  }
+
+  
   void serve(int fd) {
     Client* client = nullptr;
     auto peer = peers_.add(fd);
@@ -3035,6 +3078,13 @@ class Host {
   }
 
   int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns) {
+    const bool timed = g_verbose;
+    uint64_t entered_ns = 0, done_ns = 0;
+    if (timed) {
+      struct timespec ts;
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      entered_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
+    }
     *copied = 0;
     if (!display_out_) return kIOReturnUnsupported;
     if (surface == 0 || !display_out_->showing()) {
@@ -3062,15 +3112,62 @@ class Host {
       say("the display: no copy of surface %u's present after %d ms (%llu so far)", surface, kPresentDrawnMs,
           (unsigned long long)presents_not_drawn_.load());
     hold.unlock();
+    if (timed) {
+      struct timespec ts;
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      done_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
+    }
+    uint64_t hint_ns = 0;
     if (drawn && since_ns && period_ns && g_frame_hint) {
       struct timespec ts;
       clock_gettime(CLOCK_MONOTONIC, &ts);
-      const uint64_t now = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
-      if (now > since_ns) frame_hint_.report(static_cast<int64_t>(now - since_ns), static_cast<int64_t>(period_ns));
+      hint_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
+    }
+    if (timed) note_present_time(since_ns, entered_ns, done_ns);
+    if (hint_ns > since_ns) {
+      const auto took = static_cast<int64_t>(hint_ns - since_ns);
+      const auto period = static_cast<int64_t>(period_ns);
+      
+      if (g_hint_async) {
+        frame_hint_.report_later(took, period);
+      } else {
+        frame_hint_.report(took, period);
+      }
     }
     return kIOReturnSuccess;
   }
 
+  
+  
+  
+  
+  
+  void note_present_time(uint64_t since_ns, uint64_t entered_ns, uint64_t done_ns) {
+    std::lock_guard<std::mutex> hold(present_times_lock_);
+    bool recorded = false;
+    if (entered_ns > since_ns) {
+      present_before_ns_.push_back(static_cast<int64_t>(entered_ns - since_ns));
+      recorded = true;
+    }
+    if (done_ns > entered_ns) {
+      present_wait_ns_.push_back(static_cast<int64_t>(done_ns - entered_ns));
+      recorded = true;
+    }
+    if (recorded && !present_log_running_) {
+      present_log_running_ = true;
+      present_times_since_ = std::chrono::steady_clock::now();
+      present_times_changed_.notify_one();
+    }
+  }
+
+  
+  static double median_ms(std::vector<int64_t> times) {
+    if (times.empty()) return 0;
+    std::sort(times.begin(), times.end());
+    return static_cast<double>(times[times.size() / 2]) / 1e6;
+  }
+
+  
   bool present_none(const char* why, uint64_t releasing = 0) {
     std::lock_guard<std::mutex> hold(present_lock_);
     if (!shown_surface_) return false;
@@ -3229,9 +3326,15 @@ class Host {
 
   std::mutex display_lock_;
   bool display_failed_ = false;
-  uint64_t display_ids_ = 1;
-  std::atomic<uint64_t> display_complete_{0};
-  uint64_t display_consumed_ = 0;
+  uint64_t display_ids_ = 1;  
+  std::atomic<uint64_t> display_complete_{0};  
+  std::mutex present_times_lock_;  
+  std::vector<int64_t> present_before_ns_, present_wait_ns_;       
+  std::vector<int64_t> present_before_log_, present_wait_log_;     
+  std::chrono::steady_clock::time_point present_times_since_{};
+  std::condition_variable present_times_changed_;  
+  bool present_log_running_ = false;
+  uint64_t display_consumed_ = 0;              
 
   int ram_fd_ = -1;
   uint64_t ram_size_ = 0;
@@ -3356,6 +3459,8 @@ int main(int argc, char** argv) {
       g_batch = false;
     } else if (!strcmp(argv[arg], "--no-frame-hint")) {
       g_frame_hint = false;
+    } else if (!strcmp(argv[arg], "--no-hint-async")) {
+      g_hint_async = false;
     } else {
       break;
     }
@@ -3363,7 +3468,7 @@ int main(int argc, char** argv) {
   if (argc - arg != 1) {
     fprintf(stderr,
             "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
-            "                [--no-frame-hint] SOCKET\n"
+            "                [--no-frame-hint] [--no-hint-async] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
             "                   every surface is copied)\n"
@@ -3376,6 +3481,8 @@ int main(int argc, char** argv) {
             "  --no-batch       the bundle's creates and destroys one a call, not held and sent together\n"
             "  --no-frame-hint  no performance hint session of this process's threads, which each frame's\n"
             "                   time from its swap to the window's picture is reported to (frame_hint.hpp)\n"
+            "  --no-hint-async  the present's own thread reports each frame to the hint service,\n"
+            "                   instead of a reporter thread\n"
             "  --display RELAY  the panel's pictures go to the app as the GPU's buffers; RELAY is the\n"
             "                   command that runs the display link's relay as the app's user\n");
     return 2;
@@ -3412,7 +3519,13 @@ int main(int argc, char** argv) {
   static DisplayOut display(say);
   if (relay && !display.start(mode_width, mode_height, relay)) relay = nullptr;
   if (!host.start(relay ? &display : nullptr, surface_ram_mib << 20)) return 1;
+  if (g_frame_hint && g_hint_async && relay) host.start_hint_reporter();
+  if (g_verbose && relay) host.start_present_logger();
   started.store(true);
+  if (g_frame_hint) {
+    if (relay) say("the frame hint: %s reports each frame", g_hint_async ? "a reporter thread" : "the present's thread");
+    else say("the frame hint: no display, no frames to report");
+  }
   std::thread([dump_set] {
     for (int sig;;)
       if (sigwait(&dump_set, &sig) == 0) {

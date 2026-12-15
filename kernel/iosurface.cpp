@@ -457,12 +457,13 @@ constexpr uint64_t kRowAlign = 64;
 
 bool layout_rows(uint64_t width, uint64_t height, uint64_t ew, uint64_t eh, uint64_t bytes,
                  uint64_t row_align, bool bytes_known, uint64_t lead, uint64_t& stride, uint64_t& size,
-                 uint64_t& extent) {
+                 uint64_t& extent, bool size_floor) {
   const uint64_t columns = width / ew + (width % ew != 0);
   const uint64_t rows = height / eh + (height % eh != 0);
   uint64_t row_bytes;
   if (__builtin_mul_overflow(columns, bytes, &row_bytes)) return false;
-  if (!stride) {
+  const bool derived = !stride;
+  if (derived) {
     if (row_bytes > UINT64_MAX - (row_align - 1)) return false;
     stride = align(row_bytes, row_align);
   } else if (!bytes_known) {
@@ -476,7 +477,16 @@ bool layout_rows(uint64_t width, uint64_t height, uint64_t ew, uint64_t eh, uint
     size = lead + extent;
     return true;
   }
-  const uint64_t min_extent = rows ? (rows - 1) * stride + row_bytes : 0;
+
+
+
+
+
+
+
+  const uint64_t min_extent = !rows ? 0
+      : derived && size_floor ? rows * row_bytes
+      : (rows - 1) * stride + row_bytes;
   return lead <= size && min_extent <= size - lead;
 }
 
@@ -838,13 +848,7 @@ void compress_normalize(Props& p) {
 }
 
 
-bool biplanar_format(uint32_t format) {
-  return format == 0x34323076 || format == 0x34323066 ||
-         format == 0x78343230 || format == 0x78663230;
-}
-
-
-bool layout_at(Props& p, uint64_t row_align) {
+bool layout_at(Props& p, uint64_t row_align, bool size_floor = false) {
   compress_normalize(p);
   if (!p.pixel_format && !p.bytes_per_element && !p.plane_count && !p.alloc_size) p.pixel_format = 0x42475241;
   if (!p.element_width) p.element_width = 1;
@@ -876,7 +880,8 @@ bool layout_at(Props& p, uint64_t row_align) {
       const uint64_t lead = pl.offset - pl.base;
       uint64_t extent;
       if (!layout_rows(pl.width, pl.height, pl.element_width, pl.element_height, pl.bytes_per_element,
-                       row_align, bytes_known, lead, pl.bytes_per_row, pl.size, extent)) return false;
+                       row_align, bytes_known, lead, pl.bytes_per_row, pl.size, extent, size_floor))
+        return false;
       if (pl.base > (1ull << 31) || pl.size > (1ull << 31) - pl.base) return false;
       if (pl.offset > (1ull << 31) || extent > (1ull << 31) - pl.offset) return false;
       at = std::max(at, pl.base + pl.size);
@@ -899,7 +904,8 @@ bool layout_at(Props& p, uint64_t row_align) {
       }
     }
     if (!layout_rows(p.width, p.height, p.element_width, p.element_height, p.bytes_per_element,
-                     row_align, bytes_known, p.offset, p.bytes_per_row, p.alloc_size, backed)) return false;
+                     row_align, bytes_known, p.offset, p.bytes_per_row, p.alloc_size, backed, size_floor))
+      return false;
     if (p.offset > (1ull << 31) || backed > (1ull << 31) - p.offset) return false;
     backed += p.offset;
   }
@@ -932,21 +938,7 @@ bool layout(Props& p) {
       return true;
     }
   }
-  if (layout_at(p, kRowAlign) && !planes_overlap(p)) return true;
-
-
-
-
-  if (!biplanar_format(asked.pixel_format) || !asked.plane_count) return false;
-  Props derived = asked;
-  derived.plane_count = 0;
-  derived.bytes_per_row = 0;
-  derived.bytes_per_element = 0;
-  derived.offset = 0;
-  for (Plane& pl : derived.planes) pl = {};
-  if (!layout_at(derived, kRowAlign) || planes_overlap(derived)) return false;
-  p = derived;
-  return true;
+  return layout_at(p, kRowAlign, true) && !planes_overlap(p);
 }
 
 void port_gone(uint32_t id) { drop_global(id); }

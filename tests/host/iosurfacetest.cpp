@@ -153,6 +153,19 @@ int main() {
   }
 
 
+
+  {
+    iosurface::Props p{};
+    p.width = 514;
+    p.height = 514;
+    p.pixel_format = 0x52474241;
+    p.alloc_size = 0x105028;
+    check(iosurface::layout(p), "514x514 RGBA tight last row with no stride accepted");
+    check(p.bytes_per_row == 2112, "514x514 RGBA derives its 64-byte stride");
+    check(p.alloc_size == vm::round_up(514 * 2112), "514x514 RGBA backs the rows it derived");
+  }
+
+
   {
     iosurface::Props p{};
     p.width = 360;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "path.h"
 
@@ -185,6 +185,12 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
   if (plen >= kMax) return darwin::ENAMETOOLONG_;
   if (plen == 0) return darwin::ENOENT_;
   memcpy(pending, guest, plen + 1);
+  if (plen > 1 && pending[plen - 1] == '/') {
+    if (plen + 2 > kMax) return darwin::ENAMETOOLONG_;
+    pending[plen] = '.';
+    pending[plen + 1] = 0;
+    ++plen;
+  }
   static constexpr char kNoFollow[] = "/.nofollow/";
   bool prefixed = false;
   if (plen >= sizeof kNoFollow - 1 && !memcmp(pending, kNoFollow, sizeof kNoFollow - 1)) {

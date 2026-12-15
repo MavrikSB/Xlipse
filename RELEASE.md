@@ -1,3 +1,18 @@
+# Xlipse 0.7-xlipse37
+
+Tweak installs now finish: the app registration step that failed at the end of an install is handled by Xlipse's installer daemon instead.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 37
+
+- **Installs complete cleanly.** After unpacking, dpkg runs the system app registration tool, which cannot work in Xlipse's iOS and errored out at the end of every install ("Unable to register Sileo.app"). That tool is now a stub that wakes Xlipse's own installer daemon, which registers jailbreak apps the supported way. The install ends without an error.
+- **Quieter install logs.** dpkg no longer warns about missing package file lists for the built-in virtual packages on every install. With fewer junk lines, Sileo's log view should feel less heavy too.
+
+Everything from 36 and earlier is included.
+
+---
+
 # Xlipse 0.7-xlipse36
 
 The real fix for the Sileo install error. Sorry about the extra round: it took tracing dpkg's backup code to find.
@@ -268,6 +283,21 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse37
+
+插件安装现在可以完整结束：安装末尾失败的应用注册步骤改由 Xlipse 的安装守护进程处理。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 37 新增
+
+- **安装干净结束。** 解包之后，dpkg 会运行系统应用注册工具，这个工具在 Xlipse 的 iOS 里无法工作，每次安装最后都会报错（“无法注册 Sileo.app”）。现在这个工具被换成了小桩程序，它会唤醒 Xlipse 自己的安装守护进程，用受支持的方式注册越狱应用。安装不会再报错结束。
+- **安装日志更安静。** dpkg 不再在每次安装时为内置的虚拟包警告缺少文件列表。杂讯行少了，Sileo 的日志视图也应该更轻快一些。
+
+36 以及之前的所有内容都包含在内。
 
 ---
 

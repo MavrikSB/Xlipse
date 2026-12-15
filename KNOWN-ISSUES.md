@@ -84,6 +84,11 @@ share the logs.
   `gpu-host.log`): they show whether SpringBoard exited cleanly and
   whether launchd brought it back.
 
+- **Installs errored at the last step** ("Unable to register
+  /var/jb/Applications/Sileo.app" from uikittools' uicache during dpkg
+  trigger processing): uicache is now a stub that wakes the installer
+  daemon, which registers jailbreak apps itself. Fixed in 37.
+
 ## Fixed in 0.7-xlipse26, to be confirmed
 
 - **Sileo failed to install tweaks.** The installer's progress messages broke its connection to

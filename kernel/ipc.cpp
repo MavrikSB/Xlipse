@@ -89,6 +89,7 @@ struct Port {
   uint32_t gen;
   bool used;
   bool alive;
+  bool free_deferred;  
   Kind kind;
   mig::Kobj kobj;
   uint64_t kobj_data;
@@ -312,6 +313,17 @@ Entry* entry(uint32_t name) { return entry_in(g_task, name); }
 void free_port(uint32_t id) {
   Port& p = g->ports[id];
   if (!p.used) return;
+  if (p.free_deferred) {
+    
+    if (p.waiters.load(std::memory_order_relaxed) != 0) return;
+  } else if (p.kind == Kind::kKobj && p.kobj == mig::Kobj::kSemaphore &&
+             p.waiters.load(std::memory_order_relaxed) != 0) {
+    
+    
+    
+    p.free_deferred = true;
+    return;
+  }
   p.used = false;
   g->port_free_q[g->port_free_tail] = id;
   g->port_free_tail = (g->port_free_tail + 1) & (kMaxPorts - 1);
@@ -2052,12 +2064,26 @@ uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns, std::optional<uint32_
   Port* p = nullptr;
   uint32_t port_gen = 0, broadcast = 0;
   bool interrupted = false;
+  
+  
+  bool counted = false;
+  auto release = [&] {
+    if (!counted) return;
+    p->waiters.fetch_sub(1, std::memory_order_relaxed);
+    counted = false;
+    if (p->free_deferred && p->waiters.load(std::memory_order_relaxed) == 0)
+      free_port(static_cast<uint32_t>(p - g->ports));
+  };
   while (true) {
     uint32_t seq;
     int64_t left = -1;
     {
       IpcHold h;
       const bool waited = p != nullptr;
+      auto done = [&](uint64_t answer) {
+        release();
+        return answer;
+      };
       if (!waited) {
         
         
@@ -2075,22 +2101,33 @@ uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns, std::optional<uint32_
         port_gen = p->gen;
         broadcast = p->seqno;
       } else if (p->gen != port_gen) {
-        return 37;
+        return done(37);  
       }
-      if (p->seqno != broadcast) return 0;
+      if (p->seqno != broadcast) return done(0);
       if (p->kobj_data) {
         --p->kobj_data;
-        return 0;
+        return done(0);
       }
-      if (!p->used || !p->alive) return 37;
-      if (interrupted) return 14;
-      if (timeout_ns >= 0 && (left = deadline - now()) <= 0) return 49;
+      if (!p->used || !p->alive) return done(37);  
+      if (interrupted) return done(14);  
+      if (timeout_ns >= 0 && (left = deadline - now()) <= 0) return done(49);
       seq = p->seq.load(std::memory_order_relaxed);
-      p->waiters.fetch_add(1, std::memory_order_relaxed);
+      if (!counted) {
+        p->waiters.fetch_add(1, std::memory_order_relaxed);
+        counted = true;
+      }
     }
     shm::wait(&p->seq, seq, left, &interrupted);
-    p->waiters.fetch_sub(1, std::memory_order_relaxed);
-    if (interrupted && p->seq.load(std::memory_order_acquire) == seq) return 14;
+    
+    
+    
+    
+    
+    if (interrupted && p->seq.load(std::memory_order_acquire) == seq) {
+      IpcHold h;
+      release();
+      return 14;  
+    }
   }
 }
 

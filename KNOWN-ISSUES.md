@@ -73,8 +73,10 @@ share the logs.
 ## Fixed in 0.7-xlipse35, to be confirmed
 
 - **Sileo installs died in dpkg** ("error creating new backup file
-  var/jb/Library/dpkg/status-old: Permission denied"): the bootstrap's dpkg
-  state is now writable by the unpacking process.
+  var/jb/Library/dpkg/status-old: Permission denied"): the real cause was
+  Android refusing dpkg's hard-link backup of its status file, fixed in
+  0.7-xlipse36 (ikernel now falls back to a copy). The bootstrap's dpkg state
+  is also writable now (35).
 - **Respring froze the app.** Every respring path used to SIGKILL
   SpringBoard instantly; they now send SIGTERM first, wait two seconds,
   and only then SIGKILL what is left. If a respring still freezes your

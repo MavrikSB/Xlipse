@@ -1,3 +1,17 @@
+# Xlipse 0.7-xlipse36
+
+The real fix for the Sileo install error. Sorry about the extra round: it took tracing dpkg's backup code to find.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 36
+
+- **Sileo installs fixed properly.** dpkg backs up its package list by hard-linking it, and Android refuses hard links from apps, which dpkg reported as "Permission denied" when creating `status-old`. Xlipse's kernel now substitutes a copy when Android refuses the link, so dpkg gets its backup and the install continues. The writable package folders from 35 stay.
+
+35's gentler respring and everything from 34 and earlier are included.
+
+---
+
 # Xlipse 0.7-xlipse35
 
 Tweak installs in Sileo get past dpkg now, and respringing asks SpringBoard to exit politely before forcing it.
@@ -254,6 +268,20 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse36
+
+Sileo 安装报错的真正修复。抱歉多花了一轮：是追踪了 dpkg 的备份代码才找出来的。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 36 新增
+
+- **Sileo 安装真正修复。** dpkg 会用硬链接备份它的软件包列表，而 Android 拒绝应用创建硬链接，于是报出创建 `status-old` 时“权限被拒绝”。Xlipse 的内核现在会在 Android 拒绝链接时自动改用复制，dpkg 就能拿到备份并继续安装。35 里可写的软件包目录仍然保留。
+
+35 里更温和的重新启动桌面，以及 34 和之前的所有内容都包含在内。
 
 ---
 

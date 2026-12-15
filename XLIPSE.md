@@ -799,6 +799,15 @@ shows on when full motion is set and stores the inverse in `ios-reduce-motion`.
 a little when it first appears and turns smooth about 5–15 seconds after the Home
 Screen, so the normal warm-up is not mistaken for a hang.
 
+## 0.7-xlipse34
+
+The boot splash note from 33 reworded and enlarged at the owner's request: the em
+dash is gone in every locale (the English now reads as two plain sentences ending
+"about 5 to 15 seconds after the Home Screen"), and the note is drawn at 0.032 of
+the short edge instead of 0.028. Version 0.7-xlipse34 (460). This is the combined
+public release for the 33 fix round plus this polish; everything else is 33, GPU
+drivers unchanged. RELEASE.md carries the full user facing draft for this release.
+
 ## Build
 
 ```

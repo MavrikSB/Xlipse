@@ -1,3 +1,25 @@
+# Xlipse 0.7-xlipse34
+
+A big fix release built from your reports. The iDroid Assistant works again, Sileo tweaks install again, sideloaded apps get the current installer, and the Motion switch shows the right state. The boot screen also tells you about the normal first seconds of lag, in bigger text.
+
+This is the public release for the 33 fix round plus this polish. It was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 34
+
+- **iDroid Assistant works again.** It used to say it was not bundled with the app. The share helper is bundled now, taken from iDroid v0.9, together with the motion and map support libraries.
+- **Sileo tweaks install again.** Installs used to fail with a missing mobilesubstrate because older installs never learned about the tweak injection package. That package now registers itself on the next start. Your installed tweaks and packages stay.
+- **Sideloaded apps keep their logins.** The installer daemon inside iOS was out of date. It predated the v0.9 merge, so App Groups and keychain re-signing were missing. It is rebuilt from the current source now.
+- **Motion switch fixed.** With full motion on, the switch showed off. It shows on now.
+- **Boot screen note, bigger and plainer.** After the boot animation it says: iOS may lag a little when it first appears. It turns smooth about 5 to 15 seconds after the Home Screen.
+
+## Install
+
+Download `Xlipse-0.7-xlipse34.apk` below and install it over your current version. Your iOS and your data stay. On the first start, Sileo's package list fixes itself.
+
+The GPU drivers are unchanged from 32. They are the proven ones on Xclipse. The newest upstream GPU rebase corrupts rendering on the Xclipse 940, so it stays out until that is fixed.
+
+---
+
 # Xlipse 0.7-xlipse33
 
 Four fixes from your reports: the iDroid Assistant is bundled again, Sileo tweaks install again, the Motion switch shows the right state, and the boot screen explains the normal first-seconds lag.
@@ -215,6 +237,28 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse34
+
+一个根据你的反馈做的大版本修复。iDroid 助手恢复可用，Sileo 插件可以再次安装，侧载应用使用最新版安装守护进程，动态效果开关显示正确状态。启动画面还会用更大的文字告诉你最初几秒的卡顿是正常的。
+
+这是 33 修复轮次加本次打磨后的公开版本。这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 34 新增
+
+- **iDroid 助手恢复可用。** 之前它会提示未随应用打包。现在已重新 bundled，助手来自 iDroid v0.9，同时包含运动和地图支持库。
+- **Sileo 插件可以再次安装。** 之前安装会报缺少 mobilesubstrate，因为旧安装从未登记插件注入包。现在该包会在下次启动时自动登记。已安装的插件和软件包都会保留。
+- **侧载应用保留登录状态。** iOS 内的安装守护进程已经过期，早于 v0.9 合并，所以缺少 App Groups 和钥匙串重签名。现在已用当前源码重新构建。
+- **动态效果开关修复。** 完整动态效果开启时，开关之前显示关闭，现在会显示开启。
+- **启动画面提示，字更大，表达更平白。** 动画之后会说明：进入主屏幕后的头几秒 iOS 可能会有点卡，大约 5 到 15 秒后就会流畅起来。
+
+## 安装
+
+下载下方的 `Xlipse-0.7-xlipse34.apk` 并覆盖安装当前版本。你的 iOS 和数据都会保留。首次启动时，Sileo 的软件包列表会自动完成修复。
+
+GPU 驱动与 32 相同，都是在 Xclipse 上验证过的版本。上游最新的 GPU 重基会让 Xclipse 940 渲染损坏，所以等那个问题修复后才能加入。
 
 ---
 

@@ -138,7 +138,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 plus upstream main to `f2adafd`, v0.8 (0.7-xlipse26), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `18505b66` (merged in 0.7-xlipse30; `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -168,6 +168,15 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   guest part, the phone and iPad's Metal bundle included, from v0.8's APK, check the bundle-to-host
   wire version still matches `gpu-host`, build, test on the S24 (smooth Home Screen, GPU opened in
   `gpu-host.log`), and record it as a new release in `XLIPSE.md`, `RELEASE.md` and this file.
+- **Pending Phase 2, also only when the owner says so (needs the phone attached):** rebase
+  the Xlipse GPU patches onto upstream's new `metal2vulkan` pin `88dec0fc` (upstream series
+  renumbered by #2029; 30 deliberately kept pin `ea3ae5c` and our series byte-identical to
+  29, restoring `gpu/patches/` + `gpu/sources.lock` from HEAD after the merge auto-took
+  theirs). In `work/src/reims-vgpu`/`metal2vulkan` on branch `idroid`: rebase, reapply
+  metal 0042-0044 and 0051-0060 and reims 0024/0029-0035 adapted, export with
+  `scripts/gpu-sources.sh save`, update `gpu/sources.lock`, build, and measure each fast
+  bit on the S24 before anything becomes default. Abandon and document instead if the
+  conflicts explode.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
   and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).
@@ -233,6 +242,19 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   secondary command buffers, a path the Xclipse has never run), `reims-vgpu` 0024 and the iPad's
   four-channel speaker (both inside iOS's bundles, which need Xcode and a new iDroid release),
   and #1568's audio and haptics rewrite (Xlipse keeps its own sync and Music Haptics gain).
+  In the `18505b66` merge (30, two-phase: pin rebase deferred, see Pending Phase 2): the
+  private Unix panel/audio sockets (#144) are taken with Xlipse's dynamic TCP port kept
+  beside them (`files/panel.port`, `--panel-port` from `ikernel.args` still wins); the
+  epoll peer watcher (#1829) and per-waiter wakeups (#1806) are taken with reply batching
+  kept (pending replies flush at 64 or drain-end, then notify the one waiter); our inline
+  `GpuPerf` gave way to upstream's `gpu_perf.hpp` (#1929); Turnip/PanVK/Mesa, the Vulkan
+  shim/adapter files, `vulkanadapttest` and `docs/gpu/adreno-integer-words.md` were deleted
+  again (Xclipse is Vulkan 1.3 already); the installer keeps Xlipse's pkgd service beside
+  upstream's orientation-lock helper (one `main`); `docs/gpu/README.md` keeps Xlipse's
+  S24/drag text. Watch for merge auto-takes that bypass conflict handling: renumbered
+  patch adds/deletes and duplicated functions (`panel_key`, a second
+  `onRequestPermissionsResult`, a dropped `mem_level` field) all appeared that way in 30
+  and only the build caught them.
 - **Upstream pull requests (as of 0.7-xlipse19):** taken: the rootless jailbreak (#1381, #1442;
   `idroid-installd`/`idroid-pkgclient` built with Theos in WSL, Sileo staged by
   `scripts/build-sileo.sh`) and wireless CarPlay (#1370; Bluetooth only once a phone address is

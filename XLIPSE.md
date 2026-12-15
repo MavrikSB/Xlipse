@@ -595,6 +595,68 @@ preambles stay. Upstream comment lines inside `gpu/patches/` context remain, bec
 must apply to upstream sources; lines we author there are comment-free. AGENTS.md records the
 rule for the whole tree.
 
+## 0.7-xlipse30
+
+Merged upstream iDroid main to `18505b66` (about ninety commits past the cherry-picks in
+29), resolved file by file with Xlipse's additions kept. Built and compile-verified here
+(ikernel, gpu-host at `-Werror`, fwprep, the Java app, the signed APK) but **not yet run on
+a phone**: the panel/audio sockets, the host's peer watcher and the orientation lock are
+new code paths on the Xclipse, so the first boot on the S24 is their test. If iOS does not
+draw, share the logs (Settings → Share logs); `files/gpu-host.log` should still show
+`client N opened` lines when iOS opens the GPU, and `files/ikernel.log` names the panel
+link it listened on.
+
+**Panel and speaker move to private Unix sockets** (#144). Upstream now serves the panel
+and audio links on sockets in the app's own directory instead of TCP ports any program on
+the phone could hold or join. Xlipse keeps its dynamic TCP port beside them (allocated at
+boot, recorded in `files/panel.port` when it is not the default, `--panel-port` in
+`files/ikernel.args` still overrides), so `tools/panel.py` and the Bluetooth dev scripts
+keep working; the app itself uses the sockets (`panelAnswers` checks the socket, with the
+TCP check kept for a still-running previous boot).
+
+**The GPU host's peer watcher and per-caller wakeups** (#1829, #1806, #1929). Connection
+peers are watched so a vanished guest wakes only its own waiters; control replies still
+batch (held until 64 replies or the end of the drain, then flushed together) and then wake
+only the waiting caller. Our inline CPU-placement code is gone in favour of upstream's
+`gpu/host/gpu_perf.hpp`, which reads the same cpufreq policies but intersects the
+performance-core mask with the CPUs this process may run on and with the online CPUs, and
+logs the plan it actually applied. The scaler surface lock now takes the peer watch too.
+The cameracaptured deprioritisation from 27 stays.
+
+**Kernel and app, upstream**: the epoll-backed kevent deadline clock (#2053) with closed
+kqueues reclaimed separately from workloops, Mach reclaim buffers, closed-kqueue and
+`kobj` counting fixes, the codesign parser extracted to `codesign_parse.h` (its `sha256`
+is the one codesign now calls), rename hardening (no-links flag, sealed macOS paths,
+app-bundle rename denial), the audit `call == 182` answer, background-QoS niceness (#921)
+running beside `cpu_topo`'s tiers (the `--no-qos-nice` switch turns the niceness off),
+thread spawn that waits for the guest thread to register and reports creation failure
+(our create-tier and baseline capture ride along), jetsam's `mem_level` restored (the
+merge had dropped the field while keeping the shedding code), a duplicated
+`panel_key`/`g_key_sources` removed, cursor image and position from the Mac pointer
+(hidden when the panel powers off), orientation-lock sync between the app, ikernel's
+`/dev/idroid-orientation-lock` and the installer's helper, the microphone bridge and its
+Settings switch, the camera switch, shutdown-all from Settings, wallpaper posters
+refreshed when the GPU host starts (`PosterCache`), and `files/ikernel.args` handling in
+`scripts/run.sh` (`IDROID_PREPARE=skip|only`).
+
+**fwprep**: launchd prune stamp `p1-2-v19` with the account services (`cloudd`, `apsd`,
+and friends) split into their own list that stays disabled on the watch and is re-enabled
+on the phone next to our rapportd/accessoryd/caraccessoryd/carkitd; phone cache patches
+stamp `phone-4` including the new `.09` pad-CPU patch and the `.11` patch moved to the
+`phone` flag; Mac cache stamp `mac-3`. The first boot after updating re-applies the cache
+and launchd prunes once.
+
+**Not taken, as before**: Turnip, PanVK and the Mesa driver build, the Vulkan shim and
+the 1.1/1.2-to-1.3 adapter (the Xclipse driver is already 1.3, and the adapt files were
+deleted rather than carried dead), the Turnip-mode Settings chooser, and upstream's
+renumbered `metal2vulkan` series with its new pin `88dec0fc` (#2029). The GPU libraries
+stay on our proven series against `ea3ae5c` (`sources.lock` and `gpu/patches/` are
+byte-identical to 29); rebasing the Xlipse patches (0042-0044, 0051-0060, reims 0024,
+0029-0035) onto the new pin is Phase 2, started only on the owner's word and only with
+the phone attached to measure it, since the new series' paths have never run on an
+Xclipse. The build now compiles the app against the android-37 jar (upstream's
+targetSdk 37), preferring `android-37.0` when present.
+
 ## Build
 
 ```

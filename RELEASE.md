@@ -1,3 +1,21 @@
+# Xlipse 0.7-xlipse30
+
+iDroid's latest upstream work is merged in: a private panel link, a smarter GPU host, and many kernel fixes.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 30
+
+- **Everything from iDroid's latest main.** The panel and speaker now talk over private app-only sockets instead of network ports (the old port still works for tools and is recorded in `files/panel.port`).
+- **A smarter GPU host.** When a guest app vanishes, only its own waiting calls wake up, and replies are still sent in batches. The host also picks the phone's fast CPU cores more carefully.
+- **Microphone and camera switches in Settings**, orientation-lock sync, a Settings option to shut everything down, and cursor support for the Mac desktop.
+- **Kernel fixes:** background apps are nicened like iOS usually does, closed event queues are cleaned up sooner, renames into sealed system paths are refused, and memory-pressure shedding reports to apps again.
+- **First start after updating** re-applies the firmware patches once (a minute or two).
+
+Not included, as before: iDroid's Adreno/Mali GPU drivers (Xlipse is Xclipse only) and its newest GPU library rebase, which needs to be measured on an Xclipse first.
+
+---
+
 # Xlipse 0.7-xlipse29
 
 Sileo tweaks install again, icons stop being redrawn, and a dozen upstream fixes are in.
@@ -146,6 +164,24 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse30
+
+合入了 iDroid 上游主线的最新工作：私有的面板连接、更聪明的 GPU 主机进程，以及许多内核修复。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 30 新增
+
+- **iDroid 主线的全部最新内容。** 面板和扬声器现在通过应用专有的套接字通信，不再使用网络端口（旧端口仍可供工具使用，并记录在 `files/panel.port` 中）。
+- **更聪明的 GPU 主机进程。** 某个访客应用消失时，只唤醒它自己等待的调用；回复仍然成批发送。主机挑选手机快速 CPU 核心的方式也更可靠了。
+- **设置里新增麦克风和相机开关**、方向锁同步、关机全部的选项，以及 Mac 桌面的光标支持。
+- **内核修复：**后台应用会像 iOS 通常那样被降低优先级，关闭的事件队列会被更早清理，改名到密封系统路径会被拒绝，内存压力回收也会再次报告给应用。
+- **更新后首次启动**会重新应用一次固件补丁（一两分钟）。
+
+与以往一样不包含：iDroid 的 Adreno/Mali GPU 驱动（Xlipse 只支持 Xclipse），以及它的最新 GPU 库重基——后者需要先在 Xclipse 上实测。
 
 ---
 

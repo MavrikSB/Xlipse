@@ -47,12 +47,17 @@ Xlipse turns the switch off before the next start and Settings says so. Closing 
 Home Screen shows counts the same way. If iOS draws wrongly with them on, turn the switch off and
 share the logs.
 
-## Fixed in 0.7-xlipse28 and 29, to be confirmed
+## Fixed in 0.7-xlipse28, 29 and 30, to be confirmed
 
 - **Buttons at the very top could not be tapped** (Home Screen edit mode's Cancel/Add pills):
   fixed in 28.
 - **Sileo tweaks would not install** ("requires mobilesubstrate"): ElleKit is now staged in
   the bootstrap and injection enables itself when ElleKit is present. Fixed in 29.
+- **Upstream merge (0.7-xlipse30) is untested on a phone.** The panel and speaker moved to
+  private Unix sockets (the TCP port is kept beside them and recorded in `files/panel.port`
+  when it is not the default), and the GPU host gained its peer watcher. If iOS does not
+  draw after updating, share the logs: `files/ikernel.log` says which panel link listened,
+  and `files/gpu-host.log` shows whether iOS opened the GPU.
 
 ## Fixed in 0.7-xlipse26, to be confirmed
 

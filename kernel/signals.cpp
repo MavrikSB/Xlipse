@@ -516,6 +516,24 @@ inline void call_leave(ThreadHost* th, ucontext_t* uc) {
 
 }
 
+uint64_t thread_handle(int32_t host_tid) {
+  if (host_tid <= 0) return 0;
+  for (auto& slot : g_live) {
+    ThreadHost* th = slot.load(std::memory_order_acquire);
+    if (th && th->host_tid == host_tid) return __atomic_load_n(&th->tsd, __ATOMIC_RELAXED);
+  }
+  return 0;
+}
+
+int32_t thread_of_handle(uint64_t handle) {
+  if (!handle) return 0;
+  for (auto& slot : g_live) {
+    ThreadHost* th = slot.load(std::memory_order_acquire);
+    if (th && __atomic_load_n(&th->tsd, __ATOMIC_RELAXED) == handle) return th->host_tid;
+  }
+  return 0;
+}
+
 void stop_if_suspended(ThreadHost* th, ucontext_t* uc) {
   if (load(&th->suspend_count) > 0) park(th, uc);
 }

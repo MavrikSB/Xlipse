@@ -114,8 +114,10 @@ int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_
 
 
 int thread_info_port(uint32_t port, int32_t flavor, uint32_t* out, uint32_t* count);
-void set_dispatchqueue_offset(uint64_t off);
-bool try_heal_zero_x18_tsd_fault(ucontext_t* uc, uint64_t faddr, uint64_t tsd);
+
+
+uint64_t thread_handle(int32_t host_tid);
+int32_t thread_of_handle(uint64_t handle);
 
 void stop_if_suspended(ThreadHost* th, ucontext_t* uc);
 

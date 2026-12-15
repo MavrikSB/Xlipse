@@ -1,3 +1,20 @@
+# Xlipse 0.7-xlipse33
+
+Four fixes from your reports: the iDroid Assistant is bundled again, Sileo tweaks install again, the Motion switch shows the right state, and the boot screen explains the normal first-seconds lag.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 33
+
+- **iDroid Assistant works.** It used to say it was not bundled with the app; the share-extension helper is bundled again, and motion/map support libraries that were missing are included now.
+- **Sileo tweaks install again.** Tweaks failed with a missing "mobilesubstrate" because older installs never learned about the tweak-injection package added to the bootstrap. The missing package is now registered automatically on the next start — your installed tweaks and packages stay.
+- **Motion switch fixed.** With full motion on, the switch wrongly showed off. It now shows on.
+- **Boot screen note.** After the boot animation it says iOS may lag a little at first and turns smooth about 5–15 seconds after the Home Screen.
+
+The GPU drivers are unchanged from 32 (the proven ones); the newest upstream GPU rebase still needs its on-Xclipse corruption fixed before it can ship.
+
+---
+
 # Xlipse 0.7-xlipse32
 
 Latest upstream fixes plus the best of the still-open pull requests: faster DNS, a leaner macOS profile, and fewer GPU-host wakeups.
@@ -198,6 +215,23 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse33
+
+根据你的反馈修复了四处问题：iDroid 助手再次随应用 bundled、Sileo 插件可以再次安装、动态效果开关显示正确状态，启动画面会说明最初几秒的正常卡顿。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 33 新增
+
+- **iDroid 助手可用了。** 之前它会提示未随应用打包；分享扩展助手已重新 bundled，之前缺失的运动/地图支持库也已包含。
+- **Sileo 插件可以再次安装。** 之前安装插件会报缺少 "mobilesubstrate"，原因是旧安装没有登记后来加入 bootstrap 的插件注入包。现在下次启动时会自动登记缺失的包——已安装的插件和软件包都会保留。
+- **动态效果开关修复。** 完整动态效果开启时，开关之前错误地显示关闭，现在会正确显示开启。
+- **启动画面提示。** 动画之后会说明 iOS 最初可能有点卡，大约在主屏幕出现 5–15 秒后变流畅。
+
+GPU 驱动与 32 相同（已验证的版本）；上游最新的 GPU 重基仍需先修复其在 Xclipse 上的渲染损坏，之后才能发布。
 
 ---
 

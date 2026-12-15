@@ -761,6 +761,44 @@ the rest of #2140's stack — all Phase 2, on the new pins, with the phone attac
 #2259 is 27.3/macOS-profile compatibility for a firmware we do not ship; #2257 and
 #2251 are macOS UI toggles, not performance.
 
+## 0.7-xlipse33
+
+Bug-fix round from on-device reports; the GPU drivers are unchanged from 32 (the proven
+`ea3ae5c` series plus the measured fast paths — the December rebase stays out until its
+corruption is bisected, see 32's Phase 2 note in AGENTS.md). Built and verified here
+(signed APK, asset inventory checked), not yet run on a phone.
+
+**iDroid Assistant is bundled again.** Tapping it used to toast "not bundled with the
+app": since 31 the app code looked for `assets/share/` (v0.9's Install.app and share
+extension), but the build still took guest parts only from v0.7.1's APK, which has no
+share assets at all. `build-xlipse.py` now also takes `assets/share/` plus v0.9's
+`idroid-sensors.dylib` and `idroid-map-snapshot.dylib` from the v0.9 APK (the kernel
+has inserted those two whenever present since 31, but no shipped APK ever contained
+them). The v0.9 APK is sha256-pinned in the script like the v0.5/v0.7.1 ones.
+
+**Sileo tweaks install again (`mobilesubstrate` missing).** A bootstrap staged by an
+older build kept its old `Library/dpkg/status` forever: re-staging skipped the tar's
+status file and the stamp-match fast path never looked at it, so packages added to the
+bootstrap since (ElleKit, whose `Provides: mobilesubstrate (= 99)` is what tweak
+packages depend on) never registered on existing installs. Staging now merges any
+bootstrap packages missing from the on-device status (keeping user-installed packages
+and their state), and the stamp-match path merges too, so the fix lands on the next
+boot without a re-stage.
+
+**The guest installer daemon builds again and is current.** `idroid-installd.m` had
+sourcel-level merge damage from 31 (an unclosed block in `installEntry` and a
+`signBinary` call missing its `allowResign` argument in `registerJBApps`), so the
+binary in 29–32 APKs predated the v0.9 merge (no App Group registration, no
+orientation-lock sync). Rebuilt here with Theos in WSL; it now carries both.
+
+**Motion switch fixed.** Settings → Motion passed the *reduced-motion* flag as the
+switch state, so full motion (the default) showed the switch off. The switch now
+shows on when full motion is set and stores the inverse in `ios-reduce-motion`.
+
+**Boot splash note.** After the boot animation, the splash now also says iOS may lag
+a little when it first appears and turns smooth about 5–15 seconds after the Home
+Screen, so the normal warm-up is not mistaken for a hang.
+
 ## Build
 
 ```
@@ -772,7 +810,9 @@ This needs:
 - the Android SDK (platform 36), an NDK (r27 or later), a JDK and Go;
 - Rust: the toolchain `work/src/reims-vgpu/rust-toolchain.toml` names, with the
   `aarch64-linux-android` target;
-- `build/upstream/iDroid-v0.7.1.apk` (downloaded when missing);
+- `build/upstream/iDroid-v0.7.1.apk` (downloaded when missing) and
+  `build/upstream/iDroid-v0.9.apk` (for `assets/share/` and the sensors/map-snapshot
+  dylibs; also downloaded when missing since 33);
 - `build/guest-installer/idroid-installd` and `idroid-pkgclient` (`scripts/build-installer.sh`
   on a Mac, or Theos in WSL), `build/guest-location/idroid-location` (`scripts/build-location.sh`,
   or Theos in WSL) and `build/guest-sileo/jb.tar.gz` (`scripts/build-sileo.sh`);

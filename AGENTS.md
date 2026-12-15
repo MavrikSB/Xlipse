@@ -159,7 +159,9 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   this tree, and takes the parts that run inside iOS, iPadOS, watchOS and macOS (the Metal bundles,
   the audio drivers, the DNS helper, the camera, the clipboard app) from iDroid's v0.7.1 APK in
   `build/upstream/`, since they need Xcode 26, except the phone and iPad's Metal bundle, which is
-  v0.5's: v0.7.1's made iOS laggy on the S24 (0.7-xlipse21). The bundle-to-host wire is version 3 in all, and the
+  v0.5's: v0.7.1's made iOS laggy on the S24 (0.7-xlipse21); the share-extension assistant and the
+  `idroid-sensors`/`idroid-map-snapshot` dylibs come from v0.9's APK since 33 (v0.7.1 has neither,
+  and the app code since 31 expected the assistant). The bundle-to-host wire is version 3 in all, and the
   script checks it. `idroid-installd` and `idroid-pkgclient` are built here with Theos in WSL
   (jailbreak, #1442), and `jb.tar.gz` by `scripts/build-sileo.sh`.
 - **Pending, start only when the owner says so:** the owner reports that iDroid v0.8 fixed the

@@ -4,6 +4,7 @@
     
     <string name="status_first_boot">Memulai iOS untuk pertama kalinya</string>
     <string name="status_first_boot_detail">Butuh sekitar satu menit. Selanjutnya akan lebih cepat.</string>
+    <string name="boot_lag_note">iOS mungkin sedikit lambat saat pertama muncul — menjadi lancar setelah sekitar 5–15 detik di Layar Utama.</string>
     <string name="status_failed">iOS gagal dimulai</string>
     <string name="status_failed_detail">Lognya berada di files/ikernel.log</string>
 

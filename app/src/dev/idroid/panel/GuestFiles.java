@@ -185,6 +185,7 @@ final class GuestFiles {
                 try {
                     String have = new String(readAll(stamp), StandardCharsets.UTF_8);
                     if (want.equals(have)) {
+                        mergeTarDpkgStatus(c, jb);
                         ensureSileoRuntimeDirs(root, jb);
                         return;
                     }
@@ -281,7 +282,11 @@ final class GuestFiles {
                     || name.startsWith("var/lib/apt/sileolists/")
                     || name.startsWith("var/lib/apt/lists/");
             boolean isDpkgStatus = name.equals("Library/dpkg/status") || name.equals("var/lib/dpkg/status");
-            if ((isAptOrSileoUserFile || (preserveUserState && isDpkgStatus)) && dst.exists() && !dst.isDirectory()) {
+            if (preserveUserState && isDpkgStatus && dst.exists() && !dst.isDirectory()) {
+                mergeDpkgStatus(dst, readTarText(in, size));
+                continue;
+            }
+            if (isAptOrSileoUserFile && dst.exists() && !dst.isDirectory()) {
                 skipTarPayload(in, size);
                 continue;
             }
@@ -618,6 +623,81 @@ final class GuestFiles {
                     Log.w(TAG, "cannot link /bin/sh", e);
                 }
             }
+        }
+    }
+
+    private static void mergeDpkgStatus(File statusFile, String tarText) {
+        try {
+            if (!statusFile.isFile() || tarText == null || tarText.isEmpty()) return;
+            String txt = new String(readAll(statusFile), StandardCharsets.UTF_8);
+            java.util.Set<String> have = new java.util.HashSet<>();
+            for (String stanza : txt.split("\n\n")) {
+                for (String line : stanza.split("\n")) {
+                    if (line.startsWith("Package: ")) {
+                        have.add(line.substring(9).trim());
+                        break;
+                    }
+                }
+            }
+            StringBuilder add = new StringBuilder();
+            for (String stanza : tarText.split("\n\n")) {
+                String pkg = null;
+                for (String line : stanza.split("\n")) {
+                    if (line.startsWith("Package: ")) {
+                        pkg = line.substring(9).trim();
+                        break;
+                    }
+                }
+                if (pkg != null && !have.contains(pkg)) {
+                    String trimmed = stanza.trim();
+                    if (!trimmed.isEmpty()) {
+                        if (add.length() == 0)
+                            add.append(txt.endsWith("\n\n") ? "" : txt.endsWith("\n") ? "\n" : "\n\n");
+                        else
+                            add.append("\n");
+                        add.append(trimmed).append("\n");
+                    }
+                }
+            }
+            if (add.length() > 0) {
+                try (OutputStream out = new FileOutputStream(statusFile, true)) {
+                    out.write(add.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                chmod(statusFile, 0644);
+                Log.i(TAG, "registered missing bootstrap packages in " + statusFile.getName());
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void mergeTarDpkgStatus(Context c, File jb) {
+        File statusFile = new File(jb, "Library/dpkg/status");
+        if (!statusFile.isFile()) return;
+        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
+            ZipEntry entry = apk.getEntry("assets/sileo/jb.tar.gz");
+            if (entry == null) return;
+            try (InputStream raw = apk.getInputStream(entry);
+                 GZIPInputStream gz = new GZIPInputStream(new BufferedInputStream(raw, 65536))) {
+                byte[] hdr = new byte[512];
+                while (readFully(gz, hdr)) {
+                    if (allZero(hdr)) break;
+                    String name = tarString(hdr, 0, 100);
+                    String prefix = tarString(hdr, 345, 155);
+                    if (!prefix.isEmpty()) name = prefix + "/" + name;
+                    long size = tarOctal(hdr, 124, 12);
+                    byte type = hdr[156];
+                    while (name.startsWith("./")) name = name.substring(2);
+                    while (name.startsWith("/")) name = name.substring(1);
+                    if (type == '0' || type == 0) {
+                        if (name.equals("Library/dpkg/status") || name.equals("var/lib/dpkg/status")) {
+                            mergeDpkgStatus(statusFile, readTarText(gz, size));
+                            return;
+                        }
+                    }
+                    skipTarPayload(gz, size);
+                }
+            }
+        } catch (IOException ignored) {
         }
     }
 

@@ -650,6 +650,7 @@ class Host {
   static SizeDescKey make_size_key(const uint8_t* desc_bytes) {
     RgfxTextureDescriptor d;
     memcpy(&d, desc_bytes, sizeof(d));
+    d.swizzle = 0;
     d.reserved_2c = 0;
     SizeDescKey key;
     memcpy(key.data(), &d, key.size());

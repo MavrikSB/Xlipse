@@ -89,6 +89,7 @@ struct Port {
   uint32_t gen;
   bool used;
   bool alive;
+  bool free_deferred;  
   Kind kind;
   mig::Kobj kobj;
   uint64_t kobj_data;
@@ -149,9 +150,10 @@ constexpr int kRing = 1024;
 struct Task {
   bool used;
   int32_t pid;
-  uint32_t task_port;
-  uint32_t special[16];
-  uint32_t registered[3];
+  uint32_t task_port;           
+  uint32_t task_name_port;      
+  uint32_t special[16];         
+  uint32_t registered[3];       
   uint32_t name_next;
   uint32_t name_hi;
   std::atomic<uint32_t> events;
@@ -251,6 +253,7 @@ struct IpcHold {
     g_gone_handles = &handles;
   }
   ~IpcHold() {
+    shm::QuiesceGuard deferred;
     g_wakes = nullptr;
     g_gone_handles = nullptr;
     g->lock.unlock();
@@ -310,6 +313,17 @@ Entry* entry(uint32_t name) { return entry_in(g_task, name); }
 void free_port(uint32_t id) {
   Port& p = g->ports[id];
   if (!p.used) return;
+  if (p.free_deferred) {
+    
+    if (p.waiters.load(std::memory_order_relaxed) != 0) return;
+  } else if (p.kind == Kind::kKobj && p.kobj == mig::Kobj::kSemaphore &&
+             p.waiters.load(std::memory_order_relaxed) != 0) {
+    
+    
+    
+    p.free_deferred = true;
+    return;
+  }
   p.used = false;
   g->port_free_q[g->port_free_tail] = id;
   g->port_free_tail = (g->port_free_tail + 1) & (kMaxPorts - 1);
@@ -605,6 +619,7 @@ bool handle_object(mig::Kobj k) {
   switch (k) {
     case mig::Kobj::kNone:
     case mig::Kobj::kTask:
+    case mig::Kobj::kTaskName:
     case mig::Kobj::kHost:
     case mig::Kobj::kHostPriv:
     case mig::Kobj::kThread:
@@ -1608,6 +1623,9 @@ int new_task(int32_t pid) {
     tk.task_port = alloc_port(Kind::kKobj);
     g->ports[tk.task_port].kobj = mig::Kobj::kTask;
     g->ports[tk.task_port].kobj_data = static_cast<uint64_t>(t);
+    tk.task_name_port = alloc_port(Kind::kKobj);
+    g->ports[tk.task_name_port].kobj = mig::Kobj::kTaskName;
+    g->ports[tk.task_name_port].kobj_data = static_cast<uint64_t>(t);
     struct { uint32_t name, id; } fixed[] = {{kTaskName, tk.task_port}, {kHostName, g->host_port},
                                              {kHostPrivName, g->host_priv_port}, {kClockName, g->clock_port}};
     for (auto& f : fixed) {
@@ -1695,6 +1713,7 @@ void become_task(int t) {
 
 void task_destroy(int t, int32_t pid) {
   IpcHold h;
+  if (t < 0 || t >= kMaxTasks) return;
   Task& tk = g->tasks[t];
   if (!tk.used || tk.pid != pid) return;
   Entry* tbl = names(t);
@@ -1746,6 +1765,7 @@ void task_destroy(int t, int32_t pid) {
   tk.reclaim_addr = 0;
   tk.reclaim_size = 0;
   kill_port(tk.task_port);
+  kill_port(tk.task_name_port);
   tk.used = false;
   memobj::task_gone(t);
 }
@@ -1809,13 +1829,27 @@ uint32_t task_port_name(int t, int32_t pid) {
   return insert(id, R_SEND);
 }
 
+uint32_t task_name_port_name(int t, int32_t expected_pid) {
+  
+  IpcHold h;
+  if (t < 0 || t >= kMaxTasks || !g->tasks[t].used ||
+      (expected_pid >= 0 && g->tasks[t].pid != expected_pid))
+    return 0;
+  uint32_t id = g->tasks[t].task_name_port;
+  g->ports[id].srights++;
+  return insert(id, R_SEND);
+}
+
 int special_port_get(int t, int which, uint32_t* name) {
   IpcHold h;
   *name = 0;
   if (t < 0 || t >= kMaxTasks || which < 0 || which >= 16) return 4;
   uint32_t id = g->tasks[t].special[which];
-  if (which == 1 || which == 3 || which == 5 || which == 6) id = g->tasks[t].task_port;
-  if (which == 2) id = g->host_port;
+  
+  
+  if (which == 1 || which == 5 || which == 6) id = g->tasks[t].task_port;
+  if (which == 3) id = g->tasks[t].task_name_port;
+  if (which == 2) id = g->host_port;           
   if (!id) return 0;
   if (id == kDead || !g->ports[id].alive) { *name = kDead; return 0; }
   g->ports[id].srights++;
@@ -2030,12 +2064,26 @@ uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns, std::optional<uint32_
   Port* p = nullptr;
   uint32_t port_gen = 0, broadcast = 0;
   bool interrupted = false;
+  
+  
+  bool counted = false;
+  auto release = [&] {
+    if (!counted) return;
+    p->waiters.fetch_sub(1, std::memory_order_relaxed);
+    counted = false;
+    if (p->free_deferred && p->waiters.load(std::memory_order_relaxed) == 0)
+      free_port(static_cast<uint32_t>(p - g->ports));
+  };
   while (true) {
     uint32_t seq;
     int64_t left = -1;
     {
       IpcHold h;
       const bool waited = p != nullptr;
+      auto done = [&](uint64_t answer) {
+        release();
+        return answer;
+      };
       if (!waited) {
         
         
@@ -2053,22 +2101,33 @@ uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns, std::optional<uint32_
         port_gen = p->gen;
         broadcast = p->seqno;
       } else if (p->gen != port_gen) {
-        return 37;
+        return done(37);  
       }
-      if (p->seqno != broadcast) return 0;
+      if (p->seqno != broadcast) return done(0);
       if (p->kobj_data) {
         --p->kobj_data;
-        return 0;
+        return done(0);
       }
-      if (!p->used || !p->alive) return 37;
-      if (interrupted) return 14;
-      if (timeout_ns >= 0 && (left = deadline - now()) <= 0) return 49;
+      if (!p->used || !p->alive) return done(37);  
+      if (interrupted) return done(14);  
+      if (timeout_ns >= 0 && (left = deadline - now()) <= 0) return done(49);
       seq = p->seq.load(std::memory_order_relaxed);
-      p->waiters.fetch_add(1, std::memory_order_relaxed);
+      if (!counted) {
+        p->waiters.fetch_add(1, std::memory_order_relaxed);
+        counted = true;
+      }
     }
     shm::wait(&p->seq, seq, left, &interrupted);
-    p->waiters.fetch_sub(1, std::memory_order_relaxed);
-    if (interrupted && p->seq.load(std::memory_order_acquire) == seq) return 14;
+    
+    
+    
+    
+    
+    if (interrupted && p->seq.load(std::memory_order_acquire) == seq) {
+      IpcHold h;
+      release();
+      return 14;  
+    }
   }
 }
 
@@ -2264,7 +2323,7 @@ int port_destruct(uint32_t name, int32_t srdelta, uint64_t) {
 
 bool fixed_kobj(const Port& p) {
   return p.kind == Kind::kKobj && p.kobj != mig::Kobj::kThread && p.kobj != mig::Kobj::kSemaphore &&
-         !handle_object(p.kobj);
+         p.kobj != mig::Kobj::kTaskName && !handle_object(p.kobj);
 }
 
 int port_deallocate(uint32_t name) {
@@ -2691,6 +2750,7 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
     uint32_t remote_disp = a.bits & 0x1F;
     mig::Kobj kind = mig::Kobj::kNone;
     uint64_t kdata = 0;
+    int32_t kpid = -1;
     uint64_t send_err = MACH_MSG_SUCCESS;
     DeallocList deallocs;
     {
@@ -2699,6 +2759,10 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
       if (re && !re->dead_urefs && re->port != kDead && g->ports[re->port].kind == Kind::kKobj) {
         kind = g->ports[re->port].kobj;
         kdata = g->ports[re->port].kobj_data;
+        if (kind == mig::Kobj::kTask || kind == mig::Kobj::kTaskName) {
+          int slot = static_cast<int>(kdata);
+          if (slot >= 0 && slot < kMaxTasks && g->tasks[slot].used) kpid = g->tasks[slot].pid;
+        }
       } else {
         uint32_t dest_id;
         uint8_t right;
@@ -2724,6 +2788,7 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
     if (kind != mig::Kobj::kNone) {
       mig::Request rq{a.bits, a.send_size, a.remote, a.local, a.voucher, a.id, buf + 24};
       rq.kobj_data = kdata;
+      rq.kobj_pid = kpid;
       if (!mig::parse(rq)) return MACH_SEND_INVALID_DATA;
       uint8_t reply[4096 + 512];
       uint32_t rsize = 0;

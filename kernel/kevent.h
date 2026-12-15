@@ -12,8 +12,12 @@ namespace idroid::kevent {
 
 trap::Sys kqueue_create();
 bool is_kqueue(int fd);
+bool is_internal_fd(int fd);
 
 bool watch_network(int fd);
+
+
+void watch_processes();
 
 void wake_timers();
 

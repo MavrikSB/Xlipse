@@ -34,6 +34,24 @@ struct Hold {
   Lock& l_;
 };
 
+
+
+
+
+void quiesce_others();
+
+void reset_after_fork();
+
+
+
+struct QuiesceGuard {
+  QuiesceGuard();
+  ~QuiesceGuard();
+  QuiesceGuard(const QuiesceGuard&) = delete;
+  QuiesceGuard& operator=(const QuiesceGuard&) = delete;
+};
+
+
 void wake_all(std::atomic<uint32_t>* word);
 void futex_wake_one(std::atomic<uint32_t>* word);
 void futex_wake_all(std::atomic<uint32_t>* word);

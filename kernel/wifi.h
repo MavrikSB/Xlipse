@@ -55,6 +55,7 @@ void after_fork(bool child);
 int open_kev_socket();
 bool set_kev_filter(int fd, uint64_t arg, trap::Sys* out);
 void on_fd_closed(int fd);
+bool is_internal_fd(int fd);
 
 bool handle_ioctl(int fd, uint32_t cmd, uint64_t arg, trap::Sys* out);
 

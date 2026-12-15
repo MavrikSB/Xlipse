@@ -31,7 +31,29 @@ class FrameHint {
   using NotifyWorkloadIncrease = int (*)(void* session, bool cpu, bool gpu, const char* debug_name);
 
  public:
-  enum class ThreadKind { kWindow, kFrame, kHost, kLibrary };
+  
+  
+  
+  enum class ThreadKind { kWindow, kFrame, kVgpu, kHost, kLibrary };
+
+  
+  static ThreadKind classify_comm(const char* comm) {
+    const auto matches_worker = [comm](const char* prefix, size_t length) {
+      return strncmp(comm, prefix, length) == 0 &&
+             (comm[length] == '-' || comm[length] == '\n' || comm[length] == '\0');
+    };
+    if (strncmp(comm, "reims-vgpu.wind", 15) == 0) return ThreadKind::kWindow;
+    if (strncmp(comm, "m2v-submit", 10) == 0 || strncmp(comm, "m2v-complete", 12) == 0 ||
+        strncmp(comm, "gpu-service", 11) == 0 || strncmp(comm, "display-link", 12) == 0)
+      return ThreadKind::kFrame;
+    if (strncmp(comm, "rvg-control", 11) == 0 || strncmp(comm, "rvg-refresh", 11) == 0 ||
+        strncmp(comm, "rvg-ring0-", 10) == 0 || matches_worker("rvg-queue", 9) ||
+        matches_worker("rvg-lane", 8) || strncmp(comm, "rvg-surfaces-", 13) == 0)
+      return ThreadKind::kVgpu;
+    if (strncmp(comm, "reims-vgpu", 10) == 0 || strncmp(comm, "rvg-", 4) == 0)
+      return ThreadKind::kLibrary;
+    return ThreadKind::kHost;
+  }
 
   struct Seams {
     std::vector<int32_t> (*threads)() = nullptr;
@@ -59,8 +81,79 @@ class FrameHint {
     loaded_ = true;
   }
 
+  
+  
+  
   void report(int64_t actual_ns, int64_t period_ns, int64_t start_ns = 0, int64_t cpu_ns = 0,
               int64_t gpu_ns = 0) {
+    report_frame(actual_ns, period_ns, seams_.self(), 0, start_ns, cpu_ns, gpu_ns);
+  }
+
+  
+  
+  
+  
+  
+  
+  void report_later(int64_t actual_ns, int64_t period_ns) {
+    if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
+    {
+      std::lock_guard<std::mutex> hold(later_lock_);
+      later_actual_ = actual_ns;
+      later_period_ = period_ns;
+      later_presenter_ = seams_.self();
+      later_pending_ = true;
+    }
+    later_changed_.notify_one();
+  }
+
+  
+  
+  void report_next() {
+    int64_t actual_ns = 0, period_ns = 0;
+    int32_t presenter = 0;
+    {
+      std::unique_lock<std::mutex> hold(later_lock_);
+      later_changed_.wait(hold, [&] { return later_pending_; });
+      actual_ns = later_actual_;
+      period_ns = later_period_;
+      presenter = later_presenter_;
+      later_pending_ = false;
+    }
+    report_frame(actual_ns, period_ns, presenter, seams_.self());
+  }
+
+  
+  
+  bool report_next(std::chrono::milliseconds timeout) {
+    int64_t actual_ns = 0, period_ns = 0;
+    int32_t presenter = 0;
+    {
+      std::unique_lock<std::mutex> hold(later_lock_);
+      later_changed_.wait_for(hold, timeout, [&] { return later_pending_; });
+      if (!later_pending_) return false;
+      actual_ns = later_actual_;
+      period_ns = later_period_;
+      presenter = later_presenter_;
+      later_pending_ = false;
+    }
+    report_frame(actual_ns, period_ns, presenter, seams_.self());
+    return true;
+  }
+
+ private:
+  static constexpr int64_t kSecondNs = 1000000000;
+  static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
+  static constexpr int64_t kIdleGapNs = 250000000;
+  static constexpr size_t kTimes = 256;  
+  
+  static constexpr size_t kMaxSessionThreads = 32;
+
+  
+  
+  
+  void report_frame(int64_t actual_ns, int64_t period_ns, int32_t presenter, int32_t reporter,
+                  int64_t start_ns = 0, int64_t cpu_ns = 0, int64_t gpu_ns = 0) {
     if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
     std::lock_guard<std::mutex> hold(lock_);
     if (!load()) return;
@@ -102,12 +195,6 @@ class FrameHint {
     return true;
   }
 
-  static constexpr int64_t kSecondNs = 1000000000;
-  static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
-  static constexpr int64_t kIdleGapNs = 250000000;
-  static constexpr size_t kTimes = 256;
-  static constexpr size_t kMaxSessionThreads = 32;
-
   void defaults() {
     if (!seams_.threads) seams_.threads = &FrameHint::process_threads;
     if (!seams_.now) seams_.now = &FrameHint::now_ns;
@@ -136,12 +223,7 @@ class FrameHint {
   static ThreadKind thread_kind(int32_t tid) {
     char comm[64] = {};
     if (!thread_comm(tid, comm)) return ThreadKind::kHost;
-    if (strncmp(comm, "reims-vgpu.wind", 15) == 0) return ThreadKind::kWindow;
-    if (strncmp(comm, "m2v-submit", 10) == 0 || strncmp(comm, "m2v-complete", 12) == 0 ||
-        strncmp(comm, "gpu-service", 11) == 0 || strncmp(comm, "display-link", 12) == 0)
-      return ThreadKind::kFrame;
-    if (strncmp(comm, "reims-vgpu", 10) == 0) return ThreadKind::kLibrary;
-    return ThreadKind::kHost;
+    return classify_comm(comm);
   }
 
   bool load() {
@@ -195,11 +277,15 @@ class FrameHint {
     return tids;
   }
 
-  void preferred(std::vector<int32_t>& chosen) {
-    for (auto* v : {&scratch_held_window_, &scratch_fresh_window_, &scratch_held_frame_, &scratch_fresh_frame_,
-                    &scratch_held_host_, &scratch_fresh_host_, &scratch_held_library_, &scratch_fresh_library_})
-      v->clear();
-    chosen.clear();
+  
+  
+  
+  
+  
+  std::vector<int32_t> preferred() const {
+    std::vector<int32_t> held_window, fresh_window, held_frame, fresh_frame, held_vgpu,
+        fresh_vgpu, held_host, fresh_host, held_library, fresh_library;
+    std::vector<int32_t> chosen;
     const int32_t self = seams_.self();
     for (int32_t tid : all_) {
       if (tid == self) {
@@ -210,23 +296,27 @@ class FrameHint {
       std::vector<int32_t>* list = nullptr;
       switch (seams_.thread_kind(tid)) {
         case ThreadKind::kWindow:
-          list = held ? &scratch_held_window_ : &scratch_fresh_window_;
+          list = held ? &held_window : &fresh_window;
           break;
         case ThreadKind::kFrame:
-          list = held ? &scratch_held_frame_ : &scratch_fresh_frame_;
+          list = held ? &held_frame : &fresh_frame;
+          break;
+        case ThreadKind::kVgpu:
+          list = held ? &held_vgpu : &fresh_vgpu;
           break;
         case ThreadKind::kLibrary:
-          list = held ? &scratch_held_library_ : &scratch_fresh_library_;
+          list = held ? &held_library : &fresh_library;
           break;
         case ThreadKind::kHost:
-          list = held ? &scratch_held_host_ : &scratch_fresh_host_;
+          list = held ? &held_host : &fresh_host;
           break;
       }
       list->push_back(tid);
     }
-    for (const auto* list : {&scratch_held_window_, &scratch_fresh_window_, &scratch_held_frame_, &scratch_fresh_frame_,
-                             &scratch_held_host_, &scratch_fresh_host_, &scratch_held_library_, &scratch_fresh_library_})
+    for (const auto* list : {&held_window, &fresh_window, &held_frame, &fresh_frame, &held_vgpu,
+                             &fresh_vgpu, &held_host, &fresh_host, &held_library, &fresh_library})
       chosen.insert(chosen.end(), list->begin(), list->end());
+    return chosen;
   }
 
   bool try_threads(const std::vector<int32_t>& want, size_t count) {
@@ -257,13 +347,13 @@ class FrameHint {
     size_t n = all_.size();
     scratch_ranked_.clear();
     if (n > kMaxSessionThreads) {
-      preferred(scratch_ranked_);
+      scratch_ranked_ = preferred();
       n = kMaxSessionThreads;
       if (try_threads(scratch_ranked_, n)) return;
     } else if (try_threads(all_, n)) return;
     const size_t first = n;
     if (n > 1) {
-      if (scratch_ranked_.empty()) preferred(scratch_ranked_);
+      if (scratch_ranked_.empty()) scratch_ranked_ = preferred();
       const size_t cap = platform_limit();
       while (n > 1) {
         n = cap && cap < n ? cap : (n + 1) / 2;
@@ -309,4 +399,9 @@ class FrameHint {
   std::vector<int64_t> times_;
   std::vector<int32_t> scratch_held_window_, scratch_fresh_window_, scratch_held_frame_, scratch_fresh_frame_,
       scratch_held_host_, scratch_fresh_host_, scratch_held_library_, scratch_fresh_library_, scratch_ranked_;
+  std::mutex later_lock_;
+  std::condition_variable later_changed_;
+  int64_t later_actual_ = 0, later_period_ = 0;
+  int32_t later_presenter_ = 0;
+  bool later_pending_ = false;
 };

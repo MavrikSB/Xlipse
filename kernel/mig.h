@@ -8,14 +8,17 @@
 
 namespace idroid::mig {
 
-enum class Kobj : uint8_t { kNone, kTask, kHost, kHostPriv, kThread, kClock, kSemaphore, kIoMain, kMemEntry, kIoObject, kIoIterator, kIoConnect, kFileport, kIoSurface, kVoucher, kWorkInterval, kIoInterest, kEventlink, kTaskIdentityToken, kAuditSession, kTaskInfo, kProcessorSet };
+enum class Kobj : uint8_t { kNone, kTask, kHost, kHostPriv, kThread, kClock, kSemaphore, kIoMain, kMemEntry, kIoObject, kIoIterator, kIoConnect, kFileport, kIoSurface, kVoucher, kWorkInterval, kIoInterest, kEventlink, kTaskIdentityToken, kAuditSession, kTaskInfo, kProcessorSet, kTaskName };
 
 Kobj kobject(uint32_t name);
 
 struct Request {
   uint32_t bits, size, remote, local, voucher, id;
-  const uint8_t* body;
-  uint64_t kobj_data = 0;
+  const uint8_t* body;  
+  
+  
+  uint64_t kobj_data = 0;  
+  int32_t kobj_pid = -1;   
   const uint8_t* data = nullptr;
   uint32_t data_size = 0;
   uint32_t nports = 0;

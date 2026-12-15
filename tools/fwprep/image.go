@@ -61,6 +61,16 @@ func openImageSource(path string, source io.ReaderAt, size int64) (*image, error
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		img.source, img.size = archiveReader{r, path}, r.Size()
+	} else if isUDIF(source, size) {
+		d, err := openUDIF(source, size)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		part, n, err := apfsPartition(d, d.Size())
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		img.source, img.size = part, n
 	}
 	return img, nil
 }

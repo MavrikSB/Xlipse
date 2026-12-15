@@ -24,4 +24,8 @@ void reset_after_fork();
 
 void init_panel_power();
 
-}
+
+
+void set_serial(const char* serial);
+
+}  

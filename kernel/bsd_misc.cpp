@@ -491,9 +491,79 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::ok(0);
       return true;
     }
-    case B_coalition_info:
-      *out = Sys::fail(d::ENOTSUP_);
+    case B_coalition_info: {
+      
+      uint32_t flavor = static_cast<uint32_t>(a[0]);
+      if (!a[1] || !a[3]) { *out = Sys::fail(d::EFAULT_); return true; }
+      const uint32_t euid = proc::cred().euid;
+      if (identity::ios() && euid != 0) {
+        *out = Sys::fail(d::EPERM_);
+        return true;
+      }
+      uint64_t cid = 0;
+      uint64_t bufsize = 0;
+      if (!copy_in(&cid, a[1], 8) || !copy_in(&bufsize, a[3], 8)) {
+        *out = Sys::fail(d::EFAULT_);
+        return true;
+      }
+      if (flavor == 2 || flavor == 3) {  
+        if (euid != 0) { *out = Sys::fail(d::EPERM_); return true; }
+        bool exists_any = false;
+        proc::coalition_pids(cid, false, 0, nullptr, 0, &exists_any);
+        *out = Sys::fail(exists_any ? d::ENOTSUP_ : d::ESRCH_);
+        return true;
+      }
+      if (flavor != 1) {  
+        *out = Sys::fail(d::EINVAL_);
+        return true;
+      }
+      int32_t pids[proc::kMaxProcs];
+      bool exists_any = false;
+      int count = proc::coalition_pids(cid, euid != 0, euid, pids, proc::kMaxProcs, &exists_any);
+      if (count <= 0) {
+        *out = Sys::fail(exists_any ? d::EPERM_ : d::ESRCH_);
+        return true;
+      }
+      
+      uint64_t cru[45] = {};
+      cru[0] = static_cast<uint64_t>(count);  
+      uint64_t total_cpu = 0, total_read = 0, total_written = 0, total_fp = 0;
+      for (int i = 0; i < count; ++i) {
+        int hp = proc::host_pid_of(pids[i]);
+        if (hp <= 0) continue;
+        uint8_t task[96] = {};
+        task_counters(hp, task, false);
+        uint64_t u = 0, s = 0;
+        memcpy(&u, task + 16, 8);
+        memcpy(&s, task + 24, 8);
+        total_cpu += u + s;
+        auto io = proc::disk_io(hp);
+        total_read += io.read;
+        total_written += io.written;
+        proc::Memory m{};
+        if (proc::memory(hp, m)) total_fp += m.footprint();
+      }
+      cru[3] = total_cpu;        
+      cru[6] = total_read;       
+      cru[7] = total_written;    
+      cru[11] = total_cpu * 40;  
+      cru[12] = total_written;   
+      cru[23] = 7;               
+      cru[40] = total_fp;        
+      size_t want = sizeof cru;
+      size_t n = bufsize < want ? static_cast<size_t>(bufsize) : want;
+      if (a[2] && n && !copy_out(a[2], cru, n)) {
+        *out = Sys::fail(d::EFAULT_);
+        return true;
+      }
+      uint64_t out_sz = n;
+      if (!copy_out(a[3], &out_sz, 8)) {
+        *out = Sys::fail(d::EFAULT_);
+        return true;
+      }
+      *out = Sys::ok(0);
       return true;
+    }
     case B_persona:
       *out = persona_call(a);
       return true;

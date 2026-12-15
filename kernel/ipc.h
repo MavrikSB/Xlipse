@@ -32,6 +32,8 @@ uint32_t task_port_name(int task, int32_t pid = -1);
 void set_reclaim_buffer(uint64_t addr, uint64_t size);
 bool get_reclaim_buffer(int task, uint64_t* addr, uint64_t* size);
 
+uint32_t task_name_port_name(int task, int32_t expected_pid);
+
 
 int special_port_get(int task, int which, uint32_t* name);
 int special_port_set(int task, int which, uint32_t name);

@@ -6,6 +6,7 @@ import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -43,7 +44,8 @@ final class PanelLink {
             USAGE_PLAY_PAUSE = 0xCD, USAGE_MUTE = 0xE2;
 
     interface Listener {
-        void onFrame(int width, int height, ByteBuffer pixels);
+        
+        boolean onFrame(int width, int height, ByteBuffer pixels);
         
         void onPower(PanelLink source, boolean on, int hz);
         void onConnection(PanelLink source, boolean connected);
@@ -92,6 +94,11 @@ final class PanelLink {
         MotionSensors ms;
         synchronized (this) { ms = sensors; }
         if (ms != null) ms.refreshDisplayRotation();
+    }
+
+    
+    boolean stopped() {
+        return !running;
     }
 
     void stop() {
@@ -233,8 +240,32 @@ final class PanelLink {
         }
     }
 
+    
+    
+    private volatile ByteBuffer frameBuffer;
+    private WeakReference<ByteBuffer> spare = new WeakReference<>(null);
+
+    void releaseFrameBuffer() {
+        frameBuffer = null;
+    }
+
+    private void readFrame(DataInputStream in, int width, int height) throws IOException {
+        int size = width * height * 4;
+        ByteBuffer pixels = frameBuffer;
+        if (pixels == null) pixels = spare.get();
+        if (pixels == null || pixels.capacity() != size) {
+            pixels = ByteBuffer.allocate(size);
+            spare = new WeakReference<>(pixels);
+        }
+        
+        
+        frameBuffer = pixels;
+        in.readFully(pixels.array(), 0, size);
+        pixels.rewind();
+        if (!listener.onFrame(width, height, pixels)) releaseFrameBuffer();
+    }
+
     private void readLoop() {
-        ByteBuffer pixels = null;
         ByteBuffer cursorPixels = null;
         byte[] header = new byte[16];
         while (running) {
@@ -264,11 +295,7 @@ final class PanelLink {
                     } else if (magic == SENSOR_RATE) {
                         sensors.rate(a, b);
                     } else if (magic == FRAME && a > 0 && b > 0 && a <= 8192 && b <= 8192) {
-                        int size = a * b * 4;
-                        if (pixels == null || pixels.capacity() != size) pixels = ByteBuffer.allocate(size);
-                        in.readFully(pixels.array(), 0, size);
-                        pixels.rewind();
-                        listener.onFrame(a, b, pixels);
+                        readFrame(in, a, b);
                     } else if (magic == CURSOR_IMAGE && a > 0 && b > 0 && a <= 1024 && b <= 1024) {
                         int size = a * b * 4;
                         if (cursorPixels == null || cursorPixels.capacity() != size) {
@@ -292,6 +319,7 @@ final class PanelLink {
                 }
             } catch (IOException e) {
             } finally {
+                releaseFrameBuffer();
                 sensors.off();
                 synchronized (this) {
                     synchronized (queueLock) {

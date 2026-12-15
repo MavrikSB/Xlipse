@@ -410,6 +410,22 @@ int main() {
   {
     
     
+    
+    iosurface::Props p{};
+    p.width = 1024;
+    p.height = 1536;
+    p.pixel_format = 0x26323068;  
+    p.plane_count = 1;
+    p.planes[0] = {1024, 1536, 0, 0, 0x610900, 1024, 16, 16};
+    p.alloc_size = 0x610900;
+    check(iosurface::layout(p) && p.pixel_format == 0x32433068 && p.plane_count == 0 &&
+              p.bytes_per_element == 4 && p.element_width == 1 && p.element_height == 1 &&
+              p.bytes_per_row == 1024 * 4,
+          "&20h strips 16x16 tile geometry and serves linear 2C0h");
+  }
+  {
+    
+    
     iosurface::Props p{};
     p.width = 1170;
     p.height = 2097;

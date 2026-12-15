@@ -242,6 +242,42 @@ static NSURL* container(NSString* cls, NSString* bundleID, NSError** err) {
   return [[NSClassFromString(cls) containerWithIdentifier:bundleID createIfNecessary:YES existed:&existed error:err] url];
 }
 
+
+
+static BOOL registerAppGroup(NSString* ident, uint64_t dataClass, NSString* parentID, NSString* groupID) {
+  static uint64_t (*setCS)(const char*, void*, void*);
+  static void* (*cfToXpc)(CFTypeRef);
+  static void (*xpcRel)(void*);
+  if (!setCS) {
+    setCS = dlsym(RTLD_DEFAULT, "container_set_code_signing_info_for_identifier");
+    cfToXpc = dlsym(RTLD_DEFAULT, "_CFXPCCreateXPCObjectFromCFObject");
+    xpcRel = dlsym(RTLD_DEFAULT, "xpc_release");
+  }
+  if (!setCS || !cfToXpc || !xpcRel) return NO;
+  NSDictionary* csInfo = @{
+    @"com.apple.MobileContainerManager.Entitlements": @{
+      @"com.apple.security.application-groups": @[groupID],
+    },
+  };
+  NSMutableDictionary* opts = [NSMutableDictionary dictionaryWithObject:@(dataClass)
+                                                                 forKey:@"com.apple.MobileContainerManager.DataContainerClass"];
+  if (parentID) opts[@"com.apple.MobileContainerManager.ParentBundleID"] = parentID;
+  void* xInfo = cfToXpc((__bridge CFTypeRef)csInfo);
+  void* xOpts = cfToXpc((__bridge CFTypeRef)opts);
+  if (!xInfo || !xOpts) {
+    if (xInfo) xpcRel(xInfo);
+    if (xOpts) xpcRel(xOpts);
+    return NO;
+  }
+  uint64_t status = setCS(ident.UTF8String, xInfo, xOpts);
+  xpcRel(xInfo);
+  xpcRel(xOpts);
+  if (status != 1) NSLog(@"container_set_code_signing_info_for_identifier(%@) failed: %llu", ident, status);
+  return status == 1;
+}
+
+
+
 static BOOL trackedInstall(NSString* entry) {
   NSString* job = [@"/private/var/idroid/install-jobs" stringByAppendingPathComponent:entry.lastPathComponent];
   return regularMarker(job);
@@ -286,14 +322,20 @@ static NSDictionary* bundleInfo(NSString* dir, NSMutableDictionary<NSString*, id
   return ok ? info : nil;
 }
 
-static enum AdhocSignResult signBinary(NSString* path, NSMutableDictionary<NSString*, id>* cache) {
+
+
+
+
+
+static enum AdhocSignResult signBinary(NSString* path, NSMutableDictionary<NSString*, id>* cache,
+                                         BOOL allowResign) {
   NSString* dir = path.stringByDeletingLastPathComponent;
   NSDictionary* info = bundleInfo(dir, cache);
   NSString* ident = info ? info[@"CFBundleIdentifier"] : path.lastPathComponent;
   id exe = info[@"CFBundleExecutable"];
   BOOL main = [exe isKindOfClass:NSString.class] && [exe isEqualToString:path.lastPathComponent] &&
               ([dir.pathExtension isEqualToString:@"app"] || [dir.pathExtension isEqualToString:@"appex"]);
-  struct AdhocSignInfo sign = {ident.UTF8String, kSideloadTeam, NULL, 0, NULL, 0};
+  struct AdhocSignInfo sign = {ident.UTF8String, kSideloadTeam, NULL, 0, NULL, 0, !allowResign};
   uint8_t *xml = NULL, *der = NULL;
   if (main && !adhoc_app_entitlements(kSideloadTeam, ident.UTF8String, &xml, &sign.ents_xml_len, &der,
                                       &sign.ents_der_len))
@@ -442,11 +484,14 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   infoCache[app] = info;
   unsigned signedCount = 0;
   NSString* signError = nil;
+  
+  
+  BOOL allowResign = ![bundleID isEqual:@"dev.idroid.install"];
   for (NSString* rel in entries) {
     @autoreleasepool {
       NSString* full = [app stringByAppendingPathComponent:rel];
       chmod(full.fileSystemRepresentation, 0755);
-      enum AdhocSignResult sr = signBinary(full, infoCache);
+      enum AdhocSignResult sr = signBinary(full, infoCache, allowResign);
       if (sr == ADHOC_SIGN_SIGNED) {
         ++signedCount;
       } else if (sr == ADHOC_SIGN_ERROR) {
@@ -466,6 +511,18 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   if (!bundle || !container(@"MCMAppDataContainer", bundleID, &err)) {
     pthread_mutex_unlock(&g_install_lock);
     return [NSString stringWithFormat:@"No container for it: %@", err.localizedDescription];
+  
+  if ([bundleID isEqual:@"dev.idroid.install"]) {
+    NSString* groupID = @"group.dev.idroid.install.folder";
+    NSString* extID = @"dev.idroid.install.folder";
+    NSURL* groupURL = container(@"MCMSharedDataContainer", groupID, &err);
+    if (!groupURL)
+      NSLog(@"Cannot create the Android folder group: %@", err.localizedDescription);
+    else if (!container(@"MCMPluginKitPluginDataContainer", extID, &err))
+      NSLog(@"Cannot create the Android folder container: %@", err.localizedDescription);
+    else if (!registerAppGroup(bundleID, 2 , nil, groupID) ||
+             !registerAppGroup(extID, 4 , bundleID, groupID))
+      NSLog(@"Cannot register the Android folder group with ContainerManager.");
   }
   LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   NSString* failure = replaceInstall(entry, bundle.path, bundleID, apps[0], [ws applicationIsInstalled:bundleID],

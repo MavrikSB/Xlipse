@@ -657,6 +657,68 @@ the phone attached to measure it, since the new series' paths have never run on 
 Xclipse. The build now compiles the app against the android-37 jar (upstream's
 targetSdk 37), preferring `android-37.0` when present.
 
+## 0.7-xlipse31
+
+Merged upstream iDroid main to `aece28c` (v0.9, seventy-four commits past `18505b66`),
+again Phase 1: `gpu/patches/` and `gpu/sources.lock` are byte-identical to 30 after the
+merge auto-took upstream's unnumbered series (#2130) and the mesa patch; the v0.9 APK was
+downloaded and inspected (its bundles are still wire 3, phone bundle 20 KB larger than
+v0.7.1's) but not carried — its Vulkan paths have never run on an Xclipse, and the phone
+was not attached to measure them. Compile-verified here (ikernel, gpu-host at `-Werror`,
+fwprep, Java app, signed APK), not yet run on a phone.
+
+**Settings toggles are switches now.** The five Xlipse tap-to-toggle rows — iOS camera,
+Liquid Glass, reduced motion, the Xclipse GPU paths and Faster GPU paths — used plain
+rows with an On/Off line; they are `ui.switchRow` switches like the rest of Settings,
+keeping their On/Off detail text and the same setters.
+
+**From v0.9 that fits the Xclipse:** the AVC/HEVC decoder experiment (off by default,
+our AVC encoder path untouched), the performance overlay, the serial-number setting,
+tall-screen and pixel-perfect display modes, safe mode, slow-boot help, Files both ways
+and the read-only Android folder, Maps widget snapshots, the shared `fsgetpath` inode
+cache in shared memory (2048 striped entries), the proc_info/coalition expansion, the
+network rework (#650), fwprep `.dmg` reading and prune updates, dialog unification, and
+the tall-screen/rotation changes (iOS now follows Android's auto-rotate; with it off iOS
+starts portrait-locked, as upstream warns).
+
+**IPA fixes worth noting for sideloaded apps** (see the Discord note below): symlinks in
+IPAs are preserved when unpacking (#2155) instead of becoming text files that broke
+frameworks, and executables whose signature lacks keychain entitlements are re-signed
+with them (#2147).
+
+**Cherry-picked from still-open upstream PRs**, each adapted and rebuilt here:
+#2188 (a semaphore waiter keeps its signal when its port slot is reused — the
+mach-semaphore-failure class), #2204 (re-sign XML-only-entitlement signatures so DER
+entitlements exist on device), #2196 (texture-size cache keys also normalize swizzle,
+completing our reserved-field normalization from 27), #2140's tip commit (the frame-hint
+reporter thread sleeps until a handover instead of waking ten times a second, and the
+`-v` present diagnostics sort/log on a background thread off the present path — our
+scaler 5-argument `report()` and batching survive as a delegating overload; the rest of
+that PR's stack, the bounded completion service and deferred pipeline answers, reworks
+the ring drain our reply batching depends on and is deferred until it can be measured),
+and #2197 (the requested refresh rate is re-asserted when the panel regains window
+focus). Still-open PRs looked at and left for Phase 2 or later: the patch-series ones
+(#2198 BGRA10_XR blends, #1963/#1760 XR10 feedback-loop blends, #1834 decode branch,
+#1480 raster-order preference — a no-op on the Xclipse 940, which has neither raster
+order nor coherent tile-image reads, per PR #943's probe), the small kernel-correctness
+ones (#2207 shebang exec, #2208 dataless rm, #2210 cloexec pipes), and the large feature
+ones (#2191 backups/instances, #2113 opt-in Sileo, neither needed this round).
+
+**Discord (and similar sideloaded apps) crashing at launch.** Two causes that applied to
+0.7-xlipse30 are fixed here: symlinks inside the IPA were unpacked as text files,
+breaking frameworks (#2155), and an already-signed executable with XML-only
+entitlements kept a signature with no DER entitlements, so on device it had no
+entitlements at all (#2204, on top of #2147). Reinstall the IPA fresh on 31 before
+judging it. What remains open upstream is App Groups: the installer creates group
+containers only for its own folder extension, not for a sideloaded app's declared
+groups (upstream issue #36, still open; Discord declares one for its share/widget
+extensions), which can end such an app at launch. Also confirm the IPA is a decrypted
+build — an untouched App Store IPA is FairPlay-encrypted and cannot run. If Discord
+still crashes on 31, share the logs right after the crash (Settings → Share logs,
+before reopening it) or the crash report from iOS Settings → Privacy & Security →
+Analytics: the exception and backtrace separate a dyld/framework load failure from a
+missing-container abort, and that decides the fix.
+
 ## Build
 
 ```

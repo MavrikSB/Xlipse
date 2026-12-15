@@ -20,6 +20,10 @@ size_t root_len();
 void set_shm_parent(const char* host_dir);
 const char* shm_dir();
 const char* cwd();
+
+const char* process_cwd();
+
+
 int chdir(const char* guest, bool thread = false);
 void thread_cwd_clear();
 void fork_child();

@@ -26,8 +26,10 @@ void map_shared_cache(const char* guest_dir);
 void reset_and_map_shared_cache(const char* guest_dir);
 
 struct Image {
-  uint64_t mh = 0;
-  uint64_t entry = 0;
+  uint64_t mh = 0;  
+  uint64_t entry = 0;  
+  uint64_t all_image_info_addr = 0;  
+  uint64_t all_image_info_size = 0;
   uint64_t dev = 0, ino = 0;
   uint32_t platform = 2;
 };

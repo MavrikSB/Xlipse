@@ -18,10 +18,12 @@ import java.util.concurrent.LinkedBlockingQueue;
 
 final class VolumeLink {
     private static final int MAGIC = 0x4C564449;  
+    private static final int REPLAY = 0x52564449;  
 
     interface Listener {
         
-        void onVolume(float volume);
+
+        void onVolume(float volume, boolean replay);
     }
 
     private final String path;  
@@ -81,7 +83,10 @@ final class VolumeLink {
                 while (running) {
                     in.readFully(record);
                     java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(record).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                    if (b.getInt() == MAGIC) listener.onVolume(b.getFloat());
+                    int magic = b.getInt();
+                    float volume = b.getFloat();
+                    if (magic == MAGIC) listener.onVolume(volume, false);
+                    else if (magic == REPLAY) listener.onVolume(volume, true);
                 }
             } catch (IOException e) {
                 

@@ -266,7 +266,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       }
       mig::Kobj k = ipc::kobject_of(static_cast<uint32_t>(a[0]), &t);
       int32_t pid = -1;
-      if (k == mig::Kobj::kTask) {
+      if (k == mig::Kobj::kTask || k == mig::Kobj::kTaskName) {
         pid = ipc::pid_of_task(static_cast<int>(t));
       } else if (k == mig::Kobj::kTaskInfo) {
         int32_t want_pid = static_cast<int32_t>(t >> 32);
@@ -281,11 +281,18 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       put<int32_t>(a[1], pid);
       return KERN_SUCCESS;
     }
-    case M_task_for_pid:
+    case M_task_for_pid: {
+      
+      int32_t pid = static_cast<int32_t>(a[1]);
+      int t = proc::task_of_pid(pid);
+      uint32_t name = t >= 0 ? ipc::task_port_name(t, pid) : 0;
+      put<uint32_t>(a[2], name);
+      return name ? KERN_SUCCESS : KERN_FAILURE;
+    }
     case M_task_name_for_pid: {
       int32_t pid = static_cast<int32_t>(a[1]);
       int t = proc::task_of_pid(pid);
-      uint32_t name = t >= 0 ? ipc::task_port_name(t) : 0;
+      uint32_t name = t >= 0 ? ipc::task_name_port_name(t, pid) : 0;
       put<uint32_t>(a[2], name);
       return name ? KERN_SUCCESS : KERN_FAILURE;
     }

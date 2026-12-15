@@ -61,6 +61,20 @@ public final class MotionAxesTest {
               "ROTATION_90 preserves 60-degree hysteresis");
     }
 
+    private static void testFoldingDisplay() {
+        
+        float[] q = {S2, 0, 0, -S2}, out = new float[4];
+        for (int width : new int[]{1080, 2400, 1080}) {
+            int rot = MotionAxes.portraitRotation(width, 1800);
+            MotionAxes.remapQuaternion(rot, q, out);
+            float x = MotionAxes.remapX(rot, -G, 0), y = MotionAxes.remapY(rot, -G, 0);
+            boolean inner = width == 2400;
+            check(near(x, inner ? 0 : -G) && near(y, inner ? G : 0) &&
+                  near(out[2], inner ? 0 : -S2) && near(out[3], inner ? 1 : S2),
+                  "portrait vectors and attitude for physical width " + width);
+        }
+    }
+
     private static void testQuaternionRemap() {
         float[] out = new float[10];
         MotionAxes.remapQuaternion(MotionAxes.ROTATION_90, new float[]{S2, 0, 0, S2}, out);
@@ -109,6 +123,7 @@ public final class MotionAxesTest {
     public static void main(String[] args) {
         testVectorRemap();
         testFoldablePortraitAndLandscapeGravity();
+        testFoldingDisplay();
         testQuaternionRemap();
         if (failures > 0) {
             System.err.println(failures + " failed");

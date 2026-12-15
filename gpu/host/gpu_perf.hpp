@@ -28,10 +28,9 @@
 
 
 
-
-
-
 #pragma once
+#include "frame_hint.hpp"
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <sched.h>
@@ -283,9 +282,9 @@ class GpuPerf {
   
   
   static bool is_frame_thread(const std::string& comm) {
-    return comm.compare(0, 15, "reims-vgpu.wind") == 0 || comm.compare(0, 10, "m2v-submit") == 0 ||
-           comm.compare(0, 12, "m2v-complete") == 0 || comm.compare(0, 11, "gpu-service") == 0 ||
-           comm.compare(0, 12, "display-link") == 0;
+    const auto kind = FrameHint::classify_comm(comm.c_str());
+    return kind == FrameHint::ThreadKind::kWindow || kind == FrameHint::ThreadKind::kFrame ||
+           kind == FrameHint::ThreadKind::kVgpu || comm.compare(0, 11, "gpu-client-") == 0;
   }
 
   const GpuPlan& plan() const { return plan_; }

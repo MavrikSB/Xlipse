@@ -31,6 +31,7 @@ bool copy_in(void* dst, uint64_t src, size_t n);
 bool copy_out(uint64_t dst, const void* src, size_t n);
 
 Sys bsd(Ctx& c, int num, const uint64_t* a);
+void task_counters(int host_pid, uint8_t (&task)[96], bool want_vsize = true);
 uint64_t mach(Ctx& c, int num, const uint64_t* a);
 
 void reset_sync_after_fork();
@@ -43,12 +44,26 @@ void necp_route_tick();
 void necp_duplicated(int from, int to, bool clofork = false, bool fileport = false);
 int necp_clofork(int fd, int flags = -1);
 void net_fd_closed(int fd);
+bool net_is_internal_fd(int fd);
 void necp_before_fork();
 void necp_after_fork();
 enum class NecpReset { Fork, Spawn, Exec };
 void necp_reset(NecpReset how);
 
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap);
+
+
+
+void init_ino_cache();
+void record_inode_path(int32_t fsid, uint64_t ino, const char* guest_path, bool listed = false);
+void note_inode_path(int32_t fsid, uint64_t ino, const char* guest_path);
+bool lookup_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
+bool lookup_local_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
+bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
+
+
+
+
 
 int32_t volume_dev(const char* host_path);
 int32_t volume_dev(int fd);

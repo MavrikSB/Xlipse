@@ -74,6 +74,8 @@ static int g_client = -1;
 static uint32_t g_generation;                 
 static int g_on_screen;                       
 static int g_layer_shown;                     
+                                              
+static int g_hidden;                          
 static uint32_t g_on_screen_seq;
 static uint32_t g_frame_width, g_frame_height;  
 static int g_size_changed;                     
@@ -370,7 +372,7 @@ static void on_complete(void* context, ASurfaceTransactionStats* stats) {
   }
   int notify_shown = 0;
   pthread_mutex_lock(&g_lock);
-  if (shown->layer == g_layer && shown->generation == g_generation && g_on_screen && !g_layer_shown) {
+  if (shown->layer == g_layer && shown->generation == g_generation && g_on_screen && !g_hidden && !g_layer_shown) {
     g_layer_shown = 1;
     notify_shown = 1;
   }
@@ -520,7 +522,7 @@ static void set_cursor_state(ASurfaceTransaction* t) {
 
 
 static void set_shown(ASurfaceTransaction* t) {
-  int visible = g_shown && g_on_screen && g_alpha > 0;
+  int visible = g_shown && g_on_screen && !g_hidden && g_alpha > 0;
   ASurfaceTransaction_setVisibility(t, g_layer->control,
                                     visible ? ASURFACE_TRANSACTION_VISIBILITY_SHOW : ASURFACE_TRANSACTION_VISIBILITY_HIDE);
   if (visible) ASurfaceTransaction_setBufferAlpha(t, g_layer->control, g_alpha);
@@ -546,7 +548,7 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
       *frame = (struct FrameRelease){.generation = g_generation, .seq = seq,
                                      .forward_fence = (flags & kDisplayReleaseFences) != 0};
       set(t, g_layer->control, buffer, fence, frame, on_buffer_release);
-      if (!g_on_screen) {
+      if (!g_on_screen || g_hidden) {  
         struct Shown* shown = calloc(1, sizeof *shown);
         if (shown) {
           shown->generation = g_generation;
@@ -572,6 +574,7 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
     if (g_width > 0 && g_height > 0)
       ASurfaceTransaction_setGeometry(t, g_layer->control, &source, &dest, g_transform);
     g_on_screen = 1;
+    g_hidden = 0;
     g_on_screen_seq = seq;
     if (width != g_frame_width || height != g_frame_height) g_size_changed = 1;
     g_frame_width = width, g_frame_height = height;
@@ -598,6 +601,7 @@ static void serve(int fd) {
   pthread_mutex_unlock(&g_client_lock);
   g_on_screen = 0;
   g_layer_shown = 0;
+  g_hidden = 0;
   send_showing();
   pthread_mutex_unlock(&g_lock);
   LOGI("display link: the host is here");
@@ -658,6 +662,18 @@ static void serve(int fd) {
         if (fence >= 0) close(fence);
         break;
       }
+      if (id == 0) {
+        
+        
+        
+        if (fence >= 0) close(fence);
+        pthread_mutex_lock(&g_lock);
+        g_hidden = 1;
+        g_layer_shown = 0;
+        apply(NULL, 0, 0, -1, 0, 0);
+        pthread_mutex_unlock(&g_lock);
+        continue;
+      }
       int skip = superseded(fd);
       int64_t t0 = mono_ns();
       pthread_mutex_lock(&g_lock);
@@ -717,6 +733,7 @@ static void serve(int fd) {
   }
   g_on_screen = 0;
   g_layer_shown = 0;
+  g_hidden = 0;
   
   
   
@@ -909,6 +926,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     g_parent_owned = 0;
     g_on_screen = 0;
     g_layer_shown = 0;
+    g_hidden = 0;
     if (new_parent) {
       ASurfaceControl* control = ASurfaceControl_create(new_parent, "iDroid panel");
       if (control) {

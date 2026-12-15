@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <csignal>
+#include <sched.h>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -383,6 +384,53 @@ int main() {
     check(bad == 0, "a wait interrupted by a POSIX signal is aborted, and the next takes the semaphore's");
   }
 
+  
+  
+  
+  
+  {
+    static std::atomic<int> handler_state{0};  
+    static std::atomic<uint64_t> answer{0};
+    static uint32_t sem;
+    struct sigaction old {};
+    struct sigaction sa {};
+    sa.sa_handler = [](int) {
+      handler_state.store(1);
+      while (handler_state.load() != 2) sched_yield();
+    };
+    sigaction(SIGUSR2, &sa, &old);
+    for (int i = 0; i < 66000; ++i) {
+      uint32_t s = ipc::semaphore_create(0);
+      if (!s || ipc::semaphore_destroy(s) != 0) fatal("msgtest: semaphore churn");
+    }
+    sem = ipc::semaphore_create(0);
+    const uint32_t id = static_cast<uint32_t>(ipc::kobject_key(sem, mig::Kobj::kSemaphore));
+    answer.store(0xdead);
+    pthread_t t;
+    if (pthread_create(&t, nullptr, [](void*) -> void* {
+          answer.store(ipc::semaphore_wait(sem, 3000000000ll));
+          return nullptr;
+        }, nullptr) != 0) fatal("msgtest: no thread");
+    while (ipc::semaphore_waiters(sem) < 1) usleep(50);
+    
+    pthread_kill(t, SIGUSR2);
+    while (handler_state.load() != 1) usleep(50);
+    ipc::semaphore_signal(sem, false);
+    ipc::semaphore_destroy(sem);
+    
+    for (int i = 0; i < 70000; ++i) {
+      uint32_t s = ipc::semaphore_create(0);
+      bool same = static_cast<uint32_t>(ipc::kobject_key(s, mig::Kobj::kSemaphore)) == id;
+      ipc::semaphore_destroy(s);
+      if (same) break;
+    }
+    handler_state.store(2);
+    pthread_join(t, nullptr);
+    check(answer.load() == 0, "a signaled semaphore destroyed under its waiter keeps the signal");
+    sigaction(SIGUSR2, &old, nullptr);
+  }
+
+  
   {
     static std::atomic<int> batch_hits{0}, single_hits{0};
     static std::atomic<uint64_t> last_cookie{0};

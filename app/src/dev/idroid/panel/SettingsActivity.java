@@ -134,6 +134,7 @@ public final class SettingsActivity extends Activity {
     protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
         InstallActivity.picked(this, request, result, data);
+        AndroidFolder.picked(this, request, result, data);
     }
 
     @Override
@@ -298,6 +299,8 @@ public final class SettingsActivity extends Activity {
             LinearLayout desktop = group(null);
             desktopDetail = row(desktop, getString(R.string.mac_desktop_title), desktopSummary(), v -> go(Page.MAC_DESKTOP));
         }
+        if (current == Device.PHONE && current.installed(this))
+            row(g, getString(R.string.safe_start), getString(R.string.safe_detail), v -> safeStart());
         boolean installed = false;
         for (Device d : Device.listed()) installed |= d.installed(this);
         if (installed)
@@ -310,6 +313,8 @@ public final class SettingsActivity extends Activity {
                     v -> InstallActivity.pick(this));
             row(g, getString(R.string.share_install), getString(current == Device.PAD ? R.string.share_detail_pad : R.string.share_detail),
                     v -> Installer.manageHelper(this, current));
+            row(g, getString(R.string.folder_title), getString(R.string.folder_detail),
+                    v -> AndroidFolder.choose(this, current));
             row(g, getString(R.string.ipa_history), getString(R.string.ipa_history_detail),
                     v -> { Installer.recover(this); InstallHistory.show(this); });
         }
@@ -357,26 +362,33 @@ public final class SettingsActivity extends Activity {
         }
         if (current == Device.PHONE) {
             boolean camera = GuestFiles.cameraOn(this);
-            row(g, getString(R.string.settings_camera),
-                    getString(camera ? R.string.settings_camera_on : R.string.settings_camera_off),
-                    v -> { GuestFiles.setCameraOn(this, !camera); go(Page.MAIN); });
+            ui.switchRow(g, getString(R.string.settings_camera),
+                    getString(camera ? R.string.settings_camera_on : R.string.settings_camera_off), camera,
+                    (button, checked) -> { GuestFiles.setCameraOn(this, checked); button.post(this::render); });
             boolean glass = GuestFiles.liquidGlass(this);
-            row(g, getString(R.string.settings_glass),
-                    getString(glass ? R.string.settings_glass_on : R.string.settings_glass_off),
-                    v -> { GuestFiles.setLiquidGlass(this, !glass); go(Page.MAIN); });
+            ui.switchRow(g, getString(R.string.settings_glass),
+                    getString(glass ? R.string.settings_glass_on : R.string.settings_glass_off), glass,
+                    (button, checked) -> { GuestFiles.setLiquidGlass(this, checked); button.post(this::render); });
             boolean motion = GuestFiles.reducedMotion(this);
-            row(g, getString(R.string.settings_motion),
-                    getString(motion ? R.string.settings_motion_reduced : R.string.settings_motion_full),
-                    v -> { GuestFiles.setReducedMotion(this, !motion); go(Page.MAIN); });
+            ui.switchRow(g, getString(R.string.settings_motion),
+                    getString(motion ? R.string.settings_motion_reduced : R.string.settings_motion_full), motion,
+                    (button, checked) -> { GuestFiles.setReducedMotion(this, checked); button.post(this::render); });
             boolean feedback = Gpu.feedbackPaths(this);
-            row(g, getString(R.string.settings_gpu_paths),
-                    getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off),
-                    v -> { Gpu.setFeedbackPaths(this, !feedback); go(Page.MAIN); });
+            ui.switchRow(g, getString(R.string.settings_gpu_paths),
+                    getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off), feedback,
+                    (button, checked) -> { Gpu.setFeedbackPaths(this, checked); button.post(this::render); });
             boolean fast = Gpu.fastPaths(this);
-            row(g, getString(R.string.settings_gpu_fast),
+            ui.switchRow(g, getString(R.string.settings_gpu_fast),
                     getString(fast ? R.string.settings_gpu_fast_on
-                            : Gpu.fastPathsUndone(this) ? R.string.settings_gpu_fast_undone : R.string.settings_gpu_fast_off),
-                    v -> { Gpu.setFastPaths(this, !fast); go(Page.MAIN); });
+                            : Gpu.fastPathsUndone(this) ? R.string.settings_gpu_fast_undone : R.string.settings_gpu_fast_off), fast,
+                    (button, checked) -> { Gpu.setFastPaths(this, checked); button.post(this::render); });
+        }
+        String customSerial = Kernel.serial(this);
+        String serialDetail = customSerial != null
+                ? customSerial
+                : getString(R.string.settings_serial_default, Kernel.defaultSerial(this));
+        row(g, getString(R.string.settings_serial), serialDetail, v -> editSerial());
+        if (Device.current(this) == Device.PHONE) {
             android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);
             PhoneDisplay display = Device.phoneDisplay(this, PhoneDisplay.defaultPoints(this),
                     prefs.getInt(PhoneDisplay.SCALE, 3));
@@ -386,6 +398,10 @@ public final class SettingsActivity extends Activity {
             row(screen, getString(R.string.phone_quality), qualityLabel(display),
                     v -> chooseDisplay(prefs, display, false));
             ui.footer(screen, hint != null ? hint : getString(R.string.display_next_boot));
+            ui.switchRow(group(null), getString(R.string.phone_pixel_perfect),
+                    getString(R.string.phone_pixel_perfect_detail),
+                    prefs.getBoolean(PhoneDisplay.PIXEL_PERFECT, false),
+                    (button, checked) -> prefs.edit().putBoolean(PhoneDisplay.PIXEL_PERFECT, checked).apply());
         }
         g = group(getString(R.string.panel_brightness));
         android.widget.SeekBar brightness = new android.widget.SeekBar(this);
@@ -451,6 +467,9 @@ public final class SettingsActivity extends Activity {
                     });
         }
         g = group(null);
+        ui.switchRow(g, getString(R.string.settings_performance),
+                getString(R.string.settings_performance_detail), PerformanceOverlay.enabled(this),
+                (button, checked) -> PerformanceOverlay.setEnabled(this, checked));
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = ui.row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail),
                 R.string.settings_logs_help, v -> shareLogs());
@@ -480,6 +499,103 @@ public final class SettingsActivity extends Activity {
 
 
     
+    private void editSerial() {
+        String system = Device.current(this).system;
+        String defaultSerial = Kernel.defaultSerial(this);
+        String current = Kernel.serial(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24), dp(8), dp(24), dp(4));
+        label(content, getString(R.string.settings_serial_detail, system, defaultSerial), 14, GREY);
+        android.widget.EditText edit = new android.widget.EditText(this);
+        edit.setSingleLine(true);
+        edit.setTypeface(Typeface.MONOSPACE);
+        edit.setTextColor(WHITE);
+        edit.setHintTextColor(GREY);
+        edit.setHint(defaultSerial);
+        edit.setBackgroundResource(R.drawable.dialog_input_bg);
+        int fieldPad = dp(14);
+        edit.setPadding(fieldPad, dp(12), fieldPad, dp(12));
+        edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        edit.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(Kernel.MAX_SERIAL_LENGTH)
+        });
+        if (current != null) {
+            edit.setText(current);
+            edit.setSelection(current.length());
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        content.addView(edit, lp);
+
+        AlertDialog dialog = Dialogs.builder(this)
+                .setTitle(R.string.settings_serial)
+                .setView(content)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton(R.string.settings_serial_random, null)
+                .setPositiveButton(android.R.string.ok, null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                String generated = Kernel.randomSerial();
+                edit.setError(null);
+                edit.setText(generated);
+                edit.setSelection(generated.length());
+            });
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String raw = edit.getText().toString().trim();
+                if (!raw.isEmpty() && !Kernel.isValidSerial(raw)) {
+                    edit.setError(getString(R.string.settings_serial_invalid));
+                    return;
+                }
+                String before = Kernel.effectiveSerial(this);
+                try {
+                    Kernel.setSerial(this, raw);
+                } catch (IOException | IllegalArgumentException e) {
+                    android.widget.Toast.makeText(this,
+                            getString(R.string.settings_serial_failed, String.valueOf(e.getMessage())),
+                            android.widget.Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String after = Kernel.effectiveSerial(this);
+                dialog.dismiss();
+                render();
+                if (before.equals(after)) return;
+                if (Kernel.hasFirmware(this) && !DownloadService.running() && !Installer.busy()) {
+                    offerSerialRestart(system);
+                } else {
+                    android.widget.Toast.makeText(this, getString(R.string.settings_serial_saved, system),
+                            android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        dialog.show();
+    }
+
+    private void offerSerialRestart(String system) {
+        Dialogs.danger(Dialogs.builder(this)
+                .setTitle(getString(R.string.settings_serial_restart, system))
+                .setMessage(getString(R.string.settings_serial_restart_detail, system))
+                .setNegativeButton(R.string.update_later, null)
+                .setPositiveButton(R.string.settings_serial_restart_now, (dialog, which) -> {
+                    final android.content.Context app = getApplicationContext();
+                    new Thread(() -> {
+                        Kernel.restart(app);
+                        runOnUiThread(() -> {
+                            startActivity(new android.content.Intent(app, MainActivity.class)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                            | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                            finish();
+                        });
+                    }, "restart guest").start();
+                })
+                .show());
+    }
+
+    
 
 
 
@@ -489,12 +605,12 @@ public final class SettingsActivity extends Activity {
             android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
             return;
         }
-        new AlertDialog.Builder(this)
+        Dialogs.danger(Dialogs.builder(this)
                 .setTitle(R.string.settings_shutdown_all_confirm)
                 .setMessage(R.string.settings_shutdown_all_confirm_detail)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.settings_shutdown_all_action, (dialog, which) -> shutdownAll())
-                .show();
+                .show());
     }
 
     private void shutdownAll() {
@@ -524,7 +640,7 @@ public final class SettingsActivity extends Activity {
             android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
             return;
         }
-        new android.app.AlertDialog.Builder(this)
+        Dialogs.builder(this)
                 .setTitle(getString(R.string.settings_device_switch, d.name))
                 .setMessage(getString(R.string.settings_device_switch_detail, Device.current(this).name))
                 .setNegativeButton(android.R.string.cancel, null)
@@ -563,7 +679,7 @@ public final class SettingsActivity extends Activity {
             Device d = installed.get(i);
             names[i] = d.name + " · " + d.system + " " + d.version;
         }
-        new AlertDialog.Builder(this)
+        Dialogs.builder(this)
                 .setTitle(R.string.settings_delete_system_choose)
                 .setItems(names, (dialog, which) -> confirmDelete(installed.get(which)))
                 .setNegativeButton(android.R.string.cancel, null)
@@ -572,7 +688,7 @@ public final class SettingsActivity extends Activity {
 
     private void confirmDelete(Device d) {
         boolean now = d == Device.current(this);
-        new AlertDialog.Builder(this)
+        Dialogs.danger(Dialogs.builder(this)
                 .setTitle(getString(R.string.settings_delete_system_confirm, d.system, d.name))
                 .setMessage(getString(R.string.settings_delete_system_confirm_detail, d.name)
                         + (now ? "\n\n" + getString(R.string.settings_delete_system_running, d.name) : ""))
@@ -615,7 +731,7 @@ public final class SettingsActivity extends Activity {
                         });
                     }, "delete system").start();
                 })
-                .show();
+                .show());
     }
 
     private void finishDeleting(String failed) {
@@ -1045,7 +1161,7 @@ public final class SettingsActivity extends Activity {
     private void promptCustomResolution(MacDesktop.Config cfg) {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(20), dp(12), dp(20), dp(4));
+        form.setPadding(dp(24), dp(8), dp(24), dp(4));
 
         TextView note = new TextView(this);
         note.setText(R.string.mac_desktop_custom_hint);
@@ -1053,12 +1169,15 @@ public final class SettingsActivity extends Activity {
         note.setTextSize(13);
         form.addView(note);
 
+        int fieldPad = dp(14);
         EditText widthInput = new EditText(this);
         widthInput.setHint(R.string.mac_desktop_custom_width);
         widthInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         widthInput.setTextColor(WHITE);
         widthInput.setHintTextColor(GREY);
         widthInput.setText(String.valueOf(cfg.customWidth));
+        widthInput.setBackgroundResource(R.drawable.dialog_input_bg);
+        widthInput.setPadding(fieldPad, dp(12), fieldPad, dp(12));
         form.addView(widthInput, ui.wrap(dp(12)));
 
         EditText heightInput = new EditText(this);
@@ -1067,9 +1186,11 @@ public final class SettingsActivity extends Activity {
         heightInput.setTextColor(WHITE);
         heightInput.setHintTextColor(GREY);
         heightInput.setText(String.valueOf(cfg.customHeight));
+        heightInput.setBackgroundResource(R.drawable.dialog_input_bg);
+        heightInput.setPadding(fieldPad, dp(12), fieldPad, dp(12));
         form.addView(heightInput, ui.wrap(dp(8)));
 
-        new AlertDialog.Builder(this, R.style.Idroid_Dialog)
+        Dialogs.builder(this)
                 .setTitle(R.string.mac_desktop_custom_title)
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -1121,7 +1242,7 @@ public final class SettingsActivity extends Activity {
                 String body = runningSpec.isEmpty()
                         ? getString(R.string.mac_desktop_restart_body_unknown, desiredSpec)
                         : getString(R.string.mac_desktop_restart_body, runningSpec);
-                new AlertDialog.Builder(this, R.style.Idroid_Dialog)
+                Dialogs.danger(Dialogs.builder(this)
                         .setTitle(getString(R.string.mac_desktop_restart_title, desiredSpec))
                         .setMessage(body)
                         .setNegativeButton(R.string.mac_desktop_open_without_restart, (d, w) -> openMainActivity())
@@ -1137,9 +1258,52 @@ public final class SettingsActivity extends Activity {
                                 });
                             }, "restart-mac").start();
                         })
-                        .show();
+                        .show());
             });
         }, "probe-mac").start();
+    }
+
+    private boolean startingSafe;
+
+    private void safeStart() {
+        if (startingSafe || deleting) return;
+        if (DownloadService.running()) {
+            android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (Installer.busy()) {
+            android.widget.Toast.makeText(this, R.string.settings_delete_system_installing, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (Setup.needed(this)) {
+            startActivity(new Intent(this, SetupActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            finish();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle(R.string.safe_start).setMessage(R.string.safe_detail)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    if (startingSafe || deleting) return;
+                    startingSafe = true;
+                    final android.content.Context app = getApplicationContext();
+                    new Thread(() -> {
+                        String failure = null;
+                        try {
+                            if (Kernel.safeBoot(app) != Kernel.State.RUNNING)
+                                failure = getString(R.string.safe_failed);
+                        } catch (java.io.IOException | RuntimeException e) {
+                            failure = getString(R.string.safe_failed) + " " + e.getMessage();
+                        }
+                        String error = failure;
+                        runOnUiThread(() -> {
+                            startingSafe = false;
+                            if (isDestroyed() || isFinishing()) return;
+                            if (error == null) reopenMainActivityAfterRestart();
+                            else android.widget.Toast.makeText(this, error, android.widget.Toast.LENGTH_LONG).show();
+                        });
+                    }, "safe boot").start();
+                }).show();
     }
 
     private void openMainActivity() {
@@ -1285,7 +1449,7 @@ public final class SettingsActivity extends Activity {
     private void showCrashes() {
         Device device = Device.current(this);
         if (!device.ios() || crashes != null) return;
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.crashes_title)
+        AlertDialog dialog = Dialogs.builder(this).setTitle(R.string.crashes_title)
                 .setMessage(R.string.crashes_reading).setPositiveButton(android.R.string.ok, null).show();
         crashes = dialog;
         dialog.setOnDismissListener(d -> crashes = null);

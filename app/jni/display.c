@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef _GNU_SOURCE
-#define _GNU_SOURCE
+#define _GNU_SOURCE  
 #endif
+
+
+
+
+
+
 
 #include <android/data_space.h>
 #include <android/hardware_buffer.h>
@@ -37,39 +43,56 @@ struct Buffer {
   uint32_t width, height;
 };
 
+
+
 struct Layer {
   ASurfaceControl* control;
-  int holds;
+  int holds;  
 };
 
-static void layer_drop(struct Layer* layer) {
+static void layer_drop(struct Layer* layer) {  
   if (--layer->holds) return;
   ASurfaceControl_release(layer->control);
   free(layer);
 }
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+
 static pthread_mutex_t g_client_lock = PTHREAD_MUTEX_INITIALIZER;
-static ANativeWindow* g_window;
-static ASurfaceControl* g_parent;
-static int g_parent_owned;
+
+static ANativeWindow* g_window;      
+static ASurfaceControl* g_parent;    
+static int g_parent_owned;           
 static struct Layer* g_layer;
-static int g_left, g_top, g_width, g_height;
+static int g_left, g_top, g_width, g_height;  
 static int32_t g_transform = ANATIVEWINDOW_TRANSFORM_IDENTITY;
-static int g_shown = 1;
-static float g_alpha = 0;
-static int64_t g_frames;
-static int g_client = -1;
-static uint32_t g_generation;
-static int g_on_screen;
-static int g_layer_shown;
+static int g_shown = 1;                       
+static float g_alpha = 0;                     
+static int64_t g_frames;                      
+static int g_client = -1;                     
+static uint32_t g_generation;                 
+static int g_on_screen;                       
+static int g_layer_shown;                     
 static uint32_t g_on_screen_seq;
-static uint32_t g_frame_width, g_frame_height;
-static int g_size_changed;
+static uint32_t g_frame_width, g_frame_height;  
+static int g_size_changed;                     
 static struct Buffer g_buffers[kBuffers];
 static int g_started;
-static float g_rate;
-static float g_rate_set;
+static float g_rate;      
+static float g_rate_set;  
+static ASurfaceControl* g_cursor_control;
+static AHardwareBuffer* g_cursor_buffer;
+static uint32_t g_cursor_img_w, g_cursor_img_h;
+static int g_cursor_has_buffer;
+static int32_t g_cursor_x, g_cursor_y, g_cursor_w, g_cursor_h;
+static uint32_t g_cursor_panel_w, g_cursor_panel_h;
+static int g_cursor_visible;
+
+
+
+
+
 
 static JavaVM* g_vm;
 static jclass g_display_link;
@@ -89,6 +112,7 @@ static int32_t transform_for_quarter_turns(int q) {
   }
 }
 
+
 typedef struct APerformanceHintManager APerformanceHintManager;
 typedef struct APerformanceHintSession APerformanceHintSession;
 static APerformanceHintManager* (*g_hint_mgr)(void);
@@ -96,8 +120,8 @@ static APerformanceHintSession* (*g_hint_create)(APerformanceHintManager*, const
 static int (*g_hint_update_target)(APerformanceHintSession*, int64_t);
 static int (*g_hint_report_work)(APerformanceHintSession*, int64_t);
 static APerformanceHintSession* g_hint_session;
-static int64_t g_hint_target_ns = 8333333LL;
-static int64_t g_hint_applied_ns;
+static int64_t g_hint_target_ns = 8333333LL;  
+static int64_t g_hint_applied_ns;             
 
 static int64_t mono_ns(void) {
   struct timespec ts;
@@ -129,6 +153,11 @@ static void hint_init_for_tid(int32_t tid) {
   }
 }
 
+
+
+
+
+
 static void set_rate(ASurfaceTransaction* t) {
   static void (*set_strategy)(ASurfaceTransaction*, ASurfaceControl*, float, int8_t, int8_t);
   static void (*set_compat)(ASurfaceTransaction*, ASurfaceControl*, float, int8_t);
@@ -150,6 +179,7 @@ static void set_rate(ASurfaceTransaction* t) {
     g_rate_set = g_rate;
   }
 }
+
 
 static int send_released(int fd, uint32_t seq, int fence) {
   struct DisplayPacket p = {kDisplayReleased, seq, fence >= 0 ? kDisplayReleaseFence : 0, 0, 0};
@@ -175,7 +205,7 @@ static int send_released(int fd, uint32_t seq, int fence) {
 typedef void (*SetBufferWithRelease)(ASurfaceTransaction*, ASurfaceControl*, AHardwareBuffer*, int,
                                      void*, ASurfaceTransaction_OnBufferRelease);
 
-static SetBufferWithRelease buffer_release_api(void) {
+static SetBufferWithRelease buffer_release_api(void) {  
   static SetBufferWithRelease set;
   static int looked;
   if (!looked) {
@@ -185,7 +215,7 @@ static SetBufferWithRelease buffer_release_api(void) {
   return set;
 }
 
-static void send_showing(void) {
+static void send_showing(void) {  
   if (g_client < 0) return;
   struct DisplayPacket p = {kDisplayShowing, g_layer != NULL, buffer_release_api() != NULL, kDisplayVersion, 0};
   ssize_t sent;
@@ -199,6 +229,7 @@ struct FrameRelease {
   int forward_fence;
   int fence;
 };
+
 
 static int acknowledge(const struct FrameRelease* frame, int fence) {
   int error = 0;
@@ -256,20 +287,17 @@ static void* release_after_fence(void* context) {
   return NULL;
 }
 
-static void on_buffer_release(void* context, int fence) {
-  struct FrameRelease* frame = context;
-  if (!frame) {
-    if (fence >= 0) close(fence);
-    return;
-  }
-  frame->fence = fence;
-  if (fence < 0 || frame->forward_fence) {
-    int error = acknowledge(frame, fence);
-    if (error != EAGAIN && !(fence >= 0 && error == ETOOMANYREFS)) {
-      free_release(frame);
-      return;
-    }
-  }
+
+static int release_now(const struct FrameRelease* frame) {
+  const int fence = frame->fence;
+  if (fence >= 0 && !frame->forward_fence) return 0;
+  const int error = acknowledge(frame, fence);
+  return error != EAGAIN && !(fence >= 0 && error == ETOOMANYREFS);
+}
+
+
+static void defer_release(struct FrameRelease* frame) {
+  
   pthread_t worker;
   if (pthread_create(&worker, NULL, release_after_fence, frame) == 0) {
     pthread_detach(worker);
@@ -279,17 +307,37 @@ static void on_buffer_release(void* context, int fence) {
   free_release(frame);
 }
 
-static void release_frame(uint32_t generation, uint32_t seq, int fence, int forward) {
-  struct FrameRelease* frame = malloc(sizeof *frame);
+static void on_buffer_release(void* context, int fence) {
+  struct FrameRelease* frame = context;
   if (!frame) {
-    const struct FrameRelease failed = {.generation = generation};
-    abort_release(&failed);
     if (fence >= 0) close(fence);
     return;
   }
-  *frame = (struct FrameRelease){.generation = generation, .seq = seq, .forward_fence = forward};
-  on_buffer_release(frame, fence);
+  frame->fence = fence;
+  if (release_now(frame)) free_release(frame);
+  else defer_release(frame);
 }
+
+
+
+static void release_frame(uint32_t generation, uint32_t seq, int fence, int forward) {
+  const struct FrameRelease request = {.generation = generation, .seq = seq,
+                                       .forward_fence = forward, .fence = fence};
+  if (release_now(&request)) {
+    if (fence >= 0) close(fence);
+    return;
+  }
+  struct FrameRelease* frame = malloc(sizeof *frame);
+  if (!frame) {
+    abort_release(&request);
+    if (fence >= 0) close(fence);
+    return;
+  }
+  *frame = request;
+  defer_release(frame);
+}
+
+
 
 static void tell_java(jmethodID method) {
   JNIEnv* env = NULL;
@@ -305,11 +353,13 @@ static void tell_java(jmethodID method) {
   if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
 
+
+
 struct Shown {
   uint32_t generation;
   uint32_t replaced_seq;
   int replaced;
-  struct Layer* layer;
+  struct Layer* layer;  
 };
 
 static void on_complete(void* context, ASurfaceTransactionStats* stats) {
@@ -330,19 +380,26 @@ static void on_complete(void* context, ASurfaceTransactionStats* stats) {
   if (notify_shown) tell_java(g_on_layer_shown);
 }
 
+
+
+
+
 static pthread_mutex_t g_pace = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_committed = PTHREAD_COND_INITIALIZER;
-static int64_t g_pace_end, g_wait_ns;
+static int64_t g_pace_end, g_wait_ns, g_commit_deadline;
 static int g_drag, g_matched;
-static uintptr_t g_ticket, g_pending;
+static uintptr_t g_ticket, g_pending;  
 static void (*g_on_commit)(ASurfaceTransaction*, void*, ASurfaceTransaction_OnCommit);
 
 static void pace(int64_t period_ns, int64_t duration_ns, int drag) {
   pthread_mutex_lock(&g_pace);
   const int64_t now = mono_ns();
+  
   const int lift = !drag && g_drag && now < g_pace_end && period_ns == g_wait_ns;
   const int matched = (drag && period_ns) || lift;
   const int64_t wait_ns = matched ? period_ns : period_ns / 2;
+  
+  
   if (!wait_ns || matched != g_matched || wait_ns != g_wait_ns || now >= g_pace_end) {
     g_pending = 0;
     pthread_cond_signal(&g_committed);
@@ -364,11 +421,13 @@ static void on_commit(void* context, ASurfaceTransactionStats* stats) {
   pthread_mutex_unlock(&g_pace);
 }
 
+
 static int next_is_frame(int fd) {
   struct DisplayPacket next;
   return recv(fd, &next, sizeof next, MSG_PEEK | MSG_DONTWAIT) == sizeof next &&
          next.magic == kDisplayFrame;
 }
+
 
 static int superseded(int fd) {
   pthread_mutex_lock(&g_pace);
@@ -377,15 +436,19 @@ static int superseded(int fd) {
     return 0;
   }
   const int64_t now = mono_ns();
+  
+  
   const int matched = g_matched;
   const int queued = matched && next_is_frame(fd);
   if (g_pending && now < g_pace_end) {
-    int64_t limit = now + g_wait_ns;
-    if (limit > g_pace_end) limit = g_pace_end;
+    
+    
+    int64_t limit = g_commit_deadline < g_pace_end ? g_commit_deadline : g_pace_end;
+    if (now >= limit) g_pending = 0;
     struct timespec until = {limit / 1000000000, limit % 1000000000};
     while (g_pending) {
       if (pthread_cond_timedwait_monotonic_np(&g_committed, &g_pace, &until) != 0) {
-        g_pending = 0;
+        g_pending = 0;  
         break;
       }
     }
@@ -396,12 +459,74 @@ static int superseded(int fd) {
   return pacing && (matched ? queued : next_is_frame(fd));
 }
 
+static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+
+static void set_cursor_state(ASurfaceTransaction* t) {
+  if (!g_cursor_control) return;
+  const int can_show = g_layer && g_shown && g_on_screen && g_alpha > 0 &&
+                       g_cursor_has_buffer && g_cursor_visible &&
+                       g_width > 0 && g_height > 0 &&
+                       g_cursor_panel_w > 0 && g_cursor_panel_h > 0 &&
+                       g_cursor_w > 0 && g_cursor_h > 0 &&
+                       g_cursor_img_w > 0 && g_cursor_img_h > 0;
+  if (!can_show) {
+    ASurfaceTransaction_setVisibility(t, g_cursor_control, ASURFACE_TRANSACTION_VISIBILITY_HIDE);
+    return;
+  }
+  const double sx = (double)g_width / g_cursor_panel_w;
+  const double sy = (double)g_height / g_cursor_panel_h;
+  const double dl = g_left + (double)g_cursor_x * sx;
+  const double dt = g_top + (double)g_cursor_y * sy;
+  const double dr = g_left + (double)(g_cursor_x + g_cursor_w) * sx;
+  const double db = g_top + (double)(g_cursor_y + g_cursor_h) * sy;
+  const double pl = g_left < 0 ? 0.0 : (double)g_left;
+  const double pt = g_top < 0 ? 0.0 : (double)g_top;
+  const double pr = (double)(g_left + g_width);
+  const double pb = (double)(g_top + g_height);
+  const double cl = dl < pl ? pl : dl;
+  const double ct = dt < pt ? pt : dt;
+  const double cr = dr > pr ? pr : dr;
+  const double cb = db > pb ? pb : db;
+  const double dw = dr - dl;
+  const double dh = db - dt;
+  if (cr <= cl || cb <= ct || dw <= 0.0 || dh <= 0.0) {
+    ASurfaceTransaction_setVisibility(t, g_cursor_control, ASURFACE_TRANSACTION_VISIBILITY_HIDE);
+    return;
+  }
+  const int32_t iw = (int32_t)g_cursor_img_w;
+  const int32_t ih = (int32_t)g_cursor_img_h;
+  const int32_t sl = clamp_i32((int32_t)(((cl - dl) / dw) * iw + 0.5), 0, iw);
+  const int32_t st = clamp_i32((int32_t)(((ct - dt) / dh) * ih + 0.5), 0, ih);
+  const int32_t sr = clamp_i32((int32_t)(((cr - dl) / dw) * iw + 0.5), 0, iw);
+  const int32_t sb = clamp_i32((int32_t)(((cb - dt) / dh) * ih + 0.5), 0, ih);
+  const int32_t dst_l = (int32_t)(cl + 0.5);
+  const int32_t dst_t = (int32_t)(ct + 0.5);
+  const int32_t dst_r = (int32_t)(cr + 0.5);
+  const int32_t dst_b = (int32_t)(cb + 0.5);
+  if (sr <= sl || sb <= st || dst_r <= dst_l || dst_b <= dst_t) {
+    ASurfaceTransaction_setVisibility(t, g_cursor_control, ASURFACE_TRANSACTION_VISIBILITY_HIDE);
+    return;
+  }
+  ARect source = {sl, st, sr, sb};
+  ARect dest = {dst_l, dst_t, dst_r, dst_b};
+  ASurfaceTransaction_setGeometry(t, g_cursor_control, &source, &dest, ANATIVEWINDOW_TRANSFORM_IDENTITY);
+  ASurfaceTransaction_setZOrder(t, g_cursor_control, 2);
+  ASurfaceTransaction_setVisibility(t, g_cursor_control, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+  ASurfaceTransaction_setBufferAlpha(t, g_cursor_control, g_alpha);
+}
+
+
 static void set_shown(ASurfaceTransaction* t) {
   int visible = g_shown && g_on_screen && g_alpha > 0;
   ASurfaceTransaction_setVisibility(t, g_layer->control,
                                     visible ? ASURFACE_TRANSACTION_VISIBILITY_SHOW : ASURFACE_TRANSACTION_VISIBILITY_HIDE);
   if (visible) ASurfaceTransaction_setBufferAlpha(t, g_layer->control, g_alpha);
+  set_cursor_state(t);
 }
+
 
 static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int fence, uint32_t seq,
                   uint32_t flags) {
@@ -409,7 +534,9 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
   ASurfaceTransaction* t = ASurfaceTransaction_create();
   if (buffer) {
     pthread_mutex_lock(&g_pace);
-    uintptr_t ticket = g_pace_end && mono_ns() < g_pace_end ? ++g_ticket : 0;
+    const int64_t now = g_pace_end ? mono_ns() : 0;
+    uintptr_t ticket = now < g_pace_end ? ++g_ticket : 0;
+    if (ticket) g_commit_deadline = now + g_wait_ns;
     g_pending = ticket;
     pthread_mutex_unlock(&g_pace);
     if (ticket) g_on_commit(t, (void*)ticket, on_commit);
@@ -515,6 +642,10 @@ static void serve(int fd) {
         if (!g_buffers[i].buffer) slot = i;
       if (slot < 0) slot = (int)(id % kBuffers);
       if (g_buffers[slot].buffer && g_buffers[slot].id == id) {
+        
+        
+        
+        
         AHardwareBuffer_release(buffer);
         g_buffers[slot].width = p.c, g_buffers[slot].height = p.d;
       } else {
@@ -545,6 +676,11 @@ static void serve(int fd) {
         pthread_mutex_unlock(&g_lock);
         release_frame(generation, p.c, fence, (p.d & kDisplayReleaseFences) != 0);
       }
+      
+      
+      
+      
+      
       int64_t want;
       pthread_mutex_lock(&g_lock);
       want = g_hint_target_ns;
@@ -566,6 +702,7 @@ static void serve(int fd) {
   pthread_mutex_lock(&g_client_lock);
   g_client = -1;
   ++g_generation;
+  
   shutdown(fd, SHUT_RDWR);
   pthread_mutex_unlock(&g_client_lock);
   pace(0, 0, 0);
@@ -580,13 +717,19 @@ static void serve(int fd) {
   }
   g_on_screen = 0;
   g_layer_shown = 0;
+  
+  
+  
   g_size_changed = 1;
   forget_buffers();
-  apply(NULL, 0, 0, -1, 0, 0);
+  apply(NULL, 0, 0, -1, 0, 0);  
   pthread_mutex_unlock(&g_lock);
   close(fd);
   LOGI("display link: the host is gone");
 }
+
+
+
 
 static void pin_to_perf_cores(void) {
   struct { long khz; cpu_set_t mask; } pols[16];
@@ -673,19 +816,22 @@ static void* listen_main(void* arg) {
   return NULL;
 }
 
+
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env, jclass cls, jobject surface,
                                                                    jobject parent) {
   if (g_vm == NULL) (*env)->GetJavaVM(env, &g_vm);
   if (g_display_link == NULL) g_display_link = (jclass)(*env)->NewGlobalRef(env, cls);
   if (g_on_frame_size == NULL) {
     g_on_frame_size = (*env)->GetStaticMethodID(env, cls, "onFrameSize", "()V");
-    if (g_on_frame_size == NULL) (*env)->ExceptionClear(env);
+    if (g_on_frame_size == NULL) (*env)->ExceptionClear(env);  
   }
   if (g_on_layer_shown == NULL) {
     g_on_layer_shown = (*env)->GetStaticMethodID(env, cls, "onLayerShown", "()V");
     if (g_on_layer_shown == NULL) (*env)->ExceptionClear(env);
   }
   pthread_mutex_lock(&g_lock);
+  
+  
   ANativeWindow* new_window = NULL;
   ASurfaceControl* new_parent = NULL;
   int new_owned = 0;
@@ -702,14 +848,17 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     }
   }
   if (g_layer && new_parent) {
+    
+    
     ASurfaceTransaction* t = ASurfaceTransaction_create();
     if (new_owned) {
       ASurfaceTransaction_setVisibility(t, new_parent, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
       ASurfaceTransaction_setZOrder(t, new_parent, 1);
     }
     ASurfaceTransaction_reparent(t, g_layer->control, new_parent);
+    if (g_cursor_control) ASurfaceTransaction_reparent(t, g_cursor_control, new_parent);
     if (g_parent && g_parent_owned) ASurfaceTransaction_reparent(t, g_parent, NULL);
-    g_rate_set = 0;
+    g_rate_set = 0;  
     set_shown(t);
     set_rate(t);
     ASurfaceTransaction_apply(t);
@@ -724,9 +873,16 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
       ASurfaceTransaction* t = ASurfaceTransaction_create();
       SetBufferWithRelease set = buffer_release_api();
       if (set && g_on_screen) set(t, g_layer->control, NULL, -1, NULL, on_buffer_release);
+      if (g_cursor_control) {
+        ASurfaceTransaction_setVisibility(t, g_cursor_control, ASURFACE_TRANSACTION_VISIBILITY_HIDE);
+        ASurfaceTransaction_reparent(t, g_cursor_control, NULL);
+        ASurfaceControl_release(g_cursor_control);
+        g_cursor_control = NULL;
+      }
       ASurfaceTransaction_reparent(t, g_layer->control, NULL);
       if (g_parent && g_parent_owned) ASurfaceTransaction_reparent(t, g_parent, NULL);
       if (!set && g_on_screen && g_client >= 0) {
+        
         struct Shown* shown = malloc(sizeof *shown);
         *shown = (struct Shown){g_generation, g_on_screen_seq, 1, g_layer};
         ++g_layer->holds;
@@ -759,6 +915,16 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
         g_layer = calloc(1, sizeof *g_layer);
         g_layer->control = control;
         g_layer->holds = 1;
+        g_cursor_control = ASurfaceControl_create(new_parent, "iDroid cursor");
+        if (g_cursor_control && g_cursor_has_buffer && g_cursor_buffer) {
+          ASurfaceTransaction* ct = ASurfaceTransaction_create();
+          ASurfaceTransaction_setBuffer(ct, g_cursor_control, g_cursor_buffer, -1);
+          ASurfaceTransaction_setBufferTransparency(ct, g_cursor_control,
+                                                    ASURFACE_TRANSACTION_TRANSPARENCY_TRANSLUCENT);
+          set_cursor_state(ct);
+          ASurfaceTransaction_apply(ct);
+          ASurfaceTransaction_delete(ct);
+        }
         g_parent = new_parent;
         g_window = new_window;
         g_parent_owned = new_owned;
@@ -776,7 +942,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     } else if (new_window) {
       ANativeWindow_release(new_window);
     }
-    g_rate_set = 0;
+    g_rate_set = 0;  
   }
   pace(0, 0, 0);
   send_showing();
@@ -800,11 +966,14 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPacing(JNIEnv* env, 
   if (g_on_commit) pace(period_ns, duration_ns, drag);
 }
 
+
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFrameRate(JNIEnv* env, jclass cls, jfloat hz) {
   (void)env;
   (void)cls;
   pthread_mutex_lock(&g_lock);
   g_rate = hz;
+  
+  
   if (hz > 10.0f) g_hint_target_ns = (int64_t)(1000000000.0 / hz);
   if (g_layer && g_rate != g_rate_set) {
     ASurfaceTransaction* t = ASurfaceTransaction_create();
@@ -814,6 +983,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFrameRate(JNIEnv* en
   }
   pthread_mutex_unlock(&g_lock);
 }
+
 
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPanel(JNIEnv* env, jclass cls, jint left, jint top,
                                                                    jint width, jint height, jint quarter_turns,
@@ -839,6 +1009,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPanel(JNIEnv* env, j
   pthread_mutex_unlock(&g_lock);
 }
 
+
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setAlpha(JNIEnv* env, jclass cls, jfloat alpha) {
   (void)env;
   (void)cls;
@@ -857,6 +1028,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setAlpha(JNIEnv* env, j
   pthread_mutex_unlock(&g_lock);
 }
 
+
 JNIEXPORT jlong JNICALL Java_dev_idroid_panel_DisplayLink_frameCount(JNIEnv* env, jclass cls) {
   (void)env;
   (void)cls;
@@ -865,6 +1037,9 @@ JNIEXPORT jlong JNICALL Java_dev_idroid_panel_DisplayLink_frameCount(JNIEnv* env
   pthread_mutex_unlock(&g_lock);
   return n;
 }
+
+
+
 
 JNIEXPORT jlong JNICALL Java_dev_idroid_panel_DisplayLink_frameSizeNative(JNIEnv* env, jclass cls) {
   (void)env;
@@ -875,6 +1050,7 @@ JNIEXPORT jlong JNICALL Java_dev_idroid_panel_DisplayLink_frameSizeNative(JNIEnv
   return size;
 }
 
+
 JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_DisplayLink_onScreenNative(JNIEnv* env, jclass cls) {
   (void)env;
   (void)cls;
@@ -882,4 +1058,118 @@ JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_DisplayLink_onScreenNative(JNIE
   jboolean shown = g_layer_shown ? JNI_TRUE : JNI_FALSE;
   pthread_mutex_unlock(&g_lock);
   return shown;
+}
+
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setCursorImage(
+    JNIEnv* env, jclass cls, jint width, jint height, jbyteArray rgba) {
+  (void)cls;
+  if (!rgba || width <= 0 || height <= 0 || width > 1024 || height > 1024) return;
+  const jsize need = width * height * 4;
+  if ((*env)->GetArrayLength(env, rgba) < need) return;
+  jbyte* bytes = (*env)->GetByteArrayElements(env, rgba, NULL);
+  if (!bytes) return;
+
+  
+  
+  AHardwareBuffer* buf = NULL;
+  AHardwareBuffer_Desc desc = {
+      .width = (uint32_t)width,
+      .height = (uint32_t)height,
+      .layers = 1,
+      .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+      .usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+               AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
+  };
+  int copied = 0;
+  if (AHardwareBuffer_allocate(&desc, &buf) == 0 && buf) {
+    AHardwareBuffer_Desc info = {0};
+    AHardwareBuffer_describe(buf, &info);
+    void* mapped = NULL;
+    if (AHardwareBuffer_lock(buf, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, &mapped) == 0 &&
+        mapped) {
+      const size_t row_bytes = (size_t)width * 4;
+      const size_t dst_stride = (size_t)info.stride * 4;
+      const uint8_t* src = (const uint8_t*)bytes;
+      uint8_t* dst = (uint8_t*)mapped;
+      for (jint y = 0; y < height; ++y) {
+        memcpy(dst + (size_t)y * dst_stride, src + (size_t)y * row_bytes, row_bytes);
+      }
+      AHardwareBuffer_unlock(buf, NULL);
+      copied = 1;
+    }
+    if (!copied) {
+      AHardwareBuffer_release(buf);
+      buf = NULL;
+    }
+  }
+  (*env)->ReleaseByteArrayElements(env, rgba, bytes, JNI_ABORT);
+  if (!copied) return;
+
+  pthread_mutex_lock(&g_lock);
+  if (g_cursor_buffer) AHardwareBuffer_release(g_cursor_buffer);
+  g_cursor_buffer = buf;
+  g_cursor_img_w = (uint32_t)width;
+  g_cursor_img_h = (uint32_t)height;
+  g_cursor_has_buffer = 1;
+  if (g_cursor_control) {
+    ASurfaceTransaction* t = ASurfaceTransaction_create();
+    ASurfaceTransaction_setBuffer(t, g_cursor_control, buf, -1);
+    ASurfaceTransaction_setBufferTransparency(t, g_cursor_control,
+                                              ASURFACE_TRANSACTION_TRANSPARENCY_TRANSLUCENT);
+    set_cursor_state(t);
+    ASurfaceTransaction_apply(t);
+    ASurfaceTransaction_delete(t);
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setCursorPos(
+    JNIEnv* env, jclass cls, jint x, jint y, jint w, jint h, jint panel_w, jint panel_h,
+    jboolean visible) {
+  (void)env;
+  (void)cls;
+  pthread_mutex_lock(&g_lock);
+  g_cursor_x = x;
+  g_cursor_y = y;
+  g_cursor_w = w;
+  g_cursor_h = h;
+  g_cursor_panel_w = panel_w > 0 ? (uint32_t)panel_w : 0;
+  g_cursor_panel_h = panel_h > 0 ? (uint32_t)panel_h : 0;
+  g_cursor_visible = visible ? 1 : 0;
+  if (g_cursor_control) {
+    ASurfaceTransaction* t = ASurfaceTransaction_create();
+    set_cursor_state(t);
+    ASurfaceTransaction_apply(t);
+    ASurfaceTransaction_delete(t);
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+
+
+
+
+JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_DisplayLink_listeningNative(JNIEnv* env, jclass cls,
+                                                                            jstring path) {
+  (void)cls;
+  struct sockaddr_un addr = {.sun_family = AF_UNIX};
+  const char* chars = (*env)->GetStringUTFChars(env, path, NULL);
+  if (!chars) return JNI_FALSE;
+  const size_t n = strlen(chars);
+  const int fits = n < sizeof addr.sun_path;
+  if (fits) memcpy(addr.sun_path, chars, n + 1);
+  (*env)->ReleaseStringUTFChars(env, path, chars);
+  if (!fits) return JNI_FALSE;
+  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  if (fd < 0) return JNI_FALSE;
+  jboolean answers = JNI_FALSE;
+  if (connect(fd, (struct sockaddr*)&addr, sizeof addr) == 0) {
+    struct ucred peer;
+    socklen_t len = sizeof peer;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.uid == getuid()) answers = JNI_TRUE;
+  } else if (errno == EAGAIN) {
+    answers = JNI_TRUE;
+  }
+  close(fd);
+  return answers;
 }

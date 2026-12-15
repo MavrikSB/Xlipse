@@ -117,8 +117,8 @@ jobs:
           [ -d "$NDK" ] || yes | "$SDKMANAGER" "ndk;$NDK_VERSION" >/dev/null
           test -d "$NDK"
           echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
-          JAR="$ANDROID_HOME/platforms/android-36/android.jar"
-          [ -f "$JAR" ] || yes | "$SDKMANAGER" "platforms;android-36" >/dev/null
+          JAR="$ANDROID_HOME/platforms/android-37.0/android.jar"
+          [ -f "$JAR" ] || yes | "$SDKMANAGER" "platforms;android-37.0" >/dev/null
           test -f "$JAR"
           command -v ninja >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q ninja-build; }
 
@@ -129,6 +129,7 @@ jobs:
 
       - uses: actions/cache/restore@v6
         id: gpu
+        if: steps.gpu-dist.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -154,7 +155,7 @@ jobs:
           IDX=work/src/reims-vgpu/.git/index
           WAS=$(git -C work/src/reims-vgpu rev-parse -q --verify HEAD 2>/dev/null || true)
           if [ -f $IDX ]; then touch -r $IDX "$RUNNER_TEMP/index-time"; fi
-          if scripts/gpu-sources.sh $SOURCES; then
+          if scripts/gpu-sources.sh reims-vgpu metal2vulkan; then
             if [ -f "$RUNNER_TEMP/index-time" ] && [ "$(git -C work/src/reims-vgpu rev-parse HEAD)" = "$WAS" ]; then
               touch -r "$RUNNER_TEMP/index-time" $IDX
             fi
@@ -164,7 +165,7 @@ jobs:
               git -C $d log --oneline -30 | cat || true
             done
             find work/src/reims-vgpu work/src/metal2vulkan -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} +
-            scripts/gpu-sources.sh $SOURCES
+            scripts/gpu-sources.sh reims-vgpu metal2vulkan
           fi
           cd work/src/reims-vgpu
           rustup toolchain install
@@ -224,6 +225,13 @@ jobs:
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
           (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: GPU driver selection
+        run: |
+          CP="build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar"
+          mkdir -p build/gpu-tests
+          javac --release 8 -Xlint:-options -cp "$CP" -d build/gpu-tests tests/android/GpuDriverTest.java
+          java -cp "build/gpu-tests:$CP" dev.idroid.panel.GpuDriverTest
 
       - uses: actions/upload-artifact@v7
         with:

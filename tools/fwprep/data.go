@@ -72,9 +72,13 @@ func prepareData(root, ikernel string, lockscreen bool) error {
 	if err := os.MkdirAll(managed, 0o755); err != nil {
 		return err
 	}
-	if lockscreen {
-		os.Remove(filepath.Join(managed, "com.apple.springboard.plist"))
-	} else if err := writePlist(filepath.Join(managed, "com.apple.springboard.plist"), map[string]any{"SBDontLockEver": true}); err != nil {
+	
+	
+	prefs := map[string]any{"SBDisallowGlassTime": true}
+	if !lockscreen {
+		prefs["SBDontLockEver"] = true
+	}
+	if err := writePlist(filepath.Join(managed, "com.apple.springboard.plist"), prefs); err != nil {
 		return err
 	}
 	if err := writePlist(filepath.Join(managed, ".GlobalPreferences.plist"), map[string]any{"CAEnableDeepFramebuffer": false}); err != nil {

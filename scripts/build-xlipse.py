@@ -14,8 +14,8 @@ PHONE_GPU_ASSET = "assets/gpu/"
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse29")
-VERSION_CODE = os.environ.get("VERSION_CODE", "410")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse30")
+VERSION_CODE = os.environ.get("VERSION_CODE", "420")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -79,7 +79,10 @@ def version_key(name):
 def main():
     S = sdk()
     bt = os.path.join(S, "build-tools", sorted(os.listdir(os.path.join(S, "build-tools")), key=version_key)[-1])
-    jar = os.path.join(S, "platforms", "android-36", "android.jar")
+    jar = next((os.path.join(S, "platforms", d, "android.jar") for d in ("android-37.0", "android-37", "android-36")
+              if os.path.exists(os.path.join(S, "platforms", d, "android.jar"))), None)
+    if jar is None:
+        sys.exit("build-xlipse: no android.jar (install Android SDK Platform 37)")
     ndk = os.environ.get("ANDROID_NDK") or os.path.join(S, "ndk", sorted(os.listdir(os.path.join(S, "ndk")), key=version_key)[-1])
     llvm = glob.glob(os.path.join(ndk, "toolchains", "llvm", "prebuilt", "*", "bin"))[0]
     clang, clangxx = os.path.join(llvm, "clang" + EXE), os.path.join(llvm, "clang++" + EXE)

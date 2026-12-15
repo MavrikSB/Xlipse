@@ -9,21 +9,28 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
+
+
+
+
+
+
 
 final class VolumeLink {
-    private static final int MAGIC = 0x4C564449;
+    private static final int MAGIC = 0x4C564449;  
 
     interface Listener {
+        
         void onVolume(float volume);
     }
 
-    private final String path;
+    private final String path;  
     private final Listener listener;
-    private final Runnable onConnected;
+    private final Runnable onConnected;  
     private final LinkedBlockingQueue<Float> outgoing = new LinkedBlockingQueue<>();
     private volatile boolean running = true;
     private volatile LocalSocket socket;
+    private volatile Thread writer;
     private Thread thread;
 
     VolumeLink(String socketPath, Listener listener) {
@@ -36,6 +43,7 @@ final class VolumeLink {
         this.onConnected = onConnected;
     }
 
+    
     void set(float volume) {
         outgoing.offer(volume);
     }
@@ -51,20 +59,24 @@ final class VolumeLink {
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
         }
-        thread.interrupt();
+        Thread w = writer;
+        if (w != null) w.interrupt();
+        if (thread != null) thread.interrupt();
     }
 
     private void run() {
         byte[] record = new byte[8];
         while (running) {
             LocalSocket s = new LocalSocket();
+            Thread w = null;
             try {
                 s.connect(new LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM));
                 socket = s;
-                outgoing.clear();
+                outgoing.clear();  
                 if (onConnected != null) onConnected.run();
-                Thread writer = new Thread(() -> write(s), "volume-link-out");
-                writer.start();
+                w = new Thread(() -> write(s), "volume-link-out");
+                writer = w;
+                w.start();
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 while (running) {
                     in.readFully(record);
@@ -72,8 +84,13 @@ final class VolumeLink {
                     if (b.getInt() == MAGIC) listener.onVolume(b.getFloat());
                 }
             } catch (IOException e) {
+                
             } finally {
                 socket = null;
+                if (w != null) {
+                    if (writer == w) writer = null;
+                    w.interrupt();
+                }
                 try { s.close(); } catch (IOException ignored) { }
             }
             try {
@@ -88,14 +105,15 @@ final class VolumeLink {
         try {
             OutputStream out = s.getOutputStream();
             while (running && socket == s) {
-                Float v = outgoing.poll(200, TimeUnit.MILLISECONDS);
-                if (v == null) continue;
+                Float v = outgoing.take();
+                if (!running || socket != s) break;
                 java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 b.putInt(MAGIC).putFloat(v);
                 out.write(b.array());
                 out.flush();
             }
         } catch (IOException | InterruptedException e) {
+            
         }
     }
 }

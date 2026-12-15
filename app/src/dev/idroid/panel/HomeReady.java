@@ -28,13 +28,20 @@ final class HomeReady {
     private final PanelView panel;
     private final android.app.Activity activity;
     private final GuestShare share;
+    private final Runnable onHomeReady;
     private FileObserver observer;
+    private long lastNotifiedStamp = -1L;
 
     HomeReady(Context c, PanelView panel, GuestShare share) {
+        this(c, panel, share, null);
+    }
+
+    HomeReady(Context c, PanelView panel, GuestShare share, Runnable onHomeReady) {
         this.dir = dir(c);
         this.panel = panel;
         this.activity = c instanceof android.app.Activity ? (android.app.Activity) c : null;
         this.share = share;
+        this.onHomeReady = onHomeReady;
     }
 
     @SuppressWarnings("deprecation")
@@ -64,9 +71,18 @@ final class HomeReady {
         if (observer == null) return;
         File f = new File(dir, NAME);
         boolean ready = f.exists();
-        panel.onReady(ready, ready ? f.lastModified() : 0L);
-        if (ready) share.start();
-        if (ready && activity != null) Gpu.fastBooted(activity);
-        SafeModeNotice.checkAndShow(activity);
+        long stamp = ready ? f.lastModified() : 0L;
+        panel.onReady(ready, stamp);
+        if (ready) {
+            share.start();
+            if (activity != null) Gpu.fastBooted(activity);
+            SafeModeNotice.checkAndShow(activity);
+            if (stamp != lastNotifiedStamp) {
+                lastNotifiedStamp = stamp;
+                if (onHomeReady != null) onHomeReady.run();
+            }
+        } else {
+            lastNotifiedStamp = -1L;
+        }
     }
 }

@@ -3,7 +3,6 @@
 package dev.idroid.panel;
 
 import android.content.Context;
-import android.os.PowerManager;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
@@ -59,7 +58,7 @@ final class Kernel {
         ExitReport.finish();
         NetworkLink.start(c, home(c));
         panelPort = savedPort(c);
-        if (panelAnswers()) {
+        if (panelAnswers(c)) {
             if (Device.current(c) == Device.MAC) activeMacPanelSpec = savedMacPanelSpec(c);
             return State.RUNNING;
         }
@@ -75,12 +74,22 @@ final class Kernel {
         int port = override != null ? override : freePorts();
         HomeReady.forget(c);
         SafeModeNotice.forget(c);
+        OrientationLockSync.forget(c);
         new InstallJobs(home).discardPreviews();
         String ikernel = c.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
         java.util.List<String> cmd = new java.util.ArrayList<>();
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
+        
+        
+        
+        cmd.add("--panel-port");
+        cmd.add("0");
+        cmd.add("--panel-socket");
+        cmd.add(PanelLink.socketPath(c).getPath());
+        cmd.add("--audio-socket");
+        cmd.add(AudioLink.socketPath(c).getPath());
         Device device = Device.current(c);
         cmd.add("--battery-socket");
         cmd.add(BatteryLink.socketPath(c).getPath());
@@ -98,10 +107,8 @@ final class Kernel {
             if (!extra.contains("--usb-bluetooth") && BluetoothLink.enabled(c)) cmd.add("--android-bluetooth");
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
             int quality = prefs.getInt(PhoneDisplay.SCALE, 3);
-            PowerManager power = quality == PhoneDisplay.AUTO ? c.getSystemService(PowerManager.class) : null;
             try {
-                display = new PhoneDisplay(prefs.getInt(PhoneDisplay.WIDTH, PhoneDisplay.defaultPoints(c)), quality,
-                        power != null && power.isPowerSaveMode()).effective(extra);
+                display = Device.phoneDisplay(c, PhoneDisplay.defaultPoints(c), quality).effective(extra);
             } catch (IllegalArgumentException e) {
                 return launchFailed(c, boot, "Invalid phone display option", e);
             }
@@ -134,11 +141,11 @@ final class Kernel {
                 cmd.add(String.valueOf(limited));
             }
         }
-        if (device.ios() && cpuDisplay) {
+        if (device.ios() && (cpuDisplay || gpu.contains("backboardd"))) {
             cmd.add("--system-env");
             cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
         }
-        if (override == null && port != PanelLink.PORT) {
+        if (override == null) {
             cmd.add("--panel-port");
             cmd.add(String.valueOf(port));
         }
@@ -149,6 +156,7 @@ final class Kernel {
                     "--guest-env", "CA_BACKDROP_LUMA_RATE_OVERRIDE=15",
                     "--guest-env", "CA_BACKDROP_THROTTLE_CONSTANT=4");
         }
+
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
         if (device.ios()) Locales.apply(c, new File(home, "root"));
@@ -262,7 +270,6 @@ final class Kernel {
     }
 
     static synchronized void switchTo(Context c, Device d) {
-        if (process == null) panelPort = savedPort(c);
         BackgroundService.stop();
         if (!d.ios()) WifiLink.stop();
         ExitReport.finish();
@@ -272,7 +279,7 @@ final class Kernel {
         activeMacPanelSpec = null;
         saveMacPanelSpec(c, null);
         long deadline = android.os.SystemClock.uptimeMillis() + PANEL_GONE_MS;
-        while (panelAnswers() && android.os.SystemClock.uptimeMillis() < deadline)
+        while (panelAnswers(c) && android.os.SystemClock.uptimeMillis() < deadline)
             android.os.SystemClock.sleep(50);
         Device.select(c, d);
     }
@@ -326,8 +333,7 @@ final class Kernel {
             if (activeMacPanelSpec != null && !activeMacPanelSpec.isEmpty()) return activeMacPanelSpec;
             return savedMacPanelSpec(c);
         }
-        panelPort = savedPort(c);
-        if (!panelAnswers()) return null;
+        if (!panelAnswers(c)) return null;
         return savedMacPanelSpec(c);
     }
 
@@ -361,6 +367,21 @@ final class Kernel {
     static volatile EndListener onEnd;
 
     private static final int HALT_STATUS = 'H', RESTART_STATUS = 'R';
+
+    
+    static boolean expectedExit(int status) {
+        return status == 0 || status == HALT_STATUS || status == RESTART_STATUS;
+    }
+
+    
+
+
+
+
+
+
+
+
 
     private static void watchEnd(Context c, Process p, File ended, int boot) {
         Thread t = new Thread(() -> {
@@ -397,6 +418,7 @@ final class Kernel {
 
     static synchronized void shutdown() {
         BackgroundService.stop();
+        WifiLink.stop();
         ExitReport.finish();
         TorchLink.turnOff();
         killAll();
@@ -421,7 +443,6 @@ final class Kernel {
             return false;
         }
     }
-
     private static Integer overridePort(java.util.List<String> args) {
         Integer port = null;
         for (int i = 0; i < args.size(); i++) {
@@ -440,7 +461,6 @@ final class Kernel {
         }
         return port;
     }
-
     private static int freePorts() {
         long deadline = android.os.SystemClock.uptimeMillis() + 1000;
         while (!canBind(PanelLink.PORT) || !canBind(PanelLink.PORT + 1)) {
@@ -458,11 +478,26 @@ final class Kernel {
         }
         return PanelLink.PORT;
     }
-
     private static boolean canBind(int port) {
         try (java.net.ServerSocket s = new java.net.ServerSocket()) {
             s.setReuseAddress(true);
             s.bind(new InetSocketAddress("127.0.0.1", port));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    static synchronized void shutdownAll() {
+        synchronized (bootLock) { ++generation; }  
+        shutdown();
+    }
+    private static boolean panelAnswers(Context c) {
+        File path = PanelLink.socketPath(c);
+        if (!path.exists()) return false;
+        if (DisplayLink.LOADED) return DisplayLink.listening(path.getPath());
+        try {
+            HostSocket.connect(path).close();
             return true;
         } catch (IOException e) {
             return false;

@@ -30,7 +30,9 @@ const (
 )
 
 type codePatch struct {
-	cpuSubcache string
+	padCPU      bool   
+	cpuSubcache string 
+	phone       bool   
 	addr        uint64
 	expect      []uint32
 	words       []uint32
@@ -100,14 +102,35 @@ var codePatches = []codePatch{
 		words: []uint32{0xD503201F}},
 	{addr: 0x1843DA054, sum: "8714623e3f17da9f3d6fa1091a8f07e2f3e8afef6ea551aee478ea6ac0fe2ecb",
 		words: []uint32{0xF9415909, 0xB27D0129, 0xF9114E89, 0xD503201F}},
+	
+	
+	
+	
+	
+	{addr: 0x1A0687AC4, cpuSubcache: ".09", padCPU: true, sum: "3d086ff82ea1aca123d2ffba7a39a3b1fc80e502cc87552cc678999a2c44e7ec",
+		words: []uint32{0x52800020}},
+	
+	
 	{addr: posterPC, cpuSubcache: ".36", sum: "b0231dcf2ed0a506533eed70b809c2644cbfa6f3719e1a3270c6dd7bf5f69915",
 		words: posterSnapshot()},
-	{addr: 0x1A88B49DC, cpuSubcache: ".11", sum: "1e30ca8f9b771c2ac76d416391fe1abe6face628dbea9e76339411707d7e1252",
+	
+	
+	
+	
+	
+	{addr: 0x1A88B49DC, phone: true, sum: "1e30ca8f9b771c2ac76d416391fe1abe6face628dbea9e76339411707d7e1252",
 		words: []uint32{0x52800002}},
 	{addr: 0x1B409055C, cpuSubcache: ".13", sum: "bcd421e838a0c4da10dfe6fbc5722e0402ce81a3eac35dee0ded37210d008096",
 		words: []uint32{branch(0x1B409055C, 0x1B40E8F5C)}},
 	{addr: 0x1C60B3DC0, cpuSubcache: ".17", sum: "4eef8fc7e52ca4aff89ea1862559cc88a4908aee046a2c448b11deb7391ecec6",
 		words: []uint32{0xB00D5948, 0x91338108}},
+	
+	
+	
+	{addr: 0x18BFF7CAC, phone: true, sum: "149d00acb1a8ab810e3dc36ee798d2d806179a6107fb48c3524cada2f352decd",
+		words: []uint32{branch(0x18BFF7CAC, 0x18BFF7D00)}},
+	{addr: 0x18C07A738, phone: true, sum: "081d2d7226185a2c2cae462a82d5197c19ab6977f7db695a0c81d46897c05a09",
+		words: []uint32{branch(0x18C07A738, 0x18C07A774)}},
 }
 
 const posterPC = 0x222D56470
@@ -489,7 +512,12 @@ var restoreForGPUByCache = map[string]bool{
 }
 
 func selectCodePatches(dir string) {
-	activePatches = codePatches
+	activePatches = nil 
+	for _, p := range codePatches {
+		if !p.phone {
+			activePatches = append(activePatches, p)
+		}
+	}
 	replaced.Lock()
 	replaced.uuid, replaced.words = "", map[uint64]uint32{}
 	replaced.Unlock()
@@ -503,6 +531,9 @@ func selectCodePatches(dir string) {
 		return
 	}
 	id := fmt.Sprintf("%x", uuid)
+	if id == phoneCacheUUID {
+		activePatches = codePatches
+	}
 	if p, ok := patchesByCache[id]; ok {
 		activePatches = p
 		if restoreForGPUByCache[id] {
@@ -608,6 +639,7 @@ func saveRestoreFiles(dir string) error {
 }
 
 const phoneCacheUUID = "2031cc2ca338374fac86d04d7e4b2b5c"
+const padCacheUUID = "a9b5c49dec3a39079f126fb734da05a1"
 const cpuFile = "idroid-cpu"
 
 func saveCPUOverlay(dir string) error {
@@ -622,15 +654,16 @@ func saveCPUOverlay(dir string) error {
 	var uuid [16]byte
 	_, err = f.ReadAt(uuid[:], 0x58)
 	f.Close()
-	if err != nil || hex.EncodeToString(uuid[:]) != phoneCacheUUID {
+	id := hex.EncodeToString(uuid[:])
+	if err != nil || (id != phoneCacheUUID && id != padCacheUUID) {
 		return nil
 	}
 
 	path := filepath.Join(dir, cpuFile)
 	var out strings.Builder
-	fmt.Fprintf(&out, "uuid %s\n", phoneCacheUUID)
+	fmt.Fprintf(&out, "uuid %s\n", id)
 	for _, p := range codePatches {
-		if p.cpuSubcache == "" {
+		if p.cpuSubcache == "" || (id == padCacheUUID && !p.padCPU) {
 			continue
 		}
 		if err := checkCPUCode(filepath.Join(dir, main+p.cpuSubcache), p); err != nil {
@@ -943,7 +976,7 @@ func patchCache(dir string) error {
 
 const (
 	watchCachePatchVersion = "2\n"       
-	phoneCachePatchVersion = "phone-2\n" 
+	phoneCachePatchVersion = "phone-4\n" 
 )
 
 func refreshCachePatches(root string) error {
@@ -1081,7 +1114,7 @@ func imageAddresses(main string, names []string) ([]uint64, error) {
 	return at, err
 }
 
-const macCachePatchVersion = "mac-2\n"
+const macCachePatchVersion = "mac-3\n" 
 
 func refreshMacCachePatches(root string) error {
 	if !isMac(root) {

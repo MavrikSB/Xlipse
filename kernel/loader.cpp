@@ -64,7 +64,12 @@ int g_nro_ranges = 0;
 bool g_cache_ready = false;
 bool g_cache_metal = false;
 bool needs_metal() {
-  return gpu::present() && (!gpu::restricted() || !gpu::kept_from_here());
+  if (!gpu::present()) return false;
+  
+  
+  if (gpu::restricted() || (identity::ios() && gpu::kept_from("backboardd")))
+    return !gpu::kept_from_here();
+  return true;
 }
 bool g_cache_overflow = false;
 

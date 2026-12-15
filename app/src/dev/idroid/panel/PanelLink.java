@@ -3,29 +3,31 @@
 package dev.idroid.panel;
 
 import java.io.DataInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 final class PanelLink {
     static final int PORT = 27042;
-    private static final int FRAME = 0x42464449;
-    static final int POWER = 0x57504449;
-    private static final int TOUCH = 0x43544449;
-    private static final int TRACKPAD = 0x50544449;
-    private static final int POINTER = 0x54504449;
-    private static final int KEY = 0x594B4449;
-    private static final int WHEEL = 0x52434449;
-    private static final int TIME = 0x4D544449;
-    private static final int NO_PICTURES = 0x504E4449;
-    private static final int SENSOR_RATE = 0x52534449;
-    private static final int SENSOR = 0x4E534449;
-    private static final int DEVICE_MOTION = 0x4D444449;
-    private static final int STYLUS_ATTR = 0x41504449;
-    private static final int STYLUS = 0x4E504449;
+    private static final int FRAME = 0x42464449;  
+    static final int POWER = 0x57504449;  
+    private static final int TOUCH = 0x43544449;  
+    private static final int TRACKPAD = 0x50544449;  
+    private static final int POINTER = 0x54504449;  
+    private static final int KEY = 0x594B4449;    
+    private static final int WHEEL = 0x52434449;  
+    private static final int TIME = 0x4D544449;   
+    private static final int NO_PICTURES = 0x504E4449;  
+    private static final int SENSOR_RATE = 0x52534449;  
+    private static final int SENSOR = 0x4E534449;       
+    private static final int DEVICE_MOTION = 0x4D444449;  
+    private static final int CURSOR_OPT_IN = 0x55434449;  
+    private static final int CURSOR_IMAGE = 0x42434449;   
+    private static final int CURSOR_POS = 0x50434449;     
+    private static final int STYLUS_ATTR = 0x41504449;    
+    private static final int STYLUS = 0x4E504449;         
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
     static final int STYLUS_HOVER_ENTER = 0, STYLUS_HOVER_MOVE = 1, STYLUS_HOVER_EXIT = 2,
@@ -45,6 +47,8 @@ final class PanelLink {
         
         void onPower(PanelLink source, boolean on, int hz);
         void onConnection(PanelLink source, boolean connected);
+        default void onCursorImage(int width, int height, ByteBuffer pixels) {}
+        default void onCursorPos(int x, int y, int w, int h, int panelW, int panelH, boolean visible) {}
     }
 
     private final Listener listener;
@@ -55,8 +59,8 @@ final class PanelLink {
     private final PanelOutbox outbox = new PanelOutbox();
     private volatile boolean running = true;
     private boolean started;
-    private int port = PORT;
-    private volatile Socket socket;
+    private File path;
+    private volatile HostSocket socket;
     private boolean firstTouch;
     private volatile boolean ringer = true;
     private volatile boolean ringerSet;
@@ -67,9 +71,14 @@ final class PanelLink {
         this.context = context;
     }
 
-    synchronized void start(int port) {
-        if (!running || started || port <= 0) return;
-        this.port = port;
+    
+    static File socketPath(android.content.Context c) {
+        return new File(Kernel.home(c), "panel.sock");
+    }
+
+    synchronized void start(File path) {
+        if (!running || started || path == null) return;
+        this.path = path;
         started = true;
         sensors = new MotionSensors(context, this);
         sensors.setDisplayQuarterTurns(displayQuarterTurns);
@@ -79,8 +88,14 @@ final class PanelLink {
         writer.start();
     }
 
+    void refreshDisplayRotation() {
+        MotionSensors ms;
+        synchronized (this) { ms = sensors; }
+        if (ms != null) ms.refreshDisplayRotation();
+    }
+
     void stop() {
-        Socket s;
+        HostSocket s;
         Thread r, w;
         MotionSensors ms;
         synchronized (this) {
@@ -165,6 +180,15 @@ final class PanelLink {
         send(packet(KEY).putInt(page).putInt(usage).putInt(down ? 1 : 0).putInt(0));
     }
 
+    
+    void tapReturn() {
+        ByteBuffer pair = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
+        pair.putInt(KEY).putInt(PAGE_KEYBOARD).putInt(USAGE_RETURN).putInt(1).putInt(0);
+        pair.putInt(KEY).putInt(PAGE_KEYBOARD).putInt(USAGE_RETURN).putInt(0).putInt(0);
+        send(pair);
+    }
+
+    
     void ringer(boolean ring) {
         if (ringerSet && ringer == ring) return;
         ringer = ring;
@@ -211,13 +235,12 @@ final class PanelLink {
 
     private void readLoop() {
         ByteBuffer pixels = null;
+        ByteBuffer cursorPixels = null;
         byte[] header = new byte[16];
         while (running) {
             boolean notified = false;
-            try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", port), 1000);
-                s.setTcpNoDelay(true);
-                synchronized (this) {
+            try (HostSocket s = HostSocket.connect(path)) {
+                synchronized (this) {  
                     if (!running) break;
                     synchronized (queueLock) {
                         outbox.reset();
@@ -226,6 +249,7 @@ final class PanelLink {
                     }
                 }
                 if (DisplayLink.LOADED) send(packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0));
+                send(packet(CURSOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0));
                 sendRinger();
                 sensors.seedHostOrientation();
                 listener.onConnection(this, true);
@@ -234,7 +258,7 @@ final class PanelLink {
                 while (running) {
                     in.readFully(header);
                     ByteBuffer h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
-                    int magic = h.getInt(), a = h.getInt(), b = h.getInt();
+                    int magic = h.getInt(), a = h.getInt(), b = h.getInt(), c = h.getInt();
                     if (magic == POWER) {
                         listener.onPower(this, a != 0, b);
                     } else if (magic == SENSOR_RATE) {
@@ -245,6 +269,23 @@ final class PanelLink {
                         in.readFully(pixels.array(), 0, size);
                         pixels.rewind();
                         listener.onFrame(a, b, pixels);
+                    } else if (magic == CURSOR_IMAGE && a > 0 && b > 0 && a <= 1024 && b <= 1024) {
+                        int size = a * b * 4;
+                        if (cursorPixels == null || cursorPixels.capacity() != size) {
+                            cursorPixels = ByteBuffer.allocate(size);
+                        }
+                        in.readFully(cursorPixels.array(), 0, size);
+                        cursorPixels.rewind();
+                        listener.onCursorImage(a, b, cursorPixels);
+                    } else if (magic == CURSOR_POS) {
+                        int x = (short) (a & 0xFFFF);
+                        int y = (short) ((a >>> 16) & 0xFFFF);
+                        int w = b & 0xFFFF;
+                        int hPx = (b >>> 16) & 0xFFFF;
+                        int panelW = c & 0xFFFF;
+                        int panelH = (c >>> 16) & 0x7FFF;
+                        boolean visible = (c & 0x80000000) != 0;
+                        listener.onCursorPos(x, y, w, hPx, panelW, panelH, visible);
                     } else {
                         throw new IOException("unexpected message " + Integer.toHexString(magic));
                     }
@@ -272,7 +313,7 @@ final class PanelLink {
         byte[] batch = new byte[1024];
         while (true) {
             int len;
-            Socket s;
+            HostSocket s;
             synchronized (queueLock) {
                 while (running && (socket == null || outbox.isEmpty())) {
                     try {

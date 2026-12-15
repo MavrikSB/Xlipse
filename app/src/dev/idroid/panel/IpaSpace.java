@@ -36,6 +36,7 @@ final class IpaSpace {
             long bytes = 0;
             while (it.hasMoreElements()) {
                 ZipEntry e = it.nextElement();
+                
                 if (IpaPayload.sidecar(e.getName())) continue;
                 int start = 0;
                 while (e.getName().startsWith("./", start)) start += 2;

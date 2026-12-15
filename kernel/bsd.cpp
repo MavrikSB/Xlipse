@@ -43,6 +43,7 @@
 #include "torch.h"
 #include "wifi.h"
 #include "darwin.h"
+#include "download.h"
 #include "loader.h"
 #include "log.h"
 #include "memobj.h"
@@ -302,6 +303,29 @@ Sys open_haptic(int flags) {
   return host(fd);
 }
 
+
+
+Sys open_microphone(int dflags, bool demand) {
+  
+  const int mode = demand ? d::O_RDWR_ : d::O_RDONLY_;
+  if (!identity::phone() || strcmp(g_exe_path, "/usr/libexec/audiomxd") ||
+      dflags != (mode | d::O_NONBLOCK_ | d::O_CLOEXEC_))
+    return Sys::fail(d::EACCES_);
+  char fifo[path::kMax];
+  if (snprintf(fifo, sizeof fifo, "%s/../%s", path::root(), demand ? "mic-demand.fifo" : "mic-pcm.fifo") >=
+      static_cast<int>(sizeof fifo))
+    return Sys::fail(d::ENAMETOOLONG_);
+  int fd = open(fifo, (demand ? O_RDWR : O_RDONLY) | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) return host(fd);
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode) || st.st_uid != getuid() ||
+      (st.st_mode & 07777) != 0600 || st.st_nlink != 1) {
+    close(fd);
+    return Sys::fail(d::EACCES_);
+  }
+  return host(fd);
+}
+
 Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
   const char* gpth = gstr(p);
   if (!gpth) return Sys::fail(d::EFAULT_);
@@ -363,10 +387,33 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
     if (strcmp(g_exe_path, "/usr/sbin/bluetoothd")) return Sys::fail(d::EACCES_);
     return host(bluetooth::open_endpoint(host_path, lflags));
   }
+  if (!strcmp(host_path, "/dev/idroid-orientation-lock")) {
+    if (strcmp(g_exe_path, "/usr/libexec/idroid-installd") || (lflags & O_ACCMODE) != O_WRONLY)
+      return Sys::fail(d::EACCES_);
+    char file[path::kMax];
+    if (snprintf(file, sizeof file, "%s/../orientation-lock", path::root()) >= static_cast<int>(sizeof file))
+      return Sys::fail(d::ENAMETOOLONG_);
+    int fd = open(file, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return host(fd);
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 0077) ||
+        st.st_nlink != 1) {
+      close(fd);
+      return Sys::fail(d::EACCES_);
+    }
+    if (ftruncate(fd, 0) != 0) {
+      int err = errno;
+      close(fd);
+      return Sys::fail(d::err(err));
+    }
+    return host(fd);
+  }
   if (!strcmp(host_path, "/dev/idroid-camera-stream")) return open_camera(lflags, 5);
   if (!strcmp(host_path, "/dev/idroid-camera-front-stream")) return open_camera(lflags, 7);
   if (!strcmp(host_path, "/dev/idroid-camera-ultrawide-stream")) return open_camera(lflags, 6);
   if (!strcmp(host_path, "/dev/idroid-haptic")) return open_haptic(lflags);
+  if (!strcmp(host_path, "/dev/idroid-mic-pcm")) return open_microphone(dflags, false);
+  if (!strcmp(host_path, "/dev/idroid-mic-demand")) return open_microphone(dflags, true);
   if (!strcmp(host_path, hostlink::kAudioDevice)) {
     static constexpr const char* kMacDriverHelper =
         "/System/Library/Frameworks/CoreAudio.framework/Versions/A/XPCServices/"
@@ -384,6 +431,12 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
     return host(torch::open_device(lflags & O_ACCMODE, (lflags & O_CLOEXEC) != 0,
                                    (lflags & O_NONBLOCK) != 0));
   int fd = open(host_path, lflags, narrow ? (want | 0600) : want);
+  if (fd >= 0 && download::writer(g_exe_path, host_path, lflags)) {
+    if (int error = download::lock_writer(fd, host_path)) {
+      close(fd);
+      return Sys::fail(d::err(error));
+    }
+  }
   if (fd >= 0 && narrow) d::set_guest_mode(nullptr, fd, want);
   if (fd >= 0 && creating) d::set_owner(host_path, fd, proc::cred().euid, proc::cred().egid, true, true);
   ILOG(kPath, "open %s -> %d", host_path, fd);
@@ -521,7 +574,7 @@ int fcntl_flags_from_linux(int l) {
 
 Sys duplicated(int from, int to, bool clofork = false) {
   if (to >= 0) {
-    kevent::socket_duplicated(from, to);
+    kevent::fd_duplicated(from, to);
     necp_duplicated(from, to, clofork);
   }
   return host(to);
@@ -1114,6 +1167,7 @@ std::atomic<int> g_ulock_waiters_lock{0};
 void reset_sync_after_fork() {
   bsd_aio::reset();
   memobj::reset_lock_after_fork();
+  vm::reset_reclaim_lock_after_fork();
   for (auto& w : g_ulock_waiters) w = {0, 0};
   g_ulock_waiters_lock.store(0);
   for (auto& g : g_mutex_grants) {
@@ -2038,7 +2092,57 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       }
       if (policy && strcmp(policy, "Sandbox") == 0) return Sys::ok();
       if (policy && strcmp(policy, "Quarantine") == 0) {
-        if (call == 87) return Sys::ok();
+        if (call == 87) return Sys::ok();  
+        if (call == 182) {
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          uint64_t args[10] = {};
+          if (!copy_in(args, a[2], sizeof args)) return Sys::fail(d::EFAULT_);
+          if (args[0] == 0 || args[0] > INT32_MAX) return Sys::fail(d::ESRCH_);
+          int32_t pid = static_cast<int32_t>(args[0]);
+          proc::Cred cr{};
+          if (!proc::cred_of_pid(pid, &cr)) return Sys::fail(d::ESRCH_);
+          if (args[2]) {
+            int32_t asid = proc::asid_of_pid(pid);
+            int32_t tok[8] = {trap::audit_auid_of(asid), static_cast<int32_t>(cr.euid),
+                              static_cast<int32_t>(cr.egid), static_cast<int32_t>(cr.ruid),
+                              static_cast<int32_t>(cr.rgid), pid, asid, 1};
+            if (!copy_out(args[2], tok, sizeof tok)) return Sys::fail(d::EFAULT_);
+          }
+          if (args[3] && args[4]) {
+            uint64_t cap = 0;
+            if (!copy_in(&cap, args[3], sizeof cap)) return Sys::fail(d::EFAULT_);
+            char path[path::kMax] = {};
+            if (proc::path_of(pid, path, sizeof path)) {
+              size_t len = strlen(path) + 1;
+              if (cap < len) return Sys::fail(d::ERANGE_);
+              if (!copy_out(args[4], path, len)) return Sys::fail(d::EFAULT_);
+              uint64_t out_len = len;
+              if (!copy_out(args[3], &out_len, sizeof out_len)) return Sys::fail(d::EFAULT_);
+            } else {
+              uint64_t zero = 0;
+              if (!copy_out(args[3], &zero, sizeof zero)) return Sys::fail(d::EFAULT_);
+            }
+          }
+          
+          
+          uint64_t zero = 0;
+          if (args[6] && args[7] && !copy_out(args[6], &zero, sizeof zero))
+            return Sys::fail(d::EFAULT_);
+          if (args[8] && args[9] && !copy_out(args[8], &zero, sizeof zero))
+            return Sys::fail(d::EFAULT_);
+          return Sys::ok();
+        }
+        
+        
         if (call == 181) return Sys::ok();
         return Sys::fail(d::ENOATTR_);
       }

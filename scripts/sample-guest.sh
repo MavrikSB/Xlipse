@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 name=$1; ticks=${2:-500}; wait=${3:-120}
-cd /data/local/tmp/idroid
+cd /data/local/tmp/idroid || exit 1
 i=0
 while [ $i -lt $wait ]; do
   line=$(sh guest-ps.sh | grep " $name " | head -1)

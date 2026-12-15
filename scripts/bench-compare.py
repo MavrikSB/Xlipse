@@ -1,15 +1,16 @@
-#!/usr/bin/env python3
+
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import argparse
+from decimal import Decimal
+import math
 import os
 import re
-import statistics
 import subprocess
 import sys
 import tempfile
 
-LINE = re.compile(r"^(\S.*?)\s+([0-9]+(?:\.[0-9]+)?) ms$")
+LINE = re.compile(r"^(\S.*?)\s+(-?[0-9]+(?:\.[0-9]+)?|[+-]?(?i:inf(?:inity)?|nan)) ms$")
 
 
 def run(ikernel, root, scratch, expect=None):
@@ -29,12 +30,25 @@ def run(ikernel, root, scratch, expect=None):
     for m in filter(None, map(LINE.match, lines)):
         if m.group(1) in times:
             stop(f"two timings of {m.group(1)!r}")
-        times[m.group(1)] = float(m.group(2))
+        ms = float(m.group(2))
+        if not math.isfinite(ms) or ms <= 0:
+            stop(f"timing for {m.group(1)!r} must be finite and positive")
+        times[m.group(1)] = Decimal(m.group(2))
     if not times:
         stop("no timings")
     if expect is not None and set(times) != set(expect):
         stop(f"timings of {sorted(times)}, not of {sorted(expect)}")
     return times
+
+
+def summarize(name, samples):
+    ordered = sorted(samples)
+    n = len(ordered)
+    middle = ordered[(n - 1) // 2:n // 2 + 1]
+
+    if not math.isfinite(sum(map(float, middle))):
+        sys.exit(f"bench-compare.py: median for {name!r} is not finite")
+    return sum(middle) / len(middle), ordered[0]
 
 
 def main():
@@ -48,8 +62,8 @@ def main():
     a = ap.parse_args()
     if a.rounds < 1:
         ap.error("--rounds: at least 1")
-    if a.limit < 0:
-        ap.error("--limit: not negative")
+    if not math.isfinite(a.limit) or a.limit < 0:
+        ap.error("--limit: must be finite and non-negative")
     root = os.path.realpath(a.root)
     builds = {"base": os.path.realpath(a.base), "head": os.path.realpath(a.head)}
     with tempfile.TemporaryDirectory(prefix="idroid-bench-") as scratch:
@@ -60,14 +74,17 @@ def main():
                 for name, ms in run(builds[which], root, scratch, names).items():
                     times[which][name].append(ms)
 
+
+    limit = Decimal(str(a.limit))
     rows, slower = [], []
     for name in names:
         base, head = times["base"][name], times["head"][name]
         assert len(base) == len(head) == a.rounds
-        bm, hm, bl, hl = statistics.median(base), statistics.median(head), min(base), min(head)
-        dm = (hm / bm - 1) * 100 if bm else 0.0
-        dl = (hl / bl - 1) * 100 if bl else 0.0
-        bad = dm > a.limit and dl > a.limit
+        bm, bl = summarize(name, base)
+        hm, hl = summarize(name, head)
+        dm = (hm - bm) * 100 / bm
+        dl = (hl - bl) * 100 / bl
+        bad = dm > limit and dl > limit
         if bad:
             slower.append(name)
         rows.append((name, bm, hm, dm, bl, hl, dl, "slower" if bad else ""))

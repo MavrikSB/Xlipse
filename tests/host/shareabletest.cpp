@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+
+
+
+
+
+
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -39,7 +47,7 @@ void logf(const char* fmt, ...) {
 
 namespace identity {
 bool mac() { return false; }
-}
+}  
 
 namespace memobj {
 bool prepare_write(uint64_t, uint64_t) { return false; }
@@ -47,9 +55,10 @@ void forget_region(uint64_t, uint64_t) {}
 void on_unmap(uint64_t, uint64_t) {}
 void on_protect(uint64_t, uint64_t, int) {}
 void reset_local() {}
-}
+bool region(uint64_t, Region*) { return false; }
+}  
 
-}
+}  
 
 using namespace idroid;
 
@@ -80,7 +89,7 @@ static size_t count_resident(void* p, size_t len, size_t hpage) {
 
 int main() {
   printf("shareabletest:\n");
-  constexpr uint64_t kLen = 32ull << 20;
+  constexpr uint64_t kLen = 32ull << 20;  
   const long hpage_raw = sysconf(_SC_PAGESIZE);
   const size_t hpage = hpage_raw > 0 ? static_cast<size_t>(hpage_raw) : 4096u;
 
@@ -96,6 +105,7 @@ int main() {
   const uint64_t src = reinterpret_cast<uint64_t>(src_p);
   const uint64_t dst = reinterpret_cast<uint64_t>(dst_p);
 
+  
   auto* b_src = static_cast<volatile uint8_t*>(src_p);
   b_src[0] = 0x5A;
   b_src[16 * vm::kPage + 123] = 0xC3;
@@ -109,6 +119,7 @@ int main() {
 
   if (pm_ok) {
     const size_t after_res = count_resident(src_p, kLen, hpage);
+    
     check(after_res <= before_res + 64 && after_res < (kLen / hpage) / 4,
           "untouched holes stay sparse after make_shareable");
   }
@@ -118,6 +129,7 @@ int main() {
             b_dst[8 * vm::kPage] == 0,
         "populated bytes and untouched zero holes match in alias");
 
+  
   b_src[16 * vm::kPage + 123] = 0x19;
   b_dst[64 * vm::kPage + 9] = 0x8D;
   check(b_dst[16 * vm::kPage + 123] == 0x19 && b_src[64 * vm::kPage + 9] == 0x8D,
@@ -126,6 +138,11 @@ int main() {
   munmap(dst_p, kLen);
   munmap(src_p, kLen);
 
+  
+  
+  
+  
+  
   {
     constexpr int kThreads = 4;
     constexpr int kRounds = 40;
@@ -179,6 +196,7 @@ int main() {
       if (bad.load() != 0 || rs[0] != 0xA1 || rs[3 * vm::kPage + 17] != 0xB2 || rs[7 * vm::kPage + 99] != 0xC4)
         race_ok = false;
 
+      
       rs[5 * vm::kPage + 5] = 0x77;
       for (int t = 0; t < kThreads && race_ok; ++t) {
         auto* ad = static_cast<volatile uint8_t*>(aliases[t]);
@@ -192,6 +210,91 @@ int main() {
       munmap(rsrc_p, kRaceLen);
     }
     check(race_ok, "concurrent make_shareable preserves bytes and shared backing");
+  }
+
+  
+  {
+    uint64_t addr = 0;
+    check(vm::map_anon(&addr, vm::kPage, UINT64_MAX, 1 , PROT_READ | PROT_WRITE) == 3,
+          "map_anon with mask=UINT64_MAX returns KERN_NO_SPACE without overflow or SIGFPE");
+    check(vm::map_anon(&addr, UINT64_MAX, 0, 1, PROT_READ | PROT_WRITE) == 4,
+          "map_anon with size=UINT64_MAX returns KERN_INVALID_ARGUMENT");
+
+    const uint64_t zero_a = vm::allocate(vm::kPage, vm::kAllocHint, 0);
+    check(zero_a != 0 && (zero_a & (vm::kPage - 1)) == 0,
+          "allocate align=0 safely defaults to kPage alignment");
+    if (zero_a) vm::mark(zero_a, vm::kPage, false);
+
+    const uint64_t bad_nonpow2 = vm::allocate(vm::kPage, vm::kAllocHint, vm::kPage * 3);
+    check(bad_nonpow2 == 0, "allocate with non-power-of-two align refuses safely");
+    if (bad_nonpow2) vm::mark(bad_nonpow2, vm::kPage, false);
+
+    constexpr uint64_t kHugeAlign = 8ull << 30;  
+    const uint64_t aligned = vm::allocate(vm::kPage, vm::kAllocHint, kHugeAlign);
+    check(aligned != 0 && (aligned & (kHugeAlign - 1)) == 0,
+          "allocate aligns absolute guest address rather than offset from kGuestLo");
+    if (aligned) vm::mark(aligned, vm::kPage, false);
+
+    const uint64_t hi_hint = vm::allocate(vm::kPage, UINT64_MAX, vm::kPage);
+    check(hi_hint != 0, "allocate handles hint=UINT64_MAX without wrap");
+    if (hi_hint) vm::mark(hi_hint, vm::kPage, false);
+
+    
+    bool mmap_rollback_ok = false;
+    pid_t pid = fork();
+    if (pid == 0) {
+      bool ok = false;
+      rlimit lim{};
+      if (getrlimit(RLIMIT_AS, &lim) == 0) {
+        rlimit tight{1024 * 1024, lim.rlim_max};
+        if (setrlimit(RLIMIT_AS, &tight) == 0) {
+          const uint64_t before_bytes = vm::mapped_bytes();
+          uint64_t fail_addr = 0;
+          const int kr = vm::map_anon(&fail_addr, vm::kPage, 0, 1 ,
+                                      PROT_READ | PROT_WRITE);
+          ok = (kr == 3) && (vm::mapped_bytes() == before_bytes) &&
+               vm::is_free(vm::kAllocHint, vm::kPage);
+        }
+      }
+      _exit(ok ? 0 : 1);
+    } else if (pid > 0) {
+      int st = 0;
+      if (waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0)
+        mmap_rollback_ok = true;
+    }
+    check(mmap_rollback_ok, "map_anon mmap failure rolls back ANYWHERE bitmap pages");
+
+    
+    uint64_t page = 0;
+    for (int step = 0; step < 256; ++step) {
+      uint64_t cand = vm::kAllocHint + static_cast<uint64_t>(step) * vm::kPage;
+      void* mp = mmap(reinterpret_cast<void*>(cand), vm::kPage, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+      if (mp == reinterpret_cast<void*>(cand)) {
+        page = cand;
+        break;
+      }
+      if (mp != MAP_FAILED) munmap(mp, vm::kPage);
+    }
+    if (page) {
+      check(vm::protect(page + 4, 0, PROT_NONE) == 0,
+            "zero-size protect at unaligned address is a no-op");
+      auto* p = reinterpret_cast<volatile uint8_t*>(page);
+      p[0] = 0x55;
+      check(p[0] == 0x55, "zero-size protect leaves existing page protection intact");
+      check(vm::protect(page, UINT64_MAX, PROT_READ) == 1,
+            "overflowing protect size returns KERN_INVALID_ADDRESS");
+
+      vm::mark(page, vm::kPage, true);
+      check(vm::deallocate(page + 4, 0) == 0 && !vm::is_free(page, vm::kPage) && p[0] == 0x55,
+            "zero-size deallocate at unaligned address does not unmap page");
+      check(vm::deallocate(page, UINT64_MAX) == 0 && !vm::is_free(page, vm::kPage) && p[0] == 0x55,
+            "overflowing deallocate size does not unmap page");
+      vm::mark(page, vm::kPage, false);
+      munmap(reinterpret_cast<void*>(page), vm::kPage);
+    } else {
+      check(false, "reserve test guest page for zero-size protect/deallocate");
+    }
   }
 
   printf("shareabletest: %s\n", g_fails ? "FAILED" : "all ok");

@@ -69,10 +69,12 @@ pid_t fork_guest() {
   hostlink::wifi_before_fork();
   fileport::before_fork();
   trap::necp_before_fork();
+  gpu::before_fork();
   pid_t child = ::fork();
   const int saved_errno = errno;
   if (child == 0) cpu_topo::reset_after_fork(have_base ? &parent_base : nullptr, parent_nice);
   if (child == 0) path::fork_child();
+  gpu::after_fork(child == 0);
   trap::necp_after_fork();
   fileport::after_fork(child == 0);
   hostlink::wifi_after_fork(child == 0);
@@ -124,6 +126,7 @@ struct Table {
   std::atomic<uint32_t> events;
   void* slots[8];
   int32_t next_pid;
+  std::atomic<int32_t> mem_level;
   std::atomic<uint32_t> sb_tweak_crashes;
   std::atomic<int64_t> sb_last_exec_ns;
   bool sb_culprit_exact;
@@ -305,6 +308,7 @@ void* shared_slot(const char* name, size_t size) {
 void init_first(int32_t pid) {
   g = shm::make<Table>();
   g->next_pid = pid + 1;
+  g->mem_level = 80;
   shared_slot("personas", 32 * 1024);
   shared_slot("audit", 16 * 1024);
   Proc& p = g->procs[0];
@@ -414,6 +418,7 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   }
 
   snprintf(g_exe_path, 1024, "%s", path_buf);
+  ipc::set_reclaim_buffer(0, 0);
   snprintf(self().path, sizeof self().path, "%s", path_buf);
   set_comm(self(), path_buf);
   hold_image(path_buf);
@@ -669,7 +674,7 @@ void on_exit(int status) {
   self().task_gone = true;
 }
 
-int32_t memorystatus_level() { return 80; }
+int32_t memorystatus_level() { return g ? g->mem_level.load() : 80; }
 
 bool host_mem_available_bytes(uint64_t* out) {
   if (!out) return false;
@@ -735,6 +740,128 @@ bool is_protected_daemon(const char* path) {
     if (base == k) return true;
   return false;
 }
+
+namespace {
+
+bool is_webkit_helper(std::string_view gp) {
+  return gp.find("com.apple.WebKit.WebContent") != std::string_view::npos ||
+         gp.find("com.apple.WebKit.Networking") != std::string_view::npos ||
+         gp.find("com.apple.WebKit.GPU") != std::string_view::npos;
+}
+
+void shed_under_pressure() {
+  static std::atomic<int64_t> last_ns{0};
+  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch())
+                          .count();
+  
+  
+  
+  int64_t last = last_ns.load();
+  if (now - last < 1000000000LL) return;
+  if (!last_ns.compare_exchange_strong(last, now)) return;
+
+  long total_kb = 0, avail_kb = 0;
+  if (FILE* f = fopen("/proc/meminfo", "r")) {
+    char line[128];
+    while (fgets(line, sizeof line, f)) {
+      if (sscanf(line, "MemTotal: %ld", &total_kb) == 1) continue;
+      if (sscanf(line, "MemAvailable: %ld", &avail_kb) == 1) break;
+    }
+    fclose(f);
+  }
+  if (total_kb <= 0) return;
+  long pct = avail_kb * 100 / total_kb;
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  g->mem_level = static_cast<int32_t>(pct);
+  if (pct >= 12) return;
+  const bool severe = pct < 6;
+
+  struct Victim {
+    int32_t pid;
+    int32_t host;
+    int tier;
+    char path[256];
+  };
+  static thread_local Victim victims[kMaxProcs];
+  int n = 0;
+  {
+    shm::Hold h(g->lock);
+    for (auto& p : g->procs) {
+      if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
+      const std::string_view gp(p.path);
+      int tier;
+      if (gp.find(".appex/") != std::string_view::npos) {
+        if (is_webkit_helper(gp)) {
+          if (!severe) continue;
+          tier = 1;  
+        } else {
+          tier = 0;  
+        }
+      } else if (severe && !is_protected_daemon(p.path) &&
+               gp.find(".app/") == std::string_view::npos &&
+               (gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/")))
+        tier = 1;  
+      else
+        continue;
+      victims[n].pid = p.pid;
+      victims[n].host = p.host_pid;
+      victims[n].tier = tier;
+      snprintf(victims[n].path, sizeof victims[n].path, "%s", p.path);
+      ++n;
+    }
+  }
+  
+  
+  
+  
+  constexpr int kCooldownCap = 512;
+  constexpr int64_t kCooldownNs = 20000000000LL;
+  static struct {
+    uint64_t hash;
+    int64_t at_ns;
+  } shed[kCooldownCap];
+  const int budget = severe ? 16 : 8;
+  int killed = 0;
+  for (int tier = 0; tier <= 1 && killed < budget; ++tier) {
+    for (int i = 0; i < n && killed < budget; ++i) {
+      if (victims[i].tier != tier) continue;
+      uint64_t vh = 1469598103934665603ull;
+      for (const char* s = victims[i].path; *s; ++s) {
+        vh ^= static_cast<uint8_t>(*s);
+        vh *= 1099511628211ull;
+      }
+      if (vh == 0) vh = 1;
+      bool recent = false;
+      int free_slot = -1;
+      for (int j = 0; j < kCooldownCap; ++j) {
+        if (shed[j].hash == vh && now - shed[j].at_ns < kCooldownNs) {
+          recent = true;
+          break;
+        }
+        if (free_slot < 0 && (shed[j].hash == 0 || now - shed[j].at_ns >= kCooldownNs))
+          free_slot = j;
+      }
+      if (recent) continue;
+      if (::kill(victims[i].host, SIGKILL) != 0) continue;
+      ++killed;
+      if (free_slot >= 0) {
+        shed[free_slot].hash = vh;
+        shed[free_slot].at_ns = now;
+      }
+      logf("ikernel: jetsam: pid %d (%s, host %d) shed at memory level %d (available %ld of %ld kB)",
+           victims[i].pid, victims[i].path, victims[i].host, g->mem_level.load(), avail_kb, total_kb);
+    }
+  }
+}
+
+}  
+
+
+
+
+
 
 bool poll_children() {
   struct Child { int slot; pid_t host; int32_t pid; };
@@ -1035,7 +1162,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
         if (nfd >= 0 && nfd < 1024) keep[nfd] = true;
       } else if (fd >= 0 && fd < 1024 && type != 1) keep[fd] = true;
       if (type == 1) {
-        if (setexec) kevent::socket_gone(fd);
+        if (setexec) kevent::fd_gone(fd);
         trap::net_fd_closed(fd);
       }
       switch (type) {
@@ -1052,7 +1179,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
             int nfd = open(hp, lflags, mode);
             if (nfd >= 0 && nfd != fd) {
               if (dup2(nfd, fd) >= 0) {
-                if (setexec) kevent::socket_gone(fd);
+                if (setexec) kevent::fd_gone(fd);
                 trap::net_fd_closed(fd);
               }
               close(nfd);
@@ -1065,7 +1192,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
           int nfd;
           memcpy(&nfd, act + 8, 4);
           if (dup2(fd, nfd) >= 0 && fd != nfd) {
-            if (setexec) kevent::socket_duplicated(fd, nfd);
+            if (setexec) kevent::fd_duplicated(fd, nfd);
             trap::net_fd_closed(nfd);
             trap::necp_duplicated(fd, nfd);
           }
@@ -1080,7 +1207,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   if (flags & 0x4000) {
     for (int fd = 0; fd < 1024; ++fd)
       if (!keep[fd] && fd != kLogFd) {
-        if (setexec) kevent::socket_gone(fd);
+        if (setexec) kevent::fd_gone(fd);
         trap::net_fd_closed(fd);
         close(fd);
       }
@@ -1109,7 +1236,7 @@ trap::Sys fork() {
       if (!g->procs[k].used) { pslot = k; break; }
     if (pslot < 0) return trap::Sys::fail(d::EAGAIN_);
     pid = g->next_pid++;
-    slot = ipc::task_create_for_spawn(pid, self().task);
+    slot = ipc::task_create_for_spawn(pid, self().task, true);
     if (slot < 0) return trap::Sys::fail(d::EAGAIN_);
     Proc& p = g->procs[pslot];
     memset(static_cast<void*>(&p), 0, sizeof p);

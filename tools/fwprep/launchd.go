@@ -13,7 +13,20 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-const launchdPruneVersion = "p1-2-v17\n"
+
+
+
+const launchdPruneVersion = "p1-2-v19\n"
+
+
+
+
+
+
+
+
+
+
 
 var launchdDisabledLabels = []string{
 	"com.apple.fairplayd.H2",
@@ -120,45 +133,31 @@ var launchdDisabledLabels = []string{
 	"com.apple.telephonyutilities.callservicesd",
 	"com.apple.callverificationd",
 	"com.apple.voicemail.vmd",
-	"com.apple.identityservicesd",
 	"com.apple.imagent",
 	"com.apple.transparencyd",
 	"com.apple.StatusKitAgent",
 	"com.apple.sociallayerd",
 	"com.apple.cmfsyncagent",
 
-	"com.apple.cloudd",
-	"com.apple.apsd",
-	"com.apple.syncdefaultsd",
+	
 	"com.apple.backupd",
-	"com.apple.appleaccountd",
-	"com.apple.appleidsetupd",
-	"com.apple.akd",
-	"com.apple.cdpd",
 	"com.apple.ind",
-	"com.apple.followupd",
 	"com.apple.ndoagent",
 	"com.apple.devicecheckd",
-	"com.apple.adid",
 	"com.apple.amsengagementd",
-	"com.apple.bookassetd",
 	"com.apple.watchlistd",
 	"com.apple.videosubscriptionsd",
 	"com.apple.gamed",
 	"com.apple.gamepolicyd",
 	"com.apple.passd",
-	"com.apple.financed",
 	"com.apple.seserviced",
 	"com.apple.frauddefensed",
 
 	"com.apple.routined",
 	"com.apple.Maps.mapspushd",
-	"com.apple.findmy.findmylocated",
-	"com.apple.icloud.findmydeviced",
-	"com.apple.icloud.searchpartyd",
 	"com.apple.healthd",
 
-	"com.apple.ScreenTimeAgent",
+	
 	"com.apple.ScreenTimeSettingsAgent",
 	"com.apple.UsageTrackingAgent",
 	"com.apple.FamilyControlsAgent",
@@ -180,7 +179,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.privacyaccountingd",
 	"com.apple.batteryintelligenced",
 	"com.apple.powerexperienced",
-	"com.apple.ctkd",
 	"com.apple.remoted",
 	"com.apple.centaurid",
 	"com.apple.networkserviceproxy",
@@ -200,7 +198,95 @@ var launchdDisabledLabels = []string{
 	"com.apple.assetsd.nebulad",
 }
 
-var launchdReenabledLabels = []string{
+
+var accountServiceLabels = []string{
+	"com.apple.cloudd",
+	"com.apple.apsd",
+	"com.apple.appleaccountd",
+	"com.apple.appleidsetupd",
+	"com.apple.akd",
+	"com.apple.cdpd",
+	"com.apple.followupd",
+	"com.apple.adid",
+	"com.apple.ctkd",
+	"com.apple.identityservicesd",
+	"com.apple.syncdefaultsd",
+	"com.apple.findmy.findmylocated",
+	"com.apple.icloud.findmydeviced",
+	"com.apple.icloud.searchpartyd",
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+var launchdReenabledLabels = append([]string{
 	"com.apple.rapportd",
 	"com.apple.accessoryd",
 	"com.apple.caraccessoryd",
@@ -227,7 +313,10 @@ var launchdReenabledLabels = []string{
 	"com.apple.jetpackassetd",
 	"com.apple.duetexpertd",
 	"com.apple.mobileassetd",
-}
+	"com.apple.bookassetd",
+	"com.apple.financed",
+	"com.apple.ScreenTimeAgent",
+}, accountServiceLabels...)
 
 var launchdDisabledAppExtensions = []string{
 	"/System/Library/ExtensionKit/Extensions/AmbientPhotoFramePosterProvider.appex",
@@ -410,7 +499,8 @@ func disabledLabels(watch bool) []string {
 			out = append(out, l)
 		}
 	}
-	return append(out, watchDisabledLabels...)
+	out = append(out, watchDisabledLabels...)
+	return append(out, accountServiceLabels...)
 }
 
 func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocFor(doc, false, nil) }

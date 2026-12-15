@@ -4,6 +4,8 @@
 
 #include <linux/futex.h>
 #include <pthread.h>
+#include <semaphore.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -27,6 +29,44 @@
 namespace idroid::threads {
 
 Registration g_reg;
+bool g_qos_nice = true;
+
+namespace {
+int g_base_nice = 0;           
+bool g_nice_usable = false;    
+thread_local int t_nice = INT_MIN;  
+
+void set_nice_delta(int delta) {
+  if (!g_nice_usable || delta == t_nice) return;
+  if (setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), g_base_nice + delta) == 0) t_nice = delta;
+}
+}  
+
+void qos_nice_init() {
+  errno = 0;
+  const int base = getpriority(PRIO_PROCESS, 0);
+  if (base == -1 && errno) return;
+  
+  struct rlimit rl = {};
+  if (getrlimit(RLIMIT_NICE, &rl) != 0) return;
+  const bool back = rl.rlim_cur == RLIM_INFINITY || 20 - static_cast<long>(rl.rlim_cur) <= base;
+  g_base_nice = base;
+  g_nice_usable = g_qos_nice && back;
+  if (g_qos_nice && !back)
+    logf("ikernel: QoS niceness off: RLIMIT_NICE %ld would not let a thread back to nice %d",
+         static_cast<long>(rl.rlim_cur), base);
+}
+
+
+
+
+constexpr int kNiceBackground = 6, kNiceUtility = 2;
+
+void qos_nice_apply(uint32_t qos) {
+  set_nice_delta(qos == 1 || qos == 2 ? kNiceBackground : qos == 3 ? kNiceUtility : 0);
+}
+
+void qos_nice_background(bool background) { set_nice_delta(background ? kNiceBackground : 0); }
 
 namespace {
 
@@ -47,6 +87,7 @@ struct Start {
   int base_nice = 0;
   int8_t create_tier = 1;
   uint32_t sigmask = 0;
+  sem_t* ready = nullptr;     
 };
 void park_until_request(Worker* w);
 bool wq_start_regs(Worker* w, uint32_t flags, GuestRegs* r);
@@ -64,6 +105,9 @@ void* host_thread_main(void* arg) {
   th->thread_port_key = s.port_key;
   __atomic_store_n(&th->thread_port, s.port, __ATOMIC_RELEASE);
   ILOG(kTrap, "  thread port %#x is host tid %d", s.port, th->host_tid);
+  
+  
+  if (!s.worker) qos_nice_apply(0);
   if (s.worker) {
     t_worker = s.worker;
     bool first = true;
@@ -77,6 +121,7 @@ void* host_thread_main(void* arg) {
   }
   th->tsd = s.regs.x18;
   *reinterpret_cast<uint32_t*>(s.regs.x18 + g_reg.mach_thread_self_offset) = th->thread_port;
+  if (s.ready) sem_post(s.ready);
   idroid_enter_guest_regs(&s.regs.x[0]);
 }
 
@@ -194,6 +239,9 @@ bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64
   r.x[4] = flags | 0x00200000 | (reuse ? 0x00020000 : 0);
   r.x18 = self + g_reg.tsd_offset;
   *out = r;
+  
+  
+  qos_nice_apply((flags & 0x00004000 ) ? (flags & 0xfff) : 0);
   return true;
 }
 
@@ -386,6 +434,9 @@ void workloop_request(uint64_t id, int32_t qos) {
 
 void reset_after_fork() {
   t_worker = nullptr;
+  
+  t_nice = INT_MIN;
+  qos_nice_apply(0);
   new (&g_wq_lock) Lock();
   g_idle = nullptr;
   g_nworkers = 0;
@@ -411,8 +462,11 @@ void kevent_request(bool manager) {
                                : (0x00040000 | 0x00004000 | 4 | kFlagKevent)});
 }
 
-void spawn(const GuestRegs& r, uint32_t port, int8_t create_tier = 1) {
+int spawn(const GuestRegs& r, uint32_t port, int8_t create_tier = 1) {
+  sem_t ready;
+  if (sem_init(&ready, 0, 0)) return errno;
   auto* s = new Start{r, port, ipc::kobject_key(port, mig::Kobj::kThread)};
+  s->ready = &ready;
   s->create_tier = create_tier;
   s->has_base_mask = cpu_topo::capture_baseline(&s->base_mask, &s->base_nice);
   if (ThreadHost* cur = current_thread()) s->sigmask = cur->guest_sigmask;
@@ -421,8 +475,19 @@ void spawn(const GuestRegs& r, uint32_t port, int8_t create_tier = 1) {
   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
   pthread_attr_setstacksize(&attr, 64 * 1024);
   pthread_t t;
-  create_host_thread(&t, &attr, host_thread_main, s);
+  int err = create_host_thread(&t, &attr, host_thread_main, s);
   pthread_attr_destroy(&attr);
+  if (err) {
+    delete s;
+  } else {
+    
+    
+    
+    while (sem_wait(&ready))
+      if (errno != EINTR) fatal("waiting for guest thread");
+  }
+  sem_destroy(&ready);
+  return err;
 }
 
 trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
@@ -443,9 +508,13 @@ trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
   r.sp = a[2];
   r.x18 = a[3] + g_reg.tsd_offset;
   *reinterpret_cast<uint32_t*>(r.x18 + g_reg.mach_thread_self_offset) = port;
-  spawn(r, port, create_tier);
   ILOG(kTrap, "  bsdthread_create: port %#x pthread %#llx sig %#llx flags %#x", port,
        (unsigned long long)a[3], (unsigned long long)*reinterpret_cast<uint64_t*>(a[3]), flags);
+  if (int err = spawn(r, port, create_tier)) {
+    ipc::kobject_destroy(port);
+    ipc::port_deallocate(port);
+    return trap::Sys::fail(darwin::err(err));
+  }
   return trap::Sys::ok(a[3]);
 }
 

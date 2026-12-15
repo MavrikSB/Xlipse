@@ -329,9 +329,11 @@ func buildMacRegistry(dt *dtNode) *regNode {
 				{"IOMFBDisplayExternal", vBool(false)},
 				{"IOMFBSupportsRotation", vBool(true)},
 				{"IOMFBNumLayers", vDict{
-					{"MaxNumLayers", vU32(1)},
-					{"FullFrameRequired", vBool(true)},
+					{"MaxNumLayers", vU32(2)},
+					{"FullFrameRequired", vBool(false)},
 				}},
+				{"IOMFBRGBMultiPlaneSupportKey", vBool(true)},
+				{"IOMFBRGBSupportsCursorOnSCLregionKey", vBool(true)},
 				{"IOFBTransform", vU32(0)},
 				{"IOMFBUUID", vStr(displayUUID)},
 				{"DisplayContainerID", vStr(displayUUID)},
@@ -539,6 +541,14 @@ var macCoreDaemons = map[string]bool{
 	"com.apple.iconservices.iconservicesd":     true,
 }
 
+
+
+
+
+
+
+
+
 var macDisabledDaemons = map[string]bool{
 	"com.apple.DumpPanic":                        true,
 	"com.apple.DumpPanicRecoveryOS":              true,
@@ -617,7 +627,6 @@ var macDisabledDaemons = map[string]bool{
 	"com.apple.suhelperd":                        true,
 	"com.apple.dasd":                             true,
 	"com.apple.coreduetd":                        true,
-	"com.apple.contextstored":                    true,
 	"com.apple.biomed":                           true,
 	"com.apple.ospredictiond":                    true,
 }
@@ -664,18 +673,10 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.siriknowledged":                               true,
 	"com.apple.sirittsd":                                     true,
 	"com.apple.SiriTTSTrainingAgent":                         true,
-	"com.apple.assistantd":                                   true,
-	"com.apple.assistant_service":                            true,
-	"com.apple.siriactionsd":                                 true,
 	"com.apple.intelligenceflowd":                            true,
-	"com.apple.intelligencecontextd":                         true,
-	"com.apple.intelligenceplatformd":                        true,
-	"com.apple.intelligencetasksd":                           true,
 	"com.apple.visualintelligenced":                          true,
 	"com.apple.callintelligenced":                            true,
-	"com.apple.GenerativeFunctions.agentstored":              true,
 	"com.apple.campo":                                        true,
-	"com.apple.generativeexperiencesd":                       true,
 	"com.apple.SoftwareUpdateNotificationManager":            true,
 	"com.apple.softwareupdate_notify_agent":                  true,
 	"com.apple.sharingd":                                     true,
@@ -749,7 +750,6 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.GameController.gamecontrolleragentd":          true,
 	"com.apple.spindump_agent":                               true,
 	"com.apple.symptomsd-diag.agent":                         true,
-	"com.apple.ContextStoreAgent":                            true,
 	"com.apple.accessibility.axassetsd":                      true,
 }
 
@@ -765,7 +765,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-4\n"
+const macLaunchdPruneVersion = "mac-5\n"
 
 func applyMacLaunchdPruning(root string) error {
 	oldMask := syscall.Umask(0)
@@ -1521,7 +1521,7 @@ func ensureMacFramebufferPrefs(root string) error {
 				dict = existing
 			}
 		}
-		dict["CAUseSWCursor"] = true
+		dict["CAUseSWCursor"] = false
 		dict["CAEnableDeepFramebuffer"] = false
 		dict["CADeviceUseCIF10"] = false
 		b, err := plist.Marshal(dict, plist.BinaryFormat)
@@ -1806,6 +1806,22 @@ func prepareMacOSData(root string) error {
 		return err
 	}
 	_ = os.Chmod(dockPlist, 0o600)
+
+	
+	
+	
+	
+	
+	for name, v := range map[string]map[string]any{
+		"com.apple.universalaccess.plist": {"reduceTransparency": true},
+		"com.apple.Accessibility.plist":   {"EnhancedBackgroundContrastEnabled": 1},
+	} {
+		p := filepath.Join(prefsDir, name)
+		if err := writePlistIfMissing(p, v); err != nil {
+			return err
+		}
+		_ = os.Chmod(p, 0o600)
+	}
 
 	ffDir := filepath.Join(root, "Library/Preferences/FeatureFlags/Domain")
 	if err := writeXMLPlist(filepath.Join(ffDir, "MenuBar.plist"), map[string]any{

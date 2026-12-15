@@ -35,7 +35,8 @@ func TestApplyLocale(t *testing.T) {
 	}
 	want := localeSettings{Locale: "en_US", Languages: []string{"en-US", "de-DE"}, Hour24: "yes", Dark: "yes",
 		TextSize: "UICTContentSizeCategoryXL", ReduceMotion: "yes", BoldText: "no",
-		Keyboards: []string{"en_US", "de_DE"}}
+		
+		Keyboards: []string{"en_US", "de_DE", "de_DE"}}
 	if err := applyLocale(root, want); err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+
+
+
+
+
 #include <pthread.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -42,13 +47,18 @@ void logf(const char* fmt, ...) {
   abort();
 }
 
+
 namespace vm {
 int map_anon(uint64_t*, uint64_t, uint64_t, uint32_t, int) { return 1; }
 int protect(uint64_t, uint64_t, int) { return 0; }
 int deallocate(uint64_t, uint64_t) { return 0; }
 bool write_held(uint64_t) { return false; }
 uint64_t mapped_bytes() { return 0; }
-}
+int reclaim_allocate(uint32_t, uint32_t, uint64_t*, uint64_t*) { return 4; }
+int reclaim_flush(uint32_t, uint64_t*) { return 4; }
+int reclaim_resize(uint32_t, uint64_t*) { return 4; }
+int reclaim_query(uint64_t*, uint64_t*) { return 4; }
+}  
 
 namespace ipc {
 int current_task() { return 0; }
@@ -71,9 +81,15 @@ int port_get_context(uint32_t, uint64_t*) { return 4; }
 int port_set_context(uint32_t, uint64_t) { return 0; }
 mig::Kobj kobject_of(uint32_t, uint64_t*) { return mig::Kobj::kNone; }
 uint32_t kobject_port(mig::Kobj, uint64_t) { return 0; }
+static uint32_t owned_thread;
+uint64_t kobject_key(uint32_t name, mig::Kobj kind) {
+  return name && name == owned_thread && kind == mig::Kobj::kThread ? 1 : 0;
+}
 void processor_set_counts(uint32_t& tasks, uint32_t& threads) { tasks = 1; threads = 1; }
 bool port_space_basic_info(int, uint32_t& table_size, uint32_t& inuse) { table_size = 0; inuse = 0; return false; }
-}
+void set_reclaim_buffer(uint64_t, uint64_t) {}
+bool get_reclaim_buffer(int, uint64_t*, uint64_t*) { return false; }
+}  
 
 namespace proc {
 int32_t self_pid() { return getpid(); }
@@ -89,7 +105,7 @@ int task_suspend_resume(int, bool) { return 0; }
 bool crash_report(int, int, uint64_t, uint64_t, uint64_t, uint64_t) { return false; }
 int darwin_signal_to_linux(int s) { return s; }
 void note_exit(int) {}
-}
+}  
 
 namespace memobj {
 int make_entry(uint64_t*, uint64_t, uint32_t, uint32_t, uint32_t*) { return 4; }
@@ -102,19 +118,19 @@ Ledger ledger_of(uint64_t) { return Ledger::kNone; }
 int logical_prot(uint64_t, int p) { return p; }
 bool cow_fault(uint64_t) { return false; }
 bool region(uint64_t, Region*) { return false; }
-}
+}  
 
 namespace identity {
 bool ios() { return true; }
-}
+}  
 
 namespace iokit {
 bool serve(mig::Kobj, const mig::Request&, mig::ReplySpec&) { return false; }
-}
+}  
 
 namespace kevent {
 void dump_state() {}
-}
+}  
 
 namespace trap {
 void dispatch(Ctx&, int) {}
@@ -122,27 +138,27 @@ int translate_signal(int s) { return s; }
 bool deliver_signal(int, const siginfo_t*, ucontext_t*) { return false; }
 int32_t audit_auid_of(int32_t) { return -1; }
 bool entitlement(const char*, const char*, char*, size_t) { return false; }
-}
+}  
 
 namespace loader {
 struct CrashInfo { uint64_t addr; const char* name; };
 int crash_infos(CrashInfo*, int) { return 0; }
 bool image_at(uint64_t, char*, size_t, uint64_t*) { return false; }
-}
+}  
 
 namespace isa {
 bool emulate(ucontext_t*, uint32_t) { return false; }
-}
+}  
 
 namespace isa_compat {
 void note_copy(uint64_t, uint64_t, uint64_t) {}
-}
+}  
 
 namespace commpage {
 uint64_t absolute_time() { return 0; }
-}
+}  
 
-}
+}  
 
 using namespace idroid;
 
@@ -233,6 +249,7 @@ int main() {
   self->tsd = kSelfTsd;
   __atomic_store_n(&self->thread_port, kSelfPort, __ATOMIC_RELEASE);
 
+  
   ReplyView r1{};
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 3, 10, 8, &r1), "self basic reply parsed");
   check(r1.id == kMigThreadInfo + 100, "self basic reply id");
@@ -243,6 +260,7 @@ int main() {
   check(b1[2] >= 0 && b1[3] >= 0 && b1[3] < 1000000, "self basic system_time range");
   check(b1[5] == 1 && b1[6] == 1 && b1[8] == 0, "self basic policy=TIMESHARE state=RUNNING susp=0");
 
+  
   volatile uint64_t sink = 0;
   for (uint64_t i = 0; i < 2000000; ++i) sink = sink + i;
   (void)sink;
@@ -258,6 +276,7 @@ int main() {
                 static_cast<uint64_t>(b2[2]) * 1000000ull + static_cast<uint64_t>(b2[3]);
   check(t2 >= t1, "self basic CPU time monotonic");
 
+  
   ReplyView rid{};
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 4, 6, 8, &rid), "self identifier parsed");
   check(rid.ret == kKernSuccess && rid.count == 6, "self identifier KERN_SUCCESS count 6");
@@ -272,6 +291,7 @@ int main() {
   check(rid_big.ret == kKernSuccess && rid_big.count == 32,
         "self identifier oversized count preserved (matches XNU)");
 
+  
   ReplyView rext{};
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 5, 28, 8, &rext), "self extended parsed");
   check(rext.ret == kKernSuccess && rext.count == 28, "self extended KERN_SUCCESS count 28");
@@ -285,6 +305,7 @@ int main() {
         "self extended policy/state/pri");
   check(strcmp(reinterpret_cast<const char*>(eb + 48), "twoyi-test") == 0, "self extended name");
 
+  
   PeerState peer{};
   pthread_t pt{};
   int prc = create_host_thread(&pt, nullptr, peer_main, &peer);
@@ -300,6 +321,16 @@ int main() {
   check(pbi[0] >= 0 && pbi[1] >= 0 && pbi[1] < 1000000 && pbi[2] >= 0 && pbi[3] >= 0 && pbi[3] < 1000000,
         "peer basic CPU time range");
   check(pbi[5] == 1 && (pbi[6] == 1 || pbi[6] == 3) && pbi[8] == 0, "peer basic running/waiting");
+
+  ReplyView sched{};
+  check(call_thread_info(PeerState::kPort, mig::Kobj::kThread, 10, 5, 8, &sched) &&
+        sched.ret == kKernInvalidArgument, "timeshare requires a live local send right");
+  ipc::owned_thread = PeerState::kPort;
+  check(call_thread_info(PeerState::kPort, mig::Kobj::kThread, 10, 32, 8, &sched) &&
+        sched.ret == kKernSuccess && sched.count == 5 && sched.words[0] == 63 && sched.words[1] == 31 &&
+        sched.words[2] == 31 && !sched.words[3] && sched.words[4] == ~0u, "peer timeshare defaults");
+  check(call_thread_info(PeerState::kPort, mig::Kobj::kThread, 10, 4, 8, &sched) &&
+        sched.ret == kKernInvalidArgument, "timeshare short count rejected");
 
   ReplyView pidr{};
   check(call_thread_info(PeerState::kPort, mig::Kobj::kThread, 4, 6, 8, &pidr), "peer identifier parsed");
@@ -319,6 +350,8 @@ int main() {
   check(pext_ns[0] + pext_ns[1] >= pt1 * 1000ull, "peer extended CPU time in nanoseconds >= basic");
   check(strcmp(reinterpret_cast<const char*>(pext.words) + 48, "peer ) worker") == 0, "peer extended name");
 
+  
+  
   struct rlimit orig_nofile{};
   if (getrlimit(RLIMIT_NOFILE, &orig_nofile) == 0) {
     struct rlimit zero_nofile = orig_nofile;
@@ -331,6 +364,7 @@ int main() {
     }
   }
 
+  
   ThreadHost* pth = peer.th.load(std::memory_order_acquire);
   __atomic_store_n(&pth->suspend_count, 1, __ATOMIC_SEQ_CST);
   ReplyView psusp{};
@@ -346,7 +380,10 @@ int main() {
   ReplyView pgone{};
   check(call_thread_info(PeerState::kPort, mig::Kobj::kThread, 3, 10, 8, &pgone), "retired peer reply parsed");
   check(pgone.ret == kKernInvalidArgument, "retired peer returns KERN_INVALID_ARGUMENT");
+  check(call_thread_info(PeerState::kPort, mig::Kobj::kThread, 10, 5, 8, &sched) &&
+        sched.ret == kKernInvalidArgument, "retired peer timeshare rejected");
 
+  
   ReplyView err{};
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 3, 9, 8, &err) && err.ret == kKernInvalidArgument,
         "basic short count rejected");

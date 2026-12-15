@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+
+
+
+
+
+
+
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -12,6 +20,7 @@
 
 #include "../../kernel/bsd_fd.h"
 #include "../../kernel/darwin.h"
+#include "../../kernel/download.h"
 
 namespace idroid {
 uint32_t g_log_mask = 0;
@@ -30,7 +39,7 @@ void logf(const char* fmt, ...) {
   fputc(10, stderr);
   abort();
 }
-}
+}  
 
 using namespace idroid;
 
@@ -44,6 +53,7 @@ static void check(bool ok, const char* what) {
     printf("ok %s\n", what);
   }
 }
+
 
 struct Entry {
   uint64_t ino, seekoff;
@@ -63,10 +73,51 @@ static Entry entry(const uint8_t* p) {
   return e;
 }
 
+
 static int64_t getdents(int fd, uint8_t* buf, size_t cap, int64_t* base, int* err) {
   *base = -1;
   *err = 0;
   return bsd_fd::getdirentries64(fd, buf, cap, base, err);
+}
+
+
+static void download_snapshot(const char* root) {
+  const char* web = "/com.apple.WebKit.Networking";
+  const char* importer = "/com.apple.DocumentManagerCore.Downloads";
+  const char* src = "/Library/Safari/Downloads/id/file";
+  int flags = O_WRONLY | O_CREAT | O_EXCL;
+  check(download::writer(web, src, flags) && download::importing(importer, src), "Safari handoff");
+  check(!download::writer(web, src, O_WRONLY) && !download::writer(importer, src, flags) &&
+        !download::writer(web, "/Downloads/file", flags) &&
+        !download::importing(web, src) && !download::importing(importer, "/Downloads/file"),
+        "ordinary opens and clones stay independent");
+
+  char file[600];
+  snprintf(file, sizeof file, "%s/staging", root);
+  int out = open(file, flags, 0600);
+  int in = open(file, O_RDONLY);
+  check(flock(in, LOCK_SH | LOCK_NB) == 0 && download::lock_writer(out, file) == EWOULDBLOCK,
+        "writer reports lock contention");
+  int retry = open(file, flags, 0600);
+  check(retry >= 0, "exclusive creation can retry after a failed lock");
+  check(download::lock_writer(out, file) == EWOULDBLOCK && access(file, F_OK) == 0,
+        "a replacement at the staging name survives cleanup");
+  close(out);
+  close(in);
+  out = retry;
+  in = open(file, O_RDONLY);
+  check(download::lock_writer(out, file) == 0, "lock the new staging file");
+  unlink(file);
+  struct stat st{};
+  check(write(out, "a", 1) == 1 &&
+        fstat(in, &st) == 0 && st.st_size == 1, "first block in staging");
+  int tail = dup(out);
+  close(out);
+  check(download::snapshot(in, st) == ETIMEDOUT, "no snapshot while a writer is still open");
+  check(write(tail, "b", 1) == 1, "append last block");
+  close(tail);
+  check(download::snapshot(in, st) == 0 && st.st_size == 2, "snapshot includes last block after close");
+  close(in);
 }
 
 int main() {
@@ -95,6 +146,7 @@ int main() {
     return 2;
   }
 
+  
   uint8_t buf[4096] = {}, buf2[4096] = {};
   int64_t base = -1;
   int e = 0;
@@ -103,6 +155,8 @@ int main() {
   check(e == 0, "the first block has no error");
   check(base == 0, "basep of the first block is 0");
 
+  
+  
   bool names_seen[3] = {};
   bool records_ok = true;
   for (int64_t i = 0; i < n;) {
@@ -126,6 +180,8 @@ int main() {
   check(records_ok, "the records are Darwin's dirent");
   check(names_seen[0] && names_seen[1] && names_seen[2], "the files are in the block");
 
+  
+  
   check(lseek(fd, base, SEEK_SET) == base, "seek to basep");
   int64_t base2 = -1;
   int64_t n2 = getdents(fd, buf2, sizeof buf2, &base2, &e);
@@ -134,6 +190,11 @@ int main() {
         "the block from basep is the same");
   check(base2 == base, "the block from basep starts at basep");
 
+  
+  
+  
+  
+  
   {
     size_t at = 0;
     bsd_fd::Listed e;
@@ -143,8 +204,10 @@ int main() {
     bool bounded = true;
     while (bsd_fd::listed_at(buf2, static_cast<size_t>(n2), &at, &e)) {
       ++seen;
+      
       if (e.namlen == 0 || e.namlen >= 255) bounded = false;
       if (bsd_fd::listed_is_dot(e)) {
+        
         if (e.namlen == 1) dot = true;
         else if (e.namlen == 2) dotdot = true;
         continue;
@@ -162,6 +225,8 @@ int main() {
           "a record past the block's end is not read");
   }
 
+  
+  
   check(lseek(fd, 0, SEEK_SET) == 0, "rewind");
   uint8_t small[64] = {};
   int64_t sbase = -1;
@@ -180,17 +245,93 @@ int main() {
   check(rn == nn && rn > 0 && memcmp(buf, buf2, static_cast<size_t>(rn)) == 0,
         "the next block is at its basep");
 
+  
   int64_t badbase = -1;
   int64_t bad = getdents(-1, buf, sizeof buf, &badbase, &e);
   check(bad == -1 && e == darwin::EBADF_, "a bad descriptor is EBADF");
   check(badbase == -1, "basep is not written on error");
 
+  
+  
+  
+  {
+    char short_dir[512];
+    snprintf(short_dir, sizeof short_dir, "%s/shortbuf.XXXXXX", tmp);
+    if (!mkdtemp(short_dir)) {
+      perror("mkdtemp short_dir");
+      return 2;
+    }
+    char dp[600];
+    snprintf(dp, sizeof dp, "%s/dddd", short_dir);
+    int f = open(dp, O_CREAT | O_WRONLY, 0644);
+    if (f < 0) {
+      perror("open dddd");
+      return 2;
+    }
+    close(f);
+    int dfd = open(short_dir, O_RDONLY | O_DIRECTORY);
+    if (dfd < 0) {
+      perror("open short_dir");
+      return 2;
+    }
+    uint8_t tiny[24] = {};
+    int64_t tb = -1;
+    int te = 0;
+    int64_t tn = 0;
+    off_t before_fail = 0;
+    for (int step = 0; step < 16; ++step) {
+      before_fail = lseek(dfd, 0, SEEK_CUR);
+      tn = getdents(dfd, tiny, sizeof tiny, &tb, &te);
+      if (tn <= 0) break;
+    }
+    check(tn == -1 && te == darwin::EINVAL_ && tb == -1,
+          "buffer smaller than next Darwin dirent returns EINVAL instead of EOF");
+    check(lseek(dfd, 0, SEEK_CUR) == before_fail,
+          "failing short-buffer getdirentries64 preserves directory offset");
+    bool saw_dddd = false;
+    while (true) {
+      int64_t rb = -1;
+      int re = 0;
+      int64_t rn = getdents(dfd, buf, sizeof buf, &rb, &re);
+      check(rn >= 0 && re == 0, "subsequent full-buffer read after EINVAL succeeds");
+      if (rn <= 0) break;
+      for (int64_t k = 0; k < rn;) {
+        Entry en = entry(buf + k);
+        if (!strcmp(en.name, "dddd")) saw_dddd = true;
+        k += en.reclen;
+      }
+    }
+    check(saw_dddd, "entry skipped by short buffer is still read afterwards");
+
+    
+    check(lseek(dfd, 0, SEEK_SET) == 0, "rewind short_dir");
+    memset(buf, 0xaa, sizeof buf);
+    int64_t pb = -1;
+    int pe = 0;
+    int64_t pn = getdents(dfd, buf, sizeof buf, &pb, &pe);
+    bool pad_zero = pn > 0 && pe == 0;
+    for (int64_t k = 0; k < pn && pad_zero;) {
+      Entry en = entry(buf + k);
+      for (uint16_t z = static_cast<uint16_t>(21 + en.namlen + 1); z < en.reclen; ++z) {
+        if (buf[k + z] != 0) pad_zero = false;
+      }
+      k += en.reclen;
+    }
+    check(pad_zero, "trailing alignment padding bytes in packed dirents are zeroed");
+
+    close(dfd);
+    unlink(dp);
+    rmdir(short_dir);
+  }
+
+  
   close(fd);
   for (const char* name : names) {
     char p[600];
     snprintf(p, sizeof p, "%s/%s", root, name);
     unlink(p);
   }
+  download_snapshot(root);
   rmdir(root);
 
   if (failures) {

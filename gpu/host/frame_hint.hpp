@@ -28,6 +28,7 @@ class FrameHint {
   using MakeDuration = void* (*)();
   using SetDuration = void (*)(void*, int64_t);
   using ReportDuration = int (*)(void*, void*);
+  using NotifyWorkloadIncrease = int (*)(void* session, bool cpu, bool gpu, const char* debug_name);
 
  public:
   enum class ThreadKind { kWindow, kFrame, kHost, kLibrary };
@@ -47,6 +48,7 @@ class FrameHint {
     void (*release_duration)(void*) = nullptr;
     SetDuration set_start = nullptr, set_total = nullptr, set_cpu = nullptr, set_gpu = nullptr;
     ReportDuration report_duration = nullptr;
+    NotifyWorkloadIncrease notify_workload_increase = nullptr;
   };
 
   explicit FrameHint(void (*say)(const char* fmt, ...)) : say_(say) { defaults(); }
@@ -69,8 +71,11 @@ class FrameHint {
     if (effective_target != target_ns_ && seams_.update_target(session_, effective_target) == 0)
       target_ns_ = effective_target;
     int64_t reported_ns = actual_ns;
-    if (last_report_at_ >= 0 && now - last_report_at_ > kIdleGapNs)
+    if (last_report_at_ >= 0 && now - last_report_at_ > kIdleGapNs) {
       reported_ns = std::max(actual_ns, effective_target * 2);
+      if (seams_.notify_workload_increase)
+        seams_.notify_workload_increase(session_, true, true, "idroid-resume");
+    }
     last_report_at_ = now;
     if (reported_ns != actual_ns || start_ns <= 0 || start_ns > now - actual_ns ||
         cpu_ns <= 0 || gpu_ns <= 0 || cpu_ns > actual_ns || gpu_ns > actual_ns ||
@@ -159,6 +164,8 @@ class FrameHint {
     seams_.report_duration = reinterpret_cast<ReportDuration>(dlsym(lib, "APerformanceHint_reportActualWorkDuration2"));
     seams_.max_threads =
         reinterpret_cast<MaxThreads>(dlsym(lib, "APerformanceHint_getMaxGraphicsPipelineThreadsCount"));
+    seams_.notify_workload_increase = reinterpret_cast<NotifyWorkloadIncrease>(
+        dlsym(lib, "APerformanceHint_notifyWorkloadIncrease"));
     if (!get_manager || !seams_.create || !seams_.update_target || !seams_.report || !seams_.close) {
       say_("the frame hint: this Android has no performance hints");
       return false;

@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+
+
+
+
+
+
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -46,14 +55,14 @@ int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*fn)(voi
 }
 namespace battery {
 void report(const Report&) {}
-}
+}  
 namespace wifi {
 void report(const Report&) {}
-}
+}  
 namespace sensors {
 void report_location(const Report&) {}
-}
-}
+}  
+}  
 
 using namespace idroid;
 
@@ -113,6 +122,9 @@ static bool read_status(int fd, torch::Status* out, int timeout_ms = 1000) {
   return r == static_cast<ssize_t>(sizeof *out);
 }
 
+
+
+
 static void test_status_capability_across_disconnect() {
   int ro = torch::open_device(O_RDONLY, true, true);
   check(ro >= 0, "open O_RDONLY for capability test");
@@ -121,6 +133,7 @@ static void test_status_capability_across_disconnect() {
             st.max_strength == 0 && st.level == 0.0f,
         "initial status with disabled bridge has neither kFlagBridgeEnabled nor kFlagKnown");
 
+  
   torch::set_bridge_enabled();
   check(read_status(ro, &st) && st.magic == torch::kStatusMagic &&
             st.flags == torch::kFlagBridgeEnabled && st.max_strength == 0 && st.level == 0.0f,
@@ -137,6 +150,7 @@ static void test_status_capability_across_disconnect() {
   s.client = client_pair[0];
   s.self_host_pid = static_cast<int32_t>(getpid());
 
+  
   torch::Status flash_on{torch::kStatusMagic,
                          torch::kFlagKnown | torch::kFlagHasFlash | torch::kFlagAvailable |
                              torch::kFlagOn,
@@ -150,6 +164,8 @@ static void test_status_capability_across_disconnect() {
             st.max_strength == 21 && std::fabs(st.level - 0.5f) < 0.01f,
         "guest sees flash ON status with kFlagBridgeEnabled and kFlagKnown");
 
+  
+  
   close(client_pair[1]);
   check(s.handle_poll(0, 0, POLLHUP, 0, s.client, -1, 0), "handle_poll client disconnect");
   check(read_status(ro, &st) &&
@@ -157,6 +173,7 @@ static void test_status_capability_across_disconnect() {
             st.max_strength == 21 && st.level == 0.0f,
         "disconnect preserves flash capability while clearing availability and ON");
 
+  
   int pair2[2] = {-1, -1};
   check(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair2) == 0,
         "flashless test socketpair");
@@ -178,6 +195,8 @@ static void test_status_capability_across_disconnect() {
   close(wake);
   close(ro);
 }
+
+
 
 static void test_simultaneous_owner_exit_and_new_on() {
   int probe = pidfd::open(getpid());
@@ -248,23 +267,28 @@ static void test_simultaneous_owner_exit_and_new_on() {
         "client received A ON");
   check(s.owner_pidfd >= 0 && s.watched_pid == pid_a, "watching owner A pidfd");
 
+  
   const int polled_client = s.client;
   const int polled_owner_pidfd = s.owner_pidfd;
   const int32_t polled_owner_pid = s.watched_pid;
 
+  
   kill(pid_a, SIGKILL);
   pollfd apfd = {polled_owner_pidfd, POLLIN, 0};
   check(poll(&apfd, 1, 2000) > 0 && (apfd.revents & POLLIN), "A pidfd signaled");
 
+  
   char go = 1;
   check(write(go_b[1], &go, 1) == 1, "signal B");
   check(wait_desired(torch::kRequestOn, pid_b, 0.8f), "B ON recorded");
   uint64_t one = 1;
   check(write(wake, &one, sizeof one) == sizeof one, "write wake");
 
+  
   check(s.handle_poll(0, POLLIN, 0, POLLIN, polled_client, polled_owner_pidfd, polled_owner_pid),
         "handle_poll simultaneous exit + ON");
 
+  
   check(recv_request(client_pair[1], &r) && r.magic == torch::kRequestMagic &&
             r.on == torch::kRequestOn && std::fabs(r.level - 0.8f) < 0.01f,
         "client received B ON");
@@ -273,6 +297,7 @@ static void test_simultaneous_owner_exit_and_new_on() {
   check(s.watched_pid == pid_b && s.owner_pidfd >= 0, "now watching owner B pidfd");
   check(wait_desired(torch::kRequestOn, pid_b, 0.8f, 50), "B remains active owner");
 
+  
   const int b_pidfd = s.owner_pidfd;
   const int32_t b_watched = s.watched_pid;
   kill(pid_b, SIGKILL);
@@ -292,6 +317,9 @@ static void test_simultaneous_owner_exit_and_new_on() {
   waitpid(pid_a, nullptr, 0);
   waitpid(pid_b, nullptr, 0);
 }
+
+
+
 
 static void test_owner_watch_without_pidfd() {
   torch::request(false, 0.0f);
@@ -332,6 +360,7 @@ static void test_owner_watch_without_pidfd() {
   check(s.sync_owner_watch(torch::kRequestOn, pid_a), "fallback keeps live owner A");
   check(wait_desired(torch::kRequestOn, pid_a, 0.45f, 50), "fallback A remains active while live");
 
+  
   kill(pid_a, SIGKILL);
   waitpid(pid_a, nullptr, 0);
   check(wait_desired(torch::kRequestOn, pid_a, 0.45f, 50),
@@ -346,6 +375,8 @@ static void test_owner_watch_without_pidfd() {
   close(client_pair[1]);
   close(hold_a[1]);
 }
+
+
 
 static void test_inherited_descriptor_writes() {
   torch::request(false, 0.0f);
@@ -369,6 +400,7 @@ static void test_inherited_descriptor_writes() {
     if (own < 0 || torch::is_inherited_writable(own)) _exit(33);
     close(own);
 
+    
     torch::Request on_req{torch::kRequestMagic, torch::kRequestOn, 0.7f};
     if (write(rw, &on_req, sizeof on_req) != static_cast<ssize_t>(sizeof on_req)) _exit(34);
     _exit(0);
@@ -383,6 +415,7 @@ static void test_inherited_descriptor_writes() {
   check(torch::desired(&op, nullptr, &gen, &owner) && op == torch::kRequestOff && owner == 0,
         "child direct write on inherited O_RDWR did not claim parent ownership");
 
+  
   torch::Request p_on{torch::kRequestMagic, torch::kRequestOn, 0.6f};
   check(write(rw, &p_on, sizeof p_on) == static_cast<ssize_t>(sizeof p_on), "parent write ON");
   check(wait_desired(torch::kRequestOn, static_cast<int32_t>(getpid()), 0.6f), "parent ON accepted");
@@ -390,6 +423,7 @@ static void test_inherited_descriptor_writes() {
   close(wo);
   check(wait_desired(torch::kRequestRelease, 0, 0.0f), "parent close released ON");
 }
+
 
 static void test_wronly_packet_mode() {
   int wo = torch::open_device(O_WRONLY, true, false);
@@ -421,6 +455,172 @@ static void test_wronly_packet_mode() {
   check(wait_desired(torch::kRequestRelease, 0, 0.0f), "O_WRONLY close released ON");
 }
 
+static uint64_t monotonic_ms() {
+  struct timespec ts {};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<uint64_t>(ts.tv_sec) * 1000 + static_cast<uint64_t>(ts.tv_nsec) / 1000000;
+}
+
+static int pick_loopback_port() {
+  int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return -1;
+  sockaddr_in sa{};
+  sa.sin_family = AF_INET;
+  sa.sin_port = 0;
+  sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t len = sizeof sa;
+  int port = -1;
+  if (bind(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0 &&
+      getsockname(fd, reinterpret_cast<sockaddr*>(&sa), &len) == 0) {
+    port = ntohs(sa.sin_port);
+  }
+  close(fd);
+  return port;
+}
+
+static int connect_loopback(int port) {
+  for (int i = 0; i < 100; ++i) {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(static_cast<uint16_t>(port));
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0) return fd;
+    close(fd);
+    usleep(10000);
+  }
+  return -1;
+}
+
+static bool recv_exact_timeout(int fd, void* out, size_t n, int timeout_ms) {
+  uint8_t* p = static_cast<uint8_t*>(out);
+  size_t have = 0;
+  while (have < n) {
+    pollfd pfd = {fd, POLLIN, 0};
+    if (poll(&pfd, 1, timeout_ms) <= 0) return false;
+    ssize_t r = recv(fd, p + have, n - have, 0);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) return false;
+    have += static_cast<size_t>(r);
+  }
+  return true;
+}
+
+static pthread_mutex_t g_scan_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t g_scan_bgra[4 * 4 * 4] = {};
+static uint8_t g_scan_seq = 1;
+
+static bool test_lock_scanout(hostlink::Picture* pic) {
+  pthread_mutex_lock(&g_scan_lock);
+  g_scan_bgra[0] = ++g_scan_seq;
+  pic->pixels = g_scan_bgra;
+  pic->width = 4;
+  pic->height = 4;
+  pic->bytes_per_row = 16;
+  pic->rgba16f = false;
+  return true;
+}
+
+static void test_unlock_scanout() { pthread_mutex_unlock(&g_scan_lock); }
+
+
+
+static void test_panel_cursor_protocol() {
+  int port = pick_loopback_port();
+  check(port > 0, "ephemeral panel port picked");
+  if (port <= 0) return;
+
+  hostlink::g_port = port;
+  hostlink::set_scanout(test_lock_scanout, test_unlock_scanout);
+  const uint8_t c_rgba[16] = {0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0x80,
+                              0x70, 0x80, 0x90, 0xff, 0xa0, 0xb0, 0xc0, 0x40};
+  hostlink::cursor_image(2, 2, c_rgba);
+  hostlink::cursor_pos(10, 20, 2, 2, 1920, 1080, true);
+
+  
+  int fd_a = connect_loopback(port);
+  check(fd_a >= 0, "Client A connected to hostlink");
+  if (fd_a >= 0) {
+    uint32_t hdr[4] = {};
+    check(recv_exact_timeout(fd_a, hdr, sizeof hdr, 1000) && hdr[0] == 0x57504449u,
+          "Client A received IDPW");
+    check(recv_exact_timeout(fd_a, hdr, sizeof hdr, 1000) && hdr[0] == 0x42464449u,
+          "Client A received IDFB instead of cursor");
+    uint8_t fbuf[4 * 4 * 4] = {};
+    check(recv_exact_timeout(fd_a, fbuf, sizeof fbuf, 1000), "Client A read full IDFB payload");
+    hostlink::cursor_pos(11, 22, 2, 2, 1920, 1080, true);
+    pollfd pfd = {fd_a, POLLIN, 0};
+    check(poll(&pfd, 1, 60) == 0, "Client A without IDCU never receives IDCB/IDCP");
+    close(fd_a);
+  }
+
+  
+  int fd_b = connect_loopback(port);
+  check(fd_b >= 0, "Client B connected to hostlink");
+  if (fd_b >= 0) {
+    uint32_t opt_in[5] = {0x55434449u, 1u, 0u, 0u, 0u};
+    check(send(fd_b, opt_in, sizeof opt_in, 0) == static_cast<ssize_t>(sizeof opt_in),
+          "Client B sent IDCU opt-in");
+    bool saw_pw = false, saw_cb = false, saw_cp = false;
+    for (int i = 0; i < 6 && !(saw_pw && saw_cb && saw_cp); ++i) {
+      uint32_t hdr[4] = {};
+      if (!recv_exact_timeout(fd_b, hdr, sizeof hdr, 1000)) break;
+      if (hdr[0] == 0x57504449u) {
+        saw_pw = true;
+      } else if (hdr[0] == 0x42434449u) {
+        check(hdr[1] == 2 && hdr[2] == 2, "IDCB 2x2 dimensions");
+        uint8_t got_rgba[16] = {};
+        check(recv_exact_timeout(fd_b, got_rgba, sizeof got_rgba, 1000) &&
+                  memcmp(got_rgba, c_rgba, sizeof c_rgba) == 0,
+              "IDCB payload matches");
+        saw_cb = true;
+      } else if (hdr[0] == 0x50434449u) {
+        int16_t x = static_cast<int16_t>(hdr[1] & 0xFFFFu);
+        int16_t y = static_cast<int16_t>((hdr[1] >> 16) & 0xFFFFu);
+        check(x == 11 && y == 22 && (hdr[3] & 0x80000000u) != 0, "IDCP coords & visible");
+        saw_cp = true;
+      } else if (hdr[0] == 0x42464449u) {
+        uint8_t fbuf[4 * 4 * 4] = {};
+        check(recv_exact_timeout(fd_b, fbuf, sizeof fbuf, 1000), "Client B drained IDFB");
+      } else {
+        check(false, "unexpected packet magic on Client B");
+        break;
+      }
+    }
+    check(saw_pw && saw_cb && saw_cp, "Client B received IDPW, IDCB, and IDCP");
+
+    
+    hostlink::changed();
+    bool got_frame = false;
+    for (int i = 0; i < 4; ++i) {
+      uint32_t hdr[4] = {};
+      if (!recv_exact_timeout(fd_b, hdr, sizeof hdr, 1000)) break;
+      if (hdr[0] == 0x42464449u) {
+        uint8_t fbuf[4 * 4 * 4] = {};
+        got_frame = recv_exact_timeout(fd_b, fbuf, sizeof fbuf, 1000);
+        break;
+      }
+    }
+    check(got_frame, "Client B synced on IDFB before cooldown wake test");
+
+    hostlink::changed();
+    usleep(3000);
+    const uint64_t t0 = monotonic_ms();
+    hostlink::cursor_pos(42, 84, 2, 2, 1920, 1080, true);
+    uint32_t hdr[4] = {};
+    check(recv_exact_timeout(fd_b, hdr, sizeof hdr, 500) && hdr[0] == 0x50434449u,
+          "Client B woke out of scanout timedwait with IDCP before IDFB");
+    const uint64_t elapsed = monotonic_ms() - t0;
+    int16_t wx = static_cast<int16_t>(hdr[1] & 0xFFFFu);
+    int16_t wy = static_cast<int16_t>((hdr[1] >> 16) & 0xFFFFu);
+    check(wx == 42 && wy == 84 && elapsed < 25, "IDCP woke immediately during scanout gap");
+    close(fd_b);
+  }
+
+  hostlink::set_scanout(nullptr, nullptr);
+}
+
 int main() {
   shm::init();
   torch::init();
@@ -429,6 +629,7 @@ int main() {
   test_owner_watch_without_pidfd();
   test_inherited_descriptor_writes();
   test_wronly_packet_mode();
+  test_panel_cursor_protocol();
   if (failures != 0) {
     fprintf(stderr, "%d torchtest failure(s)\n", failures);
     return 1;

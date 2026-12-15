@@ -18,6 +18,7 @@ struct GuestRegs {
 
 struct Registration {
   uint64_t thread_start, wqthread, pthread_size;
+  uint64_t dispatchqueue_offset;
   uint32_t tsd_offset;
   uint32_t mach_thread_self_offset;  
 };

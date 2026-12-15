@@ -1253,7 +1253,10 @@ static inline enum AdhocEntsPrep adhoc_prepare_resign_entitlements(
   if (has_der && (!adhoc_plist_parse_der(der_p, der_n, &der_dict) || adhoc_plist_has_keychain(der_dict))) {
     goto done;
   }
-  if (has_xml && (!adhoc_plist_parse_xml(xml_p, xml_n, &xml_dict) || adhoc_plist_has_keychain(xml_dict))) {
+  
+  
+  if (has_xml && (!adhoc_plist_parse_xml(xml_p, xml_n, &xml_dict) ||
+                  (has_der && adhoc_plist_has_keychain(xml_dict)))) {
     goto done;
   }
 

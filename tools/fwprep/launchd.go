@@ -416,7 +416,23 @@ func pruneLaunchdCache(root string) error {
 			return fmt.Errorf("read launchd.plist.orig: %w", err)
 		}
 		if _, err := plist.Unmarshal(raw, &doc); err != nil {
-			return fmt.Errorf("unmarshal launchd.plist: %w", err)
+
+
+
+
+			if cacheErr != nil {
+				return fmt.Errorf("unmarshal launchd.plist.orig: %w", err)
+			}
+			doc = nil
+			if raw, err = os.ReadFile(cachePath); err != nil {
+				return fmt.Errorf("read launchd.plist: %w", err)
+			}
+			if _, err := plist.Unmarshal(raw, &doc); err != nil {
+				return fmt.Errorf("unmarshal launchd.plist: %w", err)
+			}
+			if err := writeFileAtomic(origPath, raw); err != nil {
+				return fmt.Errorf("backup launchd.plist: %w", err)
+			}
 		}
 	} else if os.IsNotExist(origErr) {
 		if cacheErr != nil {

@@ -6,6 +6,10 @@ cd "$(dirname "$0")/.."
 
 sh tests/host/triagelogtest.sh
 
+if command -v go >/dev/null 2>&1; then
+  (cd tools/fwprep && go test ./...)
+fi
+
 
 
 

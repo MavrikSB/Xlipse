@@ -242,6 +242,12 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 			"RunAtLoad": true, "KeepAlive": true, "LaunchEvents": map[string]any{}}
 		overrides[label] = true
 	}
+	alertDaemons := []string{"com.apple.remindd", "com.apple.mobiletimerd"}
+	for _, label := range alertDaemons {
+		original[jobKey(label)] = map[string]any{
+			"Label": label, "MachServices": map[string]any{label + ".example": true},
+			"RunAtLoad": true, "KeepAlive": true, "LaunchEvents": map[string]any{}}
+	}
 	const fairplay = "com.apple.fairplayd.A2"
 	original[jobKey(fairplay)] = map[string]any{
 		"Label": fairplay, "MachServices": map[string]any{"com.apple.fairplayd.versioned": true}}
@@ -299,6 +305,13 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 		want := map[string]any{"Label": label, "MachServices": map[string]any{label + ".example": true}}
 		if got := jobs[jobKey(label)]; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s job = %#v, want its Mach services only on demand", label, got)
+		}
+	}
+	for _, label := range alertDaemons {
+		want := map[string]any{"Label": label, "MachServices": map[string]any{label + ".example": true},
+			"RunAtLoad": true}
+		if got := jobs[jobKey(label)]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s job = %#v, want its RunAtLoad and Mach services, no KeepAlive or LaunchEvents", label, got)
 		}
 	}
 	if jobs[installerJobKey] == nil {
@@ -2463,5 +2476,29 @@ func TestPruneMacSystemLibraryTreeState(t *testing.T) {
 	}
 	if st := diskDoc["XPCService"].(map[string]any)["ServiceType"]; st != "User" {
 		t.Errorf("on-disk Info.plist ServiceType = %v, want User", st)
+	}
+}
+
+
+
+
+func TestAlertDaemonsStartWithTheSystem(t *testing.T) {
+	for _, watch := range []bool{false, true} {
+		for _, label := range []string{"com.apple.remindd", "com.apple.mobiletimerd", "com.apple.liveactivitiesd", "org.example.other"} {
+			job := map[string]any{"Label": label, "MachServices": map[string]any{"x": true},
+				"RunAtLoad": true, "KeepAlive": true, "LaunchEvents": map[string]any{}}
+			jobs := map[string]any{label: job}
+			pruneLaunchdDocFor(map[string]any{"LaunchDaemons": jobs}, watch)
+			want := !watch && (label == "com.apple.remindd" || label == "com.apple.mobiletimerd")
+			if jobs[label] == nil || (job["RunAtLoad"] == true) != want || job["KeepAlive"] != nil ||
+				job["LaunchEvents"] != nil || job["MachServices"] == nil {
+				t.Errorf("watch=%t %s: %#v, want RunAtLoad %t", watch, label, job, want)
+			}
+		}
+	}
+	for _, l := range launchdDisabledLabels {
+		if l == "com.apple.liveactivitiesd" || l == "com.apple.remindd" || l == "com.apple.mobiletimerd" {
+			t.Errorf("%s is disabled", l)
+		}
 	}
 }

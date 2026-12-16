@@ -497,9 +497,9 @@ static void test_swap() {
   check(true, true, true, true, Result::Released, 123);
 }
 
-// AppleKeyStore: a device without a passcode answers every shape of the lock-state
-// queries the same way. A caller that got kIOReturnBadArgument here read the device as
-// passcode-protected (#1321).
+
+
+
 static uint32_t keystore_scalar_count(const std::string& payload) {
   if (payload.size() < 8) return 0;
   const uint32_t n = u32At(payload, 0);
@@ -520,11 +520,11 @@ static void test_keystore() {
   std::string match, type;
   putCStr(match, "<dict><key>IOProviderClass</key><string>AppleKeyStore</string></dict>");
   put32(type, 0);
-  const uint64_t iter = ask_port(2804, mig::Kobj::kIoObject, 0, match);  // io_service_get_matching_services
-  const uint64_t node = ask_port(2802, mig::Kobj::kIoIterator, iter);    // io_iterator_next
+  const uint64_t iter = ask_port(2804, mig::Kobj::kIoObject, 0, match);
+  const uint64_t node = ask_port(2802, mig::Kobj::kIoIterator, iter);
   expect("find AppleKeyStore", node == ~0ull ? -1 : 0, 0);
   if (node == ~0ull) return;
-  const uint64_t conn = ask_port(2862, mig::Kobj::kIoObject, node, type);  // io_service_open_extended
+  const uint64_t conn = ask_port(2862, mig::Kobj::kIoObject, node, type);
   expect("open AppleKeyStore", conn == ~0ull ? -1 : 0, 0);
   if (conn == ~0ull) return;
   auto call = [&](uint32_t selector, const std::vector<uint64_t>& scalars, const std::string& inband,
@@ -537,8 +537,8 @@ static void test_keystore() {
     put32(req, static_cast<uint32_t>(inband.size()));
     req.append(inband);
     while (req.size() & 3) req.push_back(0);
-    put64(req, 0);  // ool_input
-    put64(req, 0);  // ool_input_size
+    put64(req, 0);
+    put64(req, 0);
     put32(req, inband_out);
     put32(req, scalar_out);
     put64(req, ool_addr);
@@ -551,13 +551,13 @@ static void test_keystore() {
   constexpr uint64_t kHandle = 1;
   const std::string sls("\x31\x0a\x30\x08\x0c\x03sls\x02\x01\x03", 12);
 
-  // Selector 7: the keybag flags of a phone without a passcode: none set, open since boot.
+
   {
     std::string payload;
     expect("AppleKeyStore lock state", call(7, {kHandle}, {}, 0, 1, 0, 0, &payload), 0);
     expect("AppleKeyStore lock state flags", static_cast<int32_t>(keystore_scalar(payload, 0)), 6);
   }
-  // Selector 17: aks_get_device_state, the DER set MobileKeyBag reads "sls" from.
+
   {
     std::string payload;
     expect("AppleKeyStore device state", call(17, {kHandle}, {}, 64, 0, 0, 0, &payload), 0);
@@ -575,8 +575,8 @@ static void test_keystore() {
     expect("AppleKeyStore device state with input data is sls=3", inbandFrom(payload) == sls, 1);
   }
   {
-    // The kernel writes an out-of-line struct output into the caller's guest memory, so the
-    // buffer has to be in the guest range (4 GiB and up on arm64).
+
+
     void* ool = mmap(reinterpret_cast<void*>(0x200000000ull), 0x1000, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (ool != MAP_FAILED) {

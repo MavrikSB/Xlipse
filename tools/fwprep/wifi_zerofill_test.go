@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package main
 
@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// A preferences.plist left zero-filled holds nothing iOS can read: the refresh
-// keeps the bytes for evidence and lets the system write its defaults again.
+
+
 func TestSyncWifiServiceZeroFilledPreferences(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, scPrefsRelPath)
@@ -40,8 +40,8 @@ func TestSyncWifiServiceZeroFilledPreferences(t *testing.T) {
 	}
 }
 
-// A file that starts like a binary plist but is truncated is not zero-filled:
-// the refresh still reports it and leaves it alone.
+
+
 func TestSyncWifiServiceTruncatedPreferencesKept(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, scPrefsRelPath)

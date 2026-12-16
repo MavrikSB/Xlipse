@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <errno.h>
 #include <fcntl.h>
@@ -25,7 +25,7 @@ int main(void) {
   close(f);
   symlink("sub/file", "/tmp/clone-test/src/link");
 
-  // A staged bundle can contain nested extensions alongside ordinary files.
+
   bad += mkdir("/tmp/clone-test/src/PlugIns", 0755) != 0;
   bad += mkdir("/tmp/clone-test/src/PlugIns/Widget.appex", 0755) != 0;
   bad += mkdir("/tmp/clone-test/src/PlugIns/Widget.appex/Resources", 0755) != 0;

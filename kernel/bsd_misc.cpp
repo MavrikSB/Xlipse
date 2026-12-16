@@ -311,12 +311,12 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::ok(mig::self_limit_bytes_remaining());
       return true;
     case B_record_system_event: {
-      // (type, subsystem, event, payload): the system's report of itself, which launchd and
-      // the other daemons make while they boot (they said "Unable to record system event"
-      // when the call answered ENOSYS). It takes two strings, each within the bytes its kind
-      // holds, and answers EFAULT where they cannot be read and ENAMETOOLONG where one does
-      // not end within them. Nothing is kept of them beyond the kernel's log, so no privilege
-      // is asked for; the answer is the one a caller with the entitlement gets.
+
+
+
+
+
+
       const uint32_t type = static_cast<uint32_t>(a[0]);
       const uint32_t subsystem = static_cast<uint32_t>(a[1]);
       char event[event_detail::kEventMax], payload[event_detail::kPayloadMax];
@@ -330,7 +330,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(e);
         return true;
       }
-      // One line per event, as the log's own lines are: the guest's text may carry newlines.
+
       for (char* c = event; *c; ++c)
         if (*c == '\n') *c = ' ';
       for (char* c = payload; *c; ++c)

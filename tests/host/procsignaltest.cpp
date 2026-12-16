@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 
-// Hold a fork/spawn reservation between publishing its guest and host PIDs.
-// Include proc.cpp to set up that state without racing a real fork.
+
+
+
 #include "../../kernel/proc.cpp"
 
 namespace idroid {
@@ -13,7 +13,7 @@ static int calls;
 static pid_t target;
 static int signo;
 
-// Link with --wrap=kill so even a regression cannot signal the host group.
+
 extern "C" int __wrap_kill(pid_t pid, int sig) {
   ++calls;
   target = pid;
@@ -22,7 +22,7 @@ extern "C" int __wrap_kill(pid_t pid, int sig) {
 }
 
 int main() {
-  // Fail safely if this test was built without the linker wrapper.
+
   if (::kill(getpid(), 0) != 0 || calls != 1) return 1;
   calls = 0;
   static p::Table table{};
@@ -38,10 +38,10 @@ int main() {
     uint64_t args[] = {static_cast<uint64_t>(child.pid), static_cast<uint64_t>(sig), 0};
     return p::kill(ctx, args).err;
   };
-  constexpr int kContinue = 19;  // Darwin SIGCONT
+  constexpr int kContinue = 19;
   int probe = send(0);
   int cont = send(kContinue);
-  int killed = send(9);  // Darwin SIGKILL
+  int killed = send(9);
   if (probe || cont != idroid::darwin::ESRCH_ || killed != idroid::darwin::ESRCH_ ||
       calls || child.suspend_count != 1 || child.suspend_seq.load()) {
     fprintf(stderr, "reservation: probe=%d cont=%d kill=%d calls=%d target=%d suspended=%d\n",

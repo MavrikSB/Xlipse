@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 
-// Host test of the records proc_info's thread queries answer with: struct
-// proc_threadinfo's fields where XNU's bsd/sys/proc_info.h has them, and the
-// thread-id list cut to the caller's buffer.
-//   scripts/test-host.sh
+
+
+
+
+
 #include <cstdio>
 #include <cstring>
 

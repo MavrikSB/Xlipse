@@ -2185,8 +2185,8 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
     Proc* p = by_pid(gpid);
     if (!p) return trap::Sys::fail(d::ESRCH_);
     if (sig == 0) return trap::Sys::ok();
-    // A fork/spawn reservation has a guest PID before it has a host PID.
-    // Passing zero to Linux kill would signal the caller's entire process group.
+
+
     hpid = p->host_pid;
     if (hpid <= 0) return trap::Sys::fail(d::ESRCH_);
     if (sig == SIGCONT && p->suspend_count > 0) {

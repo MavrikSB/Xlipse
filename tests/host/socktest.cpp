@@ -283,8 +283,8 @@ static void necp_monitor() {
   test_root = "/";
 }
 
-// Connect to a port held but not listening. Each attempt leaves one real
-// ECONNREFUSED for Darwin SO_ERROR, even if the caller asks for only a byte.
+
+
 static void pending_error() {
   int server = socket(AF_INET, SOCK_STREAM, 0);
   sockaddr_in addr{};
@@ -306,7 +306,7 @@ static void pending_error() {
     auto get = [&](uint64_t value, uint64_t length) {
       return call(B_getsockopt, {static_cast<uint64_t>(fd), 0xffff, 0x1007, value, length}).err;
     };
-    // A failed length read precedes consumption. A failed value write follows it.
+
     bool ok = ready && get(G(kData), 0) == darwin::EFAULT_;
     *P<uint32_t>(kLen) = len;
     *P<int>(kData) = -1;

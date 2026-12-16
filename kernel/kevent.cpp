@@ -729,12 +729,13 @@ void proc_check(int i) {
   bool exited;
   int32_t status;
   uint32_t notes = 0;
-  if (!proc::event_state(static_cast<int32_t>(k.kev.ident), &execs, &forks, &exited, &status)) {
+  if (proc::event_state(static_cast<int32_t>(k.kev.ident), &execs, &forks, &exited, &status)) {
+    if (execs != k.p_execs) { notes |= NOTE_EXEC; k.p_execs = execs; }
+    if (forks != k.p_forks) { notes |= NOTE_FORK; k.p_forks = forks; }
+  } else {
     exited = true;
     status = k.p_status;
   }
-  if (execs != k.p_execs) { notes |= NOTE_EXEC; k.p_execs = execs; }
-  if (forks != k.p_forks) { notes |= NOTE_FORK; k.p_forks = forks; }
   if (exited && !(k.p_pending & NOTE_EXIT) && !(k.kev.flags & EV_EOF)) { notes |= NOTE_EXIT; k.p_status = status; }
   notes &= (k.kev.fflags | NOTE_EXIT);
   if (!notes) return;

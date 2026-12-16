@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package main
 
@@ -29,6 +29,24 @@ func wifiCmd(args []string) error {
 	return syncWifiService(*root, !*remove)
 }
 
+
+
+func allZero(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+
+
+
+
 func syncWifiService(root string, enable bool) error {
 	path := filepath.Join(root, scPrefsRelPath)
 	raw, err := os.ReadFile(path)
@@ -40,6 +58,17 @@ func syncWifiService(root string, enable bool) error {
 	}
 	doc := map[string]any{}
 	if _, err := plist.Unmarshal(raw, &doc); err != nil {
+		if allZero(raw) {
+
+
+
+			if renameErr := os.Rename(path, path+".corrupt"); renameErr != nil {
+				return fmt.Errorf("read %s: %w", scPrefsRelPath, err)
+			}
+			fmt.Fprintf(os.Stderr, "fwprep: %s was zero-filled; kept as %s.corrupt\n",
+				scPrefsRelPath, filepath.Base(scPrefsRelPath))
+			return nil
+		}
 		return fmt.Errorf("read %s: %w", scPrefsRelPath, err)
 	}
 	curSet, _ := doc["CurrentSet"].(string)

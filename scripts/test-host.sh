@@ -5,6 +5,8 @@ set -e
 cd "$(dirname "$0")/.."
 
 sh tests/host/triagelogtest.sh
+# fwprep's preferences handling needs Go; skipped where it is not installed.
+sh tests/host/fwpreptest.sh
 
 if command -v go >/dev/null 2>&1; then
   (cd tools/fwprep && go test ./...)

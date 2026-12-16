@@ -2439,13 +2439,32 @@ Sys bound_interface(int fd, int level, const uint64_t* a, bool get) {
 }
 
 template <typename T>
-Sys option_result(const uint64_t* a, const T& value) {
-  socklen_t n = 0;
-  if (a[3] && !copy_in(&n, a[4], sizeof n)) return Sys::fail(d::EFAULT_);
+Sys option_result(const uint64_t* a, const T& value, socklen_t n) {
   n = std::min<socklen_t>(n, sizeof value);
   if ((n && !copy_out(a[3], &value, n)) || !copy_out(a[4], &n, sizeof n)) return Sys::fail(d::EFAULT_);
   return Sys::ok();
 }
+
+template <typename T>
+Sys option_result(const uint64_t* a, const T& value) {
+  socklen_t n = 0;
+  if (a[3] && !copy_in(&n, a[4], sizeof n)) return Sys::fail(d::EFAULT_);
+  return option_result(a, value, n);
+}
+
+
+
+
+Sys socket_error(int fd, const uint64_t* a) {
+  socklen_t n = 0;
+  if (a[3] && !copy_in(&n, a[4], sizeof n)) return Sys::fail(d::EFAULT_);
+  int value = 0;
+  socklen_t size = sizeof value;
+  if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &value, &size)) return Sys::fail(d::err(errno));
+  return option_result(a, value ? d::err(value) : 0, n);
+}
+
+
 
 Sys queued_bytes(int fd, const uint64_t* a, bool read) {
   int bytes = 0;
@@ -2812,7 +2831,10 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case kSoRcvLowat: opt = SO_RCVLOWAT; break;
       case kSoSndTimeo: opt = SO_SNDTIMEO; is_timeval = true; break;
       case kSoRcvTimeo: opt = SO_RCVTIMEO; is_timeval = true; break;
-      case kSoError: opt = SO_ERROR; break;
+      case kSoError:
+        if (get) return socket_error(fd, a);
+        opt = SO_ERROR;
+        break;
       case kSoType: opt = SO_TYPE; break;
       case kSoNread:
       case kSoNwrite:
@@ -3149,7 +3171,7 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
     *len = sizeof type;
     return Sys::ok();
   }
-  if (out_if || nosigpipe || policy || (level == SOL_SOCKET && opt == SO_ERROR)) {
+  if (out_if || nosigpipe || policy) {
     if (!vm::range_in_guest(a[3], sizeof(int))) return Sys::fail(d::EFAULT_);
     if (*len < sizeof(int)) return Sys::fail(d::EINVAL_);
     int value = 0;
@@ -3158,17 +3180,12 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       value = 1;
     } else if (policy) {
       value = 0;
-    } else if (out_if) {
+    } else {
+
       sockaddr_storage peer{};
       socklen_t size = sizeof peer;
       if (!getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &size)) value = kInterfaceIndex;
-      else if (errno == ENOTCONN) {
-        sockaddr_in local{}; socklen_t n=sizeof local;
-        if (!getsockname(fd,reinterpret_cast<sockaddr*>(&local),&n) && local.sin_family==AF_INET && local.sin_addr.s_addr) value=kInterfaceIndex;
-      } else return Sys::fail(d::err(errno));
-    } else {
-      if (getsockopt(fd, level, opt, &value, len) < 0) return Sys::fail(d::err(errno));
-      if (value) value = d::err(value);
+      else if (errno != ENOTCONN) return Sys::fail(d::err(errno));
     }
     *gp<int>(a[3]) = value;
     return Sys::ok();

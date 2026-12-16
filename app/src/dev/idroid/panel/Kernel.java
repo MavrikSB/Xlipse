@@ -93,6 +93,8 @@ final class Kernel {
 
     private static State boot(Context c, boolean safe) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
+        // watchEnd can restart iOS without an activity after shutdown stopped the link.
+        if (Device.current(c).ios()) WifiLink.start(c);
         if (process != null && process.isAlive()) return State.RUNNING;
         gpuRequired = false;
         ExitReport.finish();

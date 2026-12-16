@@ -176,7 +176,8 @@ public final class MainActivity extends Activity {
         displayManager = getSystemService(DisplayManager.class);
         BatteryLink.start(this);
         TorchLink.start(this);
-        if (Device.current(this).ios()) WifiLink.start(this);
+
+
         end = restart -> {
             if (!restart) {
                 runOnUiThread(this::finishAndRemoveTask);

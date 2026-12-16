@@ -190,6 +190,27 @@ int main() {
   if (vcs3 != vcs2) printf("  observed delta vcs = %llu\n", (unsigned long long)(vcs3 - vcs2));
 
 
+
+  ch.flags = 0x49;
+  ch.data = 5;
+  auto added_timer = kevent::kevent(ctx, 369, args);
+  check(!added_timer.err && added_timer.v0 == 1 && out.flags == 0x4000 && !out.data, "disabled timer added");
+  sleep_ms(100);
+  const uint64_t parked = total_other_thread_vcs();
+  sleep_ms(200);
+  check(total_other_thread_vcs() == parked, "disabled periodic timer stays idle after first expiry");
+  ch.flags = 4;
+  auto resumed = kevent::kevent(ctx, 369, args);
+  check(!resumed.err && resumed.v0 == 1 && out.ident == 42 && out.data >= 40, "disabled periods accumulated");
+  args[2] = 0;
+  auto future = kevent::kevent(ctx, 369, args);
+  check(!future.err && future.v0 == 1 && out.ident == 42 && out.data > 0, "periodic timer resumes");
+  args[2] = 1;
+  ch.flags = 0x42;
+  auto deleted_timer = kevent::kevent(ctx, 369, args);
+  check(!deleted_timer.err && deleted_timer.v0 == 1 && out.flags == 0x4000 && !out.data, "timer deleted");
+
+
   KeventQos wl{};
   wl.ident = 1;
   wl.filter = -10;

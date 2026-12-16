@@ -634,6 +634,13 @@ bool wl_watchdog_locked() {
   return any_active;
 }
 
+
+void advance_periods(Knote& k, uint64_t now) {
+  uint64_t missed = (now - k.deadline) / k.interval + 1;
+  k.fired += static_cast<int64_t>(missed);
+  k.deadline += missed * k.interval;
+}
+
 void* timer_main(void*) {
   uint64_t watchdog_at = 0;
   uint64_t network_at = 0;
@@ -650,16 +657,18 @@ void* timer_main(void*) {
         int i = g_timer_knotes[t];
         Knote& k = g_knotes[i];
         if (!k.used || k.kev.filter != EVFILT_TIMER || !k.deadline) continue;
+
+
+        if (!k.enabled && k.fired) continue;
         if (k.deadline <= now) {
           if (k.interval) {
-            uint64_t missed = (now - k.deadline) / k.interval + 1;
-            k.fired += static_cast<int64_t>(missed);
-            k.deadline += missed * k.interval;
+            advance_periods(k, now);
           } else {
             k.fired += 1;
             k.deadline = 0;
           }
           activate(i);
+          if (!k.enabled) continue;
         }
         if (k.deadline) {
           has_guest_timer = true;
@@ -1038,6 +1047,13 @@ int apply(int kq, const Kev& c) {
   }
   if (c.flags & EV_DISABLE) k.enabled = false;
   if ((c.flags & EV_ENABLE) || (c.filter == EVFILT_SOCK && (c.flags & (EV_ADD | EV_DISABLE)) == EV_ADD)) {
+    if (!k.enabled && c.filter == EVFILT_TIMER && k.interval && k.fired && k.deadline) {
+
+
+      uint64_t now = commpage::absolute_time();
+      if (k.deadline <= now) advance_periods(k, now);
+      kick_timers();
+    }
     k.enabled = true;
     if (k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE ||
         (k.kev.filter == EVFILT_SOCK && !k.active && sock_can_arm(k)))

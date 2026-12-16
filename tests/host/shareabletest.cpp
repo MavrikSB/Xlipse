@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -47,7 +47,7 @@ void logf(const char* fmt, ...) {
 
 namespace identity {
 bool mac() { return false; }
-}  
+}
 
 namespace memobj {
 bool prepare_write(uint64_t, uint64_t) { return false; }
@@ -56,9 +56,9 @@ void on_unmap(uint64_t, uint64_t) {}
 void on_protect(uint64_t, uint64_t, int) {}
 void reset_local() {}
 bool region(uint64_t, Region*) { return false; }
-}  
+}
 
-}  
+}
 
 using namespace idroid;
 
@@ -89,7 +89,7 @@ static size_t count_resident(void* p, size_t len, size_t hpage) {
 
 int main() {
   printf("shareabletest:\n");
-  constexpr uint64_t kLen = 32ull << 20;  
+  constexpr uint64_t kLen = 32ull << 20;
   const long hpage_raw = sysconf(_SC_PAGESIZE);
   const size_t hpage = hpage_raw > 0 ? static_cast<size_t>(hpage_raw) : 4096u;
 
@@ -105,7 +105,7 @@ int main() {
   const uint64_t src = reinterpret_cast<uint64_t>(src_p);
   const uint64_t dst = reinterpret_cast<uint64_t>(dst_p);
 
-  
+
   auto* b_src = static_cast<volatile uint8_t*>(src_p);
   b_src[0] = 0x5A;
   b_src[16 * vm::kPage + 123] = 0xC3;
@@ -119,7 +119,7 @@ int main() {
 
   if (pm_ok) {
     const size_t after_res = count_resident(src_p, kLen, hpage);
-    
+
     check(after_res <= before_res + 64 && after_res < (kLen / hpage) / 4,
           "untouched holes stay sparse after make_shareable");
   }
@@ -129,7 +129,7 @@ int main() {
             b_dst[8 * vm::kPage] == 0,
         "populated bytes and untouched zero holes match in alias");
 
-  
+
   b_src[16 * vm::kPage + 123] = 0x19;
   b_dst[64 * vm::kPage + 9] = 0x8D;
   check(b_dst[16 * vm::kPage + 123] == 0x19 && b_src[64 * vm::kPage + 9] == 0x8D,
@@ -138,11 +138,11 @@ int main() {
   munmap(dst_p, kLen);
   munmap(src_p, kLen);
 
-  
-  
-  
-  
-  
+
+
+
+
+
   {
     constexpr int kThreads = 4;
     constexpr int kRounds = 40;
@@ -196,7 +196,7 @@ int main() {
       if (bad.load() != 0 || rs[0] != 0xA1 || rs[3 * vm::kPage + 17] != 0xB2 || rs[7 * vm::kPage + 99] != 0xC4)
         race_ok = false;
 
-      
+
       rs[5 * vm::kPage + 5] = 0x77;
       for (int t = 0; t < kThreads && race_ok; ++t) {
         auto* ad = static_cast<volatile uint8_t*>(aliases[t]);
@@ -212,7 +212,7 @@ int main() {
     check(race_ok, "concurrent make_shareable preserves bytes and shared backing");
   }
 
-  
+
   {
     uint64_t addr = 0;
     check(vm::map_anon(&addr, vm::kPage, UINT64_MAX, 1 , PROT_READ | PROT_WRITE) == 3,
@@ -229,7 +229,7 @@ int main() {
     check(bad_nonpow2 == 0, "allocate with non-power-of-two align refuses safely");
     if (bad_nonpow2) vm::mark(bad_nonpow2, vm::kPage, false);
 
-    constexpr uint64_t kHugeAlign = 8ull << 30;  
+    constexpr uint64_t kHugeAlign = 8ull << 30;
     const uint64_t aligned = vm::allocate(vm::kPage, vm::kAllocHint, kHugeAlign);
     check(aligned != 0 && (aligned & (kHugeAlign - 1)) == 0,
           "allocate aligns absolute guest address rather than offset from kGuestLo");
@@ -239,7 +239,7 @@ int main() {
     check(hi_hint != 0, "allocate handles hint=UINT64_MAX without wrap");
     if (hi_hint) vm::mark(hi_hint, vm::kPage, false);
 
-    
+
     bool mmap_rollback_ok = false;
     pid_t pid = fork();
     if (pid == 0) {
@@ -264,7 +264,7 @@ int main() {
     }
     check(mmap_rollback_ok, "map_anon mmap failure rolls back ANYWHERE bitmap pages");
 
-    
+
     uint64_t page = 0;
     for (int step = 0; step < 256; ++step) {
       uint64_t cand = vm::kAllocHint + static_cast<uint64_t>(step) * vm::kPage;
@@ -296,8 +296,8 @@ int main() {
       check(false, "reserve test guest page for zero-size protect/deallocate");
     }
 
-    
-    
+
+
     check(!vm::is_heap_tag(1) && !vm::is_heap_tag(11) && vm::is_heap_tag(2),
           "VM_MEMORY_MALLOC (1) and VM_MEMORY_MALLOC_NANO (11) stay out of heap range");
     vm::mark(vm::kAllocHint, vm::kDefaultRangeEnd - vm::kAllocHint, true);

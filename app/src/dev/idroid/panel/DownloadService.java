@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -33,7 +33,7 @@ public final class DownloadService extends Service {
     private static volatile FirmwareInstall installing;
     private static volatile boolean localRun;
     private static volatile boolean cancelled;
-    private static boolean cleaning;  
+    private static boolean cleaning;
     static boolean cleaning() { return cleaning; }
     static void clean(Context c, Device device) {
         c.startService(new Intent(c, DownloadService.class).setAction(CLEAN).putExtra("model", device.model));
@@ -63,6 +63,11 @@ public final class DownloadService extends Service {
     }
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (PAUSE.equals(action)) {
@@ -75,7 +80,7 @@ public final class DownloadService extends Service {
         }
         final Uri local = intent == null ? null : intent.getData();
         final boolean cleanup = CLEAN.equals(action);
-        
+
         if (running == null) {
             cleaning = cleanup;
             localRun = !cleanup && local != null;
@@ -131,8 +136,8 @@ public final class DownloadService extends Service {
         return START_NOT_STICKY;
     }
 
-    
-    
+
+
     @Override
     public void onTimeout(int startId, int fgsType) {
         cancelled = true;
@@ -145,7 +150,7 @@ public final class DownloadService extends Service {
         if (download != null) download.stop();
     }
 
-    
+
     private int clearStaging(String model) {
         synchronized (Kernel.class) {
             Device device = Device.current(this);

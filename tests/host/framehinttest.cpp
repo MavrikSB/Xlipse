@@ -1,6 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 
 
+
+
+#include <pthread.h>
 
 #include <cstdarg>
 #include <cstdio>
@@ -21,14 +23,15 @@ namespace {
 
 struct Fake {
   std::vector<int32_t> threads;
-  std::vector<int32_t> workers;  
-  std::vector<int32_t> window;   
-  std::vector<int32_t> frame;    
-  std::vector<int32_t> vgpu;     
+  std::vector<int32_t> workers;
+  std::vector<int32_t> window;
+  std::vector<int32_t> frame;
+  std::vector<int32_t> vgpu;
   int32_t self = 0;
   int64_t now = 0;
-  int cap = 0;                                        
-  size_t refuse_above = static_cast<size_t>(-1);      
+  int cap = 0;
+  int64_t rate = 16666666;
+  size_t refuse_above = static_cast<size_t>(-1);
   int creates = 0, sets = 0, closes = 0, scans = 0;
   std::vector<int64_t> targets, reports;
   struct WorkloadIncrease {
@@ -37,9 +40,9 @@ struct Fake {
     std::string name;
   };
   std::vector<WorkloadIncrease> workload_increases;
-  std::vector<size_t> asked;                        
-  std::vector<std::vector<int32_t>> made;           
-  std::vector<std::vector<int32_t>> set_to;         
+  std::vector<size_t> asked;
+  std::vector<std::vector<int32_t>> made;
+  std::vector<std::vector<int32_t>> set_to;
   std::vector<std::string> log;
 };
 
@@ -78,6 +81,7 @@ int seam_notify_workload_increase(void*, bool cpu, bool gpu, const char* name) {
   g->workload_increases.push_back({cpu, gpu, name ? name : ""});
   return 0;
 }
+int64_t seam_preferred_rate(void*) { return g->rate; }
 
 void seam_say(const char* fmt, ...) {
   char line[512];
@@ -101,6 +105,7 @@ FrameHint::Seams test_seams() {
   seams.set_threads = seam_set_threads;
   seams.max_threads = seam_max_threads;
   seams.notify_workload_increase = seam_notify_workload_increase;
+  seams.preferred_rate = seam_preferred_rate;
   return seams;
 }
 
@@ -162,7 +167,7 @@ void test_thread_cap() {
   Fake fake;
   g = &fake;
   fake.self = 130;
-  for (int32_t tid = 101; tid <= 145; ++tid) fake.threads.push_back(tid);  
+  for (int32_t tid = 101; tid <= 145; ++tid) fake.threads.push_back(tid);
   FrameHint hint(seam_say, test_seams(), &fake);
   second(hint);
   check(fake.asked == std::vector<size_t>({32}), "never more than 32 ids are handed over");
@@ -225,6 +230,47 @@ void test_all_refused_is_not_retried() {
   check(logged("was refused") == 1, "still one refusal line");
 }
 
+
+void test_no_hal_is_not_retried() {
+  Fake fake;
+  g = &fake;
+  fake.rate = -1;
+  fake.refuse_above = 0;
+  for (int32_t tid = 101; tid <= 140; ++tid) fake.threads.push_back(tid);
+  FrameHint hint(seam_say, test_seams(), &fake);
+  second(hint);
+  check(fake.asked == std::vector<size_t>({32, 16, 8, 4, 2, 1}), "without a HAL, down to one thread once");
+  check(logged("has no hint sessions") == 1 && logged("was refused") == 0, "one line naming the HAL");
+  fake.threads.push_back(141);
+  for (int i = 0; i < 10; ++i) second(hint);
+  check(fake.creates == 6 && fake.scans == 1 && fake.reports.empty(),
+        "and nothing more: no scan, no session, no report, even when the threads change");
+}
+
+
+void test_no_rate_but_session_taken() {
+  Fake fake;
+  g = &fake;
+  fake.rate = -1;
+  fake.refuse_above = 5;
+  for (int32_t tid = 101; tid <= 110; ++tid) fake.threads.push_back(tid);
+  auto seams = test_seams();
+  seams.max_threads = nullptr;
+  FrameHint hint(seam_say, seams, &fake);
+  second(hint);
+  check(fake.asked == std::vector<size_t>({10, 5}) && fake.reports.size() == 1,
+        "a negative rate still halves a refusal, and the smaller session is used");
+  check(logged("has no hint sessions") == 0, "with no line naming the HAL");
+  Fake taken;
+  g = &taken;
+  taken.rate = -1;
+  for (int32_t tid = 101; tid <= 103; ++tid) taken.threads.push_back(tid);
+  FrameHint other(seam_say, test_seams(), &taken);
+  second(other);
+  check(taken.creates == 1 && taken.reports.size() == 1 && logged("has no hint sessions") == 0,
+        "a session taken despite a negative rate is used as usual");
+}
+
 void test_growth_after_a_session() {
   Fake fake;
   g = &fake;
@@ -275,10 +321,10 @@ void test_frame_threads_prioritized() {
   fake.self = 950;
   fake.cap = 5;
   fake.refuse_above = 5;
-  fake.workers = {901, 902, 903, 904};  
-  fake.window = {915};                  
-  fake.frame = {911, 912, 913, 914};    
-  fake.vgpu = {50, 51, 52};             
+  fake.workers = {901, 902, 903, 904};
+  fake.window = {915};
+  fake.frame = {911, 912, 913, 914};
+  fake.vgpu = {50, 51, 52};
   fake.threads = {50, 51, 52, 950, 901, 911, 101, 902, 912, 102, 903, 913, 103, 904, 914, 104, 105, 915, 106};
   FrameHint hint(seam_say, test_seams(), &fake);
   second(hint);
@@ -337,7 +383,28 @@ void test_workload_increase_on_idle_resume() {
         "without API 36 workload increase, idle resume still keeps boosted duration fallback");
 }
 
-}  
+
+
+void test_decoder_name() {
+  Fake fake;
+  g = &fake;
+  const auto decoder = static_cast<int32_t>(syscall(SYS_gettid));
+  fake.self = 10000001;
+  fake.threads = {fake.self, 10000002, decoder};
+  fake.refuse_above = 2;
+  auto seams = test_seams();
+  seams.thread_kind = nullptr;
+  FrameHint hint(seam_say, seams, &fake);
+  char saved[16] = {};
+  pthread_getname_np(pthread_self(), saved, sizeof saved);
+  pthread_setname_np(pthread_self(), "rvg-helper");
+  second(hint);
+  pthread_setname_np(pthread_self(), saved);
+  check(fake.made.size() == 2 && fake.made.back() == std::vector<int32_t>({fake.self, decoder}),
+        "a command buffer decoder helper precedes ordinary host threads");
+}
+
+}
 
 int main() {
   test_frame_policy();
@@ -346,11 +413,14 @@ int main() {
   test_refused_then_smaller();
   test_no_retry_while_threads_stand();
   test_all_refused_is_not_retried();
+  test_no_hal_is_not_retried();
+  test_no_rate_but_session_taken();
   test_growth_after_a_session();
   test_recreate_without_set_threads();
   test_frame_threads_prioritized();
   test_workload_increase_on_idle_resume();
   test_vgpu_threads_above_host_and_workers();
+  test_decoder_name();
   if (failures) {
     fprintf(stderr, "%d failed\n", failures);
     return 1;

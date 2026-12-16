@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstdint>
@@ -28,5 +28,10 @@ void init();
 void report_location(const Report& r);
 
 bool location(Fix* out, uint32_t* generation, int64_t* age_ms);
+
+
+
+bool wait_location(uint32_t seen_generation, int timeout_ms, Fix* out, uint32_t* generation,
+                   int64_t* age_ms);
 
 }

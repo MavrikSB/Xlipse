@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstddef>
@@ -18,6 +18,14 @@ void* shared_slot(const char* name, size_t size);
 std::atomic<uint32_t>* events_word();
 bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status);
 
+
+
+
+void record_exec_image(const char* guest_path, char* canonical_out, size_t canonical_cap);
+
+
+
+
 [[noreturn]] void exec_image(const char* path, const char* const* argv, const char* const* envp);
 
 void on_exit(int status);
@@ -29,7 +37,12 @@ trap::Sys execve(trap::Ctx& c, const uint64_t* a);
 trap::Sys fork();
 trap::Sys wait4(trap::Ctx& c, const uint64_t* a);
 trap::Sys kill(trap::Ctx& c, const uint64_t* a);
+
+
+
+int terminate_process(int32_t pid);
 trap::Sys getppid();
+
 bool path_of(int32_t pid, char* out, size_t cap);
 struct ExecImage {
   uint64_t dev, ino, size;
@@ -57,6 +70,16 @@ bool take_child_exited();
 int32_t memorystatus_level();
 bool host_mem_available_bytes(uint64_t* out);
 bool is_protected_daemon(const char* path);
+
+
+
+bool is_early_shed_appex(const char* path);
+
+
+bool should_shed_tier0(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
+                       int tier0_appex_count);
+
+
 bool poll_children();
 int host_pids(int32_t* out, int cap);
 inline constexpr int kMaxProcs = 512;

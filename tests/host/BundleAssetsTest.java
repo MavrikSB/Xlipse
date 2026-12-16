@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.File;
@@ -106,9 +106,113 @@ public final class BundleAssetsTest {
             check(BundleAssets.install(apk, "assets/does-not-exist/", missing, false) == 0);
             check(!missing.exists());
 
-            System.out.println("BundleAssetsTest passed: fresh, upgrade 0700/0600 repair, macOS layout, clip exec, traversal");
+
+
+            File cleanApk = tmp.resolve("clean.apk").toFile();
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(cleanApk))) {
+                addEntry(zos, "assets/reims-graphics.bundle/Info.plist", plist);
+                addEntry(zos, "assets/reims-graphics.bundle/reims-graphics", MACHO_64);
+            }
+            File stampDir = tmp.resolve("stamps").toFile();
+            File stampedBundle = tmp.resolve("stamped/reims-graphics.bundle").toFile();
+            File stamp = BundleAssets.stampFile(stampDir, "assets/reims-graphics.bundle/", stampedBundle);
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", stampedBundle, false,
+                    BundleAssetsTest::setPosix, stamp) == 2);
+            check(stamp.isFile());
+
+            File fakeApk = tmp.resolve("fake.apk").toFile();
+            byte[] realApkBytes = Files.readAllBytes(cleanApk.toPath());
+            long apkMtime = cleanApk.lastModified();
+            Files.write(fakeApk.toPath(), realApkBytes);
+            check(fakeApk.setLastModified(apkMtime));
+            File stampedFakeBundle = tmp.resolve("stamped-fake/reims-graphics.bundle").toFile();
+            File fakeStamp = BundleAssets.stampFile(stampDir, "assets/reims-graphics.bundle/", stampedFakeBundle);
+            check(BundleAssets.install(fakeApk, "assets/reims-graphics.bundle/", stampedFakeBundle, false,
+                    BundleAssetsTest::setPosix, fakeStamp) == 2);
+
+
+
+            byte[] garbage = new byte[realApkBytes.length];
+            Files.write(fakeApk.toPath(), garbage);
+            check(fakeApk.setLastModified(apkMtime));
+            File fakePlist = new File(stampedFakeBundle, "Info.plist");
+            File fakeBin = new File(stampedFakeBundle, "reims-graphics");
+            chmod(fakePlist, file0600);
+            chmod(fakeBin, file0600);
+            chmod(stampedFakeBundle, dir0700);
+            check(BundleAssets.install(fakeApk, "assets/reims-graphics.bundle/", stampedFakeBundle, false,
+                    BundleAssetsTest::setPosix, fakeStamp) == 2);
+            check(perms(stampedFakeBundle).contains(PosixFilePermission.OTHERS_EXECUTE));
+            check(perms(fakePlist).contains(PosixFilePermission.OTHERS_READ));
+            check(perms(fakeBin).contains(PosixFilePermission.OTHERS_EXECUTE));
+
+
+            File stampedPlist = new File(stampedBundle, "Info.plist");
+            check(stampedPlist.delete());
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", stampedBundle, false,
+                    BundleAssetsTest::setPosix, stamp) == 2);
+            check(stampedPlist.isFile());
+            Files.write(stampedPlist.toPath(), "tampered-plist".getBytes(StandardCharsets.UTF_8));
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", stampedBundle, false,
+                    BundleAssetsTest::setPosix, stamp) == 2);
+            check(java.util.Arrays.equals(plist, Files.readAllBytes(stampedPlist.toPath())));
+
+
+            java.util.List<String> stampLines = Files.readAllLines(stamp.toPath(), StandardCharsets.UTF_8);
+            check(stampLines.size() == 4);
+            Files.write(stamp.toPath(), (stampLines.get(0) + "\n" + stampLines.get(1) + "\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            File stampedBin = new File(stampedBundle, "reims-graphics");
+            check(stampedBin.delete());
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", stampedBundle, false,
+                    BundleAssetsTest::setPosix, stamp) == 2);
+            check(stampedBin.isFile());
+
+
+
+            File partialBundle = tmp.resolve("partial/reims-graphics.bundle").toFile();
+            check(partialBundle.mkdirs());
+            File outsideTarget = tmp.resolve("outside-bin").toFile();
+            Files.write(outsideTarget.toPath(), new byte[0]);
+            Path escapeLink = partialBundle.toPath().resolve("reims-graphics");
+            Files.createSymbolicLink(escapeLink, outsideTarget.toPath());
+            File partialStamp = BundleAssets.stampFile(stampDir, "assets/reims-graphics.bundle/", partialBundle);
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", partialBundle, false,
+                    BundleAssetsTest::setPosix, partialStamp) == 1);
+            check(!partialStamp.exists());
+            Files.delete(escapeLink);
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", partialBundle, false,
+                    BundleAssetsTest::setPosix, partialStamp) == 2);
+            check(new File(partialBundle, "reims-graphics").isFile());
+            check(partialStamp.isFile());
+
+
+            byte[] plistV2 = "<plist version=\"2\"/>".getBytes(StandardCharsets.UTF_8);
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(cleanApk))) {
+                addEntry(zos, "assets/reims-graphics.bundle/Info.plist", plistV2);
+                addEntry(zos, "assets/reims-graphics.bundle/reims-graphics", MACHO_64);
+            }
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", stampedBundle, false,
+                    BundleAssetsTest::setPosix, stamp) == 2);
+            check(java.util.Arrays.equals(plistV2, Files.readAllBytes(stampedPlist.toPath())));
+
+            System.out.println("BundleAssetsTest passed: fresh, upgrade 0700/0600 repair, macOS layout, clip exec, traversal, stamp fast-skip");
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static void setPosix(File f, int mode) throws IOException {
+        Set<PosixFilePermission> perms = EnumSet.of(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE,
+                PosixFilePermission.GROUP_READ,
+                PosixFilePermission.OTHERS_READ);
+        if ((mode & 0111) != 0) {
+            perms.add(PosixFilePermission.OWNER_EXECUTE);
+            perms.add(PosixFilePermission.GROUP_EXECUTE);
+            perms.add(PosixFilePermission.OTHERS_EXECUTE);
+        }
+        Files.setPosixFilePermissions(f.toPath(), perms);
     }
 }

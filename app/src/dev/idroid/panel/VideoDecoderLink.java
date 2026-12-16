@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -37,14 +37,14 @@ final class VideoDecoderLink implements Closeable {
     private static final int EOS = MediaCodec.BUFFER_FLAG_END_OF_STREAM;
     private static final int PAUSE_MS = 5 * 60 * 1000;
     private final File path;
-    private LocalSocket bound, current; 
+    private LocalSocket bound, current;
     private volatile boolean closed;
 
     VideoDecoderLink(File path) { this.path = path; }
 
-    
-    
-    
+
+
+
     private static final String ENABLED = "avc.enabled";
 
     static VideoDecoderLink forBoot(File home, boolean requested) {
@@ -82,7 +82,7 @@ final class VideoDecoderLink implements Closeable {
     synchronized void start() throws IOException {
         if (Build.VERSION.SDK_INT < 29) throw new IOException("Hardware codec identification requires API 29");
         if (closed || bound != null) throw new IllegalStateException("Link already used");
-        
+
         try {
             StructStat old = Os.lstat(path.getPath());
             if (!OsConstants.S_ISSOCK(old.st_mode) || old.st_uid != android.os.Process.myUid() || !path.delete())
@@ -116,7 +116,7 @@ final class VideoDecoderLink implements Closeable {
         closed = true;
         if (current != null) shutdown(current);
         if (bound != null) {
-            shutdown(bound); 
+            shutdown(bound);
             path.delete();
         }
     }
@@ -126,7 +126,7 @@ final class VideoDecoderLink implements Closeable {
             while (!closed) {
                 LocalSocket peer = listener.accept();
                 synchronized (this) {
-                    if (closed || current != null) { 
+                    if (closed || current != null) {
                         peer.close();
                         continue;
                     }
@@ -150,15 +150,19 @@ final class VideoDecoderLink implements Closeable {
     private void servePeer(LocalSocket socket) {
         try {
             if (socket.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
-            socket.setSoTimeout(5000); 
-            
-            
+            socket.setSoTimeout(5000);
+            try {
+                socket.setSendBufferSize(4 * 1024 * 1024);
+                socket.setReceiveBufferSize(512 * 1024);
+            } catch (IOException ignored) {}
+
+
             int mask = capabilities();
             socket.getOutputStream().write(mask);
             if (mask == 0x80) return;
             new Session().run(socket);
         } catch (EOFException ignored) {
-            
+
         } catch (IOException | ErrnoException | RuntimeException e) {
             if (!closed) Log.w(TAG, "Video session ended: " + e.getClass().getSimpleName());
         } finally {
@@ -167,9 +171,9 @@ final class VideoDecoderLink implements Closeable {
         }
     }
 
-    
-    
-    
+
+
+
     private static int capabilities() {
         boolean avc = supports(MediaFormat.MIMETYPE_VIDEO_AVC, false);
         boolean main = Build.VERSION.SDK_INT >= 33 && supports(MediaFormat.MIMETYPE_VIDEO_HEVC, false);
@@ -212,6 +216,14 @@ final class VideoDecoderLink implements Closeable {
                 if (!readable) continue;
                 if (Build.VERSION.SDK_INT >= 30 && caps.isFeatureSupported(CodecCapabilities.FEATURE_LowLatency))
                     format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                if (!tenBit) {
+                    for (int color : caps.colorFormats) {
+                        if (color == CodecCapabilities.COLOR_FormatYUV420SemiPlanar) {
+                            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, color);
+                            break;
+                        }
+                    }
+                }
                 return info.getName();
             }
         }
@@ -225,22 +237,29 @@ final class VideoDecoderLink implements Closeable {
         throw new IOException("No compatible hardware decoder");
     }
 
-    
-    
+
+
     static boolean startDecoder(MediaCodec codec, MediaFormat format) {
         if (Build.VERSION.SDK_INT >= 31
                 && MediaFormat.MIMETYPE_VIDEO_AVC.equals(format.getString(MediaFormat.KEY_MIME))) {
-            String order = "vendor.qti-ext-dec-picture-order.enable";
-            boolean supported = false;
+            String param = null;
+            int value = 0;
             try {
-                supported = codec.getSupportedVendorParameters().contains(order);
+                java.util.List<String> params = codec.getSupportedVendorParameters();
+                if (params.contains("vendor.qti-ext-dec-picture-order.enable")) {
+                    param = "vendor.qti-ext-dec-picture-order.enable";
+                    value = 1;
+                } else if (params.contains("vendor.sec-dec-output.display-delay.value")) {
+                    param = "vendor.sec-dec-output.display-delay.value";
+                    value = 0;
+                }
             } catch (IllegalArgumentException | IllegalStateException e) {
                 Log.w(TAG, "Could not query AVC decode order", e);
             }
-            if (supported) {
-                
+            if (param != null) {
+
                 MediaFormat ordered = new MediaFormat(format);
-                ordered.setInteger(order, 1);
+                ordered.setInteger(param, value);
                 try {
                     codec.configure(ordered, null, null, 0);
                     codec.start();
@@ -266,7 +285,7 @@ final class VideoDecoderLink implements Closeable {
         private CameraYuv packer;
         private byte[] pixels;
         private long delivered;
-        private boolean outputEos, fullRange;
+        private boolean outputEos, fullRange, semiPlanar;
 
         void run(LocalSocket socket) throws IOException, ErrnoException {
             stream = new AvcProtocol(new DataInputStream(socket.getInputStream()));
@@ -285,30 +304,32 @@ final class VideoDecoderLink implements Closeable {
             outputFormat(format, mime, stream.tenBit);
             format.setByteBuffer("csd-0", stream.csd0);
             if (!stream.hevc) format.setByteBuffer("csd-1", stream.pps);
-            
+
             if (closed) return;
             codec = decoder(format, mime, stream.tenBit);
             try {
                 decodeOrder = startDecoder(codec, format);
+                semiPlanar = !stream.tenBit && format.getInteger(MediaFormat.KEY_COLOR_FORMAT)
+                        == CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
                 if (!stream.tenBit) packer = new CameraYuv(stream.width, stream.height, 0);
                 pixels = new byte[stream.width * stream.height * 3 / (stream.tenBit ? 1 : 2)];
                 Log.i(TAG, name + " decoder=" + codec.getName());
                 out.writeInt(stream.tenBit ? 10 : 0);
                 while (!closed) {
-                    
+
                     if (Os.poll(poll, PAUSE_MS) == 0 || closed) return;
                     int size = stream.readSample();
                     if (closed) return;
                     submit(out, size);
                     if (size == 0) break;
-                    out.writeInt(0); 
+                    out.writeInt(0);
                 }
             } finally {
                 codec.release();
                 Log.i(TAG, name + " frames=" + delivered + " submitted=" + stream.submitted());
             }
-            
-            
+
+
             finished(socket);
             if (!closed) out.writeInt(0);
         }
@@ -317,7 +338,7 @@ final class VideoDecoderLink implements Closeable {
             long deadline = SystemClock.elapsedRealtime() + 2000;
             int index;
             while ((index = codec.dequeueInputBuffer(2000)) < 0) {
-                
+
                 receive(out, 0);
                 if (closed || outputEos || SystemClock.elapsedRealtime() >= deadline)
                     throw new IOException("No codec input buffer");
@@ -329,10 +350,10 @@ final class VideoDecoderLink implements Closeable {
                 long pts = stream.putSample(codec.getInputBuffer(index));
                 codec.queueInputBuffer(index, 0, size, pts, 0);
             }
-            
-            
-            
-            
+
+
+
+
             long waitMs = decodeOrder ? 1000 : stream.submitted() == 1 ? 250 : 18;
             deadline = SystemClock.elapsedRealtime() + (eos ? 3000 : waitMs);
             long before = delivered;
@@ -353,6 +374,10 @@ final class VideoDecoderLink implements Closeable {
                 MediaFormat format = codec.getOutputFormat();
                 fullRange = format.containsKey(MediaFormat.KEY_COLOR_RANGE)
                         && format.getInteger(MediaFormat.KEY_COLOR_RANGE) == MediaFormat.COLOR_RANGE_FULL;
+                if (!stream.tenBit && format.containsKey(MediaFormat.KEY_COLOR_FORMAT)) {
+                    semiPlanar = format.getInteger(MediaFormat.KEY_COLOR_FORMAT)
+                            == CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
+                }
                 return true;
             }
             if (index < 0) return index != MediaCodec.INFO_TRY_AGAIN_LATER;
@@ -392,6 +417,13 @@ final class VideoDecoderLink implements Closeable {
                 if (p[0].getPixelStride() != 2 || p[1].getPixelStride() != 4 || p[2].getPixelStride() != 4)
                     throw new IOException("Bad P010 pixel strides");
                 stream.packP010(pixels, y, p[0].getRowStride(), u, p[1].getRowStride(), v, p[2].getRowStride());
+                return;
+            }
+            if (semiPlanar && p[0].getPixelStride() == 1
+                    && CameraYuv.isInterleavedNv12(u, p[1].getRowStride(), p[1].getPixelStride(),
+                            v, p[2].getRowStride(), p[2].getPixelStride(), stream.width, stream.height)) {
+                packer.copyNv12Direct(pixels, 0, y, p[0].getRowStride(),
+                        u, p[1].getRowStride(), v, p[2].getRowStride());
                 return;
             }
             packer.copy(pixels, 0, y, p[0].getRowStride(), p[0].getPixelStride(),

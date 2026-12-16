@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package main
 
@@ -16,7 +16,7 @@ import (
 
 
 
-const launchdPruneVersion = "p1-2-v20\n"
+const launchdPruneVersion = "p1-2-v22\n"
 
 
 
@@ -103,7 +103,7 @@ var launchdDisabledLabels = []string{
 	"com.apple.Maps.geocorrectiond",
 	"com.apple.ap.adprivacyd",
 
-	"com.apple.biomed",
+
 	"com.apple.contextstored",
 	"com.apple.coreduetd",
 	"com.apple.suggestd",
@@ -120,7 +120,7 @@ var launchdDisabledLabels = []string{
 	"com.apple.activityawardsd",
 	"com.apple.activitysharingd",
 
-	"com.apple.homed",
+
 	"com.apple.ThreadCommissionerService",
 
 	"com.apple.sirittsd",
@@ -139,7 +139,7 @@ var launchdDisabledLabels = []string{
 	"com.apple.sociallayerd",
 	"com.apple.cmfsyncagent",
 
-	
+
 	"com.apple.backupd",
 	"com.apple.ind",
 	"com.apple.ndoagent",
@@ -157,7 +157,7 @@ var launchdDisabledLabels = []string{
 	"com.apple.Maps.mapspushd",
 	"com.apple.healthd",
 
-	
+
 	"com.apple.ScreenTimeSettingsAgent",
 	"com.apple.UsageTrackingAgent",
 	"com.apple.FamilyControlsAgent",
@@ -189,7 +189,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.AccessibilityUIServer",
 	"com.apple.accessibility.axassetsd",
 	"com.apple.corespotlightservice",
-	"com.apple.spotlight.IndexAgent",
 	"com.apple.siriappintentsd",
 	"com.apple.remoteappintentsd",
 	"com.apple.contacts.postersyncd",
@@ -288,7 +287,14 @@ var accountServiceLabels = []string{
 
 
 
+
+
+
+
 var launchdReenabledLabels = append([]string{
+	"com.apple.biomed",
+	"com.apple.spotlight.IndexAgent",
+	"com.apple.homed",
 	"com.apple.rapportd",
 	"com.apple.accessoryd",
 	"com.apple.caraccessoryd",
@@ -468,6 +474,9 @@ var watchOwnLabels = map[string]bool{
 }
 
 var watchDisabledLabels = []string{
+	"com.apple.biomed",
+	"com.apple.spotlight.IndexAgent",
+	"com.apple.homed",
 	"com.apple.rapportd",
 	"com.apple.accessoryd",
 	"com.apple.caraccessoryd",
@@ -743,7 +752,7 @@ func jobCmd(args []string) error {
 		if err := ensureMacDisplayOverride(*root); err != nil {
 			return err
 		}
-		
+
 		if err := syncMacEthernet(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set macOS's Ethernet address: %v\n", err)
 		}

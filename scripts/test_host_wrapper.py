@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+
 
 from __future__ import annotations
 
@@ -39,18 +39,22 @@ EXPECTED_HOST_ORDER = [
     "framehinttest",
     "peerwatchtest",
     "keventidletest",
+    "keventservicetest",
     "vulkanadapttest",
     "gpuperftest",
     "cputopotest",
     "iosurfacetest",
     "plainformtest",
+    "panelreadtest",
     "regiontest",
     "commpagetest",
     "aiotest",
     "shareabletest",
     "threadinfotest",
+    "pacgatest",
     "shmtest",
     "inocachetest",
+    "procpathtest",
     "workqtest",
     "locktest",
 ]

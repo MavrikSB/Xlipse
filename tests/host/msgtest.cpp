@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <pthread.h>
 #include <unistd.h>
@@ -235,7 +235,7 @@ int main() {
     for (int i = 0; i < 100000; ++i) same &= ipc::io_object_port(7) == d;
     check(same, "100000 lookups without a release: still the one name");
   }
-  
+
   {
     uint32_t a = ipc::io_object_port(40000), b = ipc::io_object_port(40000);
     uint64_t node = 0;
@@ -259,8 +259,8 @@ int main() {
   }
 
   {
-    
-    
+
+
     uint32_t sem = ipc::semaphore_create(0);
     ipc::kobject_destroy(sem);
     check(ipc::kobject_of(sem) == mig::Kobj::kSemaphore, "a semaphore outlives kobject_destroy");
@@ -272,8 +272,8 @@ int main() {
     check(ipc::kobject_of(thread) == mig::Kobj::kNone, "a thread's port dies with it");
   }
 
-  
-  
+
+
   {
     uint32_t tsz = 0, inuse_before = 0, inuse_after = 0;
     check(ipc::port_space_basic_info(ipc::current_task(), tsz, inuse_before),
@@ -302,7 +302,7 @@ int main() {
                 inuse_after == inuse_before,
             "handle kobject mod_refs(-1) restores namespace inuse");
 
-      
+
       bool churn_ok = true;
       for (int i = 0; i < 66000; ++i) {
         uint32_t p = ipc::kobject_port(kind, static_cast<uint64_t>(i));
@@ -317,7 +317,7 @@ int main() {
             "independent churn leaves zero leaked namespace entries");
     }
 
-    
+
     const int orig = ipc::current_task();
     bool teardown_ok = true;
     int32_t cpid = 201;
@@ -345,8 +345,8 @@ int main() {
           "teardown leaves caller namespace intact");
   }
 
-  
-  
+
+
   check_sem_rounds(1, [](uint32_t sem) { ipc::semaphore_signal(sem, false); ipc::semaphore_destroy(sem); }, 1, 0,
                    "semaphore signaled, then destroyed: the waiter succeeds");
   check_sem_rounds(3, [](uint32_t sem) { ipc::semaphore_signal(sem, true); ipc::semaphore_destroy(sem); }, 3, 0,
@@ -384,12 +384,12 @@ int main() {
     check(bad == 0, "a wait interrupted by a POSIX signal is aborted, and the next takes the semaphore's");
   }
 
-  
-  
-  
-  
+
+
+
+
   {
-    static std::atomic<int> handler_state{0};  
+    static std::atomic<int> handler_state{0};
     static std::atomic<uint64_t> answer{0};
     static uint32_t sem;
     struct sigaction old {};
@@ -412,12 +412,12 @@ int main() {
           return nullptr;
         }, nullptr) != 0) fatal("msgtest: no thread");
     while (ipc::semaphore_waiters(sem) < 1) usleep(50);
-    
+
     pthread_kill(t, SIGUSR2);
     while (handler_state.load() != 1) usleep(50);
     ipc::semaphore_signal(sem, false);
     ipc::semaphore_destroy(sem);
-    
+
     for (int i = 0; i < 70000; ++i) {
       uint32_t s = ipc::semaphore_create(0);
       bool same = static_cast<uint32_t>(ipc::kobject_key(s, mig::Kobj::kSemaphore)) == id;
@@ -430,7 +430,7 @@ int main() {
     sigaction(SIGUSR2, &old, nullptr);
   }
 
-  
+
   {
     static std::atomic<int> batch_hits{0}, single_hits{0};
     static std::atomic<uint64_t> last_cookie{0};
@@ -536,6 +536,371 @@ int main() {
     check(fired && elapsed_ms < 160, "partial-suspend skew wakes on CLOCK_MONOTONIC bound");
     ipc::mk_timer_destroy(t1);
     ipc::mk_timer_destroy(t2);
+  }
+
+
+
+  {
+    auto recv_status = [](uint32_t p, int32_t out[10]) -> bool {
+      uint32_t cnt = 10;
+      memset(out, 0, 10 * sizeof(int32_t));
+      return ipc::port_get_attributes(p, 2  ,
+                                      reinterpret_cast<uint64_t>(out),
+                                      reinterpret_cast<uint64_t>(&cnt)) == 0 &&
+             cnt == 10;
+    };
+    auto send_msg = [](uint32_t dest, uint32_t remote_disp, uint32_t msgid, uint32_t local = 0,
+                       uint32_t local_disp = 0, uint32_t body_bytes = 0) -> uint64_t {
+      uint8_t buf[128] = {};
+      uint32_t bits = remote_disp | (local_disp << 8);
+      uint32_t sz = 24 + body_bytes;
+      memcpy(buf, &bits, 4);
+      memcpy(buf + 4, &sz, 4);
+      memcpy(buf + 8, &dest, 4);
+      memcpy(buf + 12, &local, 4);
+      memcpy(buf + 20, &msgid, 4);
+      trap::Ctx ctx{};
+      ipc::MsgArgs a{};
+      a.options = 1;
+      a.bits = bits;
+      a.send_size = sz;
+      a.remote = dest;
+      a.local = local;
+      a.id = msgid;
+      a.buf = reinterpret_cast<uint64_t>(buf);
+      return ipc::mach_msg(ctx, a);
+    };
+    auto recv_nonblock = [](uint32_t p, uint32_t cap, uint32_t* out_id = nullptr,
+                            uint32_t* out_val = nullptr, uint8_t* raw_out = nullptr) -> uint64_t {
+      uint8_t buf[256] = {};
+      trap::Ctx ctx{};
+      ipc::MsgArgs b{};
+      b.options = 2 | 0x100;
+      b.buf = reinterpret_cast<uint64_t>(buf);
+      b.rcv_size = cap;
+      b.rcv_name = p;
+      b.timeout_ms = 0;
+      uint64_t r = ipc::mach_msg(ctx, b);
+      if (r == ipc::MACH_MSG_SUCCESS) {
+        uint32_t id = 0, sz = 0;
+        memcpy(&sz, buf + 4, 4);
+        memcpy(&id, buf + 20, 4);
+        if (out_id) *out_id = id;
+        if (out_val) {
+          *out_val = 0;
+          if (sz >= 36) memcpy(out_val, buf + 32, 4);
+        }
+        if (raw_out) memcpy(raw_out, buf, cap < sizeof buf ? cap : sizeof buf);
+      }
+      return r;
+    };
+
+
+
+    {
+      uint32_t p = ipc::port_allocate(1), np = ipc::port_allocate(1), prev = 0;
+      int32_t st[10];
+      check(recv_status(p, st) && st[6] == 0, "fresh receive port starts with mps_srights == 0");
+      check(ipc::port_insert_right(p, p, 20  ) == 0, "insert initial send right");
+      check(send_msg(p, 19  , 0x101) == 0 && send_msg(p, 19, 0x102) == 0,
+            "send COPY_SEND messages");
+      check(send_msg(p, 20  , 0x103) == 0 && send_msg(p, 20, 0x104) == 0,
+            "send MAKE_SEND messages");
+      uint32_t got_id = 0, got_val = 0;
+      for (uint32_t want : {0x101u, 0x102u, 0x103u, 0x104u}) {
+        check(recv_nonblock(p, 128, &got_id) == 0 && got_id == want,
+              "receive COPY_SEND/MAKE_SEND message");
+      }
+      check(recv_status(p, st) && st[6] == 1 && st[2] == 3,
+            "inserted send right still present after receiving COPY_SEND/MAKE_SEND");
+      check(send_msg(p, 17  , 0x105) == 0, "send MOVE_SEND message");
+      uint32_t send_refs = 99;
+      check(ipc::port_get_refs(ipc::current_task(), p, 0, &send_refs) == 0 && send_refs == 0,
+            "MOVE_SEND consumed task send uref");
+      check(recv_status(p, st) && st[6] == 1,
+            "queued MOVE_SEND message keeps mps_srights == 1 while unread");
+      check(recv_nonblock(p, 128, &got_id) == 0 && got_id == 0x105u, "receive MOVE_SEND message");
+      check(recv_status(p, st) && st[6] == 0,
+            "mps_srights drops to 0 once COPY_SEND/MAKE_SEND/MOVE_SEND messages are received");
+      check(ipc::port_request_notification(p, 70  , 0, np, 21  ,
+                                           &prev) == 0 &&
+                prev == 0,
+            "arm NO_SENDERS after receive");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 3,
+            "NO_SENDERS fires immediately with mscount after receive");
+      ipc::port_destruct(p, 0, 0);
+      ipc::port_destruct(np, 0, 0);
+    }
+
+
+
+    {
+      uint32_t p = ipc::port_allocate(1), np = ipc::port_allocate(1), prev = 0;
+      int32_t st[10];
+      uint32_t got_id = 0, got_val = 0;
+      check(ipc::port_insert_right(p, p, 20  ) == 0, "insert send right");
+      check(ipc::port_request_notification(p, 70, 0, np, 21, &prev) == 0 && prev == 0,
+            "arm NO_SENDERS before send");
+      check(send_msg(p, 19  , 0x201) == 0, "send COPY_SEND while armed");
+      check(ipc::port_deallocate(p) == 0, "deallocate client send right while message is queued");
+      check(recv_status(p, st) && st[6] == 1 && st[8] == 1,
+            "queued COPY_SEND keeps mps_srights == 1 and NO_SENDERS armed");
+      check(recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "NO_SENDERS does not fire while COPY_SEND message is unread");
+      check(recv_nonblock(p, 128, &got_id) == 0 && got_id == 0x201u, "receive queued COPY_SEND");
+      check(recv_status(p, st) && st[6] == 0 && st[8] == 0,
+            "mps_srights drops to 0 and disarms NO_SENDERS on receive");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 1,
+            "NO_SENDERS fires once last queued R_SEND message is received");
+      ipc::port_destruct(p, 0, 0);
+      ipc::port_destruct(np, 0, 0);
+
+
+      p = ipc::port_allocate(1);
+      np = ipc::port_allocate(1);
+      check(ipc::port_request_notification(p, 70, 1, np, 21, &prev) == 0,
+            "arm NO_SENDERS with sync=1");
+      check(recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT, "sync=1 waits for MAKE_SEND");
+      check(send_msg(p, 20  , 0x202) == 0, "send MAKE_SEND");
+      check(recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "NO_SENDERS waits while MAKE_SEND message is unread");
+      check(recv_nonblock(p, 128, &got_id) == 0 && got_id == 0x202u, "receive MAKE_SEND");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 1,
+            "NO_SENDERS fires with mscount=1 after MAKE_SEND receive");
+      ipc::port_destruct(p, 0, 0);
+      ipc::port_destruct(np, 0, 0);
+
+
+      p = ipc::port_allocate(1);
+      check(ipc::port_insert_right(p, p, 20) == 0, "insert send right for self-notify");
+      check(ipc::port_request_notification(p, 70, 0, p, 21, &prev) == 0,
+            "arm self-notifying NO_SENDERS");
+      check(send_msg(p, 17  , 0x203) == 0, "send MOVE_SEND to self-notifying port");
+      uint8_t rbuf[128] = {};
+      uint32_t osz = 0;
+      bool omore = false;
+      check(ipc::receive_into(p, 2, reinterpret_cast<uint64_t>(rbuf), sizeof rbuf, &osz, nullptr,
+                              &omore) == 0 &&
+                omore,
+            "receive_into reports out_more == true when receive triggers self NO_SENDERS");
+      check(ipc::receive_into(p, 2, reinterpret_cast<uint64_t>(rbuf), sizeof rbuf, &osz, nullptr,
+                              &omore) == 0 &&
+                !omore,
+            "second receive_into drains self NO_SENDERS");
+      memcpy(&got_id, rbuf + 20, 4);
+      check(got_id == 70, "drained message is MACH_NOTIFY_NO_SENDERS");
+      ipc::port_destruct(p, 0, 0);
+    }
+
+
+
+    {
+      uint32_t p = ipc::port_allocate(1), np = ipc::port_allocate(1), prev = 0;
+      int32_t st[10];
+      uint32_t got_id = 0, got_val = 0;
+      check(ipc::port_insert_right(p, p, 20) == 0, "insert send right for TOO_LARGE");
+      check(ipc::port_request_notification(p, 70, 0, np, 21, &prev) == 0, "arm NO_SENDERS");
+      check(send_msg(p, 17  , 0x301, 0, 0, 40) == 0, "send 64B MOVE_SEND");
+      check(recv_nonblock(p, 24) == ipc::MACH_RCV_TOO_LARGE, "discard on TOO_LARGE");
+      check(recv_status(p, st) && st[6] == 0, "TOO_LARGE discard drops mps_srights to 0");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 1,
+            "TOO_LARGE discard triggers NO_SENDERS");
+
+      check(send_msg(p, 21  , 0x302, 0, 0, 40) == 0, "send 64B MAKE_SEND_ONCE");
+      check(recv_nonblock(p, 24) == ipc::MACH_RCV_TOO_LARGE, "discard SEND_ONCE on TOO_LARGE");
+      check(recv_nonblock(p, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "TOO_LARGE discard of SEND_ONCE does not emit spurious MACH_NOTIFY_SEND_ONCE");
+      ipc::port_destruct(p, 0, 0);
+      ipc::port_destruct(np, 0, 0);
+    }
+
+
+    {
+      auto send_bad_body = [](uint32_t dest, uint32_t remote_disp, uint32_t msgid) -> uint64_t {
+        uint8_t buf[24 + 4 + 12] = {};
+        uint32_t bits = 0x80000000u | remote_disp;
+        uint32_t sz = sizeof buf, count = 1, bad_name = 0xdead03u;
+        memcpy(buf, &bits, 4);
+        memcpy(buf + 4, &sz, 4);
+        memcpy(buf + 8, &dest, 4);
+        memcpy(buf + 20, &msgid, 4);
+        memcpy(buf + 24, &count, 4);
+        memcpy(buf + 28, &bad_name, 4);
+        buf[28 + 10] = 19;
+        buf[28 + 11] = 0;
+        trap::Ctx ctx{};
+        ipc::MsgArgs a{};
+        a.options = 1;
+        a.bits = bits;
+        a.send_size = sz;
+        a.remote = dest;
+        a.id = msgid;
+        a.buf = reinterpret_cast<uint64_t>(buf);
+        return ipc::mach_msg(ctx, a);
+      };
+      uint32_t p = ipc::port_allocate(1), np = ipc::port_allocate(1), prev = 0;
+      int32_t st[10];
+      uint32_t got_id = 0, got_val = 0;
+      check(ipc::port_insert_right(p, p, 20) == 0, "insert send right for copyin_msg fail");
+      check(ipc::port_request_notification(p, 70, 0, np, 21, &prev) == 0, "arm NO_SENDERS");
+
+
+      check(send_bad_body(p, 19  , 0x401) == ipc::MACH_SEND_INVALID_RIGHT,
+            "mach_msg COPY_SEND with invalid body port fails");
+      check(recv_status(p, st) && st[6] == 1 && recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "failed COPY_SEND leaves only the task send right");
+      check(send_bad_body(p, 17  , 0x402) == ipc::MACH_SEND_INVALID_RIGHT,
+            "mach_msg MOVE_SEND with invalid body port fails");
+      check(recv_status(p, st) && st[6] == 0, "failed MOVE_SEND releases destination send right");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 1,
+            "failed MOVE_SEND triggers NO_SENDERS");
+      check(send_bad_body(p, 21  , 0x403) == ipc::MACH_SEND_INVALID_RIGHT,
+            "mach_msg MAKE_SEND_ONCE with invalid body port fails");
+      check(recv_nonblock(p, 128, &got_id) == 0 && got_id == 71  ,
+            "failed MAKE_SEND_ONCE delivers MACH_NOTIFY_SEND_ONCE");
+
+
+      check(ipc::port_request_notification(p, 70, 2, np, 21, &prev) == 0,
+            "arm NO_SENDERS for kernel_send");
+      uint32_t kmsg[6] = {20  , 24, p, 0, 0, 0x404};
+      check(ipc::kernel_send(p, 20, reinterpret_cast<const uint8_t*>(kmsg), sizeof kmsg) == 0,
+            "kernel_send MAKE_SEND succeeds");
+      check(recv_status(p, st) && st[6] == 1 && recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "unread kernel_send holds destination send right");
+      check(recv_nonblock(p, 128, &got_id) == 0 && got_id == 0x404u, "receive kernel_send message");
+      check(recv_status(p, st) && st[6] == 0, "kernel_send receive drops mps_srights to 0");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 2,
+            "kernel_send receive triggers NO_SENDERS");
+
+      check(ipc::port_request_notification(p, 70, 3, np, 21, &prev) == 0,
+            "arm NO_SENDERS for failing kernel_send");
+      uint32_t bad_kmsg[7] = {0x80000000u | 20, 28, p, 0, 0, 0x405, 2000  };
+      check(ipc::kernel_send(p, 20, reinterpret_cast<const uint8_t*>(bad_kmsg), sizeof bad_kmsg) ==
+                ipc::MACH_SEND_INVALID_DATA,
+            "kernel_send with excessive descriptor count fails");
+      check(recv_status(p, st) && st[6] == 0, "failed kernel_send releases destination send right");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 3,
+            "failed kernel_send triggers NO_SENDERS");
+      ipc::port_destruct(p, 0, 0);
+      ipc::port_destruct(np, 0, 0);
+    }
+
+
+
+    {
+      uint32_t p = ipc::port_allocate(1), np = ipc::port_allocate(1), prev = 0;
+      uint32_t got_id = 0;
+      check(ipc::port_request_notification(p, 70, 1, np, 21, &prev) == 0,
+            "arm external NO_SENDERS before kill_port");
+      check(send_msg(p, 20, 0x501) == 0 && send_msg(p, 20, 0x502) == 0 &&
+                send_msg(p, 20, 0x503) == 0,
+            "queue unread MAKE_SEND messages");
+      check(ipc::port_destruct(p, 0, 0) == 0, "destroy port with unread R_SEND messages");
+      check(recv_nonblock(np, 128, &got_id) == 0 && got_id == 71  ,
+            "kill_port sends MACH_NOTIFY_SEND_ONCE instead of spurious NO_SENDERS");
+      check(recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "no extra notification after kill_port");
+      ipc::port_destruct(np, 0, 0);
+
+
+      uint32_t sp = ipc::port_allocate(1), sptype = 0;
+      check(ipc::port_request_notification(sp, 70, 1, sp, 21, &prev) == 0,
+            "arm self NO_SENDERS before kill_port");
+      check(send_msg(sp, 20, 0x504) == 0 && send_msg(sp, 20, 0x505) == 0,
+            "queue unread MAKE_SEND on self-notifying port");
+      check(ipc::port_destruct(sp, 0, 0) == 0 && ipc::port_type(sp, &sptype) == 15,
+            "destroy self-notifying port with unread R_SEND messages");
+    }
+
+
+    {
+      constexpr uint64_t kHz = 24000000ull;
+      uint32_t t = ipc::mk_timer_create(), np = ipc::port_allocate(1), prev = 0;
+      int32_t st[10];
+      uint32_t got_id = 0, got_val = 0;
+      check(ipc::port_insert_right(t, t, 20  ) == 0, "insert send right on mk_timer");
+      check(ipc::port_request_notification(t, 70, 0, np, 21, &prev) == 0,
+            "arm NO_SENDERS on mk_timer");
+      for (int i = 0; i < 2; ++i) {
+        uint64_t now = (400 + static_cast<uint64_t>(i)) * kHz;
+        g_test_abs_time.store(now, std::memory_order_release);
+        check(ipc::mk_timer_arm(t, now) == 0, "arm immediate mk_timer");
+        bool fired = false;
+        for (int w = 0; w < 100; ++w) {
+          uint32_t sz = 0;
+          if (ipc::peek(t, &sz) && sz > 0) { fired = true; break; }
+          usleep(2000);
+        }
+        check(fired && recv_nonblock(t, 128) == 0, "receive mk_timer expiry");
+      }
+      check(recv_status(t, st) && st[6] == 1 && recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "mk_timer expiries do not decrement p.srights");
+      check(ipc::port_deallocate(t) == 0, "deallocate mk_timer send right");
+      check(recv_status(t, st) && st[6] == 0, "mk_timer mps_srights drops to 0 on deallocate");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 1,
+            "mk_timer fires NO_SENDERS only when real send right drops");
+      ipc::mk_timer_destroy(t);
+      ipc::port_destruct(np, 0, 0);
+
+
+      uint32_t wake = ipc::port_allocate(1), reply = ipc::port_allocate(1);
+      np = ipc::port_allocate(1);
+      uint64_t key = ipc::io_interest_create(wake, 42);
+      check(key != 0, "create io_interest registration");
+      check(ipc::port_request_notification(wake, 70, 0, np, 21, &prev) == 0,
+            "arm NO_SENDERS on io_interest wake port");
+      uint8_t body[16] = {1, 2, 3, 4};
+      check(ipc::io_interest_notify(key, 53, body, sizeof body), "queue first pending io_interest");
+      check(ipc::io_interest_notify(key, 53, body, sizeof body),
+            "replace pending io_interest (destroys prior synthetic R_SEND)");
+      check(recv_status(wake, st) && st[6] == 1 &&
+                recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "replacing pending io_interest does not decrement wake srights");
+
+
+      uint8_t reg[24 + 4 + 12] = {};
+      uint32_t rbits = 0x80000000u, rsz = sizeof reg, rid = 0x601, rndesc = 1;
+      memcpy(reg, &rbits, 4);
+      memcpy(reg + 4, &rsz, 4);
+      memcpy(reg + 20, &rid, 4);
+      memcpy(reg + 24, &rndesc, 4);
+      reg[28 + 10] = 17;
+      reg[28 + 11] = 0;
+      check(ipc::kernel_send(reply, 21  , reg, sizeof reg, key) == 0,
+            "send io_interest registration reply");
+      uint8_t raw[256] = {};
+      check(recv_nonblock(reply, 128, &got_id, nullptr, raw) == 0 && got_id == 0x601u,
+            "receive registration reply");
+      uint32_t notifier_name = 0;
+      memcpy(&notifier_name, raw + 28, 4);
+      check(notifier_name != 0, "registration reply delivered notifier send right");
+
+
+      for (int i = 0; i < 2; ++i) {
+        if (i == 1) check(ipc::io_interest_notify(key, 53, body, sizeof body), "send live io_interest");
+        check(recv_nonblock(wake, 256, &got_id, nullptr, raw) == 0 && got_id == 53,
+              "receive io_interest callback");
+        uint32_t cb_notifier = 0, cb_service = 0;
+        memcpy(&cb_notifier, raw + 8, 4);
+        memcpy(&cb_service, raw + 28, 4);
+        if (cb_notifier) ipc::port_deallocate(cb_notifier);
+        if (cb_service) ipc::port_deallocate(cb_service);
+      }
+      check(recv_status(wake, st) && st[6] == 1 &&
+                recv_nonblock(np, 128) == ipc::MACH_RCV_TIMED_OUT,
+            "delivering io_interest callbacks does not decrement wake srights");
+
+
+      check(ipc::io_interest_notify(key, 53, body, sizeof body), "queue unread io_interest callback");
+      check(ipc::port_deallocate(notifier_name) == 0, "release io_interest notifier right");
+      check(recv_status(wake, st) && st[6] == 0,
+            "releasing io_interest drops wake mps_srights to 0");
+      check(recv_nonblock(np, 128, &got_id, &got_val) == 0 && got_id == 70 && got_val == 0,
+            "releasing io_interest triggers NO_SENDERS on wake port");
+      ipc::port_destruct(wake, 0, 0);
+      ipc::port_destruct(reply, 0, 0);
+      ipc::port_destruct(np, 0, 0);
+    }
   }
 
   if (failures) {

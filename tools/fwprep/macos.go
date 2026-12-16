@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package main
 
@@ -1920,11 +1920,11 @@ func prepareMacOSData(root string) error {
 	}
 	_ = os.Chmod(dockPlist, 0o600)
 
-	
-	
-	
-	
-	
+
+
+
+
+
 	for name, v := range map[string]map[string]any{
 		"com.apple.universalaccess.plist": {"reduceTransparency": true},
 		"com.apple.Accessibility.plist":   {"EnhancedBackgroundContrastEnabled": 1},

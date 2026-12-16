@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "kevent.h"
 
@@ -80,20 +80,20 @@ struct Knote {
   bool in_epoll;
   int edge_fd = -1;
   uint64_t edge_token;
-  uint32_t sock_state;  
-  bool wl_woken;     
-  uint32_t p_execs, p_forks;  
-  uint32_t p_pending;         
-  int32_t p_status;           
-  bool busy;                  
-  bool dying;                 
-  bool defer_delete;          
-  uint32_t wait_token;        
-  uint32_t delivered;         
-  uint32_t activations;       
-  uint64_t hook_cookie;       
-  uint16_t kq_prev, kq_next;  
-  int16_t timer_pos = -1;     
+  uint32_t sock_state;
+  bool wl_woken;
+  uint32_t p_execs, p_forks;
+  uint32_t p_pending;
+  int32_t p_status;
+  bool busy;
+  bool dying;
+  bool defer_delete;
+  uint32_t wait_token;
+  uint32_t delivered;
+  uint32_t activations;
+  uint64_t hook_cookie;
+  uint16_t kq_prev, kq_next;
+  int16_t timer_pos = -1;
 };
 
 struct Kq {
@@ -102,12 +102,12 @@ struct Kq {
   int fd;
   std::atomic<uint32_t> seq;
   std::atomic<uint32_t> waiters;
-  uint32_t active_refs;  
-  uint16_t knote_head;   
-  uint64_t wl_id;    
-  bool servicing;    
-  uint32_t servicer; 
-  bool requested;    
+  uint32_t active_refs;
+  uint16_t knote_head;
+  uint64_t wl_id;
+  bool servicing;
+  uint32_t servicer;
+  bool requested;
   int32_t wl_qos;
   uint32_t owner;
   bool held;
@@ -247,7 +247,7 @@ std::atomic<int> g_nwaiting_atomic{0};
 std::atomic<uint32_t> g_timer_seq{0};
 pthread_t g_timer_thread;
 bool g_threads_started = false;
-bool g_wl_watch_armed = false;  
+bool g_wl_watch_armed = false;
 
 inline void mark_tracked_fd(int fd) {
   if (fd >= 0 && fd < kSockBits)
@@ -324,7 +324,9 @@ void activate(int i) {
       threads::workloop_request(q.wl_id, q.wl_qos);
     }
   } else if (q.workq) {
-    threads::kevent_request(is_manager(k.kev.qos));
+
+
+    if (!k.busy) threads::kevent_request(is_manager(k.kev.qos));
   } else {
     signal_kq(k.kq);
   }
@@ -400,9 +402,9 @@ bool is_sock_connecting(int fd) {
   if (fd < 0) return false;
   if (connect_started(fd)) return true;
   if (waiting_socket(fd)) return false;
-  
-  
-  
+
+
+
   struct tcp_info ti{};
   socklen_t tilen = sizeof ti;
   if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &ti, &tilen) == 0 && tilen >= 1) {
@@ -607,7 +609,7 @@ uint32_t wl_lock_owner(int kq) {
 
 uint8_t g_wl_stall[kMaxKqs];
 bool wl_watchdog_locked() {
-  
+
   static int32_t ready[kMaxKqs];
   for (int q = 0; q < g_kq_end; ++q) ready[q] = -1;
   for (int i = 0; i < g_knote_end; ++i) {
@@ -690,9 +692,9 @@ void* timer_main(void*) {
         network_at = 0;
       }
       g_timer_next_deadline = next;
-      
-      
-      
+
+
+
       if (next == UINT64_MAX) {
         g_timer_wake_mono_ns = UINT64_MAX;
       } else {
@@ -748,8 +750,8 @@ std::atomic<int32_t> g_proc_watch_pid{0};
 void* proc_main(void*) {
   std::atomic<uint32_t>* w = proc::events_word();
   if (!w) return nullptr;
-  
-  
+
+
   const int32_t pid = proc::self_pid();
   if (pid > 1) {
     int32_t seen;
@@ -868,7 +870,6 @@ constexpr int kRecs = 160;
 Rec g_recs[kRecs];
 std::atomic<uint32_t> g_busy_seq{0};
 uint32_t g_busy_waiters = 0;
-uint32_t g_collecting_thread = 0;
 std::atomic<uint32_t> g_rec_next{0};
 void record(char what, int kq, const Kev& k, int err = 0) {
   uint32_t i = g_rec_next.fetch_add(1) % kRecs;
@@ -998,7 +999,7 @@ int apply(int kq, const Kev& c) {
       }
     }
     k.kev.udata = c.udata;
-    
+
     uint16_t keep = c.filter == EVFILT_USER ? EV_CLEAR : 0;
     k.kev.flags = static_cast<uint16_t>((k.kev.flags & (EV_EOF | keep)) | (c.flags & ~keep));
     if (c.filter == EVFILT_SOCK && k.kev.fflags != c.fflags) {
@@ -1021,8 +1022,8 @@ int apply(int kq, const Kev& c) {
       k.kev.data = c.data;
       timer_set(k);
     }
-    
-    
+
+
     if (k.enabled && !k.active && !(c.flags & EV_DISABLE) &&
         (c.filter == EVFILT_READ || c.filter == EVFILT_WRITE))
       epoll_arm(i);
@@ -1104,16 +1105,16 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
     case EVFILT_WRITE: {
       int fd = static_cast<int>(k.kev.ident);
       int avail = 0;
-      if (k.kev.filter == EVFILT_WRITE) {
-        int capacity = 0, queued = 0;
-        socklen_t len = sizeof capacity;
-        if (!getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &capacity, &len) &&
-            !ioctl(fd, TIOCOUTQ, &queued) && queued >= 0 && queued < capacity)
-          avail = capacity - queued;
-      } else if (ioctl(fd, FIONREAD, &avail) != 0) {
-        int listening = 0;
-        socklen_t len = sizeof listening;
-        avail = !getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len) && listening ? 1 : 0;
+      if (k.kev.filter == EVFILT_READ) {
+        if (ioctl(fd, FIONREAD, &avail) != 0) {
+
+
+          int listening = 0;
+          socklen_t len = sizeof listening;
+          avail = !getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len) && listening ? 1 : 0;
+        } else if (avail == 0 && trap::icmp_poll_err_is_readable(fd)) {
+          avail = 56;
+        }
       }
       if (k.kev.filter == EVFILT_WRITE) avail = send_space(fd);
       out->data = avail;
@@ -1194,7 +1195,9 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
         uint64_t cur;
         memcpy(&cur, reinterpret_cast<void*>(k.kev.ext[1]), 8);
         uint32_t lock_owner = static_cast<uint32_t>(cur) & ~3u;
-        if (lock_owner && (lock_owner | 3u) != g_collecting_thread) {
+
+
+        if (lock_owner && (lock_owner | 3u) != g_kqs[k.kq].servicer) {
           k.active = true;
           ILOG(kTrap, "  wl thread request %#llx held: queue owned by %#x", (unsigned long long)k.kev.ident,
                lock_owner | 3u);
@@ -1283,8 +1286,8 @@ void release_queue_fd(int fd) {
       q.fd = other.fd;
       return;
     }
-    
-    
+
+
     q.fd = -2;
     ++q.active_refs;
     bool dropped_any;
@@ -1398,7 +1401,7 @@ int reclaim_workloops() {
   int freed = reclaim_closed_kqs();
   for (int i = 0; i < g_kq_end; ++i) {
     Kq& q = g_kqs[i];
-    if (!q.used || q.workq || q.fd != -1 || i == g_workq_kq) continue;  
+    if (!q.used || q.workq || q.fd != -1 || i == g_workq_kq) continue;
     if (q.held || q.servicing || q.requested || q.owner || q.knote_head) continue;
     q.used = false;
     q.wl_id = 0;
@@ -1577,7 +1580,10 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
                      uint32_t thread) {
   KevHold h;
   int kq = find_workloop(id, true);
-  bool other_servicer = g_kqs[kq].servicing && g_kqs[kq].servicer != thread;
+
+
+
+
   if (!returning) g_kqs[kq].requested = false;
   Kev errs[16];
   int nerr = 0;
@@ -1596,7 +1602,10 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
   uint64_t top = data_buf + data_size;
   Kev evs[16];
   for (int i = 0; i < nerr; ++i) evs[i] = errs[i];
-  if (other_servicer) {
+
+
+  if (q.servicing && q.servicer != thread) {
+
     memcpy(reinterpret_cast<void*>(list), evs, static_cast<size_t>(nerr) * 72);
     memcpy(reinterpret_cast<void*>(list - 8), &id, 8);
     *data_left = data_size;
@@ -1615,9 +1624,7 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
       }
     }
   }
-  g_collecting_thread = thread;
   int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, data_buf, true);
-  g_collecting_thread = 0;
   for (int j = 0; j < nheld; ++j) g_knotes[held[j]].enabled = true;
   q.servicing = n > 0;
   q.servicer = n > 0 ? thread : 0;
@@ -1671,7 +1678,7 @@ void socket_waiting(int fd) {
 
 void fd_duplicated(int from, int to) {
   if (from < 0 || to < 0 || from == to) return;
-  
+
   if (from < kSockBits && to < kSockBits && g_nwaiting_atomic.load(std::memory_order_acquire) == 0 &&
       !ever_tracked_fd(from) && !ever_tracked_fd(to))
     return;
@@ -1799,7 +1806,7 @@ void reset_after_fork() {
   g_busy_waiters = 0;
   for (auto& w : g_sock_connecting)
     if (w) w = 0;
-  
+
   g_nwaiting = 0;
   g_nwaiting_atomic.store(0, std::memory_order_relaxed);
   g_ntimer_knotes = 0;
@@ -1807,8 +1814,8 @@ void reset_after_fork() {
   g_timer_wake_mono_ns = UINT64_MAX;
   for (auto& w : g_ever_tracked_fd)
     if (w.load(std::memory_order_relaxed)) w.store(0, std::memory_order_relaxed);
-  
-  
+
+
   for (int i = 0; i < g_knote_end; ++i) {
     if (g_knotes[i].used) {
       if (g_knotes[i].edge_fd >= 0) close(g_knotes[i].edge_fd);
@@ -1862,7 +1869,7 @@ bool watch_network(int fd) {
   KevHold h;
   start_threads();
   kick_timers();
-  if (fd < 0) return true;  
+  if (fd < 0) return true;
   epoll_event ev{};
   ev.events = EPOLLIN;
   ev.data.u64 = kNetworkEvent;
@@ -2090,8 +2097,20 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
   }
 }
 
+static bool workq_pending_locked(bool manager) {
+  if (g_workq_kq < 0) return false;
+  for (uint16_t cur = g_kqs[g_workq_kq].knote_head; cur; cur = g_knotes[cur - 1].kq_next) {
+    Knote& k = g_knotes[cur - 1];
+
+
+    if (k.enabled && k.active && !k.busy && is_manager(k.kev.qos) == manager)
+      return true;
+  }
+  return false;
+}
+
 int workq_collect(uint64_t changes, int nchanges, uint64_t list, uint64_t data_buf,
-                  uint64_t data_size, uint64_t* data_left, bool manager) {
+                  uint64_t data_size, uint64_t* data_left, bool manager, bool* pending) {
   KevHold h;
   int kq = workq_kq();
   for (int i = 0; i < nchanges; ++i) {
@@ -2102,6 +2121,7 @@ int workq_collect(uint64_t changes, int nchanges, uint64_t list, uint64_t data_b
   uint64_t top = data_buf + data_size;
   Kev evs[16];
   int n = collect(kq, evs, 16, &top, data_buf, true, manager ? 1 : 0);
+  if (pending) *pending = workq_pending_locked(manager);
   memcpy(reinterpret_cast<void*>(list), evs, static_cast<size_t>(n) * 72);
   for (int i = 0; i < n; ++i)
     ILOG(kTrap, "  kev deliver ident %#llx filter %d flags %#x fflags %#x data %lld",
@@ -2122,13 +2142,7 @@ void workq_apply(uint64_t changes, int nchanges) {
 
 bool workq_pending(bool manager) {
   KevHold h;
-  if (g_workq_kq < 0) return false;
-  for (uint16_t cur = g_kqs[g_workq_kq].knote_head; cur; cur = g_knotes[cur - 1].kq_next) {
-    Knote& k = g_knotes[cur - 1];
-    if (k.enabled && k.active && is_manager(k.kev.qos) == manager)
-      return true;
-  }
-  return false;
+  return workq_pending_locked(manager);
 }
 
 static void dump_state() {

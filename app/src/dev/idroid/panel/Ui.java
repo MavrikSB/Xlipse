@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -24,8 +24,6 @@ import android.widget.ProgressBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
-import java.util.Locale;
-
 
 
 
@@ -40,7 +38,7 @@ import java.util.Locale;
 final class Ui {
     final Activity a;
     final int bg, card, line, textPrimary, textSecondary, accent, ok, info, warn, error;
-    
+
     private final int radius, rowHeight;
 
     Ui(Activity a) {
@@ -63,7 +61,7 @@ final class Ui {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, a.getResources().getDisplayMetrics()));
     }
 
-    
+
 
 
 
@@ -89,14 +87,14 @@ final class Ui {
         }
     }
 
-    
+
     CharSequence words(CharSequence s) {
         return Device.current(a).words(s);
     }
 
-    
 
-    
+
+
     TextView label(LinearLayout parent, CharSequence s, float sp, int color) {
         TextView t = new TextView(a);
         t.setText(s);
@@ -107,7 +105,7 @@ final class Ui {
         return t;
     }
 
-    
+
     TextView text(LinearLayout parent, CharSequence s, float sp, int color, int top) {
         TextView t = new TextView(a);
         t.setText(words(s));
@@ -118,26 +116,25 @@ final class Ui {
         return t;
     }
 
-    
+
     void paragraph(LinearLayout parent, CharSequence s) {
         TextView t = label(parent, s, 14, textSecondary);
         t.setPadding(dp(4), dp(16), dp(4), 0);
     }
 
-    
 
-    
+
+
     LinearLayout card(LinearLayout body, String heading) {
         return card(body, heading, 0);
     }
 
-    
 
 
 
     LinearLayout card(LinearLayout body, String heading, int stroke) {
         if (heading != null) {
-            TextView h = label(body, heading.toUpperCase(Locale.getDefault()), 13, textSecondary);
+            TextView h = label(body, heading.toUpperCase(AppLanguage.locale(a)), 13, textSecondary);
             h.setPadding(dp(16), dp(24), dp(16), 0);
         }
         LinearLayout g = new LinearLayout(a);
@@ -155,7 +152,7 @@ final class Ui {
         return g;
     }
 
-    
+
 
 
 
@@ -163,7 +160,7 @@ final class Ui {
         return row(group, label, detail, 0, click);
     }
 
-    
+
     TextView row(LinearLayout group, String label, String detail, int help, View.OnClickListener click) {
         separator(group);
         LinearLayout r = createRow(label, detail, chevron(), dp(12), dp(12), click);
@@ -171,7 +168,7 @@ final class Ui {
         if (help == 0) {
             group.addView(r);
         } else {
-            
+
             LinearLayout actions = new LinearLayout(a);
             actions.addView(r, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             ImageButton info = new ImageButton(a);
@@ -189,7 +186,7 @@ final class Ui {
         return d;
     }
 
-    
+
 
 
 
@@ -218,7 +215,7 @@ final class Ui {
         return r;
     }
 
-    
+
 
 
 
@@ -232,13 +229,13 @@ final class Ui {
         return toggle;
     }
 
-    
+
     void footer(LinearLayout card, CharSequence note) {
         TextView t = label(card, note, 13, textSecondary);
         t.setPadding(dp(16), dp(2), dp(16), dp(14));
     }
 
-    
+
     void check(LinearLayout body, CharSequence label, String finding, int color) {
         LinearLayout row = new LinearLayout(a);
         TextView mark = new TextView(a);
@@ -265,26 +262,7 @@ final class Ui {
         body.addView(row, wrap(dp(16)));
     }
 
-    
 
-
-
-    void noteRow(LinearLayout group, CharSequence title, CharSequence detail) {
-        separator(group);
-        LinearLayout r = new LinearLayout(a);
-        r.setOrientation(LinearLayout.VERTICAL);
-        r.setPadding(dp(16), dp(12), dp(16), dp(12));
-        TextView l = label(r, title, 16, textPrimary);
-        l.setTypeface(Typeface.DEFAULT_BOLD);
-        l.setText(words(title));
-        if (detail != null) {
-            TextView d = label(r, detail, 14, warn);
-            d.setText(words(detail));
-        }
-        group.addView(r);
-    }
-
-    
     TextView code(LinearLayout parent, String s) {
         TextView t = new TextView(a);
         t.setText(s);
@@ -302,7 +280,7 @@ final class Ui {
         return t;
     }
 
-    
+
     ProgressBar progress(LinearLayout parent, int top) {
         ProgressBar p = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         p.setMax(1000);
@@ -312,9 +290,9 @@ final class Ui {
         return p;
     }
 
-    
 
-    
+
+
     Button button(LinearLayout parent, String label, View.OnClickListener click) {
         Button b = new Button(a);
         b.setText(words(label));
@@ -330,7 +308,7 @@ final class Ui {
         return b;
     }
 
-    
+
     void primary(Button b) {
         b.setAllCaps(false);
         b.setBackgroundTintList(ColorStateList.valueOf(accent));
@@ -338,16 +316,16 @@ final class Ui {
         b.setMinWidth(dp(120));
     }
 
-    
+
     void flat(Button b) {
         b.setAllCaps(false);
         b.setBackgroundTintList(ColorStateList.valueOf(bg));
         b.setTextColor(textSecondary);
     }
 
-    
 
-    
+
+
     LinearLayout.LayoutParams wrap(int top) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -355,7 +333,7 @@ final class Ui {
         return lp;
     }
 
-    
+
     private void separator(LinearLayout group) {
         if (group.getChildCount() == 0) return;
         View v = new View(a);
@@ -371,7 +349,7 @@ final class Ui {
         chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         chevron.setTextColor(textSecondary);
         chevron.setPadding(dp(8), 0, 0, dp(2));
-        
+
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return chevron;
     }
@@ -382,9 +360,9 @@ final class Ui {
                 new ColorDrawable(textPrimary));
     }
 
-    
 
-    
+
+
 
 
 
@@ -393,7 +371,7 @@ final class Ui {
                 a.getColor(R.color.glass_line));
     }
 
-    
+
 
 
     static GradientDrawable glass(int radius, int top, int bottom) {
@@ -408,7 +386,7 @@ final class Ui {
         return bgDrawable;
     }
 
-    
+
 
 
 

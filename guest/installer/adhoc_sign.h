@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -266,7 +266,7 @@ static inline void adhoc_bytes_der(struct AdhocBytes* b, uint8_t tag, const uint
 }
 
 static inline void adhoc_bytes_der_string(struct AdhocBytes* b, const char* s) {
-  adhoc_bytes_der(b, 0x0Cu, (const uint8_t*)s, strlen(s));  
+  adhoc_bytes_der(b, 0x0Cu, (const uint8_t*)s, strlen(s));
 }
 
 static inline void adhoc_bytes_der_int(struct AdhocBytes* b, int64_t v) {
@@ -913,7 +913,7 @@ static inline bool adhoc_der_read_tlv(const uint8_t* p, size_t end, size_t* pos,
   } else {
     unsigned nbytes = (unsigned)(lb & 0x7Fu);
     if (nbytes == 0 || nbytes > 4u || *pos + nbytes > end) return false;
-    if (p[*pos] == 0) return false;  
+    if (p[*pos] == 0) return false;
     size_t n = 0;
     for (unsigned i = 0; i < nbytes; ++i) n = (n << 8) | p[(*pos)++];
     if (n < 0x80u) return false;
@@ -1253,8 +1253,8 @@ static inline enum AdhocEntsPrep adhoc_prepare_resign_entitlements(
   if (has_der && (!adhoc_plist_parse_der(der_p, der_n, &der_dict) || adhoc_plist_has_keychain(der_dict))) {
     goto done;
   }
-  
-  
+
+
   if (has_xml && (!adhoc_plist_parse_xml(xml_p, xml_n, &xml_dict) ||
                   (has_der && adhoc_plist_has_keychain(xml_dict)))) {
     goto done;
@@ -1441,7 +1441,7 @@ static inline enum AdhocSignResult adhoc_sign_slice(const uint8_t* slice, size_t
   size_t use_der_len = info ? info->ents_der_len : 0u;
 
   if (replacing) {
-    
+
     if (old_cs_off < le_fileoff || old_cs_off < max_le_end || old_cs_off > slice_len ||
         old_cs_size > slice_len - old_cs_off) {
       return ADHOC_SIGN_SKIPPED;
@@ -1500,8 +1500,8 @@ static inline enum AdhocSignResult adhoc_sign_slice(const uint8_t* slice, size_t
     free(merged_der);
     return ADHOC_SIGN_ERROR;
   }
-  
-  
+
+
   bool has_ents = xml_len > 0 || der_len > 0;
   uint32_t n_special = der_len ? ADHOC_CSSLOT_DER_ENTITLEMENTS : (has_ents ? ADHOC_CSSLOT_ENTITLEMENTS : 0u);
   uint32_t n_blobs = 1u + (has_ents ? 1u : 0u) + (xml_len ? 1u : 0u) + (der_len ? 1u : 0u);
@@ -1551,7 +1551,7 @@ static inline enum AdhocSignResult adhoc_sign_slice(const uint8_t* slice, size_t
   }
   memcpy(buf, slice, (size_t)copy_len);
 
-  
+
   if (has_cs_cmd) {
     adhoc_put_le32(buf + cs_cmd_off + 8, (uint32_t)dataoff);
     adhoc_put_le32(buf + cs_cmd_off + 12, datasize);
@@ -1871,8 +1871,9 @@ static inline enum AdhocSignResult adhoc_sign_file_info(const char* path, const 
 
 
 
-static inline bool adhoc_app_entitlements(const char* team, const char* bundle_id, uint8_t** xml,
-                                          size_t* xml_len, uint8_t** der, size_t* der_len) {
+static inline bool adhoc_app_entitlements_with_group(const char* team, const char* bundle_id,
+                                                      const char* group, uint8_t** xml,
+                                                      size_t* xml_len, uint8_t** der, size_t* der_len) {
   *xml = *der = NULL;
   *xml_len = *der_len = 0;
   if (!team || !team[0] || !bundle_id || !bundle_id[0]) return false;
@@ -1891,7 +1892,14 @@ static inline bool adhoc_app_entitlements(const char* team, const char* bundle_i
   adhoc_bytes_xml_text(&x, app);
   adhoc_bytes_str(&x, "</string>\n\t<key>com.apple.developer.team-identifier</key>\n\t<string>");
   adhoc_bytes_xml_text(&x, team);
-  adhoc_bytes_str(&x, "</string>\n\t<key>keychain-access-groups</key>\n\t<array>\n\t\t<string>");
+  adhoc_bytes_str(&x, "</string>\n");
+  if (group) {
+    adhoc_bytes_str(&x, "\t<key>com.apple.security.application-groups</key>\n"
+                        "\t<array>\n\t\t<string>");
+    adhoc_bytes_xml_text(&x, group);
+    adhoc_bytes_str(&x, "</string>\n\t</array>\n");
+  }
+  adhoc_bytes_str(&x, "\t<key>keychain-access-groups</key>\n\t<array>\n\t\t<string>");
   adhoc_bytes_xml_text(&x, app);
   adhoc_bytes_str(&x, "</string>\n\t</array>\n</dict>\n</plist>\n");
 
@@ -1901,6 +1909,14 @@ static inline bool adhoc_app_entitlements(const char* team, const char* bundle_i
   v.len = 0;
   adhoc_bytes_der_string(&v, team);
   adhoc_bytes_der_entry(&dict, "com.apple.developer.team-identifier", &v);
+  if (group) {
+    v.len = 0;
+    adhoc_bytes_der_string(&groups, group);
+    adhoc_bytes_der(&v, 0x30u, groups.data, groups.len);
+    if (groups.failed) v.failed = true;
+    adhoc_bytes_der_entry(&dict, "com.apple.security.application-groups", &v);
+    groups.len = 0;
+  }
   v.len = 0;
   adhoc_bytes_der_string(&groups, app);
   adhoc_bytes_der(&v, 0x30u, groups.data, groups.len);
@@ -1928,6 +1944,12 @@ static inline bool adhoc_app_entitlements(const char* team, const char* bundle_i
   *der_len = d.len;
   return true;
 }
+
+static inline bool adhoc_app_entitlements(const char* team, const char* bundle_id, uint8_t** xml,
+                                          size_t* xml_len, uint8_t** der, size_t* der_len) {
+  return adhoc_app_entitlements_with_group(team, bundle_id, NULL, xml, xml_len, der, der_len);
+}
+
 
 static inline enum AdhocSignResult adhoc_sign_file(const char* path, const char* identifier) {
   struct AdhocSignInfo info = {identifier, NULL, NULL, 0, NULL, 0, false};

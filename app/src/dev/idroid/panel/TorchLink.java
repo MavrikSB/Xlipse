@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -46,7 +46,7 @@ final class TorchLink {
     private byte[] lastStatus;
     private boolean fresh;
     private LocalSocket socket;
-    private boolean started;
+    private volatile boolean initialized;
 
     private TorchLink(Context c) {
         app = c;
@@ -57,8 +57,9 @@ final class TorchLink {
     }
 
     static synchronized void start(Context c) {
-        if (instance == null) instance = new TorchLink(c.getApplicationContext());
-        instance.begin();
+        if (instance != null) return;
+        instance = new TorchLink(c.getApplicationContext());
+        new Thread(instance::begin, "torch-link").start();
     }
 
     static void turnOff() {
@@ -66,7 +67,8 @@ final class TorchLink {
         synchronized (TorchLink.class) {
             t = instance;
         }
-        if (t != null) t.turnOffIfOwned();
+
+        if (t != null && t.initialized) t.turnOffIfOwned();
     }
 
     static int levelToStrength(float level, int maxStrength) {
@@ -78,8 +80,7 @@ final class TorchLink {
     }
 
     private void begin() {
-        if (started) return;
-        started = true;
+
         cm = app.getSystemService(CameraManager.class);
         probeHardware();
         synchronized (lock) {
@@ -132,7 +133,8 @@ final class TorchLink {
                 Log.w(TAG, "cannot register torch callback", e);
             }
         }
-        new Thread(this::run, "torch-link").start();
+        initialized = true;
+        run();
     }
 
     private void probeHardware() {

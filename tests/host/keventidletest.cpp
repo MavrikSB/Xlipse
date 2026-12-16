@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -39,7 +39,7 @@ uint64_t receive_into(uint32_t, uint64_t, uint64_t, uint32_t, uint32_t*, uint32_
 void set_ready_hook(uint32_t, ReadyHook, uint64_t) {}
 void set_ready_batch_hook(ReadyBatchHook) {}
 void clear_ready_hook(uint32_t, uint64_t) {}
-}  
+}
 
 namespace proc {
 static std::atomic<uint32_t> g_proc_events{0};
@@ -58,7 +58,7 @@ bool poll_children() {
   ++g_child_scans;
   return false;
 }
-}  
+}
 
 namespace threads {
 static std::atomic<int> g_wl_requests{0};
@@ -68,7 +68,7 @@ void workloop_request(uint64_t id, int32_t) {
   g_last_wl_id.store(id, std::memory_order_release);
   g_wl_requests.fetch_add(1, std::memory_order_acq_rel);
 }
-}  
+}
 
 namespace trap {
 static std::atomic<bool> g_necp_watch{false};
@@ -76,9 +76,10 @@ static std::atomic<int> g_necp_ticks{0};
 bool necp_has_route_watch() { return g_necp_watch.load(std::memory_order_acquire); }
 void necp_route_event() {}
 void necp_route_tick() { g_necp_ticks.fetch_add(1, std::memory_order_acq_rel); }
-}  
+bool icmp_poll_err_is_readable(int) { return false; }
+}
 
-}  
+}
 
 namespace {
 
@@ -149,16 +150,16 @@ struct DarwinTimespec {
   int64_t nsec;
 };
 
-}  
+}
 
 int main() {
   using namespace idroid;
-  
+
   auto kq_res = kevent::kqueue_create();
   check(kq_res.err == 0 && kq_res.v0 > 0, "kqueue_create succeeds");
   const uint64_t kq = kq_res.v0;
 
-  
+
   sleep_ms(150);
   const uint64_t vcs0 = total_other_thread_vcs();
   sleep_ms(2200);
@@ -166,12 +167,12 @@ int main() {
   check(vcs1 == vcs0, "idle kevent helper threads perform zero wakeups over 2.2 s");
   if (vcs1 != vcs0) printf("  observed delta vcs = %llu\n", (unsigned long long)(vcs1 - vcs0));
 
-  
+
   Kevent64 ch{};
   ch.ident = 42;
-  ch.filter = -7;   
-  ch.flags = 0x11;  
-  ch.data = 50;     
+  ch.filter = -7;
+  ch.flags = 0x11;
+  ch.data = 50;
   Kevent64 out{};
   DarwinTimespec to{1, 0};
   trap::Ctx ctx{};
@@ -180,7 +181,7 @@ int main() {
   auto ev_res = kevent::kevent(ctx, 369, args);
   check(ev_res.err == 0 && ev_res.v0 == 1 && out.ident == 42, "one-shot EVFILT_TIMER wakes sleeping timer_main");
 
-  
+
   sleep_ms(150);
   const uint64_t vcs2 = total_other_thread_vcs();
   sleep_ms(1500);
@@ -188,16 +189,16 @@ int main() {
   check(vcs3 == vcs2, "timer_main returns to zero wakeups after one-shot timer completes");
   if (vcs3 != vcs2) printf("  observed delta vcs = %llu\n", (unsigned long long)(vcs3 - vcs2));
 
-  
+
   KeventQos wl{};
   wl.ident = 1;
-  wl.filter = -10;   
-  wl.flags = 0x11;   
-  wl.fflags = 0x01000000;  
+  wl.filter = -10;
+  wl.flags = 0x11;
+  wl.fflags = 0x01000000;
   uint8_t list_buf[16 * 72 + 16] = {};
   uint8_t data_buf[256] = {};
   uint64_t data_left = 0;
-  
+
   int before_req = threads::g_wl_requests.load();
   uint64_t wl_args[8] = {0x1000, reinterpret_cast<uint64_t>(&wl), 1, 0, 0, 0, 0, 0};
   auto wl_res = kevent::kevent(ctx, 375, wl_args);
@@ -210,7 +211,7 @@ int main() {
                                             reinterpret_cast<uint64_t>(data_buf), sizeof data_buf,
                                             &data_left, true, 0x203);
   check(collected2 == 0, "workloop_collect marks workloop idle on empty return");
-  
+
   sleep_ms(1300);
   const uint64_t vcs4 = total_other_thread_vcs();
   sleep_ms(1500);
@@ -218,7 +219,7 @@ int main() {
   check(vcs5 == vcs4, "watchdog disarms after workloop becomes idle");
   if (vcs5 != vcs4) printf("  observed delta vcs = %llu\n", (unsigned long long)(vcs5 - vcs4));
 
-  
+
   int ticks0 = trap::g_necp_ticks.load();
   trap::g_necp_watch.store(true, std::memory_order_release);
   kevent::watch_network(-1);
@@ -230,20 +231,20 @@ int main() {
   int ticks2 = trap::g_necp_ticks.load();
   check(ticks2 == ticks1, "NECP route tick stops once route watch clears");
 
-  
+
   shm::wake_all(&proc::g_proc_events);
   sleep_ms(50);
   check(proc::g_child_scans.load() == 0, "foreign process event does not wake an unused process watcher");
   Kevent64 watch{}, event{};
   watch.ident = 101;
-  watch.filter = -5;          
-  watch.flags = 0x41;         
-  watch.fflags = 0x20000000;  
+  watch.filter = -5;
+  watch.flags = 0x41;
+  watch.fflags = 0x20000000;
   uint64_t proc_args[8] = {kq, reinterpret_cast<uint64_t>(&watch), 1, reinterpret_cast<uint64_t>(&event), 1, 0,
                            reinterpret_cast<uint64_t>(&to), 0};
   auto added = kevent::kevent(ctx, 369, proc_args);
   check(!added.err && added.v0 == 1 && event.flags == 0x4000 && !event.data, "EVFILT_PROC registered");
-  
+
   ++proc::g_execs;
   shm::wake_all(&proc::g_proc_events);
   proc_args[1] = proc_args[2] = 0;

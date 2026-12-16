@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -36,7 +36,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     static {
         InetAddress a = null;
         try {
-            
+
             a = InetAddress.getByAddress(new byte[]{(byte) 192, 0, 2, 1});
         } catch (IOException ignored) {
         }
@@ -144,8 +144,8 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private List<LinkProperties> collectOrderedLinkProperties() {
         List<LinkProperties> out = new ArrayList<>();
         LinkedHashSet<Network> seen = new LinkedHashSet<>();
-        
-        
+
+
         for (Network vpn : vpnNetworks) {
             if (vpn == null || !seen.add(vpn)) continue;
             try {
@@ -168,7 +168,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         return out;
     }
 
-    
+
     private void refreshAll() {
         List<LinkProperties> allProps = collectOrderedLinkProperties();
         File tmp = new File(file.getParentFile(), "network-v4.tmp");
@@ -198,8 +198,8 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                         if (ipInt == 0 || !writtenAddrs.add(ipInt)) continue;
                         int prefix = a.getPrefixLength();
                         if (hasDefault && !hasGateway && prefix > 30) {
-                            
-                            
+
+
                             prefix = 30;
                         }
                         int mask = prefix <= 0 ? 0 : -1 << (32 - prefix);
@@ -232,9 +232,9 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         }
     }
 
-    
-    
-    
+
+
+
     private void writeDns(List<LinkProperties> allProps) {
         File dns = new File(file.getParentFile(), "network-dns");
         File tmp = new File(file.getParentFile(), "network-dns.tmp");
@@ -245,9 +245,9 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                     if (!privateDnsActive(primary)) {
                         LinkedHashSet<String> v4Servers = new LinkedHashSet<>();
                         LinkedHashSet<String> v6Servers = new LinkedHashSet<>();
-                        
-                        
-                        
+
+
+
                         for (LinkProperties lp : allProps) {
                             if (privateDnsActive(lp)) break;
                             for (InetAddress a : lp.getDnsServers()) {
@@ -281,7 +281,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         }
     }
 
-    private static boolean privateDnsActive(LinkProperties properties) {
+    static boolean privateDnsActive(LinkProperties properties) {
         return Build.VERSION.SDK_INT >= 28
                 && (properties.getPrivateDnsServerName() != null || properties.isPrivateDnsActive());
     }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #import <CoreLocation/CoreLocation.h>
 #import <Foundation/Foundation.h>
@@ -41,6 +41,19 @@ static BOOL read_fix(struct Value* v) {
   return sysctlbyname("net.idroid.location", v, &len, NULL, 0) == 0 && len == sizeof *v;
 }
 
+static BOOL wait_fix(uint32_t seen_gen, int32_t timeout_ms, struct Value* v) {
+  memset(v, 0, sizeof *v);
+  uint32_t req[2] = {seen_gen, (uint32_t)timeout_ms};
+  size_t len = sizeof *v;
+  if (sysctlbyname("net.idroid.location.wait", v, &len, req, sizeof req) != 0) return NO;
+  if (len != sizeof *v || v->generation == 0) {
+
+    errno = ENOTSUP;
+    return NO;
+  }
+  return YES;
+}
+
 static void enable_once(void) {
   if (access(kEnabledMark, F_OK) == 0) return;
   if (![CLLocationManager locationServicesEnabled] &&
@@ -79,35 +92,44 @@ int main(void) {
       return 0;
     }
     CLSimulationManager* simulation = [manager_class new];
-    uint32_t sent = 0, stale = 0;
+    uint32_t sent = 0, stale = 0, wait_gen = 0;
     BOOL said_waiting = NO;
+    BOOL use_wait = YES;
     for (;;) {
       @autoreleasepool {
         struct Value v;
         errno = 0;
-        const BOOL have = read_fix(&v);
-        if (have && !sent && v.age_ms > kMaxFirstAgeMs) {
-          if (v.generation != stale)
-            NSLog(@"idroid-location: the host's fix is %lld s old: waiting for a newer one", (long long)(v.age_ms / 1000));
-          stale = v.generation;
-        } else if (have && v.generation != sent) {
-          if (!sent) {
-            enable_once();
-            [simulation stopLocationSimulation];
-            NSLog(@"idroid-location: the first fix (accuracy %.0f m): simulating it", v.fix.horizontal_accuracy);
+        const BOOL have = use_wait ? wait_fix(wait_gen, -1, &v) : read_fix(&v);
+        if (have) {
+          wait_gen = v.generation;
+          if (!sent && v.age_ms > kMaxFirstAgeMs) {
+            if (v.generation != stale)
+              NSLog(@"idroid-location: the host's fix is %lld s old: waiting for a newer one", (long long)(v.age_ms / 1000));
+            stale = v.generation;
+          } else if (v.generation != sent) {
+            if (!sent) {
+              enable_once();
+              [simulation stopLocationSimulation];
+              NSLog(@"idroid-location: the first fix (accuracy %.0f m): simulating it", v.fix.horizontal_accuracy);
+            }
+            [simulation clearSimulatedLocations];
+            [simulation appendSimulatedLocation:location_of(&v)];
+            [simulation flush];
+            [simulation startLocationSimulation];
+            sent = v.generation;
           }
-          [simulation clearSimulatedLocations];
-          [simulation appendSimulatedLocation:location_of(&v)];
-          [simulation flush];
-          [simulation startLocationSimulation];
-          sent = v.generation;
-        } else if (!have && !sent && !said_waiting) {
-          if (errno == ENOENT) NSLog(@"idroid-location: no fix from the host yet");
-          else NSLog(@"idroid-location: cannot read the host's fix: %s", strerror(errno));
-          said_waiting = YES;
+        } else {
+          if (use_wait && errno != EAGAIN && errno != EINTR) {
+            use_wait = NO;
+          }
+          if (!sent && !said_waiting && errno != EAGAIN && errno != EINTR && errno != ENOTSUP) {
+            if (errno == ENOENT) NSLog(@"idroid-location: no fix from the host yet");
+            else NSLog(@"idroid-location: cannot read the host's fix: %s", strerror(errno));
+            said_waiting = YES;
+          }
         }
       }
-      sleep(1);
+      if (!use_wait) sleep(1);
     }
   }
 }

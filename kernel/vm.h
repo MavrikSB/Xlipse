@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -9,12 +9,12 @@
 namespace idroid::vm {
 
 inline constexpr uint64_t kPage = 0x4000;
-inline constexpr uint64_t kGuestLo = 0x100000000ull;    
+inline constexpr uint64_t kGuestLo = 0x100000000ull;
 
 
 
-inline constexpr uint64_t kGuestHiDefault = 0x1800000000ull;  
-inline constexpr uint64_t kGuestHiMac = 0x3000000000ull;      
+inline constexpr uint64_t kGuestHiDefault = 0x1800000000ull;
+inline constexpr uint64_t kGuestHiMac = 0x3000000000ull;
 inline constexpr uint64_t kGuestHiMax = kGuestHiMac;
 inline uint64_t g_guest_hi = kGuestHiDefault;
 inline uint64_t guest_hi() { return g_guest_hi; }
@@ -26,10 +26,10 @@ inline constexpr uint64_t kNestingEnd = 0x1000000000ull;
 
 
 
-inline constexpr uint64_t kDefaultRangeEnd = 0x400000000ull;  
-inline constexpr uint64_t kHeapRangeLo = 0x500000000ull;   
+inline constexpr uint64_t kDefaultRangeEnd = 0x400000000ull;
+inline constexpr uint64_t kHeapRangeLo = 0x500000000ull;
 inline constexpr uint64_t kHeapRangeHi = 0x780000000ull;
-inline constexpr uint64_t kAllocHint = 0x310000000ull;     
+inline constexpr uint64_t kAllocHint = 0x310000000ull;
 bool is_heap_tag(uint32_t tag);
 
 inline uint64_t round_up(uint64_t v) { return (v + kPage - 1) & ~(kPage - 1); }
@@ -46,7 +46,7 @@ void reserve_all();
 
 void reset();
 
-struct Range { uint64_t lo, hi; };  
+struct Range { uint64_t lo, hi; };
 
 
 void reset_keeping(const Range* kept, int nkept);
@@ -92,7 +92,9 @@ void reset_reclaim_lock_after_fork();
 
 
 
-bool write_code(uint64_t addr, const void* bytes, size_t n);
+
+
+bool write_code(uint64_t addr, const void* bytes, size_t n, bool cache_kept = false);
 
 
 
@@ -106,4 +108,4 @@ bool share_at(uint64_t src, uint64_t len, uint64_t dst);
 
 bool write_held(uint64_t addr);
 
-}  
+}

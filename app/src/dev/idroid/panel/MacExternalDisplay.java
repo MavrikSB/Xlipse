@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -303,14 +303,14 @@ final class MacExternalDisplay implements DisplayManager.DisplayListener {
 
         @Override
         public boolean dispatchGenericMotionEvent(MotionEvent event) {
-            if (panel.handleMouseEvent(event, surfaceView.getWidth(), surfaceView.getHeight())) return true;
+            if (panel.handleMouseEvent(event, surfaceView.getWidth(), surfaceView.getHeight(), true)) return true;
             return super.dispatchGenericMotionEvent(event);
         }
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent event) {
             if (PanelView.isMouseEvent(event)
-                    && panel.handleMouseEvent(event, surfaceView.getWidth(), surfaceView.getHeight())) {
+                    && panel.handleMouseEvent(event, surfaceView.getWidth(), surfaceView.getHeight(), true)) {
                 return true;
             }
             return super.dispatchTouchEvent(event);

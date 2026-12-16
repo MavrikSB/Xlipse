@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <climits>
 #include <vector>
@@ -258,8 +258,8 @@ int clone_tree(const char* src, const char* dst, bool own, int depth = 0) {
         break;
       }
     }
-    
-    
+
+
     const timespec times[] = {st.st_atim, st.st_mtim};
     if (!e && futimens(out, times) != 0) e = d::err(errno);
     close(in);
@@ -333,7 +333,7 @@ size_t ino_slot(int32_t fsid, uint64_t ino) {
 
 constexpr size_t kLocalInoCacheSize = 512;
 struct LocalInoSlot {
-  std::atomic<uint32_t> seq{0};  
+  std::atomic<uint32_t> seq{0};
   InoPath object, listed;
 };
 LocalInoSlot g_local_ino_cache[kLocalInoCacheSize];
@@ -347,7 +347,7 @@ constexpr uint64_t kFsoptNoFollow = 0x1, kFsoptUtimesNull = 0x400, kFsoptNoFollo
 
 Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist, uint64_t buf,
                    uint64_t size, uint64_t options, int fd = -1, bool dir_only = false, bool listed = false) {
-  uint32_t al[6];  
+  uint32_t al[6];
   memcpy(al, gp<uint8_t>(alist), 24);
   uint32_t common = al[1], vol = al[2], dir = al[3], file = al[4];
   ILOG(kTrap, "  getattrlist %s common %#x vol %#x dir %#x file %#x fork %#x opts %#llx size %llu", guest_path, common,
@@ -707,7 +707,7 @@ Sys do_setattrlist(int held, uint64_t alist, uint64_t buf, uint64_t size, uint64
   return Sys::ok();
 }
 
-}  
+}
 
 void init_ino_cache() {
   if (!g_ino_cache) g_ino_cache = shm::make<InoCache>();
@@ -772,8 +772,8 @@ bool find_inode_at(const char* host_dir, const char* guest_dir, int32_t fsid, ui
     struct stat st;
     if (lstat(h, &st) != 0) continue;
     if (static_cast<uint64_t>(st.st_ino) == ino && volume_dev(h) == fsid) {
-      
-      
+
+
       record_inode_path(fsid, st.st_ino, g);
       int n = snprintf(out, cap, "%s", g);
       found = n > 0 && static_cast<size_t>(n) < cap;
@@ -799,12 +799,12 @@ bool find_inode_at(const char* host_dir, const char* guest_dir, int32_t fsid, ui
 }
 
 bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap) {
-  
-  
-  
-  
-  
-  
+
+
+
+
+
+
   if (!out || cap == 0 || ino <= 2) return false;
   if (!mount_point(fsid)) return false;
 
@@ -821,12 +821,12 @@ bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap) {
     return find_inode_at(h, r, fsid, ino, out, cap, start_depth, budget, skip, n_skip);
   };
 
-  
-  
-  
-  
-  
-  
+
+
+
+
+
+
   static const char* const kPriorityRoots[] = {
       "/private/var/mobile/Containers/Shared/AppGroup",
       "/private/var/mobile/Containers/Data/Application",
@@ -841,8 +841,8 @@ bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap) {
     if (budget > 0) completed[n_completed++] = r;
   }
 
-  
-  
+
+
   static const char* const kRoots[] = {"/private/var/mobile", "/private/var/containers",
                                        "/private/var/db", "/private/var/tmp", "/private/tmp"};
   int budget = 4096;
@@ -997,14 +997,14 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       bool isat = n != B_rename;
       int64_t fd1 = isat ? static_cast<int64_t>(a[0]) : d::AT_FDCWD_, fd2 = isat ? static_cast<int64_t>(a[2]) : d::AT_FDCWD_;
       uint32_t fl = n == B_renameatx_np ? static_cast<uint32_t>(a[4]) : 0;
-      
-      
+
+
       const bool no_links = (fl & 0x10) != 0;
       if ((e = at(fd1, a[isat ? 1 : 0], false, hp, nullptr, no_links)) ||
           (e = at(fd2, a[isat ? 3 : 1], false, hp2, nullptr, no_links))) { *out = Sys::fail(e); return true; }
       if (d::is_macos_sealed_host_path(hp) || d::is_macos_sealed_host_path(hp2)) { *out = Sys::fail(d::EROFS_); return true; }
       if ((e = d::app_bundle_denies_rename(hp, hp2, proc::cred().euid, proc::cred().egid))) { *out = Sys::fail(e); return true; }
-      
+
       unsigned lf = (fl & 0x2 ? 2u : 0u) | (fl & 0x4 ? 1u : 0u);
       if (fl & ~(0x6u | 0x10u)) ILOG(kMissing, "renameatx_np flags %#x", fl);
       *out = host(lf ? syscall(SYS_renameat2, AT_FDCWD, hp, AT_FDCWD, hp2, lf) : rename(hp, hp2));
@@ -1097,7 +1097,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
     case B_utimes: case B_futimes: {
       struct timeval tv[2], *tp = nullptr;
       if (a[1]) {
-        
+
         struct { int64_t sec; int32_t usec; int32_t pad; } dtv[2];
         memcpy(dtv, gp<uint8_t>(a[1]), sizeof dtv);
         tv[0] = {dtv[0].sec, dtv[0].usec};
@@ -1181,6 +1181,9 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       if (r < 0) { *out = Sys::fail(d::err(errno)); return true; }
       for (uint32_t i = 0; i < nfds; ++i) {
         short ev = fds[i].revents & 0x3f;
+        if ((ev & POLLERR) && (gfds[i].events & (POLLIN | 0x40)) && icmp_poll_err_is_readable(fds[i].fd)) {
+          ev = static_cast<short>((ev & ~POLLERR) | POLLIN);
+        }
         if ((ev & POLLIN) && (gfds[i].events & 0x40)) ev |= 0x40;
         gfds[i].revents = ev;
       }

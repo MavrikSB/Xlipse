@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -9,7 +9,7 @@ import java.util.HashSet;
 
 
 final class AvcProtocol {
-    
+
     static int admission(boolean avc, boolean hevcMain, boolean hevcMain10P010) {
         return 0x80 | (avc ? 1 : 0) | (hevcMain && hevcMain10P010 ? 2 : 0);
     }
@@ -24,7 +24,7 @@ final class AvcProtocol {
     private final DataInputStream in;
     private final HashSet<Long> pending = new HashSet<>();
     private byte[] data = new byte[0];
-    private int size = -1; 
+    private int size = -1;
     private long submitted;
 
     private static byte[] videoLevels(int peak) {
@@ -33,8 +33,8 @@ final class AvcProtocol {
         return table;
     }
 
-    
-    
+
+
     void packP010(byte[] dst, ByteBuffer y, int yRow, ByteBuffer u, int uRow,
                   ByteBuffer v, int vRow) throws IOException {
         int row = 2 * width;
@@ -57,19 +57,35 @@ final class AvcProtocol {
         }
     }
 
-    
+
+    private static final class P010 {
+        static final short[] Y = levels(876), UV = levels(896);
+
+        private static short[] levels(int span) {
+            short[] table = new short[1024];
+            for (int i = 0; i < table.length; i++)
+                table[i] = (short) ((64 + (i * span + 511) / 1023) << 6);
+            return table;
+        }
+
+
+        static void convert(byte[] data, int start, int end, short[] table) {
+            for (int i = start; i < end; i += 2) {
+                int sample = ((data[i] & 255) >> 6) | ((data[i + 1] & 255) << 2);
+                short word = table[sample];
+                data[i] = (byte) word;
+                data[i + 1] = (byte) (word >> 8);
+            }
+        }
+    }
+
+
     void toVideoRange(byte[] nv12, boolean fullRange) {
         if (!fullRange) return;
         int chroma = width * height;
         if (tenBit) {
-            
-            for (int i = 0; i < nv12.length; i += 2) {
-                int sample = ((nv12[i] & 255) >> 6) | ((nv12[i + 1] & 255) << 2);
-                int span = i < 2 * chroma ? 876 : 896;
-                int word = (64 + (sample * span + 511) / 1023) << 6;
-                nv12[i] = (byte) word;
-                nv12[i + 1] = (byte) (word >> 8);
-            }
+            P010.convert(nv12, 0, 2 * chroma, P010.Y);
+            P010.convert(nv12, 2 * chroma, nv12.length, P010.UV);
             return;
         }
         for (int i = 0; i < chroma; i++) nv12[i] = VIDEO_Y[nv12[i] & 255];
@@ -102,7 +118,7 @@ final class AvcProtocol {
         }
     }
 
-    
+
     private ByteBuffer parameter(int type) throws IOException {
         int length = in.readInt();
         if (length < 2 || length > 65535) throw new IOException("Bad parameter size");
@@ -116,15 +132,15 @@ final class AvcProtocol {
         return ByteBuffer.wrap(bytes);
     }
 
-    
-    
+
+
     private static final class HevcSps {
         private final byte[] rbsp;
         private int pos, bits;
 
         HevcSps(byte[] nal) throws IOException {
             rbsp = new byte[nal.length];
-            
+
             int count = 0, zeros = 0;
             for (int i = 6; i < nal.length; i++) {
                 if (zeros == 2 && nal[i] == 3) {
@@ -155,7 +171,7 @@ final class AvcProtocol {
         boolean tenBit(int width, int height) throws IOException {
             int layers = (read(8) >> 1) & 7;
             if (layers > 6) throw new IOException("Bad HEVC sub-layer count");
-            pos += 96; 
+            pos += 96;
             int subBits = 0;
             for (int i = 0; i < layers; i++) subBits += read(1) * 88 + read(1) * 8;
             if (layers != 0) pos += 2 * (8 - layers) + subBits;
@@ -175,7 +191,7 @@ final class AvcProtocol {
     int readSample() throws IOException {
         if (size != -1) throw new IOException("Unexpected video request");
         size = in.readInt();
-        if (size == 0) return 0; 
+        if (size == 0) return 0;
         if (size < 4 || size > MAX_SAMPLE) throw new IOException("Bad access unit size");
         if (Integer.toUnsignedLong(in.readInt()) != submitted + 1) throw new IOException("Bad input tag");
         if (size > data.length) data = new byte[Math.min(MAX_SAMPLE, size * 2)];
@@ -192,8 +208,8 @@ final class AvcProtocol {
         return size;
     }
 
-    
-    
+
+
     long putSample(ByteBuffer buffer) throws IOException {
         if (size <= 0 || buffer == null || size > buffer.remaining() || pending.size() >= MAX_PENDING)
             throw new IOException("Decoder capacity exceeded");
@@ -206,17 +222,17 @@ final class AvcProtocol {
 
     long submitted() { return submitted; }
 
-    
+
     boolean awaitingLatest() { return pending.contains(submitted * 1000); }
 
     int takeTag(long pts) throws IOException {
-        
+
         if (!pending.remove(pts)) throw new IOException("Unmatched output timestamp");
         return (int) (pts / 1000);
     }
 
     void checkReply(boolean outputEos, boolean decodeOrder) throws IOException {
-        
+
         if (decodeOrder && size != 0 && awaitingLatest())
             throw new IOException("Timed out waiting for the current AVC picture");
         if (outputEos != (size == 0) || (outputEos && !pending.isEmpty()))

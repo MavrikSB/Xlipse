@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <dirent.h>
@@ -29,14 +29,15 @@ class FrameHint {
   using SetDuration = void (*)(void*, int64_t);
   using ReportDuration = int (*)(void*, void*);
   using NotifyWorkloadIncrease = int (*)(void* session, bool cpu, bool gpu, const char* debug_name);
+  using PreferredRate = int64_t (*)(void* manager);
 
  public:
-  
-  
-  
+
+
+
   enum class ThreadKind { kWindow, kFrame, kVgpu, kHost, kLibrary };
 
-  
+
   static ThreadKind classify_comm(const char* comm) {
     const auto matches_worker = [comm](const char* prefix, size_t length) {
       return strncmp(comm, prefix, length) == 0 &&
@@ -48,7 +49,8 @@ class FrameHint {
       return ThreadKind::kFrame;
     if (strncmp(comm, "rvg-control", 11) == 0 || strncmp(comm, "rvg-refresh", 11) == 0 ||
         strncmp(comm, "rvg-ring0-", 10) == 0 || matches_worker("rvg-queue", 9) ||
-        matches_worker("rvg-lane", 8) || strncmp(comm, "rvg-surfaces-", 13) == 0)
+        matches_worker("rvg-lane", 8) || matches_worker("rvg-helper", 10) ||
+        strncmp(comm, "rvg-surfaces-", 13) == 0)
       return ThreadKind::kVgpu;
     if (strncmp(comm, "reims-vgpu", 10) == 0 || strncmp(comm, "rvg-", 4) == 0)
       return ThreadKind::kLibrary;
@@ -71,6 +73,7 @@ class FrameHint {
     SetDuration set_start = nullptr, set_total = nullptr, set_cpu = nullptr, set_gpu = nullptr;
     ReportDuration report_duration = nullptr;
     NotifyWorkloadIncrease notify_workload_increase = nullptr;
+    PreferredRate preferred_rate = nullptr;
   };
 
   explicit FrameHint(void (*say)(const char* fmt, ...)) : say_(say) { defaults(); }
@@ -81,20 +84,20 @@ class FrameHint {
     loaded_ = true;
   }
 
-  
-  
-  
+
+
+
   void report(int64_t actual_ns, int64_t period_ns, int64_t start_ns = 0, int64_t cpu_ns = 0,
               int64_t gpu_ns = 0) {
     report_frame(actual_ns, period_ns, seams_.self(), 0, start_ns, cpu_ns, gpu_ns);
   }
 
-  
-  
-  
-  
-  
-  
+
+
+
+
+
+
   void report_later(int64_t actual_ns, int64_t period_ns) {
     if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
     {
@@ -107,8 +110,8 @@ class FrameHint {
     later_changed_.notify_one();
   }
 
-  
-  
+
+
   void report_next() {
     int64_t actual_ns = 0, period_ns = 0;
     int32_t presenter = 0;
@@ -123,8 +126,8 @@ class FrameHint {
     report_frame(actual_ns, period_ns, presenter, seams_.self());
   }
 
-  
-  
+
+
   bool report_next(std::chrono::milliseconds timeout) {
     int64_t actual_ns = 0, period_ns = 0;
     int32_t presenter = 0;
@@ -145,18 +148,18 @@ class FrameHint {
   static constexpr int64_t kSecondNs = 1000000000;
   static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
   static constexpr int64_t kIdleGapNs = 250000000;
-  static constexpr size_t kTimes = 256;  
-  
+  static constexpr size_t kTimes = 256;
+
   static constexpr size_t kMaxSessionThreads = 32;
 
-  
-  
-  
+
+
+
   void report_frame(int64_t actual_ns, int64_t period_ns, int32_t presenter, int32_t reporter,
                   int64_t start_ns = 0, int64_t cpu_ns = 0, int64_t gpu_ns = 0) {
     if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
     std::lock_guard<std::mutex> hold(lock_);
-    if (!load()) return;
+    if (unsupported_ || !load()) return;
     const int64_t now = seams_.now();
     if (threads_at_ < 0 || now - threads_at_ >= kThreadRefreshNs) update_threads(now);
     if (!session_) return;
@@ -237,13 +240,9 @@ class FrameHint {
     seams_.report = reinterpret_cast<ReportActual>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
     seams_.close = reinterpret_cast<CloseSession>(dlsym(lib, "APerformanceHint_closeSession"));
     seams_.set_threads = reinterpret_cast<SetThreads>(dlsym(lib, "APerformanceHint_setThreads"));
-    seams_.make_duration = reinterpret_cast<MakeDuration>(dlsym(lib, "AWorkDuration_create"));
-    seams_.release_duration = reinterpret_cast<void (*)(void*)>(dlsym(lib, "AWorkDuration_release"));
-    seams_.set_start = reinterpret_cast<SetDuration>(dlsym(lib, "AWorkDuration_setWorkPeriodStartTimestampNanos"));
-    seams_.set_total = reinterpret_cast<SetDuration>(dlsym(lib, "AWorkDuration_setActualTotalDurationNanos"));
-    seams_.set_cpu = reinterpret_cast<SetDuration>(dlsym(lib, "AWorkDuration_setActualCpuDurationNanos"));
-    seams_.set_gpu = reinterpret_cast<SetDuration>(dlsym(lib, "AWorkDuration_setActualGpuDurationNanos"));
-    seams_.report_duration = reinterpret_cast<ReportDuration>(dlsym(lib, "APerformanceHint_reportActualWorkDuration2"));
+    seams_.preferred_rate =
+        reinterpret_cast<PreferredRate>(dlsym(lib, "APerformanceHint_getPreferredUpdateRateNanos"));
+
     seams_.max_threads =
         reinterpret_cast<MaxThreads>(dlsym(lib, "APerformanceHint_getMaxGraphicsPipelineThreadsCount"));
     seams_.notify_workload_increase = reinterpret_cast<NotifyWorkloadIncrease>(
@@ -277,11 +276,11 @@ class FrameHint {
     return tids;
   }
 
-  
-  
-  
-  
-  
+
+
+
+
+
   std::vector<int32_t> preferred() const {
     std::vector<int32_t> held_window, fresh_window, held_frame, fresh_frame, held_vgpu,
         fresh_vgpu, held_host, fresh_host, held_library, fresh_library;
@@ -361,8 +360,23 @@ class FrameHint {
       }
     }
     if (!session_) tids_.clear();
+    if (!session_ && hal_unsupported()) return;
     refused(first);
   }
+
+
+
+  bool hal_unsupported() {
+    if (!seams_.preferred_rate || !manager_) return false;
+    const int64_t rate = seams_.preferred_rate(manager_);
+    if (rate >= 0) return false;
+    unsupported_ = true;
+    tids_.clear();
+    say_("the frame hint: the power HAL has no hint sessions (preferred rate %lld); none is asked for again",
+         static_cast<long long>(rate));
+    return true;
+  }
+
 
   void refused(size_t asked) {
     if (refused_) return;
@@ -387,6 +401,7 @@ class FrameHint {
   std::mutex lock_;
   Seams seams_;
   bool loaded_ = false, refused_ = false;
+  bool unsupported_ = false;
   void* manager_ = nullptr;
   void* session_ = nullptr;
   std::vector<int32_t> tids_;

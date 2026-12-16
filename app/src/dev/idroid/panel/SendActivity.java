@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -24,10 +24,15 @@ import java.util.ArrayList;
 
 public final class SendActivity extends Activity {
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        
-        
+
+
         if (savedInstanceState != null) {
             finish();
             return;
@@ -56,7 +61,7 @@ public final class SendActivity extends Activity {
             finish();
             return;
         }
-        
+
         Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
             File dir = new File(storage, getString(R.string.send_folder));

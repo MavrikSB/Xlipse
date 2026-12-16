@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/futex.h>
+#include <linux/magic.h>
 #include <netinet/in.h>
 #include <linux/tcp.h>
 #include <signal.h>
@@ -14,6 +15,7 @@
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/syscall.h>
@@ -52,6 +54,7 @@
 #include "log.h"
 #include "memobj.h"
 #include "path.h"
+#include "shm.h"
 #include "signals.h"
 #include "threads.h"
 #include "ipc.h"
@@ -290,7 +293,7 @@ Sys open_bridge(int flags, const char* name, uint8_t stream, unsigned decoder = 
       return Sys::fail(d::err(err));
     }
   } else if (decoder) {
-    
+
     timeval timeout{4, 0};
     if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ||
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))) {
@@ -298,6 +301,10 @@ Sys open_bridge(int flags, const char* name, uint8_t stream, unsigned decoder = 
       close(fd);
       return Sys::fail(d::err(err));
     }
+    int rcvbuf = 4 * 1024 * 1024;
+    int sndbuf = 512 * 1024;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
     uint8_t admitted;
     if (recv(fd, &admitted, 1, 0) != 1 || !avc::admitted(admitted, decoder)) {
       close(fd);
@@ -350,7 +357,7 @@ Sys open_haptic(int flags) {
 
 
 Sys open_microphone(int dflags, bool demand) {
-  
+
   const int mode = demand ? d::O_RDWR_ : d::O_RDONLY_;
   if (!identity::phone() || strcmp(g_exe_path, "/usr/libexec/audiomxd") ||
       dflags != (mode | d::O_NONBLOCK_ | d::O_CLOEXEC_))
@@ -635,11 +642,63 @@ Sys duplicated(int from, int to, bool clofork = false) {
   return host(to);
 }
 
+
+
+shm::Lock* g_status_lock;
+
+
+
+
+bool anonymous_pipe(int fd) {
+  struct statfs fs;
+  return fstatfs(fd, &fs) == 0 && fs.f_type == PIPEFS_MAGIC;
+}
+
+
+
+template <typename Write, typename ShortWrite>
+ssize_t pipe_write(int fd, Write op, ShortWrite short_write) {
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || !(flags & O_NOATIME) || !anonymous_pipe(fd)) return op();
+  sigset_t set, old, pending;
+  sigemptyset(&set);
+  sigaddset(&set, SIGPIPE);
+  int error = pthread_sigmask(SIG_BLOCK, &set, &old);
+  if (error) {
+    errno = error;
+    return -1;
+  }
+  bool had = sigpending(&pending) != 0 || sigismember(&pending, SIGPIPE);
+  ssize_t result = op();
+  int saved = errno;
+
+
+
+  if (!had && ((result < 0 && saved == EPIPE) ||
+               (result > 0 && !sigpending(&pending) && sigismember(&pending, SIGPIPE) &&
+                short_write(static_cast<size_t>(result))))) {
+    timespec zero{};
+    while (sigtimedwait(&set, nullptr, &zero) < 0 && errno == EINTR) {}
+  }
+  pthread_sigmask(SIG_SETMASK, &old, nullptr);
+  errno = saved;
+  return result;
+}
+
 Sys do_fcntl(const uint64_t* a) {
   int fd = static_cast<int>(a[0]);
   int cmd = static_cast<int>(a[1]);
   uint64_t arg = a[2];
   switch (cmd) {
+    case 73:
+    case 74: {
+      shm::Hold hold(*g_status_lock);
+      int flags = fcntl(fd, F_GETFL);
+      if (flags < 0) return host(flags);
+      if (!anonymous_pipe(fd)) return Sys::fail(d::EINVAL_);
+      if (cmd == 74) return Sys::ok((flags & O_NOATIME) != 0);
+      return host(fcntl(fd, F_SETFL, arg ? flags | O_NOATIME : flags & ~O_NOATIME));
+    }
     case 0: return duplicated(fd, fcntl(fd, F_DUPFD, static_cast<int>(arg)));
     case 67: return duplicated(fd, fcntl(fd, F_DUPFD_CLOEXEC, static_cast<int>(arg)));
     case 1: {
@@ -656,9 +715,12 @@ Sys do_fcntl(const uint64_t* a) {
       return r < 0 ? host(r) : Sys::ok(fcntl_flags_from_linux(r));
     }
     case 4: {
+      shm::Hold hold(*g_status_lock);
       int cur = fcntl(fd, F_GETFL);
       if (cur < 0) return host(cur);
       int next = d::open_flags_to_linux(static_cast<int>(arg)) & (O_NONBLOCK | O_APPEND);
+      next |= cur & O_NOATIME;
+
       if (cur & O_DIRECT) {
         struct stat st;
         if (fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode)) next |= O_DIRECT;
@@ -669,9 +731,9 @@ Sys do_fcntl(const uint64_t* a) {
     case 102: {
       char guest[path::kMax];
       if (!fd_guest_path(fd, guest)) return Sys::fail(d::EBADF_);
-      
-      
-      
+
+
+
       constexpr char marker[] = " (deleted)";
       constexpr size_t suffix = sizeof(marker) - 1;
       size_t len = strlen(guest);
@@ -679,8 +741,8 @@ Sys do_fcntl(const uint64_t* a) {
       if (marked()) {
         struct stat st;
         if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 0) {
-          
-          
+
+
           if (!fd_guest_path(fd, guest)) return Sys::fail(d::EBADF_);
           len = strlen(guest);
           if (marked()) len -= suffix;
@@ -1219,6 +1281,8 @@ std::atomic<int> g_ulock_waiters_lock{0};
 
 }
 
+void init_status_lock() { g_status_lock = new (shm::alloc(sizeof(shm::Lock))) shm::Lock(); }
+
 void reset_sync_after_fork() {
   bsd_aio::reset();
   memobj::reset_lock_after_fork();
@@ -1462,7 +1526,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         iovec iov{buf, len};
         return net_dgram_write(fd, &iov, 1);
       }
-      long r = write(fd, buf, len);
+      long r = pipe_write(fd, [&] { return write(fd, buf, len); },
+                          [len](size_t written) { return written < len; });
       if (!guarded && r < 0 && errno == EBADF && (fd == 1 || fd == 2)) {
         logf("[pid %d fd %d] %.*s", proc::self_pid(), fd,
              static_cast<int>(len > 900 ? 900 : len), static_cast<char*>(buf));
@@ -1529,17 +1594,30 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         }
       }
       if (dgram) return net_dgram_write(fd, v, count);
-      long r = writev(fd, v, count);
-      if (r >= 128 && log_on(Log::kFrames) && count && strstr(g_exe_path, "/airplayd")) {
-        const auto& hdr = v[0];
-        if (hdr.iov_len == 128 && static_cast<const uint8_t*>(hdr.iov_base)[4] <= 1) {
-          timespec t{};
-          clock_gettime(CLOCK_MONOTONIC, &t);
-          logf("screen send us %lld %ld", t.tv_sec * 1000000LL + t.tv_nsec / 1000, r);
-          screen_tcp_sample(fd, t.tv_sec * 1000000LL + t.tv_nsec / 1000);
+      auto short_write = [&](size_t written) {
+
+
+        for (int i = 0; i < count; ++i) {
+          iovec part;
+          if (!copy_in(&part, args[0] + i * sizeof part, sizeof part)) return false;
+          if (part.iov_len > written) return true;
+          written -= part.iov_len;
         }
-      }
-      return transfer(fd, true, host(r));
+        return false;
+      };
+      return transfer(fd, true, host(pipe_write(fd, [&] {
+        long r = writev(fd, v, count);
+        if (r >= 128 && log_on(Log::kFrames) && count && strstr(g_exe_path, "/airplayd")) {
+          const auto& hdr = v[0];
+          if (hdr.iov_len == 128 && static_cast<const uint8_t*>(hdr.iov_base)[4] <= 1) {
+            timespec t{};
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            logf("screen send us %lld %ld", t.tv_sec * 1000000LL + t.tv_nsec / 1000, r);
+            screen_tcp_sample(fd, t.tv_sec * 1000000LL + t.tv_nsec / 1000);
+          }
+        }
+        return r;
+      }, short_write)));
     }
     case B_guarded_close_np:
     case B_close: case B_close_nocancel: {
@@ -1791,6 +1869,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         case 0x8004667eu: {
           int fd = static_cast<int>(a[0]), on = 0;
           memcpy(&on, gp<void>(a[2]), 4);
+          shm::Hold hold(*g_status_lock);
           int fl = fcntl(fd, F_GETFL);
           if (fl < 0) return Sys::fail(d::err(errno));
           return host(fcntl(fd, F_SETFL, on ? fl | O_NONBLOCK : fl & ~O_NONBLOCK));
@@ -2147,18 +2226,18 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       }
       if (policy && strcmp(policy, "Sandbox") == 0) return Sys::ok();
       if (policy && strcmp(policy, "Quarantine") == 0) {
-        if (call == 87) return Sys::ok();  
+        if (call == 87) return Sys::ok();
         if (call == 182) {
-          
-          
-          
-          
-          
-          
-          
-          
-          
-          
+
+
+
+
+
+
+
+
+
+
           uint64_t args[10] = {};
           if (!copy_in(args, a[2], sizeof args)) return Sys::fail(d::EFAULT_);
           if (args[0] == 0 || args[0] > INT32_MAX) return Sys::fail(d::ESRCH_);
@@ -2187,8 +2266,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
               if (!copy_out(args[3], &zero, sizeof zero)) return Sys::fail(d::EFAULT_);
             }
           }
-          
-          
+
+
           uint64_t zero = 0;
           if (args[6] && args[7] && !copy_out(args[6], &zero, sizeof zero))
             return Sys::fail(d::EFAULT_);
@@ -2196,8 +2275,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
             return Sys::fail(d::EFAULT_);
           return Sys::ok();
         }
-        
-        
+
+
         if (call == 181) return Sys::ok();
         return Sys::fail(d::ENOATTR_);
       }
@@ -2346,17 +2425,17 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       memcpy(&ino, gp<uint8_t>(a[1]), 8);
       int dflags = static_cast<int>(a[2]);
       dflags &= ~d::O_EVTONLY_;
-      
+
       const int lflags = d::open_flags_to_linux(dflags);
-      
-      
-      
-      
-      
-      
-      
-      
-      
+
+
+
+
+
+
+
+
+
       const int destructive = lflags & (O_TRUNC | O_APPEND);
       auto try_open = [&](const char* guest, int* err_out, bool* stale_out) -> int {
         *stale_out = false;
@@ -2385,11 +2464,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
           *stale_out = (e == ENOENT || e == ENOTDIR) || path_stale();
           return -1;
         }
-        
-        
-        
-        
-        
+
+
+
+
+
         struct stat got;
         if (fstat(fd, &got) != 0 || static_cast<uint64_t>(got.st_ino) != ino ||
             volume_dev(host) != fsid) {

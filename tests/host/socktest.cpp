@@ -1,7 +1,9 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -83,7 +85,7 @@ void on_fd_closed(int) {}
 }
 namespace commpage {
 uint64_t absolute_time() { return mock_time; }
-}  
+}
 namespace identity {
 bool ios() { return false; }
 }
@@ -233,8 +235,8 @@ static void necp_monitor() {
         consume(first, true) && consume(second, true) && !readable(first) && !readable(second));
   int alias = dup(first);
   if (alias >= 0) trap::necp_duplicated(first, alias);
-  
-  
+
+
   route_addr = 0;
   mock_time += 5 * commpage::kFrequency;
   trap::necp_route_tick();
@@ -243,7 +245,7 @@ static void necp_monitor() {
   mock_time += 2 * commpage::kFrequency;
   trap::necp_route_tick();
   check("NECP transient route recovery stays quiet", !readable(first) && !readable(second));
-  
+
   route_addr = 0;
   mock_time += 15 * commpage::kFrequency;
   trap::necp_route_tick();
@@ -327,7 +329,7 @@ int main() {
     call(B_getsockname, {static_cast<uint64_t>(u), G(kAddr), G(kLen)});
     check("UDP socket for batch/sockopt", u >= 0 && r.err == 0);
 
-    
+
     int ttl = 42, got = 0;
     *P<int>(kData) = ttl;
     r = call(B_setsockopt, {static_cast<uint64_t>(u), IPPROTO_IP, 4 , G(kData), sizeof(int)});
@@ -347,7 +349,7 @@ int main() {
     r2 = call(B_getsockopt, {static_cast<uint64_t>(u), IPPROTO_IP, 0x7f, G(kData + 16), G(kLen)});
     check("unknown sockopt refused", r.err == darwin::ENOPROTOOPT_ && r2.err == darwin::ENOPROTOOPT_);
 
-    
+
     struct MsghdrX {
       uint64_t name;
       uint32_t name_len, pad0;
@@ -390,7 +392,7 @@ int main() {
     close(u);
   }
 
-  
+
   {
     r = call(B_socket, {32 , SOCK_DGRAM, 2 });
     int ctl = static_cast<int>(r.v0);
@@ -471,7 +473,7 @@ int main() {
     close(ctl);
   }
 
-  
+
   {
     const char* tmp_base = getenv("TMPDIR");
     if (!tmp_base || !*tmp_base) tmp_base = access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
@@ -498,7 +500,7 @@ int main() {
           dr.err == 0 && *P<uint64_t>(kLen) == 8 &&
           *P<uint32_t>(kData) == want1.s_addr && *P<uint32_t>(kData + 4) == want2.s_addr);
 
-    
+
     *P<uint64_t>(kLen) = 0;
     uint64_t size_args[6] = {0, 0, 0, G(kLen), 0, 0};
     dr = trap::dns4(size_args);
@@ -511,7 +513,7 @@ int main() {
           dr.err == darwin::ENOMEM_ && *P<uint64_t>(kLen) == 8 &&
           *P<uint32_t>(kData) == want1.s_addr && *P<uint32_t>(kData + 4) == 0);
 
-    if (FILE* f = fopen(dns_file.c_str(), "w")) fclose(f);  
+    if (FILE* f = fopen(dns_file.c_str(), "w")) fclose(f);
     *P<uint64_t>(kLen) = 16;
     dr = trap::dns4(args);
     check("dns4 returns 0 bytes when network-dns is empty (Private DNS)",
@@ -522,8 +524,8 @@ int main() {
     rmdir(root_dir.c_str());
     rmdir(home_dir.c_str());
 
-    
-    
+
+
     constexpr char kLit[] = "127.0.0.1.";
     memcpy(gmem + kPeer, kLit, sizeof(kLit) - 1);
     *P<size_t>(kLen) = 16;
@@ -545,8 +547,8 @@ int main() {
         uint32_t be = htonl(v);
         append_bytes(&be, 4);
       };
-      append_bytes("222", 4);  
-      
+      append_bytes("222", 4);
+
       sockaddr_in6 sa6{};
       sa6.sin6_family = AF_INET6;
       inet_pton(AF_INET6, "2001:db8::53", &sa6.sin6_addr);
@@ -557,7 +559,7 @@ int main() {
       append_bytes(&sa6, sizeof sa6);
       append_be32(sizeof cname1);
       append_bytes(cname1, sizeof cname1);
-      
+
       sockaddr_in sa4_1{};
       sa4_1.sin_family = AF_INET;
       inet_pton(AF_INET, "59.111.160.195", &sa4_1.sin_addr);
@@ -568,7 +570,7 @@ int main() {
       append_bytes(&sa4_1, sizeof sa4_1);
       append_be32(sizeof cname2);
       append_bytes(cname2, sizeof cname2);
-      
+
       sockaddr_in sa4_2{};
       sa4_2.sin_family = AF_INET;
       inet_pton(AF_INET, "59.111.160.197", &sa4_2.sin_addr);
@@ -577,7 +579,7 @@ int main() {
       append_be32(sizeof sa4_2);
       append_bytes(&sa4_2, sizeof sa4_2);
       append_be32(0);
-      
+
       append_be32(0);
 
       pid_t srv = fork();
@@ -585,7 +587,7 @@ int main() {
         close(dpair[0]);
         char qbuf[256];
         (void)recv(dpair[1], qbuf, sizeof qbuf, 0);
-        
+
         for (size_t pos = 0; pos < wlen; pos += 5) {
           size_t chunk = std::min<size_t>(5, wlen - pos);
           if (send(dpair[1], wire + pos, chunk, MSG_NOSIGNAL) <= 0) break;
@@ -607,10 +609,10 @@ int main() {
             memcmp(out_ips + 4, &sa4_2.sin_addr, 4) == 0);
     }
 
-    
+
     memset(gmem + kAddr, 0, 28);
     gmem[kAddr] = 28;
-    gmem[kAddr + 1] = 30;  
+    gmem[kAddr + 1] = 30;
     *P<uint16_t>(kAddr + 2) = htons(443);
     inet_pton(AF_INET6, "2001:db8::1", gmem + kAddr + 8);
     check("connect global IPv6 on bad fd preserves EBADF",

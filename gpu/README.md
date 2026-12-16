@@ -187,6 +187,19 @@ Things that make the numbers lie: a system just booted (busy for minutes); a war
 (it holds its processors' clocks down); a vendor that caps the refresh rate (MIUI: 60 Hz
 at night, and 60 Hz whenever the screen is not being touched through Android's input).
 
+For a root-free run with the app's own GPU host, open the first Home Screen page
+in portrait. Run `gpu/perf/app-drag.sh` to drag toward the next page or
+`gpu/perf/app-drag.sh widgets` to drag toward Today View. Return to the first
+page before each run. The script checks focus before each swipe and drags six
+times each way. It skips the first display interval, which can include idle time,
+then reports frames delivered to the app divided by elapsed sample time.
+Where SurfaceFlinger reports presentation timestamps, the script also prints
+the rate and median and 95th-percentile frame gaps from the end of the run (up
+to 127 gaps). These are the frames Android presented on the panel layer.
+The compositor's render passes per posted command buffer, GPU time per
+completed buffer, and mean swap wait and copy times come from separate log
+intervals that can overlap the start and end of the run.
+
 Without root, `gpu-host`'s log counts the frames the window sent to the app's layer each second
 (`the display: N frames to the app`), and `adb shell input swipe` drags
 (the Pixel 11 Pro says how).
@@ -242,17 +255,19 @@ performance hint session. In the app these go in `files/gpu-host.args`, one per 
 The runtime renders into `RGB8_444_2P` and `RGB8_420_2P` through an `RGBA16Float`
 image allocated on first use. For [4:2:0](https://github.com/steelbrain/metal2vulkan/pull/57),
 the store writes the green plane at full size and averages blue and red over each
-2 × 2 group for the other plane. The converted `YCBCR8_420_2P` and `YCBCR8_444_2P`
-formats support reading and sampling. On Adreno 840 the [integer conversion
+2 × 2 group for the other plane. A render target of `RGB8_420_2P` needs even
+dimensions. The converted `YCBCR8_420_2P`, `YCBCR8_444_2P` and `YCBCR10_420_2P`
+formats also render through a float image. A store converts its colours back
+to the planes using the texture's range and matrix. On Adreno 840 the [integer conversion
 fix](https://github.com/steelbrain/metal2vulkan/pull/55) covers reads, nearest samples
 and gathers. Linear filtering uses the device's plane samples.
 
 Photos requests `ShaderRead | ShaderWrite | RenderTarget` on a two-plane photo.
 Camera requests `ShaderWrite | RenderTarget | PixelFormatView` on an `RGB8_420_2P`
 target. The [texture keeps the declared usage](https://github.com/steelbrain/metal2vulkan/pull/60).
-Its planes support reads, and the two RGB formats support rendering. A shader
-write through a slot still lacks a storage element. A converted format can be read
-with render usage declared, but a pass into it fails.
+Its planes support reads. A shader write through a slot still lacks a storage
+element. A converted 4:2:0 texture of odd width or height can be created and read,
+but the runtime refuses a render pass into it.
 
 For a WebKit mask that multiplies an `RGB10A8_2P_XR10` destination, the
 [fixed-function blend](https://github.com/steelbrain/metal2vulkan/pull/58)
@@ -262,9 +277,28 @@ With destination codes `(512, 256, 984, 191)` and a mask of
 `(1.25, 0.25, -0.25, 0.5)`, that path on Adreno 840 and native Metal on M4 Pro
 both produced `(544, 352, 234, 96)`. The alpha plane blends separately.
 
+When host pages need a copy, binding a vertex or fragment buffer syncs the
+whole buffer, including the bytes before the binding offset. A draw marks
+only the active pipeline's writable slots for writeback. Upstream's
+[block check](https://github.com/steelbrain/reims-vgpu/pull/273) can also
+rule out writes to an entire block. The first writable use of each 4 KiB
+chunk still needs a snapshot even when the bytes match.
+
+A `replaceRegion:` upload through a staging buffer can return before the GPU
+finishes the blit. With `COMMIT_ORDER` and `SURFACE_ORDER`, the copy queue
+signals its timeline and each other queue waits on the GPU for the latest
+published upload. Commit order alone let a concurrent `metaltri` reader on
+Adreno 840 see the previous pixels. The bundle waits for completion on the
+CPU for readback, shared exports, reserve reuse and uploads it cannot publish.
+
 A `set_bytes` copy read as a 64-bit integer exposed a separate compiler issue on
 Adreno 840. See [splitting a 64-bit integer on Adreno 840](../docs/gpu/adreno-integer-words.md)
 for the two Vulkan operations that separate the words without losing bits.
+
+On Linux and Android the completion thread can wait on a submission's
+`SYNC_FD` and a host wakeup `eventfd`. This avoids busy polling in some
+drivers' timeline waits. The thread uses the timeline wait when it needs to
+watch event semaphores or the device cannot export a fence for that submission.
 
 ## What does not work yet
 

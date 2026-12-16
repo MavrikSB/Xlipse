@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -41,8 +41,8 @@ FileId file_id(const struct stat& st) {
 
 struct Sig : codesign_parse::ParsedSig {
   uint32_t hash;
-  char path[512];
-  FileId file;  
+  char path[path::kMax];
+  FileId file;
 };
 
 constexpr int kCache = 512;
@@ -163,7 +163,7 @@ void ble_mac(const char* key, uint8_t role, const uint8_t* client, const uint8_t
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap) {
   out[0] = 0;
   proc::ExecImage img;
-  char own[512];
+  char own[path::kMax];
   const bool self = proc::image_of(proc::self_pid(), own, sizeof own, &img) && strcmp(own, guest_path) == 0;
   std::lock_guard<std::mutex> lock(g_sig_mu);
   const Sig* s = sig_of(guest_path, self ? &img : nullptr);
@@ -199,7 +199,7 @@ Sys csops(Ctx&, const uint64_t* a) {
   int32_t pid = static_cast<int32_t>(a[0]);
   uint32_t ops = static_cast<uint32_t>(a[1]);
   uint64_t uaddr = a[2], usize = a[3];
-  char gpath[512];
+  char gpath[path::kMax];
   proc::ExecImage img;
   const int32_t target_pid = pid ? pid : proc::self_pid();
   if (!proc::image_of(target_pid, gpath, sizeof gpath, &img)) return Sys::fail(d::ESRCH_);

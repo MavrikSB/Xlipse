@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -281,9 +281,60 @@ int main() {
     }
   }
 
-  
-  
-  
+  if (!proc::is_early_shed_appex("/Applications/Weather.app/PlugIns/WeatherWidget.appex/WeatherWidget") ||
+      !proc::is_early_shed_appex("/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex/CollectionsPoster") ||
+      !proc::is_early_shed_appex("/System/Library/PrivateFrameworks/Wallpaper.framework/PlugIns/WallpaperExtension.appex/WallpaperExtension") ||
+      !proc::is_early_shed_appex("/Applications/Clock.app/PlugIns/ClockComplication.appex/ClockComplication")) {
+    printf("is_early_shed_appex(widget/poster/wallpaper/complication): FAILED (expected true)\n");
+    failures++;
+  }
+  if (proc::is_early_shed_appex(nullptr) ||
+      proc::is_early_shed_appex("") ||
+      proc::is_early_shed_appex("/Applications/iDroidAssistant.app/PlugIns/Share.appex/Share") ||
+      proc::is_early_shed_appex("/Applications/iDroidAssistant.app/PlugIns/Folder.appex/Folder") ||
+      proc::is_early_shed_appex("/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent") ||
+      proc::is_early_shed_appex("/Applications/MobileSafari.app/MobileSafari")) {
+    printf("is_early_shed_appex(interactive/webkit/app): FAILED (expected false)\n");
+    failures++;
+  }
+
+  if (proc::should_shed_tier0(0, 0, 0, 0, 100)) {
+    printf("should_shed_tier0(total_kb=0): FAILED (expected false)\n");
+    failures++;
+  }
+  if (!proc::should_shed_tier0(16000000, 1600000, 0, 0, 0)) {
+    printf("should_shed_tier0(pct=10%%): FAILED (expected true)\n");
+    failures++;
+  }
+
+  if (proc::should_shed_tier0(16000000, 3520000, 16000000, 12000001, 17)) {
+    printf("should_shed_tier0(swap_used=3999999 < 25%% + 17 appex at 22%% avail): FAILED (expected false)\n");
+    failures++;
+  }
+  if (!proc::should_shed_tier0(16000000, 3520000, 16000000, 12000000, 17)) {
+    printf("should_shed_tier0(swap_used=4000000 == 25%% + 17 appex at 22%% avail): FAILED (expected true)\n");
+    failures++;
+  }
+  if (proc::should_shed_tier0(15447572, 3423420, 16777212, 4600000, 16)) {
+    printf("should_shed_tier0(ZRAM 78%% but <=16 appex): FAILED (expected false)\n");
+    failures++;
+  }
+  if (!proc::should_shed_tier0(16000000, 3520000, 0, 0, 33)) {
+    printf("should_shed_tier0(no swap + 33 appex at 22%% avail): FAILED (expected true)\n");
+    failures++;
+  }
+  if (proc::should_shed_tier0(16000000, 3520000, 0, 0, 32)) {
+    printf("should_shed_tier0(no swap + 32 appex at 22%% avail): FAILED (expected false)\n");
+    failures++;
+  }
+  if (proc::should_shed_tier0(16000000, 5600000, 16000000, 8000000, 48)) {
+    printf("should_shed_tier0(35%% avail): FAILED (expected false)\n");
+    failures++;
+  }
+
+
+
+
   struct QuiesceShared {
     shm::Lock outer;
     shm::Lock inner;
@@ -368,8 +419,8 @@ int main() {
          quiesce_recoveries, now() - qt0);
   if (quiesce_ok != kExitRounds || torn_state || quiesce_recoveries != 0) failures++;
 
-  
-  
+
+
   qs->ready.store(0, std::memory_order_relaxed);
   qs->wake_word.store(0, std::memory_order_relaxed);
   fflush(stdout);
@@ -386,11 +437,11 @@ int main() {
       auto* st = static_cast<QuiesceShared*>(arg);
       st->outer.lock();
       st->ready.store(1, std::memory_order_release);
-      usleep(3000);  
+      usleep(3000);
       {
         shm::QuiesceGuard guard;
         st->outer.unlock();
-        usleep(2000);  
+        usleep(2000);
         st->wake_word.store(1, std::memory_order_release);
         shm::futex_wake_all(&st->wake_word);
       }
@@ -411,8 +462,8 @@ int main() {
   printf("quiesce_guard deferred wake: %s\n", deferred_ok ? "ok" : "FAILED");
   if (!deferred_ok) failures++;
 
-  
-  
+
+
   const int relay_recoveries_before = g_recoveries.load(std::memory_order_relaxed);
   constexpr int kRelayRounds = 12;
   int relay_ok = 0;
@@ -435,7 +486,7 @@ int main() {
       while (qs->waiter_started.load(std::memory_order_acquire) == 0) usleep(100);
       usleep(2000);
       shm::quiesce_others();
-      usleep(3000);  
+      usleep(3000);
       _exit(0);
     }
     pid_t survivor = fork();
@@ -471,7 +522,7 @@ int main() {
          relay_ok, kRelayRounds, relay_recoveries);
   if (relay_ok != kRelayRounds || relay_recoveries != 0 || qs->a != qs->b) failures++;
 
-  
+
   const uint64_t before_reset = qs->a;
   bool reset_ok = false;
   fflush(stdout);

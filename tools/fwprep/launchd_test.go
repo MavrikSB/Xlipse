@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package main
 
@@ -162,7 +162,7 @@ func TestDNSJob(t *testing.T) {
 
 
 func TestJobRepruneOldRoot(t *testing.T) {
-	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", ""} {
+	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", ""} {
 		name := strings.TrimSpace(stamp)
 		if name == "" {
 			name = "unstamped"
@@ -216,7 +216,8 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 		"com.apple.identityservicesd", "com.apple.syncdefaultsd",
 		"com.apple.findmy.findmylocated", "com.apple.icloud.findmydeviced",
 		"com.apple.icloud.searchpartyd",
-		"com.apple.financed", "com.apple.ScreenTimeAgent", "com.apple.dmd",
+		"com.apple.financed", "com.apple.ScreenTimeAgent", "com.apple.dmd", "com.apple.homed",
+		"com.apple.biomed", "com.apple.spotlight.IndexAgent",
 	}
 	jobKey := func(label string) string { return "/System/Library/LaunchDaemons/" + label + ".plist" }
 	original := map[string]any{
@@ -252,7 +253,7 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 		t.Fatal(err)
 	}
 	if !fresh {
-		
+
 		if err := writePlist(cache, map[string]any{"LaunchDaemons": map[string]any{}, "AppExtensions": map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
@@ -319,7 +320,7 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 		t.Errorf("stamp = %q", b)
 	}
 
-	
+
 	paths := []string{cache, filepath.Join(db, "disabled.plist"), cache + ".orig"}
 	before := make(map[string]os.FileInfo)
 	for _, path := range paths {
@@ -479,13 +480,13 @@ func TestCachePatchesAreRefreshedOnce(t *testing.T) {
 		}
 	}
 
-	
+
 	root := mk("iPhone OS", true)
 	old := filepath.Join(root, "System/Library/Caches/idroid/cache-patches.version")
 	if err := os.MkdirAll(filepath.Dir(old), 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, previous := range []string{"phone-1\n", "phone-2\n", "phone-3\n", "phone-4\n"} {
+	for _, previous := range []string{"phone-1\n", "phone-2\n", "phone-3\n", "phone-4\n", "phone-5\n", "phone-6\n"} {
 		if err := os.WriteFile(old, []byte(previous), 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -497,7 +498,7 @@ func TestCachePatchesAreRefreshedOnce(t *testing.T) {
 		}
 	}
 
-	
+
 	for _, hasCache := range []bool{false, true} {
 		root := mk("macOS", false)
 		if hasCache {
@@ -2205,7 +2206,7 @@ func TestLocationJob(t *testing.T) {
 
 func TestEnsureMacDisplayOverride(t *testing.T) {
 	root := t.TempDir()
-	
+
 	if err := os.MkdirAll(filepath.Join(root, "System/Library/CoreServices"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -2242,7 +2243,7 @@ func TestEnsureMacDisplayOverride(t *testing.T) {
 	if doc["IOGFlags"] != uint64(4) {
 		t.Errorf("IOGFlags = %#v, want 4", doc["IOGFlags"])
 	}
-	
+
 	if ppmm, ok := doc["target-default-ppmm"].(float64); !ok || ppmm != 10.0 {
 		t.Errorf("target-default-ppmm = %#v, want 10.0", doc["target-default-ppmm"])
 	}
@@ -2274,16 +2275,16 @@ func TestEnsureMacDisplayOverride(t *testing.T) {
 			t.Errorf("scale-resolutions missing %dx%d", want[0], want[1])
 		}
 	}
-	
-	
-	
+
+
+
 	for _, p := range pairs {
 		if p[0] <= 1920 {
 			t.Errorf("scale-resolutions lists %dx%d, which would replace native 1.0x on FHD panels", p[0], p[1])
 		}
 	}
 
-	
+
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(ovrPath, old, old); err != nil {
 		t.Fatal(err)
@@ -2297,7 +2298,7 @@ func TestEnsureMacDisplayOverride(t *testing.T) {
 		t.Error("ensureMacDisplayOverride rewrote identical file")
 	}
 
-	
+
 	if err := os.Remove(ovrPath); err != nil {
 		t.Fatal(err)
 	}
@@ -2353,7 +2354,7 @@ func TestPruneMacSystemLibraryTreeState(t *testing.T) {
 	if err := writePlist(cache, doc); err != nil {
 		t.Fatal(err)
 	}
-	// Also seed one on-disk Info.plist to verify mirror consolidation.
+
 	diskPlist := filepath.Join(root, "System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/Info.plist")
 	if err := os.MkdirAll(filepath.Dir(diskPlist), 0o755); err != nil {
 		t.Fatal(err)

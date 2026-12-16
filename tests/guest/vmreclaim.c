@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -184,7 +184,7 @@ int main(void) {
   }
 
   if (q_addr == 0) {
-    
+
     uint64_t addr = 0, period = 0;
     kr = reclaim_alloc(self, 64, 128, &addr, &period);
     int ok = (kr == KERN_SUCCESS && addr != 0 && period > 0);
@@ -201,7 +201,7 @@ int main(void) {
     bad += !ok;
 
     if (addr) {
-      
+
       void* p1 = mmap(NULL, 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
       void* p2 = mmap(NULL, 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
       memset(p1, 0x5a, 16384);
@@ -220,7 +220,7 @@ int main(void) {
       uint64_t bytes = 0;
       kr = reclaim_flush(self, 2, &bytes);
       int p1_zeroed = (((volatile uint8_t*)p1)[0] == 0 && ((volatile uint8_t*)p1)[4096] == 0);
-      
+
       mach_vm_address_t probe = (mach_vm_address_t)(uintptr_t)p2;
       int p2_unmapped = (mach_vm_allocate(self, &probe, 16384, 0) == KERN_SUCCESS &&
                          probe == (mach_vm_address_t)(uintptr_t)p2);
@@ -231,7 +231,7 @@ int main(void) {
              p1_zeroed, p2_unmapped, ok ? "ok" : "FAIL");
       bad += !ok;
 
-      
+
       entries[2] = (reclaim_entry_t){(uint64_t)(uintptr_t)p1, 64, 1 , {0}};
       atomic_thread_fence(memory_order_seq_cst);
       atomic_store_explicit(tail, 3, memory_order_release);
@@ -243,7 +243,7 @@ int main(void) {
              ok ? "ok" : "FAIL");
       bad += !ok;
 
-      
+
       memset(p1, 0x33, 16384);
       entries[3] = (reclaim_entry_t){(uint64_t)(uintptr_t)p1, 16384, 1 , {0}};
       atomic_thread_fence(memory_order_seq_cst);
@@ -259,7 +259,7 @@ int main(void) {
       munmap(p1, 16384);
     }
   } else {
-    
+
     int ok = (q_size >= 16384);
     uint64_t bytes = 0;
     kr = reclaim_flush(self, 1, &bytes);
@@ -269,7 +269,7 @@ int main(void) {
     bad += !ok;
   }
 
-  
+
   {
     uint64_t dup_addr = 0, dup_period = 0;
     kr = reclaim_alloc(self, 64, 128, &dup_addr, &dup_period);
@@ -278,7 +278,7 @@ int main(void) {
     bad += !ok;
   }
 
-  
+
   {
     uint64_t bytes = 12345, ts = 0;
     kr = accounting_trap(self, &bytes, &ts);
@@ -289,8 +289,8 @@ int main(void) {
     bad += !ok;
   }
 
-  
-  
+
+
   {
     int done[2];
     int ok = 0;
@@ -324,7 +324,7 @@ int main(void) {
     bad += !ok;
   }
 
-  
+
   {
     uint64_t tmp1 = 0, tmp2 = 0;
     int ok = 1;

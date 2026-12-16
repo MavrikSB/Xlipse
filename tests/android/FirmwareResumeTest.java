@@ -1,16 +1,33 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.SharedPreferences;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Map;
+import java.util.Set;
 import java.util.zip.CRC32;
 
 
 public final class FirmwareResumeTest {
+    private static final class EmptyPrefs implements SharedPreferences {
+        @Override public Map<String, ?> getAll() { return null; }
+        @Override public String getString(String key, String def) { return def; }
+        @Override public Set<String> getStringSet(String key, Set<String> def) { return def; }
+        @Override public int getInt(String key, int def) { return def; }
+        @Override public long getLong(String key, long def) { return def; }
+        @Override public float getFloat(String key, float def) { return def; }
+        @Override public boolean getBoolean(String key, boolean def) { return def; }
+        @Override public boolean contains(String key) { return false; }
+        @Override public Editor edit() { throw new UnsupportedOperationException(); }
+        @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) { }
+        @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) { }
+    }
+
     private static void check(boolean ok) {
         if (!ok) throw new AssertionError();
     }
@@ -20,6 +37,9 @@ public final class FirmwareResumeTest {
         Context context = new ContextWrapper(null) {
             @Override public Context getApplicationContext() { return this; }
             @Override public File getFilesDir() { return home; }
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+                return new EmptyPrefs();
+            }
         };
         File dir = FirmwareDownload.dir(context);
         check(dir.mkdir());
@@ -33,11 +53,11 @@ public final class FirmwareResumeTest {
         File output = new File(dir, "sample.part.inflated");
         File other = new File(dir, "complete");
         check(other.createNewFile());
-        
+
         byte[] valid = {1, 1, 0, -2, -1, 97};
         try {
-            
-            
+
+
             member.compressedSize = valid.length;
             Files.write(part.toPath(), Arrays.copyOf(valid, 3));
             Files.write(list.toPath(), new byte[]{'0', '\n'});
@@ -52,7 +72,7 @@ public final class FirmwareResumeTest {
                     check(Arrays.equals(Files.readAllBytes(list.toPath()), new byte[]{'0', '+', '3', '\n'}));
                 }
             }
-            
+
             for (byte[] data : new byte[][]{{7, 0}, {1, 0}, {3, 0}, {1, 2, 0, -3, -1, 97, 98}, valid}) {
                 member.compressedSize = data.length;
                 Files.write(part.toPath(), data);
@@ -71,7 +91,7 @@ public final class FirmwareResumeTest {
             member.crc = crc.getValue();
             Files.write(part.toPath(), valid);
             Files.write(list.toPath(), new byte[]{'0', '\n'});
-            
+
             check(output.mkdir());
             try {
                 new FirmwareDownload(context).fetch(member);

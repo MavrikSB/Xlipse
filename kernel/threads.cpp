@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "threads.h"
 
@@ -32,21 +32,21 @@ Registration g_reg;
 bool g_qos_nice = true;
 
 namespace {
-int g_base_nice = 0;           
-bool g_nice_usable = false;    
-thread_local int t_nice = INT_MIN;  
+int g_base_nice = 0;
+bool g_nice_usable = false;
+thread_local int t_nice = INT_MIN;
 
 void set_nice_delta(int delta) {
   if (!g_nice_usable || delta == t_nice) return;
   if (setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), g_base_nice + delta) == 0) t_nice = delta;
 }
-}  
+}
 
 void qos_nice_init() {
   errno = 0;
   const int base = getpriority(PRIO_PROCESS, 0);
   if (base == -1 && errno) return;
-  
+
   struct rlimit rl = {};
   if (getrlimit(RLIMIT_NICE, &rl) != 0) return;
   const bool back = rl.rlim_cur == RLIM_INFINITY || 20 - static_cast<long>(rl.rlim_cur) <= base;
@@ -87,7 +87,7 @@ struct Start {
   int base_nice = 0;
   int8_t create_tier = 1;
   uint32_t sigmask = 0;
-  sem_t* ready = nullptr;     
+  sem_t* ready = nullptr;
 };
 void park_until_request(Worker* w);
 bool wq_start_regs(Worker* w, uint32_t flags, GuestRegs* r);
@@ -105,8 +105,8 @@ void* host_thread_main(void* arg) {
   th->thread_port_key = s.port_key;
   __atomic_store_n(&th->thread_port, s.port, __ATOMIC_RELEASE);
   ILOG(kTrap, "  thread port %#x is host tid %d", s.port, th->host_tid);
-  
-  
+
+
   if (!s.worker) qos_nice_apply(0);
   if (s.worker) {
     t_worker = s.worker;
@@ -226,8 +226,9 @@ bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64
       }
     } else {
       g_kevent_requested[0].store(false);
-      n = kevent::workq_collect(changes, nchanges, list, data, kKeventDataSize, &left, false);
-      if (kevent::workq_pending(false)) kevent_request(false);
+      bool pending;
+      n = kevent::workq_collect(changes, nchanges, list, data, kKeventDataSize, &left, false, &pending);
+      if (pending) kevent_request(false);
       if (n <= 0) return false;
     }
     r.x[3] = list;
@@ -239,8 +240,8 @@ bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64
   r.x[4] = flags | 0x00200000 | (reuse ? 0x00020000 : 0);
   r.x18 = self + g_reg.tsd_offset;
   *out = r;
-  
-  
+
+
   qos_nice_apply((flags & 0x00004000 ) ? (flags & 0xfff) : 0);
   return true;
 }
@@ -434,7 +435,7 @@ void workloop_request(uint64_t id, int32_t qos) {
 
 void reset_after_fork() {
   t_worker = nullptr;
-  
+
   t_nice = INT_MIN;
   qos_nice_apply(0);
   new (&g_wq_lock) Lock();
@@ -480,9 +481,9 @@ int spawn(const GuestRegs& r, uint32_t port, int8_t create_tier = 1) {
   if (err) {
     delete s;
   } else {
-    
-    
-    
+
+
+
     while (sem_wait(&ready))
       if (errno != EINTR) fatal("waiting for guest thread");
   }

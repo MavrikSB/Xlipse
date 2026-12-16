@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later OR LGPL-3.0-or-later
+
 
 #ifndef IDROID_RGFX_IOS_PREFIX_H_
 #define IDROID_RGFX_IOS_PREFIX_H_
@@ -24,5 +24,21 @@ typedef NS_ENUM(NSUInteger, MTLDeviceLocation) {
 	MTLDeviceLocationExternal = 2,
 	MTLDeviceLocationUnspecified = NSUIntegerMax,
 };
+
+
+
+#if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED < 270000
+typedef NSInteger MTLTensorPlaneType;
+typedef NSInteger MTLForwardProgressUsage;
+@class MTLTensorBufferAttachments;
+
+@interface MTLComputePipelineDescriptor (RgfxIOSSdkCompat)
+@property(nonatomic) MTLForwardProgressUsage forwardProgressUsage;
+@end
+
+@interface MTLTextureViewDescriptor (RgfxIOSSdkCompat)
+@property(nonatomic) float minLOD;
+@end
+#endif
 
 #endif

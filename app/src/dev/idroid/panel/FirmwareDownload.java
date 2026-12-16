@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -52,11 +52,12 @@ final class FirmwareDownload {
 
     static final Status status = new Status();
 
-    private static final int CONNECTIONS = 6;
+
     private static final long CHUNK = 32L << 20;
 
     private final Context context;
     private final Device device;
+    private final int rangeConnections;
     private volatile boolean stopped;
     private final Set<HttpURLConnection> connections = Collections.synchronizedSet(new HashSet<>());
     private String etag;
@@ -64,6 +65,7 @@ final class FirmwareDownload {
     FirmwareDownload(Context c) {
         context = c.getApplicationContext();
         device = Device.current(context);
+        rangeConnections = FirmwareConnectionChooser.get(context);
     }
 
     static File dir(Context c) {
@@ -91,7 +93,7 @@ final class FirmwareDownload {
         long[] got = new long[(int) ((size + CHUNK - 1) / CHUNK)];
         if (!part.exists()) return got;
         long have = part.length();
-        if (have > size) return got;  
+        if (have > size) return got;
         if (!list.exists()) {
             for (int i = 0; i < got.length; i++) got[i] = Math.max(0, Math.min(chunkSize(size, i), have - i * CHUNK));
             return got;
@@ -110,7 +112,7 @@ final class FirmwareDownload {
                 if (i < 0 || i >= got.length) continue;
                 long n = plus < 0 ? chunkSize(size, i) : Long.parseLong(line.substring(plus + 1));
                 if (n >= 0 && n <= chunkSize(size, i)) {
-                    
+
                     got[i] = Math.max(got[i], Math.min(n, have - i * CHUNK));
                 }
             } catch (NumberFormatException e) {
@@ -267,7 +269,7 @@ final class FirmwareDownload {
     private List<Member> plan() throws IOException {
         etag = null;
         long tailFrom = FirmwareRange.tailStart(device.ipswSize, 65536);
-        byte[] tail = get(tailFrom, (int) (device.ipswSize - tailFrom));  
+        byte[] tail = get(tailFrom, (int) (device.ipswSize - tailFrom));
         ByteBuffer b = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN);
         int eocd = -1;
         for (int i = tail.length - 22; i >= 0; i--)
@@ -348,12 +350,12 @@ final class FirmwareDownload {
             for (int i = 0; i < got.length; i++) if (got[i] < chunkSize(size, i)) todo.add(i);
             status.phase = Phase.DOWNLOADING;
             if (!list.exists() || part.length() < size) {
-                
-                
-                
-                
-                
-                
+
+
+
+
+
+
                 StringBuilder b = new StringBuilder();
                 for (int i = 0; i < got.length; i++)
                     if (got[i] == chunkSize(size, i)) b.append(i).append('\n');
@@ -378,9 +380,9 @@ final class FirmwareDownload {
                 if (inflateToFile(part, inflated, m.size) != m.crc)
                     throw new Failed(m.name + ": wrong checksum", false);
             } catch (Failed corrupt) {
-                
-                
-                
+
+
+
                 inflated.delete();
                 part.delete();
                 list.delete();
@@ -413,7 +415,7 @@ final class FirmwareDownload {
             throws IOException {
         AtomicInteger next = new AtomicInteger();
         AtomicReference<IOException> failure = new AtomicReference<>();
-        int n = Math.min(CONNECTIONS, todo.size());
+        int n = Math.min(rangeConnections, todo.size());
         Thread[] workers = new Thread[n];
         for (int w = 0; w < n; w++) {
             workers[w] = new Thread(() -> {

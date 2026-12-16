@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "mig.h"
 
@@ -409,7 +409,7 @@ uint64_t limit_bytes_remaining_for_rss(uint64_t rss) {
 uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
   memset(out, 0, cap * 4);
   switch (flavor) {
-    case 1: case 21: case 26: {  
+    case 1: case 21: case 26: {
       int hp = proc::host_pid_of(pid);
       if (hp <= 0) return 0;
       uint8_t counters[96] = {};
@@ -418,23 +418,23 @@ uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
       if (count > cap) count = cap;
       memcpy(out, counters + 16, count < 4 ? count * 4 : 16);
       if (flavor == 1 && count >= 8)
-        memcpy(out + 4, counters + 16, 16);  
+        memcpy(out + 4, counters + 16, 16);
       if (flavor == 26 && count >= 22) {
         uint64_t u = 0, s = 0;
         memcpy(&u, counters + 16, 8);
         memcpy(&s, counters + 24, 8);
-        uint64_t energy = (u + s) * 40;  
-        memcpy(out + 20, &energy, 8);    
+        uint64_t energy = (u + s) * 40;
+        memcpy(out + 20, &energy, 8);
       }
       return count;
     }
-    case 2:  
+    case 2:
       return cap < 8 ? cap : 8;
-    case 7:   
+    case 7:
       return cap < 8 ? 0 : 8;
-    case 16:  
+    case 16:
       return cap < 4 ? 0 : 4;
-    case 3: {  
+    case 3: {
       rusage ru{};
       if (pid <= 0 || pid == proc::self_pid()) getrusage(RUSAGE_SELF, &ru);
       int32_t v[4] = {static_cast<int32_t>(ru.ru_utime.tv_sec), static_cast<int32_t>(ru.ru_utime.tv_usec),
@@ -443,9 +443,9 @@ uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
       memcpy(out, v, n * 4);
       return n;
     }
-    case 4:    
-    case 5:    
-    case 18: { 
+    case 4:
+    case 5:
+    case 18: {
       int32_t hpid = (pid > 0 && pid != proc::self_pid()) ? proc::host_pid_of(pid) : 0;
       uint64_t vsize = 0, rss = 0, rss_peak = 0;
       read_task_mem(hpid, &vsize, &rss, &rss_peak);
@@ -478,7 +478,7 @@ uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
       memcpy(out, raw, n * 4);
       return n;
     }
-    case 13: {  
+    case 13: {
       if (cap < 2) return 0;
       proc::Cred cr{};
       if (pid < 0 || !proc::cred_of_pid(pid, &cr)) return 0;
@@ -486,11 +486,11 @@ uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
       out[1] = static_cast<int32_t>(cr.egid);
       return 2;
     }
-    case 14:  
+    case 14:
       return 0;
-    case 19:  
+    case 19:
       return cap < 16 ? 0 : 16;
-    case 15: {  
+    case 15: {
       if (cap < 8) return 0;
       proc::Cred cr{};
       if (pid < 0 || !proc::cred_of_pid(pid, &cr)) return 0;
@@ -500,25 +500,25 @@ uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
       memcpy(out, v, 32);
       return 8;
     }
-    case 17: {  
-      
-      
-      
-      
-      
+    case 17: {
+
+
+
+
+
       uint64_t addr = 0, size = 0;
       if (pid < 0 || !proc::dyld_info_of_pid(pid, &addr, &size)) return 0;
       if (cap < 4) return 0;
       memcpy(out, &addr, 8);
       memcpy(out + 2, &size, 8);
       if (cap == 4) return 4;
-      int32_t format = 1;  
+      int32_t format = 1;
       memcpy(out + 4, &format, 4);
       return 5;
     }
-    case 25:  
+    case 25:
       return cap < 8 ? 0 : 8;
-    case 20: {  
+    case 20: {
       int32_t hpid = (pid > 0 && pid != proc::self_pid()) ? proc::host_pid_of(pid) : 0;
       uint64_t vsize = 0, rss = 0, rss_peak = 0;
       read_task_mem(hpid, &vsize, &rss, &rss_peak);
@@ -538,7 +538,7 @@ uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
       memcpy(out, raw, n * 4);
       return n;
     }
-    case 22: case 23: {  
+    case 22: case 23: {
       int32_t hpid = (pid > 0 && pid != proc::self_pid()) ? proc::host_pid_of(pid) : 0;
       uint64_t vsize = 0, rss = 0, rss_peak = 0;
       read_task_mem(hpid, &vsize, &rss, &rss_peak);
@@ -562,9 +562,9 @@ uint32_t task_info(int32_t pid, int32_t flavor, int32_t* out, uint32_t cap) {
       memcpy(out, raw, n * 4);
       return n;
     }
-    case 28: {  
+    case 28: {
       if (cap < 1) return 0;
-      out[0] = 0x3;  
+      out[0] = 0x3;
       return 1;
     }
     default:
@@ -635,8 +635,8 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
     return 0;
   }
   int32_t buf[128];
-  
-  
+
+
   if (kind == Kobj::kTaskName && rq.id != gen::MIG_task_info_from_user) {
     n = r.simple(KERN_INVALID_ARGUMENT);
     return 0;
@@ -756,7 +756,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_task_info_from_user: {
-      
+
       if ((rq.bits & MACH_MSGH_BITS_COMPLEX) || rq.data_size != 8) {
         n = r.simple(-304 );
         return 0;
@@ -766,7 +766,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
         return 0;
       }
       int32_t flavor = arg<int32_t>(rq, 0);
-      
+
       if (flavor == 17 && kind == Kobj::kTaskName) {
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
@@ -781,12 +781,12 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
         }
         pid = static_cast<int32_t>(rq.kobj_data >> 32);
       }
-      if (flavor == 24) {  
+      if (flavor == 24) {
         n = r.simple(KERN_NOT_SUPPORTED);
         return 0;
       }
       uint32_t got = task_info(pid, flavor, buf, cnt);
-      if (!got) {  
+      if (!got) {
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
       }
@@ -982,7 +982,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       n = r.simple(KERN_SUCCESS);
       return 0;
     case gen::MIG_mach_vm_deferred_reclamation_buffer_allocate: {
-      
+
       if (kind != Kobj::kTask || static_cast<int>(rq.kobj_data) != ipc::current_task()) {
         n = r.simple(16 );
         return 0;
@@ -1002,7 +1002,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_mach_vm_deferred_reclamation_buffer_flush: {
-      
+
       if (kind != Kobj::kTask || static_cast<int>(rq.kobj_data) != ipc::current_task()) {
         n = r.simple(16 );
         return 0;
@@ -1017,7 +1017,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_mach_vm_deferred_reclamation_buffer_resize: {
-      
+
       if (kind != Kobj::kTask || static_cast<int>(rq.kobj_data) != ipc::current_task()) {
         n = r.simple(16 );
         return 0;
@@ -1032,7 +1032,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_mach_vm_deferred_reclamation_buffer_query: {
-      
+
       int target_task = resolve_task();
       if (target_task < 0) {
         n = r.simple(16 );
@@ -1270,7 +1270,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
     }
     case gen::MIG_mach_vm_read_overwrite:
     case gen::MIG_vm_read_overwrite: {
-      
+
       if (kind != Kobj::kTask || rq.data_size < 24) {
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
@@ -1280,7 +1280,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       uint64_t dst = arg<uint64_t>(rq, 16);
       int32_t hp = proc::host_pid_of(ipc::pid_of_task(static_cast<int>(rq.kobj_data)));
       if (hp < 0 || (size > 0 && !vm::range_in_guest(dst, size))) {
-        n = r.simple(1);  
+        n = r.simple(1);
         return 0;
       }
       if (size == 0) {
@@ -1292,15 +1292,15 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
       }
-      
-      
+
+
       static thread_local std::vector<uint8_t> stage;
       stage.resize(static_cast<size_t>(size));
       struct iovec l{stage.data(), static_cast<size_t>(size)};
       struct iovec rm{reinterpret_cast<void*>(addr), static_cast<size_t>(size)};
       ssize_t got = process_vm_readv(hp, &l, 1, &rm, 1, 0);
       if (got < 0 || static_cast<uint64_t>(got) != size || !trap::copy_out(dst, stage.data(), static_cast<size_t>(size))) {
-        n = r.simple(1);  
+        n = r.simple(1);
         return 0;
       }
       uint64_t outsize = size;
@@ -1368,7 +1368,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
         return 0;
       }
       int32_t flavor = arg<int32_t>(rq, 0);
-      
+
       if (flavor == 10 && ((rq.bits & MACH_MSGH_BITS_COMPLEX) || rq.data_size != 8 ||
                            !ipc::kobject_key(rq.remote, kind))) {
         n = r.simple(KERN_INVALID_ARGUMENT);

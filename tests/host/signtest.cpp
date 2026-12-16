@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -351,6 +351,24 @@ int main() {
     unlink(p.c_str());
   }
 
+
+  {
+    uint8_t *xml = nullptr, *der = nullptr;
+    size_t xml_len = 0, der_len = 0;
+    AdhocPlistVal *from_xml = nullptr, *from_der = nullptr;
+    check(adhoc_app_entitlements_with_group("IDROIDAPPS", "dev.demo.widget", "group.dev.demo",
+                                           &xml, &xml_len, &der, &der_len) &&
+              adhoc_plist_parse_xml(xml, xml_len, &from_xml) &&
+              adhoc_plist_parse_der(der, der_len, &from_der) &&
+              adhoc_plist_equal(from_xml, from_der),
+          "shared app group matches in XML and DER");
+    adhoc_plist_free(from_xml);
+    adhoc_plist_free(from_der);
+    free(xml);
+    free(der);
+  }
+
+
   {
     uint8_t *xml = nullptr, *der = nullptr;
     size_t xml_len = 0, der_len = 0;
@@ -430,8 +448,8 @@ int main() {
     unlink(p.c_str());
   }
 
-  
-  
+
+
   {
     uint8_t *xml = nullptr, *der = nullptr;
     size_t xml_len = 0, der_len = 0;
@@ -440,7 +458,7 @@ int main() {
     struct AdhocSignInfo app_info = {
         "com.example.app", "IDROIDAPPS", xml, xml_len, der, der_len, false};
 
-    
+
     std::string p1 = std::string(dir) + "/SignedNoEnts";
     auto raw1 = make_macho(ADHOC_CPU_TYPE_ARM64, ADHOC_MH_EXECUTE, 0x8000, 0x124);
     uint32_t orig_ncmds = adhoc_le32(&raw1[16]);
@@ -462,9 +480,9 @@ int main() {
     check(read_file(p1, &b1_again) && b1_again == b1, "2c: idempotent re-sign left bytes untouched");
     unlink(p1.c_str());
 
-    
-    
-    
+
+
+
     std::string p2 = std::string(dir) + "/NonKeychainEnts";
     check(write_file(p2, raw1.data(), raw1.size()), "2c: write MH_EXECUTE for non-keychain ents");
     static const char kOtherXml[] =
@@ -524,7 +542,7 @@ int main() {
     free(m_der);
     unlink(p2.c_str());
 
-    
+
     std::string p2_data = std::string(dir) + "/UnsupportedDataEnts";
     check(write_file(p2_data, raw1.data(), raw1.size()), "2c: write MH_EXECUTE for <data> test");
     static const char kDataXml[] =
@@ -543,7 +561,7 @@ int main() {
           "2c: binary with <data> entitlement left untouched");
     unlink(p2_data.c_str());
 
-    
+
     static const char kXmlGroupA[] =
         "<plist version=\"1.0\"><dict>"
         "<key>com.apple.security.application-groups</key>"
@@ -582,8 +600,8 @@ int main() {
     free(ab_der);
     unlink(p_conflict.c_str());
 
-    
-    
+
+
     std::string p_assist = std::string(dir) + "/Folder";
     check(write_file(p_assist, raw1.data(), raw1.size()), "2c: write MH_EXECUTE for Assistant");
     static const char kFolderXml[] =
@@ -606,8 +624,8 @@ int main() {
           "2c: bundled Assistant bytes left untouched");
     unlink(p_assist.c_str());
 
-    
-    
+
+
     std::string p3 = std::string(dir) + "/LargeSig";
     std::string big_xml_str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- " +
                               std::string(4096u, ' ') +
@@ -647,11 +665,11 @@ int main() {
     adhoc_plist_free(app_dict2);
     unlink(p3.c_str());
 
-    
-    
-    
-    
-    
+
+
+
+
+
     uint8_t *orig_xml = nullptr, *orig_der = nullptr;
     size_t orig_xml_len = 0, orig_der_len = 0;
     check(adhoc_app_entitlements("ORIGTEAM1", "com.example.app", &orig_xml, &orig_xml_len, &orig_der,
@@ -727,7 +745,7 @@ int main() {
     free(big_md);
     unlink(p4_cmt.c_str());
 
-    
+
     std::string p4_der = std::string(dir) + "/DerOnlyKeychain";
     check(write_file(p4_der, raw1.data(), raw1.size()), "2c: write MH_EXECUTE for DER-only test");
     struct AdhocSignInfo der_only_info = {"com.example.app", "ORIGTEAM1", nullptr, 0, orig_der,
@@ -788,8 +806,8 @@ int main() {
     free(orig_der);
     unlink(p4_der_merge.c_str());
 
-    
-    
+
+
     std::string p5 = std::string(dir) + "/NonZeroTail";
     check(write_file(p5, raw1.data(), raw1.size()), "2c: write MH_EXECUTE for trailing-byte test");
     check(adhoc_sign_file(p5.c_str(), "com.example.app") == ADHOC_SIGN_SIGNED,
@@ -797,7 +815,7 @@ int main() {
     std::vector<uint8_t> raw_trail_bytes;
     check(read_file(p5, &raw_trail_bytes), "2c: read signed bytes for trailing-byte test");
     raw_trail_bytes.push_back(0xAA);
-    
+
     check(write_file(p5, raw_trail_bytes.data(), raw_trail_bytes.size()),
           "2c: write binary with non-zero tail outside __LINKEDIT");
     check(adhoc_sign_file_info(p5.c_str(), &app_info) == ADHOC_SIGN_SKIPPED,
@@ -805,7 +823,7 @@ int main() {
     std::vector<uint8_t> out_le_after;
     check(read_file(p5, &out_le_after) && out_le_after == raw_trail_bytes,
           "2c: trailing-byte outside __LINKEDIT binary untouched");
-    
+
     std::vector<uint8_t> trail_bytes = raw_trail_bytes;
     for (size_t off = 32, i = 0, nc = adhoc_le32(&trail_bytes[16]); i < nc; ++i) {
       uint32_t cmd = adhoc_le32(&trail_bytes[off]);
@@ -828,7 +846,7 @@ int main() {
           "2c: non-zero trailing-byte inside __LINKEDIT binary untouched");
     unlink(p5.c_str());
 
-    
+
     std::string p6 = std::string(dir) + "/FatSignedNoEnts";
     auto x86 = make_macho(0x01000007u, ADHOC_MH_EXECUTE, 0x4000, 0x40);
     auto arm_raw = make_macho(ADHOC_CPU_TYPE_ARM64, ADHOC_MH_EXECUTE, 0x8000, 0x94);
@@ -873,7 +891,7 @@ int main() {
     free(der);
   }
 
-  
+
   {
     std::string p = std::string(dir) + "/Lib.dylib";
     auto raw = make_macho(ADHOC_CPU_TYPE_ARM64, ADHOC_MH_DYLIB, 0x4000, 0x80, true);

@@ -916,6 +916,31 @@ int32_t volume_dev(int fd) {
   return volume_dev(host_path);
 }
 
+
+
+
+int fchmod_extended(int fd, uint32_t uid, uint32_t gid, int32_t mode) {
+  struct stat st;
+  if (fstat(fd, &st) != 0) return d::err(errno);
+
+
+  if (uid == 0xffffffffu && gid == 0xffffffffu && mode == -1) return 0;
+  d::apply_guest_mode(st, nullptr, fd);
+  const proc::Cred& cr = proc::cred();
+
+
+  if (uid != 0xffffffffu && uid != st.st_uid && cr.euid != 0) return d::EPERM_;
+  if (gid != 0xffffffffu && gid != st.st_gid && cr.euid != 0 &&
+      (st.st_uid != cr.euid || gid != cr.egid))
+    return d::EPERM_;
+  int r = 0;
+  if (uid != 0xffffffffu || gid != 0xffffffffu)
+    r = d::set_owner(nullptr, fd, uid == 0xffffffffu ? st.st_uid : uid,
+                     gid == 0xffffffffu ? st.st_gid : gid);
+  if (!r && mode != -1) r = d::set_guest_mode(nullptr, fd, static_cast<uint32_t>(mode));
+  return r;
+}
+
 bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
   char hp[path::kMax], hp2[path::kMax], gpath[path::kMax];
   int e;
@@ -1058,6 +1083,13 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
     }
     case B_fchmod: {
       int r = d::set_guest_mode(nullptr, static_cast<int>(a[0]), static_cast<uint32_t>(a[1]));
+      *out = r ? Sys::fail(r) : Sys::ok();
+      return true;
+    }
+    case B_fchmod_extended: {
+
+      int r = fchmod_extended(static_cast<int>(a[0]), static_cast<uint32_t>(a[1]),
+                              static_cast<uint32_t>(a[2]), static_cast<int32_t>(a[3]));
       *out = r ? Sys::fail(r) : Sys::ok();
       return true;
     }

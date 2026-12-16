@@ -803,10 +803,10 @@ var macConsolidatedXPCs = map[string]bool{
 
 
 var macDroppedX86XPCs = map[string]bool{
-	"com.apple.audio.CarbonComponentScanner.x86-64":              true,
-	"com.apple.audio.AUHostingService.x86-64":                    true,
-	"com.apple.automator.actionLoader.x86_64":                    true,
-	"com.apple.systempreferences.legacyLoader.x86_64":            true,
+	"com.apple.audio.CarbonComponentScanner.x86-64":                true,
+	"com.apple.audio.AUHostingService.x86-64":                      true,
+	"com.apple.automator.actionLoader.x86_64":                      true,
+	"com.apple.systempreferences.legacyLoader.x86_64":              true,
 	"com.apple.appkit.xpc.LegacyExternalColorPickerService.x86_64": true,
 }
 
@@ -1289,11 +1289,17 @@ func removeLegacyMacDesktopBackdrop(root string) error {
 }
 
 const (
-	macDefaultUser      = "darwin"
-	macDefaultPassword  = "darwin"
-	macPasswordHint     = "Password: darwin"
-	macLoginHintStamp   = "System/Library/Caches/idroid/login-hint.version"
-	macLoginHintVersion = "1\n"
+	macDefaultUser       = "darwin"
+	macDefaultPassword   = "darwin"
+	macPasswordHint      = "Password: darwin"
+	macDarwinGUID        = "DAC00501-0000-4000-8000-000000000501"
+	macAdminGroupGUID    = "DAC00080-0000-4000-8000-000000000080"
+	macLoginHintStamp    = "System/Library/Caches/idroid/login-hint.version"
+	macLoginHintVersion  = "1\n"
+	macAdminGroupStamp   = "System/Library/Caches/idroid/admin-group.version"
+	macAdminGroupVersion = "1\n"
+	macSetuidStamp       = "System/Library/Caches/idroid/setuid-modes.version"
+	macSetuidVersion     = "1\n"
 )
 
 func plistInt(v any) (int, bool) {
@@ -1329,6 +1335,127 @@ func plistNonEmptyStringSlice(v any) bool {
 	}
 	return false
 }
+
+func plistStringSlice(v any) []string {
+	switch s := v.(type) {
+	case []string:
+		return append([]string(nil), s...)
+	case []any:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			if str, ok := item.(string); ok {
+				out = append(out, str)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+
+
+
+
+
+func ensureMacAdminGroup(root string) error {
+	stampPath := filepath.Join(root, macAdminGroupStamp)
+	if b, err := os.ReadFile(stampPath); err == nil && string(b) == macAdminGroupVersion {
+		return nil
+	}
+
+	const rel = "private/var/db/dslocal/nodes/Default/groups/admin.plist"
+	path := filepath.Join(root, rel)
+	rec := map[string]any{}
+	raw, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if _, err := plist.Unmarshal(raw, &rec); err != nil {
+			return fmt.Errorf("decode %s: %w", rel, err)
+		}
+		if rec == nil {
+			rec = map[string]any{}
+		}
+	case os.IsNotExist(err):
+		rec = map[string]any{
+			"name":                  []string{"admin"},
+			"realname":              []string{"Administrators"},
+			"gid":                   []string{"80"},
+			"passwd":                []string{"*"},
+			"generateduid":          []string{macAdminGroupGUID},
+			"record_daemon_version": []string{"10070000"},
+		}
+	default:
+		return fmt.Errorf("read %s: %w", rel, err)
+	}
+	add := func(key, value string) {
+		list := plistStringSlice(rec[key])
+		for _, existing := range list {
+			if existing == value {
+				rec[key] = list
+				return
+			}
+		}
+		rec[key] = append(list, value)
+	}
+	add("users", macDefaultUser)
+	add("groupmembers", macDarwinGUID)
+	b, err := plist.Marshal(rec, plist.BinaryFormat)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := writeFileAtomicMode(path, b, 0o644); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(stampPath), 0o755); err != nil {
+		return err
+	}
+	return writeFileAtomic(stampPath, []byte(macAdminGroupVersion))
+}
+
+
+
+
+func ensureMacSetuidModes(root string) error {
+	stampPath := filepath.Join(root, macSetuidStamp)
+	if b, err := os.ReadFile(stampPath); err == nil && string(b) == macSetuidVersion {
+		return nil
+	}
+	type repair struct {
+		rel  string
+		mode os.FileMode
+	}
+	repairs := []repair{
+		{"usr/bin/sudo", os.ModeSetuid | 0o511},
+	}
+	for _, r := range repairs {
+		path := filepath.Join(root, r.rel)
+		if _, err := os.Stat(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if err := os.Chmod(path, r.mode); err != nil {
+			return fmt.Errorf("chmod %s: %w", r.rel, err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(stampPath), 0o755); err != nil {
+		return err
+	}
+	return writeFileAtomic(stampPath, []byte(macSetuidVersion))
+}
+
+func refreshMacSetuidModes(root string) error {
+	if !isMac(root) {
+		return nil
+	}
+	return ensureMacSetuidModes(root)
+}
+
+
 
 func macUserMatchesPassword(userRec map[string]any, password string) bool {
 	var blobs [][]byte
@@ -1665,8 +1792,11 @@ func sealMacSystemFiles(root string) error {
 			}
 			if d.Type().IsRegular() {
 				if info, ierr := d.Info(); ierr == nil {
-					if m := info.Mode().Perm(); m&0o222 != 0 {
-						_ = os.Chmod(p, m&^0o222)
+					full := info.Mode()
+					if perm := full.Perm(); perm&0o222 != 0 {
+						sealed := perm &^ os.FileMode(0o222)
+						sealed |= full & (os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+						_ = os.Chmod(p, sealed)
 					}
 				}
 			}
@@ -1835,7 +1965,7 @@ func prepareMacOSData(root string) error {
 		"shell":                 []string{"/bin/zsh"},
 		"passwd":                []string{"********"},
 		"hint":                  []string{macPasswordHint},
-		"generateduid":          []string{"DAC00501-0000-4000-8000-000000000501"},
+		"generateduid":          []string{macDarwinGUID},
 		"record_daemon_version": []string{"10070000"},
 		"authentication_authority": []string{
 			";ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2,SRP-RFC5054-4096-SHA512-PBKDF2>",
@@ -1848,6 +1978,9 @@ func prepareMacOSData(root string) error {
 		return err
 	}
 	_ = os.Chmod(darwinPlist, 0o600)
+	if err := ensureMacAdminGroup(root); err != nil {
+		return err
+	}
 	if err := applyMacLoginHint(root); err != nil {
 		return err
 	}
@@ -2067,6 +2200,9 @@ func repairMacOSData(root string) error {
 		_ = os.Chmod(filepath.Join(root, p), 0o644)
 	}
 	_ = os.Chmod(filepath.Join(root, "private/var/db/dslocal/nodes/Default/users/darwin.plist"), 0o600)
+	if err := ensureMacAdminGroup(root); err != nil {
+		return err
+	}
 	_ = os.Chmod(filepath.Join(root, "Users/darwin/Library/Preferences/com.apple.dock.plist"), 0o600)
 
 	_ = os.Remove(filepath.Join(root, "Library/LaunchDaemons/com.apple.postfixsetup.plist"))

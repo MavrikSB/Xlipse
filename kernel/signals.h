@@ -81,6 +81,8 @@ static_assert(sizeof(ThreadHost) <= ThreadHost::kAltStackOffset);
 
 ThreadHost* thread_prepare();
 
+bool thread_registered(const ThreadHost* th);
+
 
 void thread_retire();
 void threads_retired_reset();

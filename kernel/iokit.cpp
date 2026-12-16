@@ -3911,6 +3911,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         if (inband_out < sizeof state) { out.ret = kIOReturnNoSpace; return true; }
         inband_out = sizeof state;
         memcpy(obytes.data(), state, sizeof state);
+      } else if (cls == "AppleKeyStore" && selector == 43) {
+
+
+
+        out.ret = kIOReturnUnsupported;
+        return true;
       } else if (cls == "IOPMrootDomain" && selector == 17 && scalar_out >= 1) {
         oscal[0] = 1;
       } else if (conforms(g_nodes[cn.node], "IOHIDEventService")) {

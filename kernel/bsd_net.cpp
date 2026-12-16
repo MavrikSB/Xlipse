@@ -3370,7 +3370,7 @@ size_t necp_result(const uint8_t* id, bool up, uint8_t* out) {
     n += 5 + length;
   };
   auto put32 = [&](uint8_t type, uint32_t value) { put(type, &value, 4); };
-  put32(7, up ? 0x24u : 0u);
+  put32(7, up ? 0x100024u : 0u);
   put(1, id, 16);
   put32(2, 1);
   if (up) {

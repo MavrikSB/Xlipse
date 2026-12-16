@@ -1172,7 +1172,7 @@ func imageAddresses(main string, names []string) ([]uint64, error) {
 	return at, err
 }
 
-const macCachePatchVersion = "mac-3\n"
+const macCachePatchVersion = "mac-4\n"
 
 func refreshMacCachePatches(root string) error {
 	if !isMac(root) {

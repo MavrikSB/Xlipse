@@ -33,6 +33,7 @@
 #include <cstring>
 
 #include "commpage.h"
+#include "cred.h"
 #include "darwin.h"
 #include "ipc.h"
 #include "kevent.h"
@@ -71,15 +72,19 @@ pid_t fork_guest() {
   fileport::before_fork();
   trap::necp_before_fork();
   gpu::before_fork();
+  iosurface::before_fork();
+  vm::before_fork();
   probes_before_fork();
   pid_t child = ::fork();
   const int saved_errno = errno;
   if (child == 0) cpu_topo::reset_after_fork(have_base ? &parent_base : nullptr, parent_nice);
   probes_after_fork();
+  vm::after_fork();
   if (child == 0) {
     shm::reset_after_fork();
     path::fork_child();
   }
+  iosurface::after_fork(child == 0);
   gpu::after_fork(child == 0);
   trap::necp_after_fork();
   fileport::after_fork(child == 0);
@@ -633,6 +638,34 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
     on_exit(127 << 8);
     _exit(127);
   }
+  {
+    char host_path[path::kMax], canonical_path[path::kMax];
+    if (path::resolve(resolved, true, host_path, canonical_path) == 0) {
+      struct stat st;
+      if (stat(host_path, &st) == 0) {
+        idroid::darwin::apply_guest_mode(st, host_path, -1, true, true, true);
+        const uint32_t mode = static_cast<uint32_t>(st.st_mode);
+        Cred& cr = self().cred;
+        cred::Ids uid{cr.ruid, cr.euid, cr.svuid};
+        cred::Ids gid{cr.rgid, cr.egid, cr.svgid};
+        const bool setuid_exec = (mode & S_ISUID) != 0;
+        const bool setgid_exec = (mode & S_ISGID) != 0;
+        cred::exec_setid(uid, st.st_uid, setuid_exec);
+        cred::exec_setid(gid, st.st_gid, setgid_exec);
+        cr.ruid = uid.real;
+        cr.euid = uid.eff;
+        cr.svuid = uid.saved;
+        cr.rgid = gid.real;
+        cr.egid = gid.eff;
+        cr.svgid = gid.saved;
+        cr.sugid = cr.sugid || setuid_exec || setgid_exec;
+      }
+    }
+  }
+
+
+
+
   static const char* const kProfileKeys[] = {"com.apple.private.sandbox.profile:embedded",
                                              "com.apple.private.sandbox.profile", "seatbelt-profiles"};
   bool profile = strstr(resolved, kAppsDir) != nullptr;
@@ -1458,6 +1491,7 @@ trap::Sys fork() {
   iosurface::reset_after_fork();
   iokit::reset_after_fork();
   trap::reset_sync_after_fork();
+  iosurface::finish_fork_cleanup();
   if (ThreadHost* th = current_thread()) {
     th->host_tid = static_cast<int32_t>(gettid());
     th->thread_port = ipc::kobject_port(mig::Kobj::kThread, 0);
@@ -1509,6 +1543,7 @@ int assume_identity(uint32_t uid, uint32_t gid) {
   }
   if (assumed()) return d::EPERM_;
   t_cred = {uid, uid, uid, gid, gid, gid};
+  t_cred.sugid = self().cred.sugid;
   t_assumed_by = self().pid;
   return 0;
 }

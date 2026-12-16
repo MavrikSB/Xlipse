@@ -80,6 +80,11 @@ int32_t volume_dev(int fd);
 
 int32_t audit_auid_of(int32_t asid);
 
+
+
+
+int fchmod_extended(int fd, uint32_t uid, uint32_t gid, int32_t mode);
+
 const char* bsd_name(int num);
 const char* mach_name(int num);
 

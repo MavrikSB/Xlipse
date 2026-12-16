@@ -133,6 +133,7 @@ uint64_t start_abstime_of(int32_t pid);
 
 struct Cred {
   uint32_t ruid, euid, svuid, rgid, egid, svgid;
+  bool sugid = false;
 };
 Cred& cred();
 inline constexpr uint32_t kAuthIdNone = UINT32_MAX - 100;

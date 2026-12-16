@@ -18,8 +18,8 @@ SHARE_ASSETS = ("assets/share/", "assets/daemons/idroid-sensors.dylib", "assets/
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse38")
-VERSION_CODE = os.environ.get("VERSION_CODE", "500")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse39")
+VERSION_CODE = os.environ.get("VERSION_CODE", "510")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -169,8 +169,34 @@ def main():
     env = dict(os.environ, CGO_ENABLED="1", GOOS="android", GOARCH="arm64")
     wrapper = os.path.join(llvm, "aarch64-linux-android29-clang" + (".cmd" if os.name == "nt" else ""))
     env["CC"] = wrapper if os.path.exists(wrapper) else clang + " --target=aarch64-linux-android29"
+    fwdir = os.path.join(ROOT, "tools", "fwprep")
+    moddir = subprocess.run(["go", "list", "-m", "-f", "{{.Dir}}", "github.com/blacktop/go-apfs"],
+                            cwd=fwdir, capture_output=True, text=True, check=True).stdout.strip()
+    def _rmtree(path):
+        def _onerror(fn, p, exc):
+            os.chmod(p, 0o755)
+            fn(p)
+        shutil.rmtree(path, onerror=_onerror)
+
+    apfs_dir = os.path.join(OUT, "apfs")
+    if os.path.isdir(apfs_dir):
+        _rmtree(apfs_dir)
+    shutil.copytree(moddir, apfs_dir)
+    for root, dirs, files in os.walk(apfs_dir):
+        for name in files:
+            os.chmod(os.path.join(root, name), 0o644)
+    subprocess.run(["git", "-C", apfs_dir, "apply", "-p1", os.path.join(fwdir, "go-apfs-owner.patch")], check=True)
+    fwsrc = os.path.join(OUT, "fwprep-src")
+    if os.path.isdir(fwsrc):
+        _rmtree(fwsrc)
+    os.makedirs(fwsrc)
+    for name in os.listdir(fwdir):
+        if name.endswith(".go") or name in ("go.mod", "go.sum"):
+            shutil.copy2(os.path.join(fwdir, name), os.path.join(fwsrc, name))
+    shutil.copytree(os.path.join(fwdir, "aea"), os.path.join(fwsrc, "aea"))
+    run(["go", "mod", "edit", "-replace=github.com/blacktop/go-apfs=../apfs"], cwd=fwsrc, env=env)
     run(["go", "build", "-trimpath", "-ldflags=-s -w -extldflags=" + page[0], "-o", os.path.join(lib, "libfwprep.so"), "."],
-        cwd=os.path.join(ROOT, "tools", "fwprep"), env=env)
+        cwd=fwsrc, env=env)
 
     wire = re.search(r"^#define RGFX_VERSION (\d+)$", open(os.path.join(
         RVG, "crates", "reims-vgpu-graphics", "include", "reims_graphics_wire.h"), encoding="utf-8").read(), re.M)

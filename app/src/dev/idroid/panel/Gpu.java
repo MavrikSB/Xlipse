@@ -233,7 +233,9 @@ final class Gpu {
         }
         if (!feedback) Collections.addAll(o, "--system-env", "RB_DISABLE_GPU=1");
         Collections.addAll(o, "--system-env", "CA_DISABLE_COMPUTE_BLUR=1",
-                "--system-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
+                "--system-env", "CA_DISABLE_BACKDROP_COMPUTE=1",
+                "--system-env", "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1",
+                "--system-env", "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1");
         float allowed = allowedRate(c, false);
         int limit = RefreshMode.current(c).hz;
         if (limit > 0 && allowed > limit) allowed = limit;

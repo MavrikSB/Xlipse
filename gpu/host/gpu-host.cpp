@@ -880,11 +880,8 @@ class Host {
 
   void service_loop() {
     pthread_setname_np(pthread_self(), "gpu-service");
-    {
-      int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
-      perf_.place_thread(tid, "gpu-service");
-      perf_.apply_placement();
-    }
+    perf_.place_thread(static_cast<int32_t>(syscall(SYS_gettid)), "gpu-service");
+    perf_.apply_placement();
     const uint64_t data = RGFX_CONTROL_RING_DATA_SIZE;
     uint64_t serviced = 0;
     for (;;) {
@@ -899,31 +896,51 @@ class Host {
         std::vector<uint8_t> bytes;
       };
       std::vector<PendingReply> pending_replies;
-      static constexpr size_t kBatchLimit = 64;
-      auto flush_control = [&](bool& copied) {
+      bool copied = false;
+      auto flush_control = [&]() {
         if (copied) {
           copy_changed_.notify_all();
           copied = false;
         }
         if (!pending_replies.empty()) {
-          bool woke_waiter = false;
+          bool deferred_answered = false;
           {
             std::lock_guard<std::mutex> hold(lock_);
             for (auto& msg : pending_replies) {
               auto it = waiters_.find(msg.seqno);
-              if (it != waiters_.end() && it->second.type == msg.type) {
-                it->second.reply = std::move(msg.bytes);
-                it->second.done = true;
-                it->second.changed.notify_one();
-                woke_waiter = true;
+              if (it != waiters_.end()) {
+                if (it->second.seed && msg.type == RGFX_EVT_PIPELINE_REFLECTION) {
+                  if (shared_pipelines_)
+                    shared_pipelines_->seed(msg.bytes.data(), static_cast<uint32_t>(msg.bytes.size()),
+                                            it->second.seed_order++);
+                  continue;
+                }
+                if (it->second.type == msg.type) {
+                  it->second.reply = std::move(msg.bytes);
+                  it->second.done = true;
+                  it->second.changed.notify_one();
+                }
+                continue;
+              }
+              RgfxMsgHeader mh = {};
+              memcpy(&mh, msg.bytes.data(), sizeof mh);
+              bool refused = false;
+              uint8_t refused_key[DeferredAnswers::kKeyBytes] = {};
+              if (msg.bytes.size() >= sizeof(RgfxMsgHeader) &&
+                  deferred_answers_.answer(mh, msg.bytes.data() + sizeof(RgfxMsgHeader),
+                                           static_cast<uint32_t>(msg.bytes.size() - sizeof(RgfxMsgHeader)),
+                                           &refused, refused_key)) {
+                if (shared_pipelines_)
+                  shared_pipelines_->answered(msg.bytes.data(), static_cast<uint32_t>(msg.bytes.size()),
+                                              refused ? refused_key : nullptr);
+                deferred_answered = true;
               }
             }
+            pending_replies.clear();
           }
-          pending_replies.clear();
-          if (woke_waiter) replies_changed_.notify_all();
+          if (deferred_answered) deferred_changed_.notify_all();
         }
       };
-      bool copied = false;
       for (;;) {
         uint64_t produced = load64(ring0_complete() + kProducer);
         while (consumed_ != produced) {
@@ -949,44 +966,14 @@ class Host {
                 copied = true;
               }
             }
-            if (pending_replies.size() >= kBatchLimit || copied) flush_control(copied);
+            if (copied) flush_control();
             continue;
           }
           if (h.type == RGFX_EVT_COMPLETE && present_answered(h.seqno, status_of(bytes))) continue;
-          bool queue_reply = false;
-          std::vector<uint8_t> queued;
-          {
-            std::lock_guard<std::mutex> hold(lock_);
-            auto it = waiters_.find(h.seqno);
-            if (it != waiters_.end()) {
-              if (it->second.seed && h.type == RGFX_EVT_PIPELINE_REFLECTION) {
-                if (shared_pipelines_)
-                  shared_pipelines_->seed(bytes.data(), static_cast<uint32_t>(bytes.size()),
-                                          it->second.seed_order++);
-              } else if (it->second.type == h.type) {
-                queue_reply = true;
-                queued = std::move(bytes);
-              }
-            } else {
-              bool refused = false;
-              uint8_t refused_key[DeferredAnswers::kKeyBytes] = {};
-              if (bytes.size() >= sizeof(RgfxMsgHeader) &&
-                  deferred_answers_.answer(h, bytes.data() + sizeof(RgfxMsgHeader),
-                                           static_cast<uint32_t>(bytes.size() - sizeof(RgfxMsgHeader)),
-                                           &refused, refused_key)) {
-                if (shared_pipelines_)
-                  shared_pipelines_->answered(bytes.data(), static_cast<uint32_t>(bytes.size()),
-                                              refused ? refused_key : nullptr);
-                deferred_changed_.notify_all();
-              }
-            }
-          }
-          if (queue_reply) {
-            pending_replies.push_back(PendingReply{h.seqno, h.type, std::move(queued)});
-            if (pending_replies.size() >= kBatchLimit) flush_control(copied);
-          }
+          pending_replies.push_back({h.seqno, h.type, std::move(bytes)});
+          if (pending_replies.size() >= 64) flush_control();
         }
-        flush_control(copied);
+        flush_control();
         arm_control();
         if (load64(ring0_complete() + kProducer) == consumed_) break;
       }
@@ -1032,6 +1019,7 @@ class Host {
           }
         }
       }
+      if (advanced) queues_changed_.notify_all();
     }
     signalled.clear();
     if (advanced) events_changed_.notify_all();
@@ -3445,11 +3433,13 @@ class Host {
       done_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
       note_present_time(since_ns, entered_ns, done_ns);
     }
-    if (drawn && since_ns && period_ns && g_frame_hint) {
+    if (since_ns && period_ns && g_frame_hint) {
       struct timespec ts;
       clock_gettime(CLOCK_MONOTONIC, &ts);
       const uint64_t now = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
-      if (now > since_ns) frame_hint_.report(static_cast<int64_t>(now - since_ns), static_cast<int64_t>(period_ns));
+      if (now > since_ns)
+        frame_hint_.report(static_cast<int64_t>(now - since_ns), static_cast<int64_t>(period_ns),
+                           0, 0, 0, drawn);
 
 
       static std::atomic<uint64_t> last_placement_ns{0};

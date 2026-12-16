@@ -88,8 +88,8 @@ class FrameHint {
 
 
   void report(int64_t actual_ns, int64_t period_ns, int64_t start_ns = 0, int64_t cpu_ns = 0,
-              int64_t gpu_ns = 0) {
-    report_frame(actual_ns, period_ns, seams_.self(), 0, start_ns, cpu_ns, gpu_ns);
+              int64_t gpu_ns = 0, bool drawn = true) {
+    report_frame(actual_ns, period_ns, seams_.self(), 0, start_ns, cpu_ns, gpu_ns, drawn);
   }
 
 
@@ -156,7 +156,7 @@ class FrameHint {
 
 
   void report_frame(int64_t actual_ns, int64_t period_ns, int32_t presenter, int32_t reporter,
-                  int64_t start_ns = 0, int64_t cpu_ns = 0, int64_t gpu_ns = 0) {
+                  int64_t start_ns = 0, int64_t cpu_ns = 0, int64_t gpu_ns = 0, bool drawn = true) {
     if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
     std::lock_guard<std::mutex> hold(lock_);
     if (unsupported_ || !load()) return;
@@ -177,7 +177,7 @@ class FrameHint {
         cpu_ns <= 0 || gpu_ns <= 0 || cpu_ns > actual_ns || gpu_ns > actual_ns ||
         !report_components(start_ns, actual_ns, cpu_ns, gpu_ns))
       seams_.report(session_, reported_ns);
-    note(now, actual_ns);
+    note(now, actual_ns, drawn);
   }
 
  private:
@@ -384,16 +384,32 @@ class FrameHint {
     say_("the frame hint: the session of %zu threads was refused", asked);
   }
 
-  void note(int64_t now, int64_t actual_ns) {
-    if (times_.size() < kTimes) times_.push_back(actual_ns);
+
+
+  void note(int64_t now, int64_t actual_ns, bool drawn) {
+    if (drawn) {
+      if (times_.size() < kTimes) times_.push_back(actual_ns);
+    } else {
+      ++timed_out_;
+    }
     if (!since_) since_ = now;
     if (now - since_ < kSecondNs) return;
-    std::sort(times_.begin(), times_.end());
-    say_("the frame hint: %zu frames in %.2f s took %.1f ms from swap to picture at the median (longest %.1f) "
-         "against %.2f ms; %zu threads",
-         times_.size(), (now - since_) / 1e9, times_[times_.size() / 2] / 1e6, times_.back() / 1e6,
-         target_ns_ / 1e6, tids_.size());
+    const double seconds = (now - since_) / 1e9;
+    if (!times_.empty()) {
+      std::sort(times_.begin(), times_.end());
+      say_("the frame hint: %zu frames in %.2f s took %.1f ms from swap to picture at the median (longest %.1f) "
+           "against %.2f ms; %zu threads",
+           times_.size(), seconds, times_[times_.size() / 2] / 1e6, times_.back() / 1e6,
+           target_ns_ / 1e6, tids_.size());
+    } else {
+      say_("the frame hint: 0 frames drawn in %.2f s against %.2f ms; %zu threads", seconds,
+           target_ns_ / 1e6, tids_.size());
+    }
+    if (timed_out_)
+      say_("the frame hint: %zu presents timed out waiting for the window's draw in %.2f s",
+           timed_out_, seconds);
     times_.clear();
+    timed_out_ = 0;
     since_ = now;
   }
 
@@ -419,4 +435,5 @@ class FrameHint {
   int64_t later_actual_ = 0, later_period_ = 0;
   int32_t later_presenter_ = 0;
   bool later_pending_ = false;
+  size_t timed_out_ = 0;
 };

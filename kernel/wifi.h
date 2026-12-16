@@ -1,12 +1,21 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
 #include "trap.h"
 
 namespace idroid::wifi {
+
+inline constexpr uint32_t kReportMagic = 0x46574449;
+inline constexpr uint32_t kScanMagic = 0x53574449;
+inline constexpr uint32_t kCommandMagic = 0x43574449;
+
+inline constexpr size_t kMaxScanResults = 64;
+inline constexpr size_t kMaxScanIeBytes = 512;
+
 
 enum Security : uint8_t {
   kSecUnknown = 0,
@@ -30,9 +39,38 @@ struct Report {
   uint8_t ssid[32];
   uint8_t bssid[6];
   uint8_t security;
-  uint8_t reserved[9];
+  uint8_t reserved0;
+  uint32_t reserved[2];
 };
 static_assert(sizeof(Report) == 84);
+
+
+struct ScanEntry {
+  int32_t rssi;
+  uint32_t frequency;
+  uint16_t capability;
+  uint8_t security;
+  uint8_t ssid_len;
+  uint8_t ssid[32];
+  uint8_t bssid[6];
+  uint16_t ie_len;
+  uint8_t ies[kMaxScanIeBytes];
+};
+static_assert(sizeof(ScanEntry) == 564);
+
+enum CommandOp : uint32_t {
+  kCmdNone = 0,
+  kCmdScan = 1,
+};
+
+
+struct Command {
+  uint32_t magic;
+  uint32_t seq;
+  uint32_t op;
+  uint32_t arg;
+};
+static_assert(sizeof(Command) == 16);
 
 inline constexpr uint8_t kEn0Mac[6] = {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01};
 
@@ -41,9 +79,23 @@ void init();
 void enable();
 bool enabled();
 
+
+void set_client_connected(bool connected);
+
+
 bool wait_for_report();
 
 void report(const Report& r);
+
+
+void report_scans(uint32_t scan_seq, const ScanEntry* entries, size_t count);
+
+
+std::atomic<uint32_t>* cmd_generation();
+uint32_t latest_command_seq();
+void wake_cmd_watchers();
+bool next_command(uint32_t after_seq, Command* out, uint32_t* new_cursor);
+
 
 void current(Report* out);
 bool powered();

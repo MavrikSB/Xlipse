@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -24,12 +24,12 @@ constexpr unsigned kMaxBytes = 4 * 1024 * 1024, kCapacity = 64, k420v = 0x343230
 constexpr unsigned kDoNotOutput = 2, kAsynchronous = 1, kDropped = 2;
 
 using Factory = int (*)(unsigned, Ref, Ref*);
-constexpr unsigned kX420 = 0x78343230;  
+constexpr unsigned kX420 = 0x78343230;
 
 template <class F>
 F symbol(const char* name) {
-  auto resolve = reinterpret_cast<Ref (*)(Ref, const char*)>(kResolve);
-  return reinterpret_cast<F>(resolve(reinterpret_cast<Ref>(-2), name));  
+  auto resolve = reinterpret_cast<Ref (*)(Ref, const char*)>(active.resolve);
+  return reinterpret_cast<F>(resolve(reinterpret_cast<Ref>(-2), name));
 }
 
 
@@ -114,7 +114,7 @@ struct Api {
     return true;
   }
 
-  int connect(bool hevc) const { return open(hevc ? kHevcDevice : kDevice, 2); }  
+  int connect(bool hevc) const { return open(hevc ? kHevcDevice : kDevice, 2); }
 };
 
 struct Pending {
@@ -137,7 +137,7 @@ struct Video {
   bool writeAll(const void* data, Size left) {
     auto p = static_cast<const uint8_t*>(data);
     while (left) {
-      
+
       long n = api.send(fd, p, left, 0);
       if (n <= 0) return false;
       left -= n;
@@ -164,8 +164,8 @@ struct Video {
     v = __builtin_bswap32(v);
     return true;
   }
-  
-  
+
+
   bool cancelled() const { return __atomic_load_n(&stopped, __ATOMIC_ACQUIRE); }
   void lockFd() {
     while (__atomic_test_and_set(&changingFd, __ATOMIC_ACQUIRE)) asm volatile("yield");
@@ -174,7 +174,7 @@ struct Video {
   void stop() {
     __atomic_store_n(&stopped, true, __ATOMIC_RELEASE);
     lockFd();
-    if (fd >= 0) api.shutdown(fd, 2);  
+    if (fd >= 0) api.shutdown(fd, 2);
     unlockFd();
   }
   void close() {
@@ -202,8 +202,8 @@ struct Video {
       return false;
     width = dim.width;
     height = dim.height;
-    if (!put(hevc ? 0x49485631 : 0x49415631) || !put(width) || !put(height)) return false;  
-    const Size sets = hevc ? 3 : 2;  
+    if (!put(hevc ? 0x49485631 : 0x49415631) || !put(width) || !put(height)) return false;
+    const Size sets = hevc ? 3 : 2;
     const uint8_t* params[3]{};
     Size sizes[3]{}, count = 1;
     for (Size i = 0; i < count; i++) {
@@ -215,7 +215,7 @@ struct Video {
         return false;
       Size slot = i;
       if (hevc) {
-        
+
         unsigned type = (data[0] >> 1) & 63;
         if (type == 39 || type == 40) continue;
         if (type < 32 || type > 34) return false;
@@ -229,7 +229,7 @@ struct Video {
       if (!params[i] || !put(sizes[i]) || !writeAll(params[i], sizes[i])) return false;
     uint32_t status;
     if (!get(status) || (status != 0 && !(hevc && status == 10))) return false;
-    
+
     unsigned next = status == 10 ? kX420 : k420v;
     if (pixelFormat && pixelFormat != next) return false;
     pixelFormat = next;
@@ -243,7 +243,7 @@ struct Video {
                   *api.kCVPixelBufferPixelFormatTypeKey, *api.kCVPixelBufferIOSurfacePropertiesKey};
     Ref values[] = {api.CFNumberCreate(nullptr, 3, &width), api.CFNumberCreate(nullptr, 3, &height),
                     api.CFNumberCreate(nullptr, 3, &pixelFormat),
-                    
+
                     api.CFDictionaryCreate(nullptr, nullptr, nullptr, 0, api.kCFTypeDictionaryKeyCallBacks,
                                            api.kCFTypeDictionaryValueCallBacks)};
     Ref attrs = nullptr;
@@ -258,9 +258,9 @@ struct Video {
     return rc;
   }
 
-  
-  
-  
+
+
+
   bool readRows(uint8_t* dst, Size stride, Size rows) {
     if (dst && stride == rowBytes) return readAll(dst, rows * rowBytes);
     while (rows) {
@@ -280,7 +280,7 @@ struct Video {
         api.CVPixelBufferGetPlaneCount(buffer) != 2 || api.CVPixelBufferLockBaseAddress(buffer, 0))
       return kFailed;
     int rc = 0;
-    
+
     for (int p = 0; p < 2; p++) {
       auto dst = api.CVPixelBufferGetBaseAddressOfPlane(buffer, p);
       Size stride = api.CVPixelBufferGetBytesPerRowOfPlane(buffer, p);
@@ -300,7 +300,7 @@ struct Video {
     int rc = 0;
     if (!p.frame || (p.flags & kDoNotOutput)) {
       if (!readRows(nullptr, 0, height * 3 / 2)) rc = kFailed;
-      if (!p.frame) return rc;  
+      if (!p.frame) return rc;
     } else {
       Ref pool = api.VTDecoderSessionGetPixelBufferPool(session);
       if (!pool || api.CVPixelBufferPoolCreatePixelBuffer(nullptr, pool, &buffer) || !buffer)
@@ -327,8 +327,8 @@ struct Video {
     return kFailed;
   }
 
-  
-  
+
+
   int fail(int rc, unsigned current = 0) {
     stop();
     for (auto& slot : pending) {
@@ -400,7 +400,7 @@ bool annexB(uint8_t* bytes, Size n, bool hevc, Picture& picture) {
     if (hevc) {
       if (size < 2 || (bytes[pos + 4] & 0x80) || !(bytes[pos + 5] & 7)) return false;
       unsigned type = (bytes[pos + 4] >> 1) & 63;
-      
+
       if (type < 32 && !seenVcl) {
         seenVcl = true;
         if (type == 19 || type == 20) picture = Picture::Idr;
@@ -436,8 +436,8 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
   if (v.api.CMBlockBufferCopyDataBytes(block, 0, n, v.bytes) || !annexB(v.bytes, n, v.hevc, picture))
     return kBadData;
 
-  
-  
+
+
   bool access = picture == Picture::Idr || picture == Picture::Cra;
   if (v.fd < 0) {
     if (!access && !v.prime) return v.fail(kFailed);
@@ -448,8 +448,8 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
       if (v.submit(nullptr, 0, v.prime, v.primingBytes, nullptr)) return kFailed;
     }
   }
-  
-  
+
+
   if (access) v.skipRasl = picture == Picture::Cra && v.submitted == 0;
   if (v.skipRasl && picture == Picture::Rasl)
     return v.api.VTDecoderSessionEmitDecodedFrame(v.session, frame, 0, kDropped, nullptr);
@@ -467,7 +467,7 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
 
 int finish(Ref obj) {
   Video& v = *video(obj);
-  
+
   if (v.cancelled()) return kFailed;
   if (v.fd < 0 || v.delivered == v.submitted) return 0;
   int rc = v.put(0) ? v.receive() : kFailed;
@@ -500,14 +500,15 @@ constexpr Base base = {1,       sizeof(Video), nullptr, invalidate, finalize,
                        nullptr, nullptr,       nullptr, nullptr,    nullptr};
 constexpr Decoder decoder = {3, start, decode, nullptr, nullptr, nullptr, nullptr, finish, {}};
 constexpr Table table = {nullptr, &base, &decoder};
-}  
+}
 
 static int create_decoder(unsigned type, Ref allocator, Ref* out, bool hevc) {
-  auto original = reinterpret_cast<Factory>(hevc ? kHevcFactory : kFactory);
+  auto original = reinterpret_cast<Factory>(hevc ? active.hevc_factory : active.factory);
+  auto fallback = [&]() -> int { return original ? original(type, allocator, out) : kUnsupported; };
   Api api;
-  if (!api.load(hevc)) return original(type, allocator, out);
+  if (!api.load(hevc)) return fallback();
   int fd = api.connect(hevc);
-  if (fd < 0) return original(type, allocator, out);
+  if (fd < 0) return fallback();
   int rc = api.CMDerivedObjectCreate(allocator, &table, api.VTVideoDecoderGetClassID(), out);
   if (rc) {
     api.close(fd);
@@ -523,4 +524,53 @@ static int create_decoder(unsigned type, Ref allocator, Ref* out, bool hevc) {
 
 int create(unsigned type, Ref allocator, Ref* out) { return create_decoder(type, allocator, out, false); }
 int create_hevc(unsigned type, Ref allocator, Ref* out) { return create_decoder(type, allocator, out, true); }
-}  
+
+namespace {
+void register_mac_decoders() {
+  auto cfStr = symbol<Ref (*)(Ref, const char*, uint32_t)>("CFStringCreateWithCString");
+  auto cfNum = symbol<Ref (*)(Ref, long, const void*)>("CFNumberCreate");
+  auto cfDict = symbol<Ref (*)(Ref, Ref*, Ref*, long, Ref, Ref)>("CFDictionaryCreate");
+  auto cfRel = symbol<void (*)(Ref)>("CFRelease");
+  auto keyCb = symbol<Ref>("kCFTypeDictionaryKeyCallBacks");
+  auto valCb = symbol<Ref>("kCFTypeDictionaryValueCallBacks");
+  auto cfTrue = symbol<Ref*>("kCFBooleanTrue");
+  if (!cfStr || !cfNum || !cfDict || !cfRel || !keyCb || !valCb || !cfTrue || !*cfTrue) return;
+
+  constexpr uint32_t kUtf8 = 0x08000100u;
+  int32_t rating = 500;
+  Ref kRating = cfStr(nullptr, "VTRating", kUtf8);
+  Ref kHw = cfStr(nullptr, "VTIsHardwareAccelerated", kUtf8);
+  Ref kSandbox = cfStr(nullptr, "VTAllowSandboxedDecode", kUtf8);
+  Ref vRating = cfNum(nullptr, 3  , &rating);
+  Ref info = nullptr;
+  if (kRating && kHw && kSandbox && vRating) {
+    Ref keys[] = {kRating, kHw, kSandbox};
+    Ref vals[] = {vRating, *cfTrue, *cfTrue};
+    info = cfDict(nullptr, keys, vals, 3, keyCb, valCb);
+  }
+  if (kRating) cfRel(kRating);
+  if (kHw) cfRel(kHw);
+  if (kSandbox) cfRel(kSandbox);
+  if (vRating) cfRel(vRating);
+  if (!info) return;
+
+  auto reg = reinterpret_cast<int (*)(unsigned, Ref, Factory)>(active.registration);
+  if ((requested & kAvc) && reg(0x61766331u  , info, create) == 0)
+    registered.fetch_or(kAvc, std::memory_order_release);
+  cfRel(info);
+}
+}
+
+int mac_create_session(void* a0, void* a1, void* a2, void* a3, void* a4, void* a5, void* a6) {
+  int expected = 0;
+  if (mac_reg_state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+    register_mac_decoders();
+    mac_reg_state.store(2, std::memory_order_release);
+  } else {
+    while (mac_reg_state.load(std::memory_order_acquire) != 2) asm volatile("yield");
+  }
+  auto real_create =
+      reinterpret_cast<int (*)(void*, void*, void*, void*, void*, void*, void*)>(active.create_session);
+  return real_create(a0, a1, a2, a3, a4, a5, a6);
+}
+}

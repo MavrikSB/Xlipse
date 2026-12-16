@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-or-later
+
 
 set -eu
 cd "$(dirname "$0")"
@@ -14,6 +14,11 @@ trap 'rm -rf "$tmp"' EXIT
 cp -R "$src" "$tmp/apfs"
 chmod -R u+w "$tmp/apfs"
 patch -s -f -F 0 -d "$tmp/apfs" -p1 < go-apfs.patch
+if [ -f go-apfs-owner.patch ]; then
+	patch -s -f -F 0 -d "$tmp/apfs" -p1 < go-apfs-owner.patch
+fi
+
+
 mkdir "$tmp/fwprep"
 cp -R go.mod go.sum *.go aea "$tmp/fwprep/"
 cd "$tmp/fwprep"

@@ -10,17 +10,6 @@ final class BootStats {
     boolean failed, gpu, serviceGpu;
     Process child;
 
-    static boolean requestsGpu(java.util.List<String> command) {
-        for (int i = 1; i + 1 < command.size() && command.get(i).startsWith("-"); ) {
-            String option = command.get(i++);
-            if ("--android-bluetooth".equals(option) || "--usb-bluetooth".equals(option)
-                    || "--ble-bridge".equals(option) || "--no-qos-nice".equals(option)) continue;
-            String value = command.get(i++);
-            if ("--gpu".equals(option) && !value.isEmpty()) return true;
-        }
-        return false;
-    }
-
     enum Waiting { PREPARATION, PANEL, FRAME, HOME }
     private long offerAt = -1;
     private boolean restarting;
@@ -57,6 +46,9 @@ final class BootStats {
 
     static int optionWidth(String arg) {
         return ("--no-qos-nice".equals(arg)
+                || "--android-bluetooth".equals(arg)
+                || "--usb-bluetooth".equals(arg)
+                || "--ble-bridge".equals(arg)
                 || "--pacga-trap".equals(arg)
                 || "--avc-decoder".equals(arg)
                 || "--hevc-decoder".equals(arg)) ? 1 : 2;

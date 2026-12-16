@@ -191,7 +191,15 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   put back on the applied refs; the rebased branches (`idroid-new` in both work repos,
   plus the semantics-bump/fixup commits on top) are kept for a future bisect against a
   fixed upstream or a newer pin. Do not ship the December series on Xclipse until a
-  bisect identifies the corrupting change.
+  bisect identifies the corrupting change. In 39 the bisect was started on the S24:
+  pure upstream December (`13d88d6e` + its 47 metal patches, `35ae0d81` + 34 reims
+  patches, no Xlipse graft) builds and boots, but the Home Screen's weather widget
+  corrupts intermittently (rapid corrupt/clean flicker, heavy corruption while
+  closing it), fast paths off. The Xlipse graft block is therefore cleared: the
+  corruption is the December series itself, not our patches. The phone was left on
+  that test build, mistaken for laggy by the owner: it has fast paths off, so never
+  install a bisect build as the release. Restored after: work trees back on
+  `refs/idroid/proven39`, 0.7-xlipse39 APK rebuilt (fast paths on).
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
   and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).

@@ -848,6 +848,11 @@ void compress_normalize(Props& p) {
 }
 
 
+bool biplanar_format(uint32_t format) {
+  return format == 0x34323076 || format == 0x34323066 ||
+         format == 0x78343230 || format == 0x78663230;
+}
+
 bool layout_at(Props& p, uint64_t row_align, bool size_floor = false) {
   compress_normalize(p);
   if (!p.pixel_format && !p.bytes_per_element && !p.plane_count && !p.alloc_size) p.pixel_format = 0x42475241;

@@ -76,6 +76,18 @@ bool is_protected_daemon(const char* path);
 bool is_early_shed_appex(const char* path);
 
 
+
+
+struct ShedLevels {
+  long low_pct;
+  long severe_pct;
+  long early_pct;
+  int appex_min;
+  int appex_max;
+};
+ShedLevels shed_levels(long total_kb);
+
+
 bool should_shed_tier0(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                        int tier0_appex_count);
 

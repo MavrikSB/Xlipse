@@ -340,6 +340,38 @@ int main() {
     printf("should_shed_tier0(ZRAM 78%% but <=16 appex): FAILED (expected false)\n");
     failures++;
   }
+  // Levels by host memory: unchanged where it is ample, floored in bytes on an 8 GB phone.
+  {
+    const proc::ShedLevels big = proc::shed_levels(15447572);  // a 16 GB phone
+    if (big.low_pct != 12 || big.severe_pct != 6 || big.early_pct != 35 || big.appex_min != 16 ||
+        big.appex_max != 32) {
+      printf("shed_levels(16 GB): FAILED (expected the original 12/6/35/16/32)\n");
+      failures++;
+    }
+    const proc::ShedLevels mid = proc::shed_levels(11300000);  // a 12 GB phone
+    if (mid.low_pct != 12 || mid.severe_pct != 6 || mid.appex_min != 16) {
+      printf("shed_levels(12 GB): FAILED (expected the original levels)\n");
+      failures++;
+    }
+    const proc::ShedLevels small = proc::shed_levels(7500000);  // an 8 GB phone (Galaxy A56)
+    if (small.low_pct != 17 || small.severe_pct != 9 || small.early_pct != 40 ||
+        small.appex_min != 8 || small.appex_max != 16) {
+      printf("shed_levels(8 GB): FAILED (got %ld/%ld/%ld/%d/%d)\n", small.low_pct,
+             small.severe_pct, small.early_pct, small.appex_min, small.appex_max);
+      failures++;
+    }
+  }
+  // 8 GB: 15% available (1.1 GB) is already below the 1.2 GB floor.
+  if (!proc::should_shed_tier0(7500000, 1125000, 0, 0, 0)) {
+    printf("should_shed_tier0(8 GB, 15%%): FAILED (expected true)\n");
+    failures++;
+  }
+  // 8 GB: 9 idle widgets at 38% with ZRAM a quarter used shed; 8 do not.
+  if (!proc::should_shed_tier0(7500000, 2850000, 8000000, 6000000, 9) ||
+      proc::should_shed_tier0(7500000, 2850000, 8000000, 6000000, 8)) {
+    printf("should_shed_tier0(8 GB, 38%%, 25%% swap, 9 vs 8 appex): FAILED\n");
+    failures++;
+  }
   if (!proc::should_shed_tier0(16000000, 3520000, 0, 0, 33)) {
     printf("should_shed_tier0(no swap + 33 appex at 22%% avail): FAILED (expected true)\n");
     failures++;

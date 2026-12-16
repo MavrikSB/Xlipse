@@ -25,6 +25,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
@@ -878,16 +879,36 @@ bool is_early_shed_appex(const char* path) {
          bundle.find("Complication") != std::string_view::npos;
 }
 
+ShedLevels shed_levels(long total_kb) {
+  ShedLevels l{12, 6, 35, 16, 32};
+  if (total_kb <= 0) return l;
+
+
+
+  constexpr long kLowFloorKb = 1200L * 1024, kSevereFloorKb = 600L * 1024;
+  l.low_pct = std::max(l.low_pct, (kLowFloorKb * 100 + total_kb - 1) / total_kb);
+  l.severe_pct = std::max(l.severe_pct, (kSevereFloorKb * 100 + total_kb - 1) / total_kb);
+
+
+  if (total_kb < 9L * 1024 * 1024) {
+    l.early_pct = 40;
+    l.appex_min = 8;
+    l.appex_max = 16;
+  }
+  return l;
+}
+
 bool should_shed_tier0(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                        int tier0_appex_count) {
   if (total_kb <= 0) return false;
+  const ShedLevels l = shed_levels(total_kb);
   long pct = avail_kb * 100 / total_kb;
-  if (pct < 12) return true;
-  if (pct >= 35 || tier0_appex_count <= 16) return false;
+  if (pct < l.low_pct) return true;
+  if (pct >= l.early_pct || tier0_appex_count <= l.appex_min) return false;
   long swap_used_kb = (swap_total_kb > swap_free_kb && swap_free_kb >= 0)
                           ? (swap_total_kb - swap_free_kb)
                           : 0;
-  return (swap_used_kb * 100 / total_kb) >= 25 || tier0_appex_count > 32;
+  return (swap_used_kb * 100 / total_kb) >= 25 || tier0_appex_count > l.appex_max;
 }
 
 namespace {
@@ -928,9 +949,11 @@ void shed_under_pressure() {
 
 
 
-  const bool low_mem = pct < 12;
+
+  const ShedLevels levels = shed_levels(total_kb);
+  const bool low_mem = pct < levels.low_pct;
   int early_appex = 0;
-  if (!low_mem && pct < 35) {
+  if (!low_mem && pct < levels.early_pct) {
     shm::Hold h(g->lock);
     for (const auto& p : g->procs) {
       if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
@@ -940,7 +963,7 @@ void shed_under_pressure() {
   const bool shed_tier0 = should_shed_tier0(total_kb, avail_kb, swap_total_kb, swap_free_kb, early_appex);
   g->mem_level = static_cast<int32_t>(shed_tier0 && pct >= 20 ? 20 : pct);
   if (!shed_tier0) return;
-  const bool severe = pct < 6;
+  const bool severe = pct < levels.severe_pct;
 
   struct Victim {
     int32_t pid;

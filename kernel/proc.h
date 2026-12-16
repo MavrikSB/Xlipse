@@ -112,6 +112,22 @@ struct CoalitionEntry {
 int list_coalitions(int type, bool own_only, uint32_t euid, CoalitionEntry* out, int max_out);
 int coalition_pids(uint64_t cid, bool own_only, uint32_t euid, int32_t* out, int max_out, bool* exists_any = nullptr);
 
+
+
+
+enum : uint32_t {
+  kCoalitionResource = 0,
+  kCoalitionJetsam = 1,
+  kCoalitionPolicySuppress = 1,
+  kCoalitionPolicySuppressNone = 0,
+  kCoalitionPolicySuppressDarwinBg = 1,
+};
+
+
+int coalition_type_of(uint64_t cid);
+
+int coalition_policy_set(uint64_t cid, uint32_t flavor, uint32_t value);
+
 struct Transfers {
   std::atomic<uint64_t> reads, writes, read_bytes, written_bytes;
   std::atomic<uint64_t> received, sent, packets_in, packets_out;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -27,8 +27,8 @@ bool hold(uint32_t, Props*, void**) { return false; }
 void unhold(uint32_t) {}
 void cpu_reads(uint32_t) {}
 void cpu_writes(uint32_t) {}
-}  
-}  
+}
+}
 
 using namespace idroid;
 
@@ -125,10 +125,10 @@ bool converts(uint32_t format, uint32_t y, uint32_t cb, uint32_t cr, int r, int 
   return near(px, r, g, b) && px[3] == 255;
 }
 
-}  
+}
 
 int main() {
-  
+
   expect(scaler::knows(bgra(64, 32)), "knows a linear BGRA surface");
   expect(scaler::knows(yuv(65, 33, k420v)), "knows a linear 420v surface of odd size");
   expect(scaler::knows(yuv(64, 32, kX420)), "knows a linear x420 surface");
@@ -152,12 +152,12 @@ int main() {
     p.bytes_per_element = 8;
     expect(!scaler::knows(p), "refuses BGRA of 8 bytes an element");
     p = bgra(64, 32);
-    p.pixel_format = 0x4c303038;  
+    p.pixel_format = 0x4c303038;
     expect(!scaler::knows(p), "refuses a format it does not convert");
   }
 
-  
-  
+
+
   {
     const iosurface::Props e = bordered();
     expect(scaler::knows(e), "knows BGRA with IOSurfaceOffset");
@@ -171,7 +171,7 @@ int main() {
     };
     std::vector<uint8_t> em(e.alloc_size);
     for (size_t i = 0; i < em.size(); i += 4) {
-      const bool v = visible(i);  
+      const bool v = visible(i);
       em[i] = 0, em[i + 1] = v ? 0 : 255, em[i + 2] = v ? 255 : 0, em[i + 3] = 255;
     }
     const iosurface::Props a = bgra(640, 360);
@@ -181,7 +181,7 @@ int main() {
     rgba_at(a, am, 0, 0, corner);
     rgba_at(a, am, 639, 359, px);
     expect(near(corner, 255, 0, 0) && near(px, 255, 0, 0), "a copy out of it reads its visible pixels");
-    for (size_t i = 0; i < am.size(); i += 4) am[i] = 255, am[i + 1] = 0, am[i + 2] = 0, am[i + 3] = 255;  
+    for (size_t i = 0; i < am.size(); i += 4) am[i] = 255, am[i + 1] = 0, am[i + 2] = 0, am[i + 3] = 255;
     std::fill(em.begin(), em.end(), 0xab);
     scaler::copy(a, am.data(), {0, 0, 640, 360}, e, em.data(), {0, 0, 640, 360}, 0);
     bool border = true, shown = true;
@@ -194,9 +194,9 @@ int main() {
     expect(border, "a copy into it leaves the border as it was");
   }
 
-  
-  
-  
+
+
+
   {
     iosurface::Props y = yuv(64, 32, k420v);
     y.planes[1].width = 64;
@@ -220,8 +220,8 @@ int main() {
     expect(near(px, 200, 120, 60, 2), "its rows keep the colour written (no row overlaps the next)");
   }
 
-  
-  
+
+
   expect(converts(k420v, 16, 128, 128, 0, 0, 0), "420v black is black");
   expect(converts(k420v, 235, 128, 128, 255, 255, 255), "420v white is white");
   expect(converts(k420v, 126, 128, 128, 128, 128, 128), "420v grey is neutral");
@@ -234,14 +234,14 @@ int main() {
   expect(converts(k420v, 126, 128, 200, 243, 70, 128), "420v Cr+72 by BT.601");
   expect(converts(k420v, 126, 200, 128, 128, 100, 255), "420v Cb+72 by BT.601");
 
-  
+
   {
     const iosurface::Props a = bgra(64, 32), y = yuv(64, 32, k420v);
     std::vector<uint8_t> am(a.alloc_size), ym(y.alloc_size), bm(a.alloc_size);
     for (uint64_t r = 0; r < 32; ++r)
       for (uint64_t x = 0; x < 64; ++x) {
         uint8_t* q = am.data() + r * a.bytes_per_row + x * 4;
-        q[0] = 60, q[1] = 120, q[2] = 200, q[3] = 255;  
+        q[0] = 60, q[1] = 120, q[2] = 200, q[3] = 255;
       }
     scaler::copy(a, am.data(), {0, 0, 64, 32}, y, ym.data(), {0, 0, 64, 32}, 0);
     scaler::copy(y, ym.data(), {0, 0, 64, 32}, a, bm.data(), {0, 0, 64, 32}, 0);
@@ -250,7 +250,7 @@ int main() {
     expect(near(px, 200, 120, 60, 2), "BGRA to 420v and back keeps the colour");
   }
 
-  
+
   {
     const iosurface::Props s = bgra(8, 4);
     std::vector<uint8_t> sm(s.alloc_size);
@@ -279,8 +279,8 @@ int main() {
     expect(near(px, 0, 0, 255), "turned clockwise: the right comes to the bottom");
   }
 
-  
-  
+
+
   {
     const iosurface::Props s = bgra(8, 4), t = bgra(4, 8);
     std::vector<uint8_t> sm(s.alloc_size), tm(t.alloc_size);
@@ -291,7 +291,7 @@ int main() {
         const int R = bottom == right ? 255 : 0, G = bottom ? 255 : 0, B = right ? 255 : 0;
         q[0] = uint8_t(B), q[1] = uint8_t(G), q[2] = uint8_t(R), q[3] = 255;
       }
-    
+
     struct Case { uint32_t transform; int rgb[4][3]; const char* what; };
     const Case cases[] = {
         {scaler::kTurn, {{0, 255, 0}, {255, 0, 0}, {255, 255, 255}, {0, 0, 255}}, "turned"},
@@ -315,14 +315,14 @@ int main() {
     }
   }
 
-  
+
   {
     const iosurface::Props s = bgra(4, 4), d = bgra(4, 4);
     std::vector<uint8_t> sm(s.alloc_size), dm(d.alloc_size);
     for (uint64_t r = 0; r < 4; ++r)
       for (uint64_t x = 0; x < 4; ++x) {
         uint8_t* q = sm.data() + r * s.bytes_per_row + x * 4;
-        q[0] = 0, q[1] = 0, q[2] = 128, q[3] = 128;  
+        q[0] = 0, q[1] = 0, q[2] = 128, q[3] = 128;
         uint8_t* o = dm.data() + r * d.bytes_per_row + x * 4;
         o[0] = 100, o[1] = 100, o[2] = 100, o[3] = 255;
       }
@@ -332,8 +332,8 @@ int main() {
     expect(near(px, 178, 50, 50, 2) && px[3] == 255, "over: half red over grey");
   }
 
-  // A clear overlay except for two pixels. Advance through the clear pixels, do not
-  // treat nonzero colour with zero alpha as black, and leave the border untouched.
+
+
   {
     const iosurface::Props s = bgra(5, 1), d = bgra(7, 1);
     std::vector<uint8_t> sm(s.alloc_size), dm(d.alloc_size, 42);

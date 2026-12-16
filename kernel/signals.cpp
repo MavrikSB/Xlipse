@@ -515,7 +515,7 @@ void stop_if_suspended(ThreadHost* th, ucontext_t* uc) {
 }
 
 void copy_live_thread_ports(std::vector<uint32_t>& ports) {
-  // A thread may leave g_live during enumeration, but cannot recycle its stack here.
+
   RetiredHold hold;
   for (const auto& slot : g_live) {
     ThreadHost* th = slot.load(std::memory_order_acquire);

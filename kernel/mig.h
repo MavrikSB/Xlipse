@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstdint>
@@ -14,11 +14,11 @@ Kobj kobject(uint32_t name);
 
 struct Request {
   uint32_t bits, size, remote, local, voucher, id;
-  const uint8_t* body;  
-  
-  
-  uint64_t kobj_data = 0;  
-  int32_t kobj_pid = -1;   
+  const uint8_t* body;
+
+
+  uint64_t kobj_data = 0;
+  int32_t kobj_pid = -1;
   const uint8_t* data = nullptr;
   uint32_t data_size = 0;
   uint32_t nports = 0;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "scaler.h"
 
@@ -51,14 +51,14 @@ enum class Kind { kNone, kRgb32, kYuv8, kYuv10 };
 struct Format {
   Kind kind = Kind::kNone;
   bool full_range = true;
-  int r = 0, g = 0, b = 0, a = 0;  
+  int r = 0, g = 0, b = 0, a = 0;
 };
 
 Format format_of(uint32_t f) {
   switch (f) {
     case fourcc("BGRA"): return {Kind::kRgb32, true, 2, 1, 0, 3};
     case fourcc("RGBA"): return {Kind::kRgb32, true, 0, 1, 2, 3};
-    case 0x20:           return {Kind::kRgb32, true, 1, 2, 3, 0};  
+    case 0x20:           return {Kind::kRgb32, true, 1, 2, 3, 0};
     case fourcc("420v"): return {Kind::kYuv8, false};
     case fourcc("420f"): return {Kind::kYuv8, true};
     case fourcc("x420"): return {Kind::kYuv10, false};
@@ -69,7 +69,7 @@ Format format_of(uint32_t f) {
 
 
 inline uint32_t unit8(uint8_t v) { return v * 257u; }
-inline uint32_t unit10(uint16_t word) {  
+inline uint32_t unit10(uint16_t word) {
   const uint32_t c = word >> 6;
   return c << 6 | c >> 4;
 }
@@ -100,7 +100,7 @@ bool rows_fit(uint64_t offset, uint64_t stride, uint64_t rows, uint64_t row, uin
   return last <= size - offset;
 }
 
-}  
+}
 
 bool knows(const iosurface::Props& p) {
   const Format f = format_of(p.pixel_format);
@@ -108,7 +108,7 @@ bool knows(const iosurface::Props& p) {
   if (f.kind == Kind::kRgb32)
     return p.plane_count == 0 && p.bytes_per_element == 4 && p.element_width == 1 && p.element_height == 1 &&
            rows_fit(p.offset, p.bytes_per_row, p.height, p.width * 4, p.alloc_size);
-  
+
   const uint64_t unit = f.kind == Kind::kYuv10 ? 2 : 1;
   if (p.plane_count != 2) return false;
   for (int i = 0; i < 2; ++i) {
@@ -136,7 +136,7 @@ Image image_of(const iosurface::Props& p, const uint8_t* base) {
       m.pl[i] = {b + p.planes[i].offset, p.planes[i].bytes_per_row, i ? (m.w + 1) / 2 : m.w, i ? (m.h + 1) / 2 : m.h,
                  p.planes[i].bytes_per_element};
   } else {
-    m.pl[0] = {b + p.offset, p.bytes_per_row, m.w, m.h, 4};  
+    m.pl[0] = {b + p.offset, p.bytes_per_row, m.w, m.h, 4};
   }
   return m;
 }
@@ -203,22 +203,22 @@ Levels levels_of(const Image& m) {
 
 void convert(const Image& s, const Image& d, const double in[3], double out[3]) {
   double c[3] = {in[0] / 65535, in[1] / 65535, in[2] / 65535};
-  if (s.yuv()) {  
+  if (s.yuv()) {
     const Levels l = levels_of(s);
     c[0] = (c[0] - l.black) / l.y_span;
     for (int i = 1; i < 3; ++i) c[i] = (c[i] - l.centre) / l.c_span;
   }
-  if (s.yuv() && !d.yuv()) {  
+  if (s.yuv() && !d.yuv()) {
     const Matrix k = matrix_for(s);
     const double r = c[0] + 2 * (1 - k.kr) * c[2], b = c[0] + 2 * (1 - k.kb) * c[1];
     const double g = (c[0] - k.kr * r - k.kb * b) / (1 - k.kr - k.kb);
     c[0] = r, c[1] = g, c[2] = b;
-  } else if (!s.yuv() && d.yuv()) {  
+  } else if (!s.yuv() && d.yuv()) {
     const Matrix k = matrix_for(d);
     const double y = k.kr * c[0] + (1 - k.kr - k.kb) * c[1] + k.kb * c[2];
     c[1] = (c[2] - y) / (2 * (1 - k.kb)), c[2] = (c[0] - y) / (2 * (1 - k.kr)), c[0] = y;
   }
-  
+
   if (d.yuv()) {
     const Levels l = levels_of(d);
     c[0] = c[0] * l.y_span + l.black;
@@ -320,7 +320,7 @@ class Pool {
     static std::mutex making;
     const int me = getpid();
     if (pid.load(std::memory_order_acquire) == me) return pool.load(std::memory_order_acquire);
-    
+
     if (!making.try_lock()) return nullptr;
     if (pid.load(std::memory_order_acquire) != me) {
       Pool* p = new Pool;
@@ -357,11 +357,11 @@ struct PlaneCopy {
   const Image* s;
   const Image* d;
   const Csc* k;
-  int plane;       
-  bool over;       
-  int x0, x1, y0;  
-  Walk walk[2];    
-  bool read[2];    
+  int plane;
+  bool over;
+  int x0, x1, y0;
+  Walk walk[2];
+  bool read[2];
 };
 
 void copy_rows(void* ctx, int first, int last) {
@@ -388,8 +388,8 @@ void copy_rows(void* ctx, int first, int last) {
       }
       for (int i = 0; i < 2; ++i) px[i] += c.walk[i].dxx, py[i] += c.walk[i].dxy;
       uint8_t* q = line + uint64_t(x) * out.bpe;
-      // The layer over a video may be clear over most of the picture. Transparent
-      // black leaves all four bytes alone, and an opaque sample replaces them.
+
+
       if (c.over && in[3] != 65535) {
         if (!(in[0] | in[1] | in[2] | in[3])) continue;
         const uint32_t keep = 65535 - in[3];
@@ -422,18 +422,18 @@ void copy_rows(void* ctx, int first, int last) {
   }
 }
 
-}  
+}
 
 void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const iosurface::Props& dp, uint8_t* dbase,
           Box to, uint32_t transform, bool over) {
   const Image s = image_of(sp, sbase), d = image_of(dp, dbase);
   const Csc k = csc_for(s, d);
-  
-  
-  
+
+
+
   auto src_at = [&](double X, double Y, double* sx, double* sy) {
     double u = (X - to.x) / to.w, v = (Y - to.y) / to.h;
-    if (transform & kTurn) {  
+    if (transform & kTurn) {
       const double a = v, b = 1 - u;
       u = a, v = b;
     }
@@ -449,14 +449,14 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
 
   for (int dpl = 0; dpl < (d.yuv() ? 2 : 1); ++dpl) {
     const Plane& out = d.pl[dpl];
-    
+
     const double ex = double(d.w) / out.w, ey = double(d.h) / out.h;
     PlaneCopy c{&s, &d, &k, dpl, over && !d.yuv(), 0, 0, 0, {}, {false, false}};
     c.x0 = int(to.x / ex), c.y0 = int(to.y / ey);
     c.x1 = std::min(out.w, int(std::ceil((to.x + to.w) / ex)));
     const int y1 = std::min(out.h, int(std::ceil((to.y + to.h) / ey)));
     if (c.x1 <= c.x0 || y1 <= c.y0) continue;
-    
+
     const int lo = d.yuv() ? (dpl ? 1 : 0) : 0, hi = d.yuv() ? (dpl ? 2 : 0) : 2;
     bool need[3] = {false, false, false};
     for (int i = lo; i <= hi; ++i)
@@ -465,7 +465,7 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
     c.read[1] = s.yuv() && (need[1] || need[2]);
     for (int spl = 0; spl < (s.yuv() ? 2 : 1); ++spl) {
       const double rx = double(s.pl[spl].w) / s.w, ry = double(s.pl[spl].h) / s.h;
-      
+
       const double X = (c.x0 + .5) * ex, Y = (c.y0 + .5) * ey;
       const double sx = (ox + X * ax + Y * bx) * rx - .5, sy = (oy + X * ay + Y * by) * ry - .5;
       auto fixed = [](double v) { return int64_t(std::llround(v * 65536)); };
@@ -517,7 +517,7 @@ int32_t transfer(const std::string& in) {
   if (!s.take(u32(kSrcId)) || !d.take(u32(kDstId))) return kIOReturnNotFound;
   const uint32_t transform = u64(kOptions) & 0x1f;
   if (!knows(s.p) || !knows(d.p) || (transform & ~(kMirrorX | kMirrorY | kTurn))) {
-    
+
     ILOG(kMissing, "scaler: transfer %u (%s) -> %u (%s) transform %#x: unsupported", s.id, code(s.p.pixel_format).s,
          d.id, code(d.p.pixel_format).s, transform);
     return kIOReturnUnsupported;
@@ -544,17 +544,17 @@ int32_t transfer(const std::string& in) {
   return 0;
 }
 
-}  
+}
 
 int32_t method(uint32_t selector, const std::string& in) {
   switch (selector) {
-    case 1:  
+    case 1:
       return transfer(in);
     default:
-      
-      
+
+
       return 0;
   }
 }
 
-}  
+}

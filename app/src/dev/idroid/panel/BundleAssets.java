@@ -251,9 +251,9 @@ final class BundleAssets {
                 || m == 0xCAFEBABE || m == 0xBEBAFECA;
     }
 
-    // A stamp miss compares multi-megabyte graphics files. Read straight into the
-    // result when the size is right, but never require the hint to match or reserve
-    // more than 8 MiB up front. A larger or growing file takes the old slow path.
+
+
+
     private static byte[] readAll(InputStream in, long size) throws IOException {
         ByteArrayOutputStream all = new ByteArrayOutputStream();
         if (size >= 0 && size <= (8 << 20)) {

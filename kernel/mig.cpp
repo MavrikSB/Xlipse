@@ -760,7 +760,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
       }
-      // Live thread contexts reside in the host process that runs the target task.
+
       if (resolve_task() != ipc::current_task()) {
         n = r.simple(KERN_NOT_SUPPORTED);
         return 0;
@@ -1278,7 +1278,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_mach_port_peek: {
-      // XNU mach_port.defs: name, trailer type, sequence, trailer byte capacity.
+
       if (kind != Kobj::kTask || rq.data_size != 16) {
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;

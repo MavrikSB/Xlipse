@@ -196,7 +196,7 @@ public final class BundleAssetsTest {
                     BundleAssetsTest::setPosix, stamp) == 2);
             check(java.util.Arrays.equals(plistV2, Files.readAllBytes(stampedPlist.toPath())));
 
-            // 11. Empty and multi-read entries; a difference in only the last byte still needs replacement.
+
             byte[] payload = new byte[65537];
             new java.util.Random(75).nextBytes(payload);
             File blocks = tmp.resolve("blocks").toFile();

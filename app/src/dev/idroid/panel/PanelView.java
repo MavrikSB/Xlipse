@@ -1558,7 +1558,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
-<<<<<<< HEAD
     private int heldFinger = -1;
     private float heldX, heldY;
     private long heldAt;

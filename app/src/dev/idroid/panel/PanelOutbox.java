@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -39,8 +39,8 @@ final class PanelOutbox {
     private final ByteBuffer time = ByteBuffer.allocate(TIME_SIZE).order(ByteOrder.LITTLE_ENDIAN).putInt(TIME);
     private long sentTime;
 
-    // PanelLink holds queueLock for both enqueue and drain. Only reuse a touch
-    // after its bytes have been copied to the writer's independent batch.
+
+
     void enqueueTouch(long nanos, int magic, int finger, int phase, float x, float y) {
         Event event = spareTouches.pollFirst();
         if (event == null) event = new Event();

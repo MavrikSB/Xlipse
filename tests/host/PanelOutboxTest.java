@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.nio.ByteBuffer;
@@ -102,8 +102,8 @@ public final class PanelOutboxTest {
         }
         check(totalEvents == accepted, "expected all " + accepted + " sensor events drained, got " + totalEvents);
 
-        // Compare the reusable path byte for byte against independently packed
-        // events, including history, equal timestamps, trackpad and reconnect.
+
+
         PanelOutbox reference = new PanelOutbox();
         byte[] expected = new byte[100];
         byte[] actual = new byte[100];

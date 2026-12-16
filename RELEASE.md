@@ -1,3 +1,20 @@
+# Xlipse 0.7-xlipse39
+
+Wi-Fi scan results now reach iOS, and a long list of small kernel and installer fixes from upstream and its open pull requests is in.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 39
+
+- **iOS can see nearby Wi-Fi networks.** The Wi-Fi link now carries scan results into iOS, so networks show by name where location permission allows.
+- **Smoother under load.** IOSurface work no longer blocks on the big surface lock during file I/O, stalled presents now feed the frame pacing hints, and several Mach, socket and lock calls answer more exactly like iOS (including sub-millisecond lock timeouts and locked threads starting suspended).
+- **More correct apps.** mach_port_destroy and mach_port_peek work, task_threads answers for the calling task, trailing-slash paths require directories like on iOS, and sideloaded installs handle re-queued shares and bundle replacements more safely.
+- **Firmware downloads are stricter** about ambiguous server replies, and a zero-filled preferences file (from an interrupted write) is set aside instead of failing every boot.
+
+Everything from 38 and earlier is included. The GPU drivers are unchanged (the proven ones on Xclipse).
+
+---
+
 # Xlipse 0.7-xlipse38
 
 A big upstream catch-up: touches and video feel quicker, the kernel sheds memory safer, and sideloaded apps can opt into shared app groups.
@@ -301,6 +318,23 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse39
+
+附近 Wi-Fi 网络现在能进入 iOS，另外还有一大批来自上游和其开放 PR 的内核与安装器小修复。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 39 新增
+
+- **iOS 可以看到附近的 Wi-Fi 网络。** Wi-Fi 链路现在会把扫描结果传进 iOS，在允许定位权限的情况下网络会显示名称。
+- **负载时更流畅。** IOSurface 进行文件 I/O 时不再阻塞在大表面锁上；卡住的帧也会喂给帧节奏提示；若干 Mach、套接字和锁调用更接近 iOS 的行为（包括亚毫秒级锁超时和锁定线程的挂起启动）。
+- **应用兼容性更好。** mach_port_destroy 和 mach_port_peek 可用，task_threads 会回答调用任务的线程，带尾斜杠的路径像在 iOS 上一样要求目录，侧载安装对重复排队分享和 bundle 替换处理更安全。
+- **固件下载更严格。** 服务器回复含糊时会被拒绝；写入中断留下的全零偏好文件会被放到一边，不再让每次启动都失败。
+
+38 以及之前的所有内容都包含在内。GPU 驱动没有变化（在 Xclipse 上验证过的版本）。
 
 ---
 

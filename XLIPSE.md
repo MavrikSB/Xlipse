@@ -910,6 +910,35 @@ merge commit message. Version 0.7-xlipse38 (500). Built here (ikernel,
 gpu-host at -Werror, fwprep, Java, guest daemons rebuilt in WSL, signed
 APK), not yet run on a phone.
 
+## 0.7-xlipse39
+
+Second `/startscanning` pass. Merged upstream main to `b8ea4818` (19
+commits): the Wi-Fi nearby-scan bridge (#2504), #2447's IOSurface
+attachment I/O off the surface lock (landed upstream; grafted beside
+our dying-surface retry), #2227's stalled-present FrameHint reporting
+(landed upstream; the drawn flag threaded through our
+report/report_later API, with timed-out presents now reported from
+gpu-host present()), #2493/#2494/#2465/#2522/#2349/#2560 fixes, the
+CA variable-blur envs (#2559, in Gpu.java and boot-gpu.sh), and
+#2449/#2486/#2469/#2487 landing upstream (the duplicate
+port_destroy from our 38 cherry-pick dropped). Cherry-picked from
+still-open PRs: #2429, #2462, #2577, #2569, #2562, #2643, #2583,
+#2587, #2561, #2564, #2586, #2567, #2566, #2582, #2585, #2571,
+#2615, #2632, #2592, #2426, #2265, #2255, #2574, #2551, #2541,
+#2610, #2337, #2327, #2103, #2085. Several declarations dropped by
+conflict resolutions were restored by hand (signals.h
+set_dispatchqueue_offset/try_heal/copy_live_thread_ports,
+iosurface biplanar_format, BootStats single requestsGpu with the
+bluetooth width-1 flags folded into optionWidth).
+build-xlipse.py's fwprep step now prepares a patched go-apfs copy
+(owner patch, as with-apfs.sh does) because image.go uses UID/GID.
+GPU drivers unchanged from 38 (proven series; #2242 Phase 2 still
+blocked on the Xclipse corruption bisect). Still not taken: #2446
+(+3369 IOSurface/ipc rework, wants a phone-attached test), #2476
+(GPU worker scan/input overhead, wants device measurement),
+#2584 and #2485 (gpu/patches series, Phase 2). Version
+0.7-xlipse39 (510). Built here, not yet run on a phone.
+
 ## Build
 
 ```

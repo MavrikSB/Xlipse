@@ -48,7 +48,7 @@ struct ReplySpec {
 };
 
 uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_t cap,
-               uint32_t* out_size, uint64_t* reply_notifier);
+               uint32_t* out_size, uint64_t* reply_notifier, std::vector<uint32_t>& reply_send_refs);
 
 uint64_t self_limit_bytes_remaining();
 

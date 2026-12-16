@@ -260,8 +260,8 @@ final class InstallJobs {
     }
 
     void recover() throws IOException {
-        // Android can stop after publishing a job but before removing the claimed source.
-        // GuestShare will offer it again on startup. Keep the job and receipt for resumeShare.
+
+
         String[] keys = pendingShares.list();
         boolean canTrim = keys != null || Files.notExists(pendingShares.toPath(), LinkOption.NOFOLLOW_LINKS);
         Set<String> claimed = new HashSet<>();

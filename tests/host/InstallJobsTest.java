@@ -45,7 +45,7 @@ public final class InstallJobsTest {
         InstallJobs.Job legacy = store.resumeShare(old, store.claimShare(old));
         check(legacy.name.equals("Old.ipa"));
 
-        // Android stopped before removing the claimed sources. The guest finished the first job.
+
         File receipt = new File(store.inbox, ".results/" + job.id);
         write(receipt, "installed\ndev.example.reader");
         check(new File(store.inbox, job.id).delete());
@@ -53,7 +53,16 @@ public final class InstallJobsTest {
         for (int i = 0; i < 33; i++)
             store.fail(new InstallJobs.Job(InstallJobs.newId(), "newer.ipa"), null, "bad ZIP");
 
-        // Recovery can trim history before GuestShare scans pending-shares on the next boot.
+
+        File saved = new File(home, "saved-shares");
+        Files.move(store.pendingShares.toPath(), saved.toPath());
+        write(store.pendingShares, "unavailable");
+        store.recover();
+        check(receipt.isFile() && store.list().size() == 35);
+        Files.delete(store.pendingShares.toPath());
+        Files.move(saved.toPath(), store.pendingShares.toPath());
+
+
         store = new InstallJobs(home);
         store.recover();
         check(store.resumeShare(key, store.claimShare(key)) == null);

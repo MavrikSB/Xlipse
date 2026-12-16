@@ -115,10 +115,7 @@ int snapshot_net(NetSnapshot* out, int max_out) {
 
 namespace idroid::trap {
 bool net_call(int n, const uint64_t* a, Sys* out);
-Sys dns4(const uint64_t* a);
-Sys resolve4(const uint64_t* a);
-bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* stage,
-                            size_t stage_cap, size_t* out_len);
+uint32_t dns_scope_id(const char* zone);
 uint32_t net_ipv4_source() { return route_addr; }
 bool copy_in(void* dst, uint64_t src, size_t n) {
   if (!vm::range_in_guest(src, n)) return false;
@@ -288,6 +285,11 @@ static void necp_monitor() {
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   if (!guest_map()) return 1;
+  check("numeric IPv6 DNS scope", trap::dns_scope_id("7") == 7 && trap::dns_scope_id("012") == 12);
+  unsigned lo = if_nametoindex("lo");
+  check("named IPv6 DNS scope", lo && trap::dns_scope_id("lo") == lo);
+  check("invalid IPv6 DNS scope", !trap::dns_scope_id("") && !trap::dns_scope_id("0") &&
+        !trap::dns_scope_id("2147483648") && !trap::dns_scope_id("4294967297"));
   necp_monitor();
 
   trap::Sys r = call(B_socket, {2, SOCK_STREAM, 0});

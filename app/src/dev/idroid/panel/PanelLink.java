@@ -141,7 +141,11 @@ final class PanelLink {
             }
         }
         if (refresh) sensors.refreshOrientation();
-        sendInput(true, nanos, packet(trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
+        synchronized (queueLock) {
+            if (!running || socket == null) return;
+            outbox.enqueueTouch(nanos, trackpad ? TRACKPAD : TOUCH, finger, phase, x, y);
+            queueLock.notify();
+        }
     }
 
     void stylus(long nanos, int phase, int flags, float x, float y,

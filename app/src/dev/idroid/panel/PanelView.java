@@ -1612,13 +1612,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         return false;
     }
 
-    private boolean mapToPanel(float px, float py, float[] out) {
+    private void send(long nanos, int finger, int phase, float px, float py) {
         float u, v;
         int q;
         synchronized (lock) {
             if (mac && externalHolder != null) {
                 int vw = getWidth(), vh = getHeight();
-                if (vw <= 0 || vh <= 0) return false;
+                if (vw <= 0 || vh <= 0) return;
                 float panelAspect = screen.width() > 0 && screen.height() > 0
                         ? screen.width() / screen.height() : defaultAspect;
                 u = clamp01(ExternalTrackpad.normalizeX(px, vw, vh, panelAspect));
@@ -1632,19 +1632,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
         }
         switch (q & 3) {
-            case 1:  out[0] = 1f - v; out[1] = u;      break;
-            case 2:  out[0] = 1f - u; out[1] = 1f - v; break;
-            case 3:  out[0] = v;      out[1] = 1f - u; break;
-            default: out[0] = u;      out[1] = v;      break;
+            case 1:  fingerX[finger] = 1f - v; fingerY[finger] = u;      break;
+            case 2:  fingerX[finger] = 1f - u; fingerY[finger] = 1f - v; break;
+            case 3:  fingerX[finger] = v;      fingerY[finger] = 1f - u; break;
+            default: fingerX[finger] = u;      fingerY[finger] = v;      break;
         }
-        return true;
-    }
-
-    private void send(long nanos, int finger, int phase, float px, float py) {
-        float[] pt = new float[2];
-        if (!mapToPanel(px, py, pt)) return;
-        fingerX[finger] = pt[0];
-        fingerY[finger] = pt[1];
         link.touch(nanos, finger, phase, fingerX[finger], fingerY[finger], relativeTouch);
     }
 

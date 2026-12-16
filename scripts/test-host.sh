@@ -310,6 +310,12 @@ if [ "$TARGET" = local ] && [ ! -x build/host/wifitest ]; then
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/host/wifitest.cpp kernel/wifi.cpp kernel/hostlink.cpp kernel/shm.cpp kernel/counter.cpp -o build/host/wifitest
 fi
+if [ "$TARGET" = local ] && [ ! -x build/host/iokittest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/host/iokittest.cpp kernel/iokit.cpp kernel/path.cpp kernel/darwin.cpp kernel/shm.cpp kernel/counter.cpp kernel/log.cpp \
+    -o build/host/iokittest
+fi
 if [ "$TARGET" = local ] && [ ! -x build/host/commpagetest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
     tests/host/commpagetest.cpp kernel/commpage.cpp kernel/counter.cpp -o build/host/commpagetest

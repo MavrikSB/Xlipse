@@ -3910,18 +3910,27 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         inband_out = static_cast<uint32_t>(inband.size() - 8);
         obytes.assign(inband.begin() + 8, inband.end());
       } else if (cls == "AppleKeyStore" && selector == 17) {
+
+
+
+
+
+
         constexpr uint8_t state[] = {0x31, 10, 0x30, 8, 0x0c, 3, 's', 'l', 's', 0x02, 1, 3};
-        if (scalars.size() != 1 || !inband.empty() || scalar_out != 0) {
-          out.ret = kIOReturnBadArgument;
-          return true;
+        if (ool_addr && ool_out) {
+          if (ool_out < sizeof state || !vm::range_in_guest(ool_addr, sizeof state)) {
+            out.ret = kIOReturnBadArgument;
+            return true;
+          }
+          memcpy(reinterpret_cast<void*>(ool_addr), state, sizeof state);
+          ool_written = sizeof state;
+          inband_out = 0;
+        } else {
+          if (inband_out < sizeof state) { out.ret = kIOReturnNoSpace; return true; }
+          inband_out = sizeof state;
+          memcpy(obytes.data(), state, sizeof state);
         }
-        if (inband_out < sizeof state) { out.ret = kIOReturnNoSpace; return true; }
-        inband_out = sizeof state;
-        memcpy(obytes.data(), state, sizeof state);
       } else if (cls == "AppleKeyStore" && selector == 43) {
-
-
-
         out.ret = kIOReturnUnsupported;
         return true;
       } else if (cls == "IOPMrootDomain" && selector == 17 && scalar_out >= 1) {

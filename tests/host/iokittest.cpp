@@ -712,6 +712,25 @@ int main() {
           ipc::kobject_of(fb_opened.ports[0], &fb_conn) != mig::Kobj::kNone) ? 0 : 1,
          0);
 
+
+  {
+    std::string req, want;
+    put32(req, 8);
+    put32(req, 0);
+    put32(req, 0);
+    put64(req, 0); put64(req, 0);
+    put32(req, 3); put32(req, 2);
+    put64(req, 0); put64(req, 0);
+    put32(want, 3);
+    put32(want, 0);
+    put32(want, 2);
+    put64(want, identity::get().panel_width);
+    put64(want, identity::get().panel_height);
+    put64(want, 0);
+    expect("GetDisplaySize", ask(2865, static_cast<uint32_t>(fb_conn), req, &payload, mig::Kobj::kIoConnect), 0);
+    expect("padded method reply with scalars", payload == want, 1);
+  }
+
   auto sendSwap = [&](const uint32_t ids[5], const int32_t dst[4], uint32_t mask) {
     std::string inband(0x2d0, '\0');
     memcpy(&inband[0x98], ids, 20);

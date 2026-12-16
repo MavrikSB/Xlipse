@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <pthread.h>
 #include <ucontext.h>
+#include <vector>
 
 namespace idroid {
 
@@ -98,6 +99,7 @@ inline constexpr int kDumpSignal = 30;
 
 inline constexpr int kSuspendSignal = 63;
 int thread_suspend_port(uint32_t port);
+void copy_live_thread_ports(std::vector<uint32_t>& ports);
 int thread_resume_port(uint32_t port);
 
 

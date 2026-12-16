@@ -419,7 +419,8 @@ final class FirmwareDownload {
         Thread[] workers = new Thread[n];
         for (int w = 0; w < n; w++) {
             workers[w] = new Thread(() -> {
-                byte[] buf = new byte[1 << 20];
+
+                ByteBuffer buf = ByteBuffer.allocate(128 << 10);
                 try {
                     for (int k; (k = next.getAndIncrement()) < todo.size(); ) {
                         if (stopped) throw new Stopped();
@@ -477,7 +478,11 @@ final class FirmwareDownload {
         if (e != null) throw e;
     }
 
-    private void fetchChunk(Member m, int i, long[] got, FileChannel out, FileOutputStream log, byte[] buf,
+
+
+
+
+    private void fetchChunk(Member m, int i, long[] got, FileChannel out, FileOutputStream log, ByteBuffer buf,
                             AtomicReference<IOException> failure) throws IOException {
         long start = got[i];
         long from = i * CHUNK, to = Math.min(m.compressedSize, from + CHUNK), at = from + start;
@@ -488,11 +493,13 @@ final class FirmwareDownload {
         try {
             HttpURLConnection c = open(m.data + at, m.data + to - 1);
             try (InputStream in = c.getInputStream()) {
-                for (int n; at < to && (n = in.read(buf, 0, (int) Math.min(buf.length, to - at))) > 0; ) {
+                byte[] bytes = buf.array();
+                for (int n; at < to && (n = in.read(bytes, 0, (int) Math.min(bytes.length, to - at))) > 0; ) {
                     if (stopped) throw new Stopped();
                     if (failure.get() != null) return;
-                    ByteBuffer b = ByteBuffer.wrap(buf, 0, n);
-                    while (b.hasRemaining()) at += out.write(b, at);
+                    buf.clear();
+                    buf.limit(n);
+                    while (buf.hasRemaining()) at += out.write(buf, at);
                     addDone(n);
                 }
             } finally {
@@ -603,12 +610,14 @@ final class FirmwareDownload {
             code = c.getResponseCode();
             if (code == 200) throw new Failed("the firmware on Apple's server has changed", false);
             if (code == 404 || code == 410) throw new Failed("the firmware is no longer on Apple's server (" + code + ")", false);
-            if (code == 416 && !FirmwareRange.unsatisfiedSameArchive(c.getHeaderField("Content-Range"), device.ipswSize))
+            if (code == 416 && !FirmwareRange.unsatisfiedSameArchive(
+                    FirmwareRange.singleContentRange(c.getHeaderFields()), device.ipswSize))
                 throw new Failed("the firmware on Apple's server is not the expected one", false);
             if (code == 501)
                 throw new Failed("HTTP 501: the server does not support this request. Try another network or a local IPSW.", false);
             if (code != 206) throw new IOException("HTTP " + code);
-            if (!FirmwareRange.sameArchive(c.getHeaderField("Content-Range"), device.ipswSize, from, to))
+            if (!FirmwareRange.sameArchive(FirmwareRange.singleContentRange(c.getHeaderFields()),
+                    device.ipswSize, from, to))
                 throw new Failed("the firmware on Apple's server is not the expected one", false);
             if (etag == null) etag = c.getHeaderField("ETag");
             return c;

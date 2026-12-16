@@ -161,8 +161,9 @@ func TestDNSJob(t *testing.T) {
 
 
 
+
 func TestJobRepruneOldRoot(t *testing.T) {
-	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", ""} {
+	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", "p1-2-v22\n", ""} {
 		name := strings.TrimSpace(stamp)
 		if name == "" {
 			name = "unstamped"
@@ -220,7 +221,16 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 		"com.apple.biomed", "com.apple.spotlight.IndexAgent",
 	}
 	jobKey := func(label string) string { return "/System/Library/LaunchDaemons/" + label + ".plist" }
+	weather := map[string]any{
+		"Label":        "com.apple.weatherd",
+		"MachServices": map[string]any{"example.weather": true},
+		"LaunchEvents": map[string]any{
+			"com.apple.xpc.activity":         map[string]any{"example.task": map[string]any{"Repeating": false}},
+			"com.apple.nsurlsessiond-events": map[string]any{"example.download": map[string]any{}},
+		},
+	}
 	original := map[string]any{
+		jobKey("com.apple.weatherd"): weather,
 		chronodKey: map[string]any{
 			"Label": "com.apple.chronod", "RunAtLoad": true,
 			"MachServices": map[string]any{"com.apple.chronoservices": true}},
@@ -231,6 +241,12 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 			"Label": label, "MachServices": map[string]any{label + ".example": true},
 			"RunAtLoad": true, "KeepAlive": true, "LaunchEvents": map[string]any{}}
 		overrides[label] = true
+	}
+	alertDaemons := []string{"com.apple.remindd", "com.apple.mobiletimerd"}
+	for _, label := range alertDaemons {
+		original[jobKey(label)] = map[string]any{
+			"Label": label, "MachServices": map[string]any{label + ".example": true},
+			"RunAtLoad": true, "KeepAlive": true, "LaunchEvents": map[string]any{}}
 	}
 	const fairplay = "com.apple.fairplayd.A2"
 	original[jobKey(fairplay)] = map[string]any{
@@ -282,10 +298,20 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 	if !ok || job["RunAtLoad"] != true || job["MachServices"] == nil {
 		t.Errorf("chronod job = %#v, want its RunAtLoad kept and its Mach service", job)
 	}
+	if got := jobs[jobKey("com.apple.weatherd")]; !reflect.DeepEqual(got, weather) {
+		t.Errorf("weatherd job = %#v, want original events and Mach services", got)
+	}
 	for _, label := range onDemand {
 		want := map[string]any{"Label": label, "MachServices": map[string]any{label + ".example": true}}
 		if got := jobs[jobKey(label)]; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s job = %#v, want its Mach services only on demand", label, got)
+		}
+	}
+	for _, label := range alertDaemons {
+		want := map[string]any{"Label": label, "MachServices": map[string]any{label + ".example": true},
+			"RunAtLoad": true}
+		if got := jobs[jobKey(label)]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s job = %#v, want its RunAtLoad and Mach services, no KeepAlive or LaunchEvents", label, got)
 		}
 	}
 	if jobs[installerJobKey] == nil {
@@ -339,6 +365,23 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 		}
 		if !os.SameFile(before[path], after) || !before[path].ModTime().Equal(after.ModTime()) {
 			t.Errorf("重复启动时重写了 %s", path)
+		}
+	}
+}
+
+func TestWeatherLaunchEvents(t *testing.T) {
+	for _, watch := range []bool{false, true} {
+		for _, hasEvents := range []bool{false, true} {
+			job := map[string]any{"Label": "com.apple.weatherd", "RunAtLoad": true, "KeepAlive": true}
+			if hasEvents {
+				job["LaunchEvents"] = map[string]any{"example": true}
+			}
+			jobs := map[string]any{"weather": job}
+			pruneLaunchdDocFor(map[string]any{"LaunchDaemons": jobs}, watch)
+			_, kept := job["LaunchEvents"]
+			if kept != (hasEvents && !watch) || job["RunAtLoad"] != nil || job["KeepAlive"] != nil {
+				t.Errorf("watch=%t hasEvents=%t: unexpected weather job %#v", watch, hasEvents, job)
+			}
 		}
 	}
 }
@@ -894,6 +937,22 @@ func TestPrepareMacOSDataUmaskAndLaunchAgents(t *testing.T) {
 			t.Errorf("%s mode = %#o, want %#o", check.rel, st.Mode().Perm(), check.want)
 		}
 	}
+
+	adminRaw, err := os.ReadFile(filepath.Join(root, macAdminGroupRel))
+	if err != nil {
+		t.Fatalf("read admin group: %v", err)
+	}
+	var adminGroup map[string]any
+	if _, err := plist.Unmarshal(adminRaw, &adminGroup); err != nil {
+		t.Fatalf("unmarshal admin group: %v", err)
+	}
+	if members := macPlistStrings(adminGroup["users"]); !reflect.DeepEqual(members, []string{"darwin"}) {
+		t.Fatalf("admin users = %#v, want [darwin]", members)
+	}
+	if guids := macPlistStrings(adminGroup["groupmembers"]); !reflect.DeepEqual(guids, []string{"DAC00501-0000-4000-8000-000000000501"}) {
+		t.Fatalf("admin groupmembers = %#v, want darwin GUID", guids)
+	}
+
 
 	rawWS, err := os.ReadFile(filepath.Join(root, "Library/Preferences/com.apple.windowserver.plist"))
 	if err != nil {
@@ -2417,5 +2476,29 @@ func TestPruneMacSystemLibraryTreeState(t *testing.T) {
 	}
 	if st := diskDoc["XPCService"].(map[string]any)["ServiceType"]; st != "User" {
 		t.Errorf("on-disk Info.plist ServiceType = %v, want User", st)
+	}
+}
+
+
+
+
+func TestAlertDaemonsStartWithTheSystem(t *testing.T) {
+	for _, watch := range []bool{false, true} {
+		for _, label := range []string{"com.apple.remindd", "com.apple.mobiletimerd", "com.apple.liveactivitiesd", "org.example.other"} {
+			job := map[string]any{"Label": label, "MachServices": map[string]any{"x": true},
+				"RunAtLoad": true, "KeepAlive": true, "LaunchEvents": map[string]any{}}
+			jobs := map[string]any{label: job}
+			pruneLaunchdDocFor(map[string]any{"LaunchDaemons": jobs}, watch)
+			want := !watch && (label == "com.apple.remindd" || label == "com.apple.mobiletimerd")
+			if jobs[label] == nil || (job["RunAtLoad"] == true) != want || job["KeepAlive"] != nil ||
+				job["LaunchEvents"] != nil || job["MachServices"] == nil {
+				t.Errorf("watch=%t %s: %#v, want RunAtLoad %t", watch, label, job, want)
+			}
+		}
+	}
+	for _, l := range launchdDisabledLabels {
+		if l == "com.apple.liveactivitiesd" || l == "com.apple.remindd" || l == "com.apple.mobiletimerd" {
+			t.Errorf("%s is disabled", l)
+		}
 	}
 }

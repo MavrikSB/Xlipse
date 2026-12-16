@@ -19,6 +19,7 @@ add_executable(ikernel
   kernel/log.cpp
   kernel/darwin.cpp
   kernel/cred.cpp
+  kernel/threadinfo.cpp
   kernel/vm.cpp
   kernel/loader.cpp
   kernel/pacga.cpp

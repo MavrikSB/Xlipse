@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <unistd.h>
 #include <cerrno>
@@ -23,6 +23,7 @@
 #include "proc.h"
 #include "shm.h"
 #include "signals.h"
+#include "system_event.h"
 #include "torch.h"
 #include "trap.h"
 #include "vm.h"
@@ -130,8 +131,8 @@ PersonaTable* personas() {
     g_personas = static_cast<PersonaTable*>(proc::shared_slot("personas", sizeof(PersonaTable)));
     shm::Hold h(g_personas->lock);
     if (g_personas->n == 0) {
-      
-      
+
+
       persona_fill(g_personas->info[0], 1000, 5 , 501,
                    "FEEDEEEE-DDDD-CCCC-BBBB-0000000001F5");
       persona_fill(g_personas->info[1], 1001, 6 , 0, "systemproxy");
@@ -149,7 +150,7 @@ PersonaTable* personas() {
 Sys fileport_makeport(int fd, uint64_t name_out) {
   if (torch::is_writable_fd(fd)) return Sys::fail(d::EPERM_);
   if (!vm::range_in_guest(name_out, sizeof(uint32_t))) return Sys::fail(d::EFAULT_);
-  
+
   if (kevent::is_kqueue(fd)) return Sys::fail(d::EINVAL_);
   uint64_t key = fileport::keep(fd);
   if (!key) {
@@ -309,6 +310,35 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
     case B_memorystatus_available_memory:
       *out = Sys::ok(mig::self_limit_bytes_remaining());
       return true;
+    case B_record_system_event: {
+
+
+
+
+
+
+      const uint32_t type = static_cast<uint32_t>(a[0]);
+      const uint32_t subsystem = static_cast<uint32_t>(a[1]);
+      char event[event_detail::kEventMax], payload[event_detail::kPayloadMax];
+      if (int e = event_detail::read_string(a[2], event, event_detail::kEventMax, copy_in)) {
+        ILOG(kTrap, "  record_system_event type %u subsystem %u: event %d", type, subsystem, e);
+        *out = Sys::fail(e);
+        return true;
+      }
+      if (int e = event_detail::read_string(a[3], payload, event_detail::kPayloadMax, copy_in)) {
+        ILOG(kTrap, "  record_system_event type %u subsystem %u: payload %d", type, subsystem, e);
+        *out = Sys::fail(e);
+        return true;
+      }
+
+      for (char* c = event; *c; ++c)
+        if (*c == '\n') *c = ' ';
+      for (char* c = payload; *c; ++c)
+        if (*c == '\n') *c = ' ';
+      ILOG(kLoad, "system event %u/%u from pid %d: %s (%s)", type, subsystem, proc::self_pid(), event, payload);
+      *out = Sys::ok();
+      return true;
+    }
     case B_proc_rlimit_control:
     case B_process_policy:
     case B_proc_uuid_policy:
@@ -380,7 +410,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_setaudit_addr: {
-      uint8_t addr[48];  
+      uint8_t addr[48];
       if (!a[0] || a[1] < sizeof addr) { *out = Sys::fail(d::EINVAL_); return true; }
       if (!copy_in(addr, a[0], sizeof addr)) { *out = Sys::fail(d::EFAULT_); return true; }
       int32_t asid;
@@ -401,8 +431,8 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         memcpy(&s->flags, addr + 40, 8);
       }
       proc::set_asid(asid);
-      
-      
+
+
       if (assign) {
         memcpy(addr + 36, &asid, 4);
         if (!copy_out(a[0], addr, sizeof addr)) { *out = Sys::fail(d::EFAULT_); return true; }
@@ -492,7 +522,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_coalition_info: {
-      
+
       uint32_t flavor = static_cast<uint32_t>(a[0]);
       if (!a[1] || !a[3]) { *out = Sys::fail(d::EFAULT_); return true; }
       const uint32_t euid = proc::cred().euid;
@@ -506,14 +536,14 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(d::EFAULT_);
         return true;
       }
-      if (flavor == 2 || flavor == 3) {  
+      if (flavor == 2 || flavor == 3) {
         if (euid != 0) { *out = Sys::fail(d::EPERM_); return true; }
         bool exists_any = false;
         proc::coalition_pids(cid, false, 0, nullptr, 0, &exists_any);
         *out = Sys::fail(exists_any ? d::ENOTSUP_ : d::ESRCH_);
         return true;
       }
-      if (flavor != 1) {  
+      if (flavor != 1) {
         *out = Sys::fail(d::EINVAL_);
         return true;
       }
@@ -524,9 +554,9 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(exists_any ? d::EPERM_ : d::ESRCH_);
         return true;
       }
-      
+
       uint64_t cru[45] = {};
-      cru[0] = static_cast<uint64_t>(count);  
+      cru[0] = static_cast<uint64_t>(count);
       uint64_t total_cpu = 0, total_read = 0, total_written = 0, total_fp = 0;
       for (int i = 0; i < count; ++i) {
         int hp = proc::host_pid_of(pids[i]);
@@ -543,13 +573,13 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         proc::Memory m{};
         if (proc::memory(hp, m)) total_fp += m.footprint();
       }
-      cru[3] = total_cpu;        
-      cru[6] = total_read;       
-      cru[7] = total_written;    
-      cru[11] = total_cpu * 40;  
-      cru[12] = total_written;   
-      cru[23] = 7;               
-      cru[40] = total_fp;        
+      cru[3] = total_cpu;
+      cru[6] = total_read;
+      cru[7] = total_written;
+      cru[11] = total_cpu * 40;
+      cru[12] = total_written;
+      cru[23] = 7;
+      cru[40] = total_fp;
       size_t want = sizeof cru;
       size_t n = bufsize < want ? static_cast<size_t>(bufsize) : want;
       if (a[2] && n && !copy_out(a[2], cru, n)) {
@@ -562,6 +592,19 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         return true;
       }
       *out = Sys::ok(0);
+      return true;
+    }
+    case B_coalition_policy_set: {
+
+
+      char value[16];
+      if (!trap::entitlement(g_exe_path, "com.apple.private.coalition-policy", value, sizeof value)) {
+        *out = Sys::fail(d::EPERM_);
+        return true;
+      }
+      int e = proc::coalition_policy_set(static_cast<uint64_t>(a[0]), static_cast<uint32_t>(a[1]),
+                                         static_cast<uint32_t>(a[2]));
+      *out = e ? Sys::fail(d::err(e)) : Sys::ok(0);
       return true;
     }
     case B_persona:
@@ -640,9 +683,9 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::fail(d::ENOTSUP_);
       return true;
     case B_thread_selfusage: {
-      
-      
-      
+
+
+
       struct timespec ts {};
       uint64_t ticks = 0;
       if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 && ts.tv_sec >= 0 && ts.tv_nsec >= 0) {

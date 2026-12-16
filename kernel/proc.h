@@ -76,6 +76,21 @@ bool is_protected_daemon(const char* path);
 bool is_early_shed_appex(const char* path);
 
 
+
+
+
+struct ShedLevels {
+  long ondemand_pct;
+
+  long interactive_pct;
+  long severe_pct;
+};
+ShedLevels shed_levels(long total_kb);
+
+
+int shed_tier(const char* path, long pct, const ShedLevels& levels);
+
+
 bool should_shed_tier0(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                        int tier0_appex_count);
 
@@ -112,6 +127,22 @@ struct CoalitionEntry {
 int list_coalitions(int type, bool own_only, uint32_t euid, CoalitionEntry* out, int max_out);
 int coalition_pids(uint64_t cid, bool own_only, uint32_t euid, int32_t* out, int max_out, bool* exists_any = nullptr);
 
+
+
+
+enum : uint32_t {
+  kCoalitionResource = 0,
+  kCoalitionJetsam = 1,
+  kCoalitionPolicySuppress = 1,
+  kCoalitionPolicySuppressNone = 0,
+  kCoalitionPolicySuppressDarwinBg = 1,
+};
+
+
+int coalition_type_of(uint64_t cid);
+
+int coalition_policy_set(uint64_t cid, uint32_t flavor, uint32_t value);
+
 struct Transfers {
   std::atomic<uint64_t> reads, writes, read_bytes, written_bytes;
   std::atomic<uint64_t> received, sent, packets_in, packets_out;
@@ -133,6 +164,7 @@ uint64_t start_abstime_of(int32_t pid);
 
 struct Cred {
   uint32_t ruid, euid, svuid, rgid, egid, svgid;
+  bool sugid = false;
 };
 Cred& cred();
 inline constexpr uint32_t kAuthIdNone = UINT32_MAX - 100;

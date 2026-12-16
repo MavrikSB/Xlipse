@@ -25,6 +25,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
@@ -33,6 +34,7 @@
 #include <cstring>
 
 #include "commpage.h"
+#include "cred.h"
 #include "darwin.h"
 #include "ipc.h"
 #include "kevent.h"
@@ -71,15 +73,19 @@ pid_t fork_guest() {
   fileport::before_fork();
   trap::necp_before_fork();
   gpu::before_fork();
+  iosurface::before_fork();
+  vm::before_fork();
   probes_before_fork();
   pid_t child = ::fork();
   const int saved_errno = errno;
   if (child == 0) cpu_topo::reset_after_fork(have_base ? &parent_base : nullptr, parent_nice);
   probes_after_fork();
+  vm::after_fork();
   if (child == 0) {
     shm::reset_after_fork();
     path::fork_child();
   }
+  iosurface::after_fork(child == 0);
   gpu::after_fork(child == 0);
   trap::necp_after_fork();
   fileport::after_fork(child == 0);
@@ -633,6 +639,34 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
     on_exit(127 << 8);
     _exit(127);
   }
+  {
+    char host_path[path::kMax], canonical_path[path::kMax];
+    if (path::resolve(resolved, true, host_path, canonical_path) == 0) {
+      struct stat st;
+      if (stat(host_path, &st) == 0) {
+        idroid::darwin::apply_guest_mode(st, host_path, -1, true, true, true);
+        const uint32_t mode = static_cast<uint32_t>(st.st_mode);
+        Cred& cr = self().cred;
+        cred::Ids uid{cr.ruid, cr.euid, cr.svuid};
+        cred::Ids gid{cr.rgid, cr.egid, cr.svgid};
+        const bool setuid_exec = (mode & S_ISUID) != 0;
+        const bool setgid_exec = (mode & S_ISGID) != 0;
+        cred::exec_setid(uid, st.st_uid, setuid_exec);
+        cred::exec_setid(gid, st.st_gid, setgid_exec);
+        cr.ruid = uid.real;
+        cr.euid = uid.eff;
+        cr.svuid = uid.saved;
+        cr.rgid = gid.real;
+        cr.egid = gid.eff;
+        cr.svgid = gid.saved;
+        cr.sugid = cr.sugid || setuid_exec || setgid_exec;
+      }
+    }
+  }
+
+
+
+
   static const char* const kProfileKeys[] = {"com.apple.private.sandbox.profile:embedded",
                                              "com.apple.private.sandbox.profile", "seatbelt-profiles"};
   bool profile = strstr(resolved, kAppsDir) != nullptr;
@@ -845,11 +879,37 @@ bool is_early_shed_appex(const char* path) {
          bundle.find("Complication") != std::string_view::npos;
 }
 
+ShedLevels shed_levels(long total_kb) {
+  ShedLevels l{12, 12, 6};
+  if (total_kb <= 0) return l;
+
+  constexpr long kOndemandFloorKb = 1200L * 1024, kSevereFloorKb = 600L * 1024;
+  l.ondemand_pct = std::max(l.ondemand_pct, (kOndemandFloorKb * 100 + total_kb - 1) / total_kb);
+
+  l.severe_pct = std::min(l.interactive_pct - 1,
+                          std::max(l.severe_pct, (kSevereFloorKb * 100 + total_kb - 1) / total_kb));
+  return l;
+}
+
+int shed_tier(const char* path, long pct, const ShedLevels& levels) {
+  if (!path) return -1;
+  const std::string_view gp(path);
+  if (gp.find(".appex/") != std::string_view::npos) {
+    if (is_webkit_helper(gp)) return pct < levels.severe_pct ? 1 : -1;
+    if (is_early_shed_appex(path)) return 0;
+    return pct < levels.interactive_pct ? 0 : -1;
+  }
+  if (pct < levels.severe_pct && !is_protected_daemon(path) && gp.find(".app/") == std::string_view::npos &&
+      (gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/")))
+    return 1;
+  return -1;
+}
+
 bool should_shed_tier0(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                        int tier0_appex_count) {
   if (total_kb <= 0) return false;
   long pct = avail_kb * 100 / total_kb;
-  if (pct < 12) return true;
+  if (pct < shed_levels(total_kb).ondemand_pct) return true;
   if (pct >= 35 || tier0_appex_count <= 16) return false;
   long swap_used_kb = (swap_total_kb > swap_free_kb && swap_free_kb >= 0)
                           ? (swap_total_kb - swap_free_kb)
@@ -895,9 +955,10 @@ void shed_under_pressure() {
 
 
 
-  const bool low_mem = pct < 12;
+
+  const ShedLevels levels = shed_levels(total_kb);
   int early_appex = 0;
-  if (!low_mem && pct < 35) {
+  if (pct >= levels.ondemand_pct && pct < 35) {
     shm::Hold h(g->lock);
     for (const auto& p : g->procs) {
       if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
@@ -907,7 +968,7 @@ void shed_under_pressure() {
   const bool shed_tier0 = should_shed_tier0(total_kb, avail_kb, swap_total_kb, swap_free_kb, early_appex);
   g->mem_level = static_cast<int32_t>(shed_tier0 && pct >= 20 ? 20 : pct);
   if (!shed_tier0) return;
-  const bool severe = pct < 6;
+  const bool severe = pct < levels.severe_pct;
 
   struct Victim {
     int32_t pid;
@@ -921,23 +982,8 @@ void shed_under_pressure() {
     shm::Hold h(g->lock);
     for (auto& p : g->procs) {
       if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
-      const std::string_view gp(p.path);
-      int tier;
-      if (gp.find(".appex/") != std::string_view::npos) {
-        if (is_webkit_helper(gp)) {
-          if (!severe) continue;
-          tier = 1;
-        } else if (low_mem || is_early_shed_appex(p.path)) {
-          tier = 0;
-        } else {
-          continue;
-        }
-      } else if (severe && !is_protected_daemon(p.path) &&
-               gp.find(".app/") == std::string_view::npos &&
-               (gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/")))
-        tier = 1;
-      else
-        continue;
+      const int tier = shed_tier(p.path, pct, levels);
+      if (tier < 0) continue;
       victims[n].pid = p.pid;
       victims[n].host = p.host_pid;
       victims[n].tier = tier;
@@ -1458,6 +1504,7 @@ trap::Sys fork() {
   iosurface::reset_after_fork();
   iokit::reset_after_fork();
   trap::reset_sync_after_fork();
+  iosurface::finish_fork_cleanup();
   if (ThreadHost* th = current_thread()) {
     th->host_tid = static_cast<int32_t>(gettid());
     th->thread_port = ipc::kobject_port(mig::Kobj::kThread, 0);
@@ -1509,6 +1556,7 @@ int assume_identity(uint32_t uid, uint32_t gid) {
   }
   if (assumed()) return d::EPERM_;
   t_cred = {uid, uid, uid, gid, gid, gid};
+  t_cred.sugid = self().cred.sugid;
   t_assumed_by = self().pid;
   return 0;
 }
@@ -1737,6 +1785,36 @@ bool coalition_of_pid(int32_t pid, uint64_t (&ids)[2]) {
   ids[0] = p->coalition_id[0] ? p->coalition_id[0] : 1;
   ids[1] = p->coalition_id[1] ? p->coalition_id[1] : 2;
   return true;
+}
+
+
+
+int coalition_type_of(uint64_t cid) {
+  if (!cid) return -1;
+  shm::Hold h(g->lock);
+  int type = -1;
+  for (const auto& p : g->procs) {
+    if (!p.used || p.exited || p.host_pid <= 0) continue;
+    if (p.coalition_id[0] && p.coalition_id[0] == cid) type = kCoalitionResource;
+    if (p.coalition_id[1] && p.coalition_id[1] == cid) return kCoalitionJetsam;
+  }
+  return type;
+}
+
+
+
+
+
+
+int coalition_policy_set(uint64_t cid, uint32_t flavor, uint32_t value) {
+  int type = coalition_type_of(cid);
+  if (type < 0) return ESRCH;
+  if (type != kCoalitionJetsam) return ENOTSUP;
+  if (flavor != kCoalitionPolicySuppress) return EINVAL;
+  if (value > kCoalitionPolicySuppressDarwinBg) return EINVAL;
+  ILOG(kLoad, "coalition policy %u for coalition %llu from pid %d", value,
+       static_cast<unsigned long long>(cid), self().pid);
+  return 0;
 }
 
 int list_coalitions(int type, bool own_only, uint32_t euid, CoalitionEntry* out, int max_out) {
@@ -2106,16 +2184,12 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
     shm::Hold h(g->lock);
     Proc* p = by_pid(gpid);
     if (!p) return trap::Sys::fail(d::ESRCH_);
+    if (sig == 0) return trap::Sys::ok();
+
+
     hpid = p->host_pid;
-  }
-  if (sig == 0) return trap::Sys::ok();
-  if (sig == SIGCONT) {
-    Proc* p;
-    {
-      shm::Hold h(g->lock);
-      p = by_pid(gpid);
-    }
-    if (p && p->suspend_count > 0) {
+    if (hpid <= 0) return trap::Sys::fail(d::ESRCH_);
+    if (sig == SIGCONT && p->suspend_count > 0) {
       __atomic_store_n(&p->suspend_count, 0, __ATOMIC_RELEASE);
       shm::wake_all(&p->suspend_seq);
     }

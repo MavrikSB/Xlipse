@@ -25,7 +25,8 @@ struct Registration {
 extern Registration g_reg;
 
 
-int spawn(const GuestRegs& r, uint32_t thread_port);
+
+int spawn(const GuestRegs& r, uint32_t thread_port, bool suspended = false);
 
 trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a);
 trap::Sys bsdthread_terminate(trap::Ctx& c, const uint64_t* a);

@@ -13,6 +13,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -115,10 +116,7 @@ int snapshot_net(NetSnapshot* out, int max_out) {
 
 namespace idroid::trap {
 bool net_call(int n, const uint64_t* a, Sys* out);
-Sys dns4(const uint64_t* a);
-Sys resolve4(const uint64_t* a);
-bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* stage,
-                            size_t stage_cap, size_t* out_len);
+uint32_t dns_scope_id(const char* zone);
 uint32_t net_ipv4_source() { return route_addr; }
 bool copy_in(void* dst, uint64_t src, size_t n) {
   if (!vm::range_in_guest(src, n)) return false;
@@ -218,7 +216,11 @@ static void necp_monitor() {
   auto consume = [](int fd, bool up) {
     memset(gmem + kPeer, 0, 16);
     auto result = call(B_necp_client_action, {uint64_t(fd), 16, G(kPeer), 16, G(2048), 256});
-    return !result.err && result.v0 >= 9 && gmem[2048] == 7 && !!(gmem[2053] & 0x20) == up;
+    uint32_t flags = 0;
+    memcpy(&flags, gmem + 2053, 4);
+
+    return !result.err && result.v0 >= 9 && gmem[2048] == 7 &&
+           !!(flags & 0x20) == up && !!(flags & 0x100000) == up;
   };
   auto a = call(B_necp_open, {}), b = call(B_necp_open, {});
   int first = int(a.v0), second = int(b.v0);
@@ -281,10 +283,61 @@ static void necp_monitor() {
   test_root = "/";
 }
 
+
+
+static void pending_error() {
+  int server = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t size = sizeof addr;
+  if (server < 0 || bind(server, reinterpret_cast<sockaddr*>(&addr), size) ||
+      getsockname(server, reinterpret_cast<sockaddr*>(&addr), &size)) {
+    check("SO_ERROR setup", false);
+    if (server >= 0) close(server);
+    return;
+  }
+  auto once = [&](uint64_t dst, uint32_t len, int error = 0) {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    if (fd < 0) return false;
+    pollfd p{fd, POLLOUT, 0};
+    bool ready = connect(fd, reinterpret_cast<sockaddr*>(&addr), size) == -1 && errno == EINPROGRESS &&
+                 poll(&p, 1, 2000) == 1 && (p.revents & POLLERR);
+    auto get = [&](uint64_t value, uint64_t length) {
+      return call(B_getsockopt, {static_cast<uint64_t>(fd), 0xffff, 0x1007, value, length}).err;
+    };
+
+    bool ok = ready && get(G(kData), 0) == darwin::EFAULT_;
+    *P<uint32_t>(kLen) = len;
+    *P<int>(kData) = -1;
+    ok = ok && get(dst, G(kLen)) == error;
+    int expected = -1, refused = darwin::ECONNREFUSED_;
+    uint32_t used = dst ? std::min<uint32_t>(len, sizeof refused) : 0;
+    if (!error) memcpy(&expected, &refused, used);
+    ok = ok && *P<uint32_t>(kLen) == (error ? len : used) && *P<int>(kData) == expected;
+    *P<uint32_t>(kLen) = sizeof(int);
+    ok = ok && !get(G(kData), G(kLen)) && !*P<int>(kData);
+    close(fd);
+    return ok;
+  };
+  check("SO_ERROR zero length consumes", once(G(kData), 0));
+  check("SO_ERROR short translated prefix", once(G(kData), 1) && once(G(kData), 2) && once(G(kData), 3));
+  check("SO_ERROR full and oversized", once(G(kData), 4) && once(G(kData), 8));
+  check("SO_ERROR null value consumes", once(0, 4));
+  check("SO_ERROR copyout fault consumes", once(1, 8, darwin::EFAULT_));
+  close(server);
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   if (!guest_map()) return 1;
+  check("numeric IPv6 DNS scope", trap::dns_scope_id("7") == 7 && trap::dns_scope_id("012") == 12);
+  unsigned lo = if_nametoindex("lo");
+  check("named IPv6 DNS scope", lo && trap::dns_scope_id("lo") == lo);
+  check("invalid IPv6 DNS scope", !trap::dns_scope_id("") && !trap::dns_scope_id("0") &&
+        !trap::dns_scope_id("2147483648") && !trap::dns_scope_id("4294967297"));
   necp_monitor();
+  pending_error();
 
   trap::Sys r = call(B_socket, {2, SOCK_STREAM, 0});
   int listener = static_cast<int>(r.v0);

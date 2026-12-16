@@ -42,7 +42,36 @@ public final class InstallJobsTest {
         check(store.resumeShare(key, file) == null);
         String old = "install-" + java.util.UUID.randomUUID() + "-Old.ipa";
         write(new File(store.shares, old), "old");
-        check(store.resumeShare(old, store.claimShare(old)).name.equals("Old.ipa"));
+        InstallJobs.Job legacy = store.resumeShare(old, store.claimShare(old));
+        check(legacy.name.equals("Old.ipa"));
+
+
+        File receipt = new File(store.inbox, ".results/" + job.id);
+        write(receipt, "installed\ndev.example.reader");
+        check(new File(store.inbox, job.id).delete());
+        store.fail(legacy, null, "bad ZIP");
+        for (int i = 0; i < 33; i++)
+            store.fail(new InstallJobs.Job(InstallJobs.newId(), "newer.ipa"), null, "bad ZIP");
+
+
+        File saved = new File(home, "saved-shares");
+        Files.move(store.pendingShares.toPath(), saved.toPath());
+        write(store.pendingShares, "unavailable");
+        store.recover();
+        check(receipt.isFile() && store.list().size() == 35);
+        Files.delete(store.pendingShares.toPath());
+        Files.move(saved.toPath(), store.pendingShares.toPath());
+
+
+        store = new InstallJobs(home);
+        store.recover();
+        check(store.resumeShare(key, store.claimShare(key)) == null);
+        check(store.resumeShare(old, store.claimShare(old)) == null);
+        check(receipt.isFile() && store.list().size() == 34);
+        InstallJobs.deletePart(new File(store.pendingShares, key));
+        InstallJobs.deletePart(new File(store.pendingShares, old));
+        store.recover();
+        check(!receipt.exists() && store.list().size() == 32);
     }
 
     static void clipboard(File home) throws IOException {

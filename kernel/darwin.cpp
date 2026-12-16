@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "darwin.h"
 
@@ -261,7 +261,7 @@ int app_bundle_denies(const char* host_path, uint32_t euid, uint32_t egid, bool 
   constexpr uint32_t kMobile = 501;
   if (euid != kMobile || !in_app_bundles(host_path)) return 0;
   struct ::stat st;
-  if (existing && lstat(host_path, &st) != 0) return 0;  
+  if (existing && lstat(host_path, &st) != 0) return 0;
   char parent[path::kMax];
   const size_t length = static_cast<size_t>(strrchr(host_path, '/') - host_path);
   if (length >= sizeof parent) return 0;
@@ -270,13 +270,13 @@ int app_bundle_denies(const char* host_path, uint32_t euid, uint32_t egid, bool 
   if (stat(parent, &st) != 0) return 0;
   apply_guest_mode(st, parent, -1);
   const int shift = st.st_uid == euid ? 6 : st.st_gid == egid ? 3 : 0;
-  return ((st.st_mode >> shift) & 3) == 3 ? 0 : EACCES_;  
+  return ((st.st_mode >> shift) & 3) == 3 ? 0 : EACCES_;
 }
 
 int app_bundle_denies_rename(const char* from, const char* to, uint32_t euid, uint32_t egid) {
-  if (!in_app_bundles(from) && !in_app_bundles(to)) return 0;  
+  if (!in_app_bundles(from) && !in_app_bundles(to)) return 0;
   struct ::stat st;
-  
+
   if (lstat(from, &st) != 0) return 0;
   if (int e = app_bundle_denies(from, euid, egid, true)) return e;
   return app_bundle_denies(to, euid, egid, false);
@@ -317,7 +317,17 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
   if (!need_owner && !need_mode) return;
   const char* rel = nullptr;
   if (host_path && is_immutable_system_path(host_path, &rel)) {
-    if (need_owner) st.st_uid = st.st_gid = 0;
+    if (need_owner) {
+      st.st_uid = st.st_gid = 0;
+      if (st.st_mode & (S_ISUID | S_ISGID)) {
+        uint32_t own[2];
+        ssize_t on = getxattr(host_path, kOwnerAttr, own, sizeof own);
+        if (on == sizeof own) {
+          st.st_uid = own[0];
+          st.st_gid = own[1];
+        }
+      }
+    }
     if (need_mode && rel && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) {
       constexpr char bundle[] = "/System/Library/Extensions/reims-graphics.bundle";
       constexpr size_t n = sizeof(bundle) - 1;

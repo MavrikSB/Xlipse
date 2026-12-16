@@ -15,8 +15,7 @@ import (
 
 
 
-
-const launchdPruneVersion = "p1-2-v22\n"
+const launchdPruneVersion = "p1-2-v23\n"
 
 
 
@@ -417,7 +416,23 @@ func pruneLaunchdCache(root string) error {
 			return fmt.Errorf("read launchd.plist.orig: %w", err)
 		}
 		if _, err := plist.Unmarshal(raw, &doc); err != nil {
-			return fmt.Errorf("unmarshal launchd.plist: %w", err)
+
+
+
+
+			if cacheErr != nil {
+				return fmt.Errorf("unmarshal launchd.plist.orig: %w", err)
+			}
+			doc = nil
+			if raw, err = os.ReadFile(cachePath); err != nil {
+				return fmt.Errorf("read launchd.plist: %w", err)
+			}
+			if _, err := plist.Unmarshal(raw, &doc); err != nil {
+				return fmt.Errorf("unmarshal launchd.plist: %w", err)
+			}
+			if err := writeFileAtomic(origPath, raw); err != nil {
+				return fmt.Errorf("backup launchd.plist: %w", err)
+			}
 		}
 	} else if os.IsNotExist(origErr) {
 		if cacheErr != nil {
@@ -623,7 +638,11 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]boo
 			}
 			delete(job, "RunAtLoad")
 			delete(job, "KeepAlive")
-			delete(job, "LaunchEvents")
+
+
+			if watch || label != "com.apple.weatherd" {
+				delete(job, "LaunchEvents")
+			}
 		}
 	}
 	if appex, ok := doc["AppExtensions"].(map[string]any); ok {
@@ -762,6 +781,9 @@ func jobCmd(args []string) error {
 		if err := refreshMacLoginHint(*root); err != nil {
 			return err
 		}
+		if err := refreshMacSetuidModes(*root); err != nil {
+			return err
+		}
 		return refreshMacDefaultWallpaper(*root)
 	}
 	if err := stageSystemApps(*root); err != nil {
@@ -791,5 +813,6 @@ func jobCmd(args []string) error {
 		return err
 	}
 	clearSetAside(*root)
-	return nil
+
+	return quarantineBrokenPosters(*root)
 }

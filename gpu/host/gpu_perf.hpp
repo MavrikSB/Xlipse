@@ -276,10 +276,36 @@ class GpuPerf {
     std::unordered_set<int32_t> live;
     for (const Thread& t : seams_.threads()) {
       live.insert(t.tid);
-      place_one_locked(t);
+      if (!is_frame_thread(t.comm)) continue;
+      auto it = boosted_.find(t.tid);
+      if (it != boosted_.end() && it->second == t.comm) continue;
+      Refusal refused;
+      if (boost_tid(t.tid, -8, true, &refused)) {
+        boosted_[t.tid] = t.comm;
+      } else if (refused.refused) {
+        note_refusal(t.tid, t.comm, refused);
+      }
     }
     for (auto it = boosted_.begin(); it != boosted_.end();)
       if (live.count(it->first)) ++it; else it = boosted_.erase(it);
+  }
+
+
+
+
+
+  bool place_thread(int32_t tid, const std::string& comm) {
+    std::lock_guard<std::mutex> hold(lock_);
+    plan_locked();
+    auto it = boosted_.find(tid);
+    if (it != boosted_.end() && it->second == comm) return true;
+    Refusal refused;
+    if (boost_tid(tid, -8, true, &refused)) {
+      boosted_[tid] = comm;
+      return true;
+    }
+    if (refused.refused) note_refusal(tid, comm, refused);
+    return false;
   }
 
 
@@ -305,20 +331,17 @@ class GpuPerf {
       boosted_[t.tid] = t.comm;
       return true;
     }
-    if (refused.refused) {
-
-
-
-
-      int& seen = refused.affinity ? affinity_refusals_ : nice_refusals_;
-      if (seen < 3) {
-        ++seen;
-        say_("the CPU placement: %s for %s (%d) on tid %d was refused; the next scan tries it again",
-             refused.affinity ? "the affinity" : "the render priority", t.comm.c_str(),
-             refused.error, static_cast<int>(t.tid));
-      }
-    }
+    if (refused.refused) note_refusal(t.tid, t.comm, refused);
     return false;
+  }
+
+  void note_refusal(int32_t tid, const std::string& comm, const Refusal& refused) {
+    int& seen = refused.affinity ? affinity_refusals_ : nice_refusals_;
+    if (seen >= 3) return;
+    ++seen;
+    say_("the CPU placement: %s for %s (%d) on tid %d was refused; the next scan tries it again",
+         refused.affinity ? "the affinity" : "the render priority", comm.c_str(), refused.error,
+         static_cast<int>(tid));
   }
 
 

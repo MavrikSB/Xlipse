@@ -222,6 +222,35 @@ int main() {
 
 
 
+  for (uint32_t format : {k420v, k420f}) {
+    const iosurface::Props s = yuv(4, 4, format), d = yuv(6, 6, format);
+    std::vector<uint8_t> sm(s.alloc_size), dm(d.alloc_size, 0xab), want = dm;
+    for (int y = 0; y < 4; ++y)
+      for (int x = 0; x < 4; ++x) sm[y * s.planes[0].bytes_per_row + x] = uint8_t((4 * y + x) * 8);
+    for (int y = 0; y < 2; ++y)
+      for (int x = 0; x < 2; ++x) {
+        uint8_t* q = sm.data() + s.planes[1].offset + y * s.planes[1].bytes_per_row + 2 * x;
+        q[0] = uint8_t(40 + 8 * x), q[1] = uint8_t(180 + 8 * y);
+      }
+    const uint64_t stride = d.planes[0].bytes_per_row;
+    want[2 * stride + 2] = 20, want[2 * stride + 3] = 84;
+    want[3 * stride + 2] = 36, want[3 * stride + 3] = 100;
+    const uint64_t uv = d.planes[1].offset + d.planes[1].bytes_per_row + 2;
+    want[uv] = 44, want[uv + 1] = 184;
+    scaler::copy(s, sm.data(), {0, 0, 4, 4}, d, dm.data(), {2, 2, 2, 2}, scaler::kMirrorY | scaler::kTurn);
+    expect(dm == want, format == k420v ? "420v scales into the inset" : "420f scales into the inset");
+  }
+
+  {
+    const iosurface::Props s = yuv(4, 4, k420v), d = yuv(4, 4, k420f);
+    std::vector<uint8_t> sm(s.alloc_size), dm(d.alloc_size, 0xab);
+    fill_yuv(s, sm, 16, 128, 128);
+    scaler::copy(s, sm.data(), {0, 0, 4, 4}, d, dm.data(), {0, 0, 4, 4}, 0);
+    expect(dm[0] == 0, "420v black still converts to 420f black");
+  }
+
+
+
   expect(converts(k420v, 16, 128, 128, 0, 0, 0), "420v black is black");
   expect(converts(k420v, 235, 128, 128, 255, 255, 255), "420v white is white");
   expect(converts(k420v, 126, 128, 128, 128, 128, 128), "420v grey is neutral");

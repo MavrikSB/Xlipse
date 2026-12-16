@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <climits>
 #include <cstdio>
 #include <poll.h>
@@ -56,6 +57,17 @@ bool net_route_fd(int fd);
 bool net_lo_reconnect(int fd);
 bool net_ctl_fd(int fd);
 Sys net_ctl_write(int fd, const void* buf, size_t len);
+
+
+
+uint32_t dns_scope_id(const char* zone) {
+  const char* end = zone + strlen(zone);
+  unsigned index = 0;
+  auto [ptr, ec] = std::from_chars(zone, end, index);
+  if (ptr != end) return if_nametoindex(zone);
+  return ec == std::errc{} && index <= INT_MAX ? index : 0;
+}
+
 namespace {
 using namespace idroid::gen;
 namespace d = idroid::darwin;
@@ -2427,13 +2439,32 @@ Sys bound_interface(int fd, int level, const uint64_t* a, bool get) {
 }
 
 template <typename T>
-Sys option_result(const uint64_t* a, const T& value) {
-  socklen_t n = 0;
-  if (a[3] && !copy_in(&n, a[4], sizeof n)) return Sys::fail(d::EFAULT_);
+Sys option_result(const uint64_t* a, const T& value, socklen_t n) {
   n = std::min<socklen_t>(n, sizeof value);
   if ((n && !copy_out(a[3], &value, n)) || !copy_out(a[4], &n, sizeof n)) return Sys::fail(d::EFAULT_);
   return Sys::ok();
 }
+
+template <typename T>
+Sys option_result(const uint64_t* a, const T& value) {
+  socklen_t n = 0;
+  if (a[3] && !copy_in(&n, a[4], sizeof n)) return Sys::fail(d::EFAULT_);
+  return option_result(a, value, n);
+}
+
+
+
+
+Sys socket_error(int fd, const uint64_t* a) {
+  socklen_t n = 0;
+  if (a[3] && !copy_in(&n, a[4], sizeof n)) return Sys::fail(d::EFAULT_);
+  int value = 0;
+  socklen_t size = sizeof value;
+  if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &value, &size)) return Sys::fail(d::err(errno));
+  return option_result(a, value ? d::err(value) : 0, n);
+}
+
+
 
 Sys queued_bytes(int fd, const uint64_t* a, bool read) {
   int bytes = 0;
@@ -2800,7 +2831,10 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case kSoRcvLowat: opt = SO_RCVLOWAT; break;
       case kSoSndTimeo: opt = SO_SNDTIMEO; is_timeval = true; break;
       case kSoRcvTimeo: opt = SO_RCVTIMEO; is_timeval = true; break;
-      case kSoError: opt = SO_ERROR; break;
+      case kSoError:
+        if (get) return socket_error(fd, a);
+        opt = SO_ERROR;
+        break;
       case kSoType: opt = SO_TYPE; break;
       case kSoNread:
       case kSoNwrite:
@@ -3137,7 +3171,7 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
     *len = sizeof type;
     return Sys::ok();
   }
-  if (out_if || nosigpipe || policy || (level == SOL_SOCKET && opt == SO_ERROR)) {
+  if (out_if || nosigpipe || policy) {
     if (!vm::range_in_guest(a[3], sizeof(int))) return Sys::fail(d::EFAULT_);
     if (*len < sizeof(int)) return Sys::fail(d::EINVAL_);
     int value = 0;
@@ -3146,17 +3180,12 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       value = 1;
     } else if (policy) {
       value = 0;
-    } else if (out_if) {
+    } else {
+
       sockaddr_storage peer{};
       socklen_t size = sizeof peer;
       if (!getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &size)) value = kInterfaceIndex;
-      else if (errno == ENOTCONN) {
-        sockaddr_in local{}; socklen_t n=sizeof local;
-        if (!getsockname(fd,reinterpret_cast<sockaddr*>(&local),&n) && local.sin_family==AF_INET && local.sin_addr.s_addr) value=kInterfaceIndex;
-      } else return Sys::fail(d::err(errno));
-    } else {
-      if (getsockopt(fd, level, opt, &value, len) < 0) return Sys::fail(d::err(errno));
-      if (value) value = d::err(value);
+      else if (errno != ENOTCONN) return Sys::fail(d::err(errno));
     }
     *gp<int>(a[3]) = value;
     return Sys::ok();
@@ -3370,7 +3399,7 @@ size_t necp_result(const uint8_t* id, bool up, uint8_t* out) {
     n += 5 + length;
   };
   auto put32 = [&](uint8_t type, uint32_t value) { put(type, &value, 4); };
-  put32(7, up ? 0x24u : 0u);
+  put32(7, up ? 0x100024u : 0u);
   put(1, id, 16);
   put32(2, 1);
   if (up) {
@@ -3530,7 +3559,7 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
     uint32_t scope = 0;
     if (char* pct = strchr(ip, '%')) {
       *pct = 0;
-      scope = if_nametoindex(pct + 1);
+      scope = dns_scope_id(pct + 1);
       if (!scope) return;
     }
     in6_addr v6{};

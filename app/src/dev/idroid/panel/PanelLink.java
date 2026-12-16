@@ -262,6 +262,7 @@ final class PanelLink {
 
         frameBuffer = pixels;
         in.readFully(pixels.array(), 0, size);
+        if (!running) return;
         pixels.rewind();
         if (!listener.onFrame(width, height, pixels)) releaseFrameBuffer();
     }
@@ -290,6 +291,9 @@ final class PanelLink {
                 int power = -1, rate = -1, percent = -1;
                 while (running) {
                     in.readFully(header);
+
+
+                    if (!running) return;
                     ByteBuffer h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
                     int magic = h.getInt(), a = h.getInt(), b = h.getInt(), c = h.getInt();
                     if (magic == POWER) {
@@ -313,6 +317,7 @@ final class PanelLink {
                             cursorPixels = ByteBuffer.allocate(size);
                         }
                         in.readFully(cursorPixels.array(), 0, size);
+                        if (!running) return;
                         cursorPixels.rewind();
                         listener.onCursorImage(a, b, cursorPixels);
                     } else if (magic == CURSOR_POS) {

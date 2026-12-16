@@ -16,6 +16,7 @@
 
 #include "../../kernel/bsd_lock.h"
 #include "../../kernel/commpage.h"
+#include "../../kernel/darwin.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/vm.h"
@@ -61,7 +62,8 @@ struct DFlock {
   int16_t type, whence;
 };
 enum : int16_t { kRead = 1, kUnlock = 2, kWrite = 3 };
-enum : int { kGetlk = 7, kSetlk = 8, kOfdSetlk = 90, kOfdGetlk = 92 };
+enum : int { kGetlk = 7, kSetlk = 8, kSetlkwTimeout = 10,
+             kOfdSetlk = 90, kOfdGetlk = 92, kOfdSetlkwTimeout = 93 };
 
 static DFlock* g_lock_buf;
 
@@ -71,6 +73,23 @@ static trap::Sys guest_lock(int fd, int cmd, DFlock& df) {
   memcpy(&df, g_lock_buf, sizeof df);
   return r;
 }
+
+
+
+static void check_timeout(int fd, int cmd, int& failures) {
+  const timespec timeout{0, 750000};
+  memcpy(g_lock_buf + 1, &timeout, sizeof timeout);
+  DFlock df{120, 1, 0, kWrite, SEEK_SET};
+  const double start = now();
+  const auto r = guest_lock(fd, cmd, df);
+  const double elapsed = now() - start;
+
+  const bool ok = r.err == darwin::ETIMEDOUT_ && elapsed >= timeout.tv_nsec / 1e9;
+  printf("timed lock %d: %s (err %d, %.1f us)\n", cmd, ok ? "ok" : "FAILED", r.err, elapsed * 1e6);
+  if (!ok) failures++;
+}
+
+
 
 struct Found {
   int16_t type;
@@ -191,6 +210,8 @@ int main() {
       } else {
         check_query("F_OFD_GETLK: no process named for an OFD lock", name, ofd, kOfdGetlk,
                     DFlock{0, 0, 0, kRead, SEEK_SET}, {kWrite, -1, 0, 0}, failures);
+        check_timeout(fd, kSetlkwTimeout, failures);
+        check_timeout(fd, kOfdSetlkwTimeout, failures);
         guest_lock(ofd, kOfdSetlk, unlocked);
       }
       check_query("F_GETLK: no lock when nothing holds one", nullptr, fd, kGetlk,
@@ -317,6 +338,68 @@ int main() {
   }
   if (proc::should_shed_tier0(15447572, 3423420, 16777212, 4600000, 16)) {
     printf("should_shed_tier0(ZRAM 78%% but <=16 appex): FAILED (expected false)\n");
+    failures++;
+  }
+
+  {
+    const proc::ShedLevels big = proc::shed_levels(15447572);
+    const proc::ShedLevels mid = proc::shed_levels(11300000);
+    if (big.ondemand_pct != 12 || big.interactive_pct != 12 || big.severe_pct != 6 ||
+        mid.ondemand_pct != 12 || mid.interactive_pct != 12 || mid.severe_pct != 6) {
+      printf("shed_levels(16 GB, 12 GB): FAILED (expected the original 12/12/6)\n");
+      failures++;
+    }
+    const proc::ShedLevels small = proc::shed_levels(7594836);
+    if (small.ondemand_pct != 17 || small.interactive_pct != 12 || small.severe_pct != 9) {
+      printf("shed_levels(8 GB): FAILED (got %ld/%ld/%ld, expected 17/12/9)\n", small.ondemand_pct,
+             small.interactive_pct, small.severe_pct);
+      failures++;
+    }
+    const proc::ShedLevels tiny = proc::shed_levels(3700000);
+    if (tiny.ondemand_pct != 34 || tiny.severe_pct != 11) {
+      printf("shed_levels(4 GB): FAILED (got %ld/%ld, expected 34/11: severe stays under 12)\n",
+             tiny.ondemand_pct, tiny.severe_pct);
+      failures++;
+    }
+
+
+
+    const char* widget = "/private/var/containers/Bundle/Application/X/Weather.app/PlugIns/WeatherWidget.appex/WeatherWidget";
+    const char* share = "/private/var/containers/Bundle/Application/X/iDroid.app/PlugIns/Share.appex/Share";
+    const char* folder = "/Applications/Files.app/PlugIns/Folder.appex/Folder";
+    const char* webkit = "/System/Library/ExtensionKit/Extensions/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent";
+    const char* daemon = "/usr/libexec/duetexpertd";
+    const char* app = "/Applications/MobileSafari.app/MobileSafari";
+    struct {
+      const char* path;
+      long pct;
+      int want;
+    } cases[] = {
+        {widget, 15, 0}, {share, 15, -1}, {folder, 15, -1}, {webkit, 15, -1}, {daemon, 15, -1},
+        {share, 11, 0},  {folder, 11, 0}, {webkit, 11, -1}, {daemon, 11, -1},
+        {webkit, 8, 1},  {daemon, 8, 1},  {app, 8, -1},     {widget, 8, 0},
+    };
+    for (const auto& c : cases) {
+      int got = proc::shed_tier(c.path, c.pct, small);
+      if (got != c.want) {
+        printf("shed_tier(8 GB, %ld%%, %s): FAILED (got %d, expected %d)\n", c.pct, c.path, got, c.want);
+        failures++;
+      }
+    }
+
+    if (proc::shed_tier(webkit, 8, big) != -1 || proc::shed_tier(webkit, 5, big) != 1) {
+      printf("shed_tier(16 GB, WebKit at 8%% and 5%%): FAILED\n");
+      failures++;
+    }
+  }
+
+  if (!proc::should_shed_tier0(7594836, 1139225, 0, 0, 0)) {
+    printf("should_shed_tier0(8 GB, 15%%): FAILED (expected true)\n");
+    failures++;
+  }
+
+  if (proc::should_shed_tier0(15447572, 2317135, 0, 0, 0)) {
+    printf("should_shed_tier0(16 GB, 15%%): FAILED (expected false)\n");
     failures++;
   }
   if (!proc::should_shed_tier0(16000000, 3520000, 0, 0, 33)) {

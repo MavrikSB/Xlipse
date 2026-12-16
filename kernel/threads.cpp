@@ -88,6 +88,7 @@ struct Start {
   int8_t create_tier = 1;
   uint32_t sigmask = 0;
   sem_t* ready = nullptr;
+  bool suspended = false;
 };
 void park_until_request(Worker* w);
 bool wq_start_regs(Worker* w, uint32_t flags, GuestRegs* r);
@@ -121,7 +122,15 @@ void* host_thread_main(void* arg) {
   }
   th->tsd = s.regs.x18;
   *reinterpret_cast<uint32_t*>(s.regs.x18 + g_reg.mach_thread_self_offset) = th->thread_port;
+
+
+
+
+  const bool hold = s.suspended && thread_registered(th);
+  if (hold) __atomic_store_n(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
   if (s.ready) sem_post(s.ready);
+  for (int32_t c; hold && (c = __atomic_load_n(&th->suspend_count, __ATOMIC_SEQ_CST)) > 0;)
+    futex(&th->suspend_count, FUTEX_WAIT_PRIVATE, c);
   idroid_enter_guest_regs(&s.regs.x[0]);
 }
 
@@ -463,12 +472,13 @@ void kevent_request(bool manager) {
                                : (0x00040000 | 0x00004000 | 4 | kFlagKevent)});
 }
 
-int spawn(const GuestRegs& r, uint32_t port, int8_t create_tier = 1) {
+int spawn(const GuestRegs& r, uint32_t port, int8_t create_tier = 1, bool suspended = false) {
   sem_t ready;
   if (sem_init(&ready, 0, 0)) return errno;
   auto* s = new Start{r, port, ipc::kobject_key(port, mig::Kobj::kThread)};
   s->ready = &ready;
   s->create_tier = create_tier;
+  s->suspended = suspended;
   s->has_base_mask = cpu_topo::capture_baseline(&s->base_mask, &s->base_nice);
   if (ThreadHost* cur = current_thread()) s->sigmask = cur->guest_sigmask;
   pthread_attr_t attr;
@@ -494,6 +504,7 @@ int spawn(const GuestRegs& r, uint32_t port, int8_t create_tier = 1) {
 trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
   uint32_t flags = static_cast<uint32_t>(a[4]);
   const int8_t create_tier = cpu_topo::tier_for_create_flags(flags);
+  const bool suspended = (flags & 0x20000000u) != 0;
   if (!(flags & 0x01000000)) return trap::Sys::fail(darwin::EINVAL_);
   flags &= ~0x20000000u;
   flags |= 0x10000000;
@@ -511,7 +522,7 @@ trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
   *reinterpret_cast<uint32_t*>(r.x18 + g_reg.mach_thread_self_offset) = port;
   ILOG(kTrap, "  bsdthread_create: port %#x pthread %#llx sig %#llx flags %#x", port,
        (unsigned long long)a[3], (unsigned long long)*reinterpret_cast<uint64_t*>(a[3]), flags);
-  if (int err = spawn(r, port, create_tier)) {
+  if (int err = spawn(r, port, create_tier, suspended)) {
     ipc::kobject_destroy(port);
     ipc::port_deallocate(port);
     return trap::Sys::fail(darwin::err(err));

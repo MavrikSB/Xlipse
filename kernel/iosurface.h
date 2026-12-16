@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstdint>
@@ -31,7 +31,13 @@ void set_bulk_attachments(uint8_t* at, const uint8_t* from, uint64_t have, uint6
 
 void init();
 void reset();
+
+void before_fork();
+void after_fork(bool child);
+
 void reset_after_fork();
+
+void finish_fork_cleanup();
 void port_gone(uint32_t id);
 
 int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::string& struct_in,
@@ -50,4 +56,4 @@ bool scale_display(uint32_t src, uint32_t dst, bool source_synchronized);
 
 void cpu_writes(uint32_t id);
 
-}  
+}

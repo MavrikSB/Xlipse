@@ -168,6 +168,12 @@ uint64_t g_ram_size = 0;
 uint64_t g_client = 0, g_key = 0;
 int g_region_fd = -1;
 std::vector<int> g_idle, g_busy;
+
+
+std::vector<int> g_connecting;
+
+
+std::mutex g_connect_lock;
 uint32_t g_generation = 0;
 std::map<uint64_t, uint64_t> g_blocks;
 int g_opens = 0;
@@ -274,32 +280,68 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
 }
 
 int take_connection(uint32_t* generation, bool require_open = false) {
-  std::lock_guard<std::mutex> hold(g_lock);
-  if (require_open && g_opens == 0) return -2;
-  *generation = g_generation;
-  if (!g_idle.empty()) {
-    int fd = g_idle.back();
-    g_idle.pop_back();
-    g_busy.push_back(fd);
-    return fd;
+  {
+    std::lock_guard<std::mutex> hold(g_lock);
+    if (require_open && g_opens == 0) return -2;
+    *generation = g_generation;
+    if (!g_idle.empty()) {
+      int fd = g_idle.back();
+      g_idle.pop_back();
+      g_busy.push_back(fd);
+      return fd;
+    }
   }
-  int fd = dial();
+
+
+  std::lock_guard<std::mutex> making(g_connect_lock);
+  uint64_t client = 0, key = 0;
+  {
+    std::lock_guard<std::mutex> hold(g_lock);
+    if (*generation != g_generation) return -2;
+    if (!g_idle.empty()) {
+      int fd = g_idle.back();
+      g_idle.pop_back();
+      g_busy.push_back(fd);
+      return fd;
+    }
+    client = g_client;
+    key = g_key;
+  }
+  const int fd = dial();
   if (fd < 0) {
     logf("ikernel: the GPU's host at %s is gone (errno %d)", g_host.c_str(), errno);
     return -1;
   }
+  {
+    std::lock_guard<std::mutex> hold(g_lock);
+    if (*generation != g_generation) {
+      ::close(fd);
+      return -2;
+    }
+    g_connecting.push_back(fd);
+  }
   gpulink::Request rq{};
   rq.magic = gpulink::kMagic;
-  rq.op = g_client ? gpulink::kAttach : gpulink::kOpen;
-  rq.client = g_client;
-  rq.key = g_key;
+  rq.op = client ? gpulink::kAttach : gpulink::kOpen;
+  rq.client = client;
+  rq.key = key;
   gpulink::Reply rp{};
   std::vector<uint8_t> bytes;
   int region = -1;
-  if (!exchange(fd, rq, nullptr, rp, bytes, &region) || rp.result != 0 || (!g_client && region < 0)) {
+  const bool answered = exchange(fd, rq, nullptr, rp, bytes, &region);
+  std::lock_guard<std::mutex> hold(g_lock);
+  auto it = std::find(g_connecting.begin(), g_connecting.end(), fd);
+  if (it != g_connecting.end()) g_connecting.erase(it);
+  if (!answered || rp.result != 0 || (!client && region < 0)) {
     if (region >= 0) ::close(region);
     ::close(fd);
     return -1;
+  }
+  if (*generation != g_generation) {
+
+    if (region >= 0) ::close(region);
+    ::close(fd);
+    return -2;
   }
   if (!g_client) {
     g_client = rp.client;
@@ -326,7 +368,11 @@ void give_connection(int fd, uint32_t generation, bool good) {
 void end_client() {
   for (int fd : g_idle) ::close(fd);
   g_idle.clear();
+
+
   for (int fd : g_busy) shutdown(fd, SHUT_RDWR);
+  for (int fd : g_connecting) shutdown(fd, SHUT_RDWR);
+  g_connecting.clear();
   if (g_region_fd >= 0) ::close(g_region_fd);
   g_region_fd = -1;
   g_client = g_key = 0;
@@ -675,6 +721,7 @@ void after_fork(bool child) {
 
 void reset_after_fork() {
   new (&g_lock) std::mutex();
+  new (&g_connect_lock) std::mutex();
   new (&g_plain_lock) std::mutex();
   close_plain();
   new (&g_ram_lock) std::mutex();
@@ -685,8 +732,10 @@ void reset_after_fork() {
   } else {
     for (int fd : g_idle) ::close(fd);
     for (int fd : g_busy) ::close(fd);
+    for (int fd : g_connecting) ::close(fd);
     g_idle.clear();
     g_busy.clear();
+    g_connecting.clear();
     if (g_region_fd >= 0) ::close(g_region_fd);
     g_region_fd = -1;
     g_client = g_key = 0;

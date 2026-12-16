@@ -93,6 +93,8 @@ final class Kernel {
 
     private static State boot(Context c, boolean safe) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
+
+        if (Device.current(c).ios()) WifiLink.start(c);
         if (process != null && process.isAlive()) return State.RUNNING;
         gpuRequired = false;
         ExitReport.finish();
@@ -102,7 +104,7 @@ final class Kernel {
         if (panelAnswers(c)) {
             Device current = Device.current(c);
             if (current == Device.MAC) activeMacPanelSpec = savedMacPanelSpec(c);
-            if (current == Device.PHONE && video == null)
+            if ((current == Device.PHONE || current == Device.MAC) && video == null)
                 video = VideoDecoderLink.reattach(home(c));
             return State.RUNNING;
         }
@@ -232,7 +234,8 @@ final class Kernel {
         File ended = new File(home, "ikernel.reboot");
         ended.delete();
         final int thisBoot = generation;
-        if (device == Device.PHONE) {
+        if (device == Device.MAC) decoders.remove("--hevc-decoder");
+        if (device == Device.PHONE || device == Device.MAC) {
             video = VideoDecoderLink.forBoot(home, !decoders.isEmpty());
             if (video != null) cmd.addAll(beforeExtra, decoders);
         }
@@ -440,7 +443,7 @@ final class Kernel {
         for (int i = 0; i + 1 < extra.size(); ) {
             String option = extra.get(i++);
             if (!option.startsWith("-")) break;
-            if ("--no-qos-nice".equals(option)) continue;
+            if (BootStats.optionWidth(option) == 1) continue;
             String value = extra.get(i++);
             if ("--panel-socket".equals(option)) socket = value;
         }
@@ -710,7 +713,7 @@ final class Kernel {
                 String v = extra.get(++i);
                 if (v.length() > 63) v = v.substring(0, 63);
                 effective = v.isEmpty() ? defaultSerial : v;
-            } else if (!"--no-qos-nice".equals(arg) && i + 1 < extra.size()) {
+            } else if (BootStats.optionWidth(arg) != 1 && i + 1 < extra.size()) {
                 i++;
             }
         }

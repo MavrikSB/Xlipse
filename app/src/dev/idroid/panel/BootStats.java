@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -9,17 +9,6 @@ final class BootStats {
     int displayHz;
     boolean failed, gpu, serviceGpu;
     Process child;
-
-    static boolean requestsGpu(java.util.List<String> command) {
-        for (int i = 1; i + 1 < command.size() && command.get(i).startsWith("-"); ) {
-            String option = command.get(i++);
-            if ("--android-bluetooth".equals(option) || "--usb-bluetooth".equals(option)
-                    || "--ble-bridge".equals(option) || "--no-qos-nice".equals(option)) continue;
-            String value = command.get(i++);
-            if ("--gpu".equals(option) && !value.isEmpty()) return true;
-        }
-        return false;
-    }
 
     enum Waiting { PREPARATION, PANEL, FRAME, HOME }
     private long offerAt = -1;
@@ -40,7 +29,7 @@ final class BootStats {
         return first < 0 ? Waiting.FRAME : Waiting.HOME;
     }
 
-    
+
     synchronized Waiting help(long now) {
         return restarting ? null : waiting(now);
     }
@@ -54,13 +43,30 @@ final class BootStats {
 
     synchronized void endRestart() { restarting = false; }
 
-    
+
     static int optionWidth(String arg) {
-        return "--no-qos-nice".equals(arg) ? 1 : 2;
+        return ("--no-qos-nice".equals(arg)
+                || "--android-bluetooth".equals(arg)
+                || "--usb-bluetooth".equals(arg)
+                || "--ble-bridge".equals(arg)
+                || "--pacga-trap".equals(arg)
+                || "--avc-decoder".equals(arg)
+                || "--hevc-decoder".equals(arg)) ? 1 : 2;
     }
 
-    
-    
+
+
+    static boolean requestsGpu(java.util.List<String> command) {
+        boolean gpu = false;
+        for (int i = 1; i + 1 < command.size(); ) {
+            String option = command.get(i++);
+            if (!option.startsWith("-")) break;
+            if (optionWidth(option) == 1) continue;
+            String value = command.get(i++);
+            if ("--gpu".equals(option)) gpu = !value.isEmpty();
+        }
+        return gpu;
+    }
 
     synchronized boolean ended() {
         return failed || (child != null && !child.isAlive());
@@ -88,7 +94,7 @@ final class BootStats {
     }
 
     synchronized void resume(long now, long count) {
-        
+
         sampled = fps = -1;
         displayHz = 0;
         since = now;

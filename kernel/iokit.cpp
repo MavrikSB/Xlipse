@@ -3499,6 +3499,16 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       uint64_t ool_addr = rd.u64();
       uint64_t ool_out = rd.u64();
       uint64_t ool_written = 0;
+      auto method_reply = [&](const void* data, uint32_t size, const std::vector<uint64_t>& values) {
+
+
+        const size_t padded = (size_t{size} + 3) & ~size_t{3};
+        out.payload.reserve(4 + padded + 4 + 8 * scalar_out + 8);
+        out.inband(data, size);
+        out.u32(scalar_out);
+        if (scalar_out) out.append(values.data(), 8 * scalar_out);
+        out.u64(ool_written);
+      };
       if (event_port) {
         if (scalar_out > 16) scalar_out = 16;
         std::vector<uint64_t> oscal(scalar_out);
@@ -3509,10 +3519,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           out.ret = r;
           return true;
         }
-        out.inband(nullptr, 0);
-        out.u32(scalar_out);
-        for (uint32_t k = 0; k < scalar_out; ++k) out.u64(oscal[k]);
-        out.u64(0);
+        method_reply(nullptr, 0, oscal);
         return true;
       }
       const Connection cn = *conn;
@@ -3903,14 +3910,29 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         inband_out = static_cast<uint32_t>(inband.size() - 8);
         obytes.assign(inband.begin() + 8, inband.end());
       } else if (cls == "AppleKeyStore" && selector == 17) {
+
+
+
+
+
+
         constexpr uint8_t state[] = {0x31, 10, 0x30, 8, 0x0c, 3, 's', 'l', 's', 0x02, 1, 3};
-        if (scalars.size() != 1 || !inband.empty() || scalar_out != 0) {
-          out.ret = kIOReturnBadArgument;
-          return true;
+        if (ool_addr && ool_out) {
+          if (ool_out < sizeof state || !vm::range_in_guest(ool_addr, sizeof state)) {
+            out.ret = kIOReturnBadArgument;
+            return true;
+          }
+          memcpy(reinterpret_cast<void*>(ool_addr), state, sizeof state);
+          ool_written = sizeof state;
+          inband_out = 0;
+        } else {
+          if (inband_out < sizeof state) { out.ret = kIOReturnNoSpace; return true; }
+          inband_out = sizeof state;
+          memcpy(obytes.data(), state, sizeof state);
         }
-        if (inband_out < sizeof state) { out.ret = kIOReturnNoSpace; return true; }
-        inband_out = sizeof state;
-        memcpy(obytes.data(), state, sizeof state);
+      } else if (cls == "AppleKeyStore" && selector == 43) {
+        out.ret = kIOReturnUnsupported;
+        return true;
       } else if (cls == "IOPMrootDomain" && selector == 17 && scalar_out >= 1) {
         oscal[0] = 1;
       } else if (conforms(g_nodes[cn.node], "IOHIDEventService")) {
@@ -3989,10 +4011,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         out.ret = kIOReturnUnsupported;
         return true;
       }
-      out.inband(obytes.data(), inband_out);
-      out.u32(scalar_out);
-      for (uint32_t k = 0; k < scalar_out; ++k) out.u64(oscal[k]);
-      out.u64(ool_written);
+      method_reply(obytes.data(), inband_out, oscal);
       return true;
     }
     default:

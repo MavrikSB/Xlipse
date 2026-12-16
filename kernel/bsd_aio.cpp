@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "bsd_aio.h"
 
@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstring>
+#include <span>
 
 #include "darwin.h"
 #include "shm.h"
@@ -50,6 +51,10 @@ struct FdMeta {
 
 shm::Lock g_lock;
 Entry g_entries[kMaxEntries];
+
+
+size_t g_entry_end;
+std::span<Entry> entries() { return {g_entries, g_entry_end}; }
 uint64_t g_next_gen = 1;
 std::atomic<uint32_t> g_seq{0};
 
@@ -108,14 +113,17 @@ int validate_request(const DarwinAiocb& cb, Kind kind, const Ops& ops, FdMeta* m
 int reserve_slot(uint64_t uaiocbp, int fd, const FdMeta& meta, uint64_t* gen_out) {
   shm::Hold h(g_lock);
   int free_idx = -1;
-  for (size_t i = 0; i < kMaxEntries; ++i) {
+  for (size_t i = 0; i < g_entry_end; ++i) {
     if (g_entries[i].used) {
       if (g_entries[i].uaiocbp == uaiocbp) return -1;
     } else if (free_idx < 0) {
       free_idx = static_cast<int>(i);
     }
   }
-  if (free_idx < 0) return -1;
+  if (free_idx < 0) {
+    if (g_entry_end == kMaxEntries) return -1;
+    free_idx = static_cast<int>(g_entry_end++);
+  }
   uint64_t gen = g_next_gen++;
   g_entries[free_idx] = {true, false, fd, d::EINPROGRESS_, -1, uaiocbp, gen, meta.dev, meta.ino};
   *gen_out = gen;
@@ -142,7 +150,7 @@ void wait_prior_ops(int fd, const FdMeta& meta, uint64_t my_gen) {
     bool has_prior = false;
     {
       shm::Hold h(g_lock);
-      for (const auto& e : g_entries) {
+      for (const auto& e : entries()) {
         if (!e.used || e.done || e.gen >= my_gen) continue;
         if (e.fd == fd || (meta.ino != 0 && e.ino == meta.ino && e.dev == meta.dev)) {
           has_prior = true;
@@ -241,7 +249,7 @@ Sys do_aio_fsync(int op, uint64_t uaiocbp, const Ops& ops) {
 Sys do_aio_error(uint64_t uaiocbp) {
   if (!uaiocbp) return Sys::fail(d::EINVAL_);
   shm::Hold h(g_lock);
-  for (const auto& e : g_entries) {
+  for (const auto& e : entries()) {
     if (e.used && e.uaiocbp == uaiocbp) {
       return Sys::ok(static_cast<uint64_t>(e.done ? e.err : d::EINPROGRESS_));
     }
@@ -252,11 +260,12 @@ Sys do_aio_error(uint64_t uaiocbp) {
 Sys do_aio_return(uint64_t uaiocbp) {
   if (!uaiocbp) return Sys::fail(d::EINVAL_);
   shm::Hold h(g_lock);
-  for (auto& e : g_entries) {
+  for (auto& e : entries()) {
     if (e.used && e.uaiocbp == uaiocbp) {
       if (!e.done) return Sys::fail(d::EINPROGRESS_);
       int64_t ret = e.ret;
       e.used = false;
+      while (g_entry_end && !g_entries[g_entry_end - 1].used) --g_entry_end;
       return Sys::ok(static_cast<uint64_t>(ret));
     }
   }
@@ -271,7 +280,7 @@ Sys do_aio_cancel(int fd, uint64_t uaiocbp, const Ops& ops) {
     if (cb.fildes != fd) return Sys::fail(d::EBADF_);
   }
   shm::Hold h(g_lock);
-  for (const auto& e : g_entries) {
+  for (const auto& e : entries()) {
     if (!e.used || e.fd != fd) continue;
     if (uaiocbp && e.uaiocbp != uaiocbp) continue;
     if (!e.done) return Sys::ok(kAioNotCanceled);
@@ -301,21 +310,14 @@ Sys do_aio_suspend(uint64_t list_addr, int nent, uint64_t timeout_addr, const Op
 
   while (true) {
     uint32_t seq;
-    bool any_work = false;
     bool any_pending = false;
     {
       shm::Hold h(g_lock);
-      for (const auto& e : g_entries) {
-        if (e.used) {
-          any_work = true;
-          break;
-        }
-      }
-      if (!any_work) return Sys::fail(d::EINVAL_);
+      if (!g_entry_end) return Sys::fail(d::EINVAL_);
       for (int i = 0; i < nent; ++i) {
         uint64_t p = ptrs[i];
         if (!p) continue;
-        for (const auto& e : g_entries) {
+        for (const auto& e : entries()) {
           if (e.used && e.uaiocbp == p) {
             if (e.done) return Sys::ok(0);
             any_pending = true;
@@ -341,7 +343,7 @@ Sys do_aio_suspend(uint64_t list_addr, int nent, uint64_t timeout_addr, const Op
       for (int i = 0; i < nent; ++i) {
         uint64_t p = ptrs[i];
         if (!p) continue;
-        for (const auto& e : g_entries) {
+        for (const auto& e : entries()) {
           if (e.used && e.uaiocbp == p && e.done) return Sys::ok(0);
         }
       }
@@ -457,6 +459,7 @@ bool call(int num, const uint64_t* a, Sys* out, const Ops& ops) {
 void reset() {
   g_lock.s_.store(0, std::memory_order_relaxed);
   memset(g_entries, 0, sizeof g_entries);
+  g_entry_end = 0;
   g_next_gen = 1;
   g_seq.fetch_add(1, std::memory_order_relaxed);
 }

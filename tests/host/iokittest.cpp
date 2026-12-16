@@ -1,6 +1,7 @@
 
 
 #include <pthread.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -496,6 +497,106 @@ static void test_swap() {
   check(true, true, true, true, Result::Released, 123);
 }
 
+
+
+
+static uint32_t keystore_scalar_count(const std::string& payload) {
+  if (payload.size() < 8) return 0;
+  const uint32_t n = u32At(payload, 0);
+  const size_t at = 4 + ((n + 3) & ~3u);
+  return at + 4 <= payload.size() ? u32At(payload, at) : 0;
+}
+
+static uint64_t keystore_scalar(const std::string& payload, uint32_t i) {
+  if (i >= keystore_scalar_count(payload)) return 0;
+  const uint32_t n = u32At(payload, 0);
+  const size_t at = 4 + ((n + 3) & ~3u) + 4 + i * 8;
+  uint64_t v = 0;
+  if (at + 8 <= payload.size()) memcpy(&v, payload.data() + at, 8);
+  return v;
+}
+
+static void test_keystore() {
+  std::string match, type;
+  putCStr(match, "<dict><key>IOProviderClass</key><string>AppleKeyStore</string></dict>");
+  put32(type, 0);
+  const uint64_t iter = ask_port(2804, mig::Kobj::kIoObject, 0, match);
+  const uint64_t node = ask_port(2802, mig::Kobj::kIoIterator, iter);
+  expect("find AppleKeyStore", node == ~0ull ? -1 : 0, 0);
+  if (node == ~0ull) return;
+  const uint64_t conn = ask_port(2862, mig::Kobj::kIoObject, node, type);
+  expect("open AppleKeyStore", conn == ~0ull ? -1 : 0, 0);
+  if (conn == ~0ull) return;
+  auto call = [&](uint32_t selector, const std::vector<uint64_t>& scalars, const std::string& inband,
+                 uint32_t inband_out, uint32_t scalar_out, uint64_t ool_addr = 0, uint64_t ool_out = 0,
+                 std::string* payload = nullptr) {
+    std::string req;
+    put32(req, selector);
+    put32(req, static_cast<uint32_t>(scalars.size()));
+    for (uint64_t v : scalars) put64(req, v);
+    put32(req, static_cast<uint32_t>(inband.size()));
+    req.append(inband);
+    while (req.size() & 3) req.push_back(0);
+    put64(req, 0);
+    put64(req, 0);
+    put32(req, inband_out);
+    put32(req, scalar_out);
+    put64(req, ool_addr);
+    put64(req, ool_out);
+    std::string got;
+    const int32_t r = ask(2865, static_cast<uint32_t>(conn), req, &got, mig::Kobj::kIoConnect);
+    if (payload) *payload = got;
+    return r;
+  };
+  constexpr uint64_t kHandle = 1;
+  const std::string sls("\x31\x0a\x30\x08\x0c\x03sls\x02\x01\x03", 12);
+
+
+  {
+    std::string payload;
+    expect("AppleKeyStore lock state", call(7, {kHandle}, {}, 0, 1, 0, 0, &payload), 0);
+    expect("AppleKeyStore lock state flags", static_cast<int32_t>(keystore_scalar(payload, 0)), 6);
+  }
+
+  {
+    std::string payload;
+    expect("AppleKeyStore device state", call(17, {kHandle}, {}, 64, 0, 0, 0, &payload), 0);
+    expect("AppleKeyStore device state is sls=3", inbandFrom(payload) == sls, 1);
+  }
+  {
+    std::string payload;
+    expect("AppleKeyStore device state with a scalar output", call(17, {kHandle}, {}, 64, 1, 0, 0, &payload), 0);
+    expect("AppleKeyStore device state with a scalar output is sls=3", inbandFrom(payload) == sls, 1);
+  }
+  {
+    std::string payload, handle;
+    put64(handle, kHandle);
+    expect("AppleKeyStore device state with input data", call(17, {}, handle, 64, 0, 0, 0, &payload), 0);
+    expect("AppleKeyStore device state with input data is sls=3", inbandFrom(payload) == sls, 1);
+  }
+  {
+
+
+    void* ool = mmap(reinterpret_cast<void*>(0x200000000ull), 0x1000, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (ool != MAP_FAILED) {
+      std::string payload;
+      expect("AppleKeyStore device state to an ool output",
+             call(17, {kHandle}, {}, 0, 0, reinterpret_cast<uint64_t>(ool), sls.size(), &payload), 0);
+      expect("AppleKeyStore ool device state is sls=3",
+             std::string(static_cast<char*>(ool), sls.size()) == sls, 1);
+      munmap(ool, 0x1000);
+    } else {
+      printf("ok   AppleKeyStore ool device state: skipped, no guest-range mapping\n");
+    }
+  }
+  {
+    std::string payload;
+    expect("AppleKeyStore device state without room", call(17, {kHandle}, {}, 4, 0, 0, 0, &payload),
+           static_cast<int32_t>(0xe00002db));
+  }
+}
+
 int main() {
   test_swap();
   const char* tmp = getenv("TMPDIR");
@@ -583,7 +684,15 @@ int main() {
       {"id", Val(1)},
       {"planes", Val(3)},
       {"props", Val::dictOf({})},
-      {"children", Val::arrOf({service, hid_node("pointer", 3, 1, 2), hid_node("touchscreen", 4, 0xD, 4), fb, camera, powerSource, platform, dtRoot})},
+      {"children", Val::arrOf({service, hid_node("pointer", 3, 1, 2), hid_node("touchscreen", 4, 0xD, 4), fb, camera, powerSource, platform, dtRoot,
+                               Val::dictOf({
+                                   {"name", Val("keystore")},
+                                   {"class", Val("AppleKeyStore")},
+                                   {"chain", Val::arrOf({Val("AppleKeyStore"), Val("IOService")})},
+                                   {"id", Val(10)},
+                                   {"planes", Val(1)},
+                                   {"props", Val::dictOf({})},
+                               })})},
   });
   std::string registry = std::string("\xd3\x00\x00\x00", 4);
   encode(rootVal, true, registry);
@@ -622,6 +731,7 @@ int main() {
   expect("threads at once: connections to another's service", g_wrong_connection.load(), 0);
 
   expect("camera without GPU", ask(2860, 0, cameraClass), notFound);
+  test_keystore();
 
   std::string payload;
   std::string flag;
@@ -711,6 +821,25 @@ int main() {
          (!fb_opened.ret && fb_opened.ports.size() == 1 &&
           ipc::kobject_of(fb_opened.ports[0], &fb_conn) != mig::Kobj::kNone) ? 0 : 1,
          0);
+
+
+  {
+    std::string req, want;
+    put32(req, 8);
+    put32(req, 0);
+    put32(req, 0);
+    put64(req, 0); put64(req, 0);
+    put32(req, 3); put32(req, 2);
+    put64(req, 0); put64(req, 0);
+    put32(want, 3);
+    put32(want, 0);
+    put32(want, 2);
+    put64(want, identity::get().panel_width);
+    put64(want, identity::get().panel_height);
+    put64(want, 0);
+    expect("GetDisplaySize", ask(2865, static_cast<uint32_t>(fb_conn), req, &payload, mig::Kobj::kIoConnect), 0);
+    expect("padded method reply with scalars", payload == want, 1);
+  }
 
   auto sendSwap = [&](const uint32_t ids[5], const int32_t dst[4], uint32_t mask) {
     std::string inband(0x2d0, '\0');

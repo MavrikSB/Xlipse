@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "bsd_lock.h"
 
 #include <fcntl.h>
-#include <unistd.h>
+#include <time.h>
 
 #include <cerrno>
 #include <cstring>
@@ -36,17 +36,27 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
   int lcmd = cmd == 7 ? F_GETLK64 : cmd == 8 ? F_SETLK64 : cmd == 9 ? F_SETLKW64
            : cmd == 90 ? F_OFD_SETLK : cmd == 91 ? F_OFD_SETLKW : F_OFD_GETLK;
   if (cmd == 10 || cmd == 93) {
+
+
     struct { int64_t sec, nsec; } to;
     if (!vm::range_in_guest(arg + sizeof df, sizeof to)) return Sys::fail(d::EFAULT_);
     memcpy(&to, gp<uint8_t>(arg + sizeof df), sizeof to);
-    int64_t left_ms = to.sec * 1000 + to.nsec / 1000000;
+
+    const auto timeout_ns = static_cast<__int128>(to.sec) * 1000000000 + to.nsec;
+    int64_t start_ns = -1;
     lcmd = cmd == 10 ? F_SETLK64 : F_OFD_SETLK;
     for (;;) {
       if (fcntl(fd, lcmd, &lf) == 0) return Sys::ok();
       if (errno != EAGAIN && errno != EACCES) return Sys::fail(d::err(errno));
-      if (left_ms <= 0) return Sys::fail(d::ETIMEDOUT_);
-      usleep(5000);
-      left_ms -= 5;
+      timespec now;
+      clock_gettime(CLOCK_MONOTONIC, &now);
+      const int64_t ns = now.tv_sec * 1000000000LL + now.tv_nsec;
+      if (start_ns < 0) start_ns = ns;
+      const auto left = timeout_ns - (ns - start_ns);
+      if (left <= 0) return Sys::fail(d::ETIMEDOUT_);
+      constexpr long kPollNs = 5000000;
+      const timespec delay{0, left < kPollNs ? static_cast<long>(left) : kPollNs};
+      if (nanosleep(&delay, nullptr) < 0 && errno != EINTR) return Sys::fail(d::err(errno));
     }
   }
   if (fcntl(fd, lcmd, &lf) != 0) return Sys::fail(d::err(errno));

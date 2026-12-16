@@ -45,6 +45,8 @@ void reserve_all();
 
 
 void reset();
+void before_fork();
+void after_fork();
 
 struct Range { uint64_t lo, hi; };
 

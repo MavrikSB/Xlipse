@@ -28,11 +28,9 @@ A frame's threads are placed:
 
 - once as the host starts, after the device is up (`perf_.apply_placement()` in `start`, which
   runs once, before the listener accepts its first connection);
-- once for `gpu-service`, as that thread starts;
-- once for each `gpu-client-N` connection thread, as the thread names itself, and its record is
-  dropped when the connection ends (the scan waits
-  500 ms between looks, and a client accepted during that wait is not seen by a later scan
-  until another `QueueCreate` succeeds, or never on a process that only waits on frames);
+- once for `gpu-service`, as that thread starts: it is placed directly after the rename,
+  independent of the scan's 500 ms wait, so a startup scan that saw the thread before it was named
+  cannot leave it unplaced;
 - and then on every `QueueCreate` that succeeds, which bursts when the guest's renderer starts.
 
 The scan over `/proc/self/task` is what costs: a phone takes a few milliseconds to walk it, and

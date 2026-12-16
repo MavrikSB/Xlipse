@@ -93,7 +93,7 @@ final class Kernel {
 
     private static State boot(Context c, boolean safe) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
-        // watchEnd can restart iOS without an activity after shutdown stopped the link.
+
         if (Device.current(c).ios()) WifiLink.start(c);
         if (process != null && process.isAlive()) return State.RUNNING;
         gpuRequired = false;
@@ -443,7 +443,7 @@ final class Kernel {
         for (int i = 0; i + 1 < extra.size(); ) {
             String option = extra.get(i++);
             if (!option.startsWith("-")) break;
-            if ("--no-qos-nice".equals(option)) continue;
+            if (BootStats.optionWidth(option) == 1) continue;
             String value = extra.get(i++);
             if ("--panel-socket".equals(option)) socket = value;
         }
@@ -713,7 +713,7 @@ final class Kernel {
                 String v = extra.get(++i);
                 if (v.length() > 63) v = v.substring(0, 63);
                 effective = v.isEmpty() ? defaultSerial : v;
-            } else if (!"--no-qos-nice".equals(arg) && i + 1 < extra.size()) {
+            } else if (BootStats.optionWidth(arg) != 1 && i + 1 < extra.size()) {
                 i++;
             }
         }

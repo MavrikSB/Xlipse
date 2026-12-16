@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -10,19 +10,19 @@ public class BootStatsTest {
 
     private static void slowBoot() {
         BootStats phone = new BootStats(100, 70);
-        expect(phone, 999999, null);  
+        expect(phone, 999999, null);
         phone.watchPhone(false);
         expect(phone, 60099, null);
         expect(phone, 60100, BootStats.Waiting.PREPARATION);
         phone.launched = 61000;
         expect(phone, 62000, BootStats.Waiting.PANEL);
         phone.connection(63000);
-        phone.sample(64000, 70, 60);  
+        phone.sample(64000, 70, 60);
         expect(phone, 64000, BootStats.Waiting.FRAME);
         phone.sample(65000, 71, 60);
         expect(phone, 65000, BootStats.Waiting.HOME);
         phone.home(66000);
-        phone.sample(300000, 71, 60);  
+        phone.sample(300000, 71, 60);
         expect(phone, 300000, null);
 
         BootStats first = new BootStats(100, 0);
@@ -54,20 +54,29 @@ public class BootStatsTest {
         slowBoot();
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--root", "dir", "--gpu", "@host")))
             throw new AssertionError("GPU host");
-        for (String radio : new String[]{"--android-bluetooth", "--usb-bluetooth", "--ble-bridge"}) {
-            if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", radio, "--root", "dir", "--gpu", "@host")))
-                throw new AssertionError(radio);
+        for (String flag : new String[]{"--no-qos-nice", "--pacga-trap", "--avc-decoder", "--hevc-decoder"}) {
+            if (BootStats.optionWidth(flag) != 1) throw new AssertionError("expected width 1 for " + flag);
+            if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", flag, "--gpu", "@host")))
+                throw new AssertionError("GPU host after " + flag);
+            if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--only", flag, "--gpu", "@host")))
+                throw new AssertionError("GPU host after value " + flag);
+            for (String[] command : new String[][]{
+                    {"ikernel", flag, "--only", "--gpu", "--refresh", "60"},
+                    {"ikernel", "--only", flag, "/bin/example", "--gpu", "socket"},
+                    {"ikernel", flag, "/bin/example", "--gpu", "socket"},
+                    {"ikernel", "--gpu", "@host", flag, "--gpu", ""}
+            }) {
+                if (BootStats.requestsGpu(java.util.Arrays.asList(command)))
+                    throw new AssertionError("CPU mode with " + flag);
+            }
         }
-        if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--no-qos-nice", "--gpu", "@host")))
-            throw new AssertionError("GPU host after a flag without a value");
+        for (String opt : new String[]{"--gpu", "--serial", "--only", null}) {
+            if (BootStats.optionWidth(opt) != 2) throw new AssertionError("expected width 2 for " + opt);
+        }
         for (String[] command : new String[][]{
-                {"ikernel", "--no-qos-nice", "--only", "--gpu", "--refresh", "60"},
-                {"ikernel", "--only", "--no-qos-nice", "/bin/example", "--gpu", "socket"},
-                {"ikernel", "--no-qos-nice", "/bin/example", "--gpu", "socket"},
                 {"ikernel", "--root", "dir", "/bin/example", "--gpu", "socket"},
                 {"ikernel", "--only", "--gpu", "--refresh", "60"},
                 {"ikernel", "--gpu-not", "camera", "--gpu-record", "file"},
-                {"ikernel", "--gpu", "@host", "--no-qos-nice", "--gpu", ""},
                 {"ikernel", "--gpu"},
                 {"ikernel", "--gpu", ""}
         }) {

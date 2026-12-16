@@ -15,8 +15,7 @@ import (
 
 
 
-
-const launchdPruneVersion = "p1-2-v22\n"
+const launchdPruneVersion = "p1-2-v23\n"
 
 
 
@@ -623,7 +622,11 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]boo
 			}
 			delete(job, "RunAtLoad")
 			delete(job, "KeepAlive")
-			delete(job, "LaunchEvents")
+
+
+			if watch || label != "com.apple.weatherd" {
+				delete(job, "LaunchEvents")
+			}
 		}
 	}
 	if appex, ok := doc["AppExtensions"].(map[string]any); ok {

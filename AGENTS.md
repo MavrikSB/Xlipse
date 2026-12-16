@@ -138,7 +138,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 plus upstream main to `c47c1ea8` (merged in 0.7-xlipse32; `aece28c`/v0.9 in 31, `18505b66` in 30, `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `c8171364` (merged in 0.7-xlipse38, the first `/startscanning` pass; `c47c1ea8` in 32, `aece28c`/v0.9 in 31, `18505b66` in 30, `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -281,7 +281,21 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   clean): cherry-picks #2256 (retire wakes), #2245 (reclamation ring ABI for 27.2.1),
   #2235 (thread identifier/vm_read_overwrite), #2248 (macOS XPC consolidation), #2224
   (net/dns, with CarPlay `accessory_route` preserved in `connect_socket`); #2227 was
-  skipped (fights the measured batching), #2258 is Mali-only.
+  skipped (fights the measured batching), #2258 is Mali-only. In the `c8171364` merge
+  (38, first `/startscanning` pass): gpu/patches, sources.lock and gpu-sources tooling
+  stay at HEAD (pin rebase #2242 is Phase 2); Gpu.java stays ours with
+  cpuChosen/chooseCpu/cpuAllowed shims returning no; SetupActivity takes upstream
+  (its NOTICE step is gone upstream; the chip gate is Setup.java's, untouched);
+  HapticLink keeps ours; proc.cpp keeps our exec flow (shebang, tweak injection,
+  no mem_level) and a `resolved` defined from path_buf for upstream's downstream
+  code; gpu-host keeps reply batching grafted into upstream's seed/deferred
+  delivery, the sleeping hint reporter, and the off-path present logger (its
+  callers in auto-merged regions still reference them); GuestFiles keeps the Sileo
+  staging (status merge, uicache stub, TERM-first respring); bsd_net keeps
+  LOCAL_PEERCRED/FIONREAD shims over upstream's SO_TYPE handling; launchd.go
+  keeps the CarPlay entries beside upstream's on-demand list; cherry-picks taken:
+  #2486, #2487, #2469, #2461, #2412, #2449, #2463, #2473, #2306 (#2311 already in
+  via the merge); left for a phone-attached pass: #2476, #2446, #2447, #2485.
 - **Upstream pull requests (as of 0.7-xlipse19):** taken: the rootless jailbreak (#1381, #1442;
   `idroid-installd`/`idroid-pkgclient` built with Theos in WSL, Sileo staged by
   `scripts/build-sileo.sh`) and wireless CarPlay (#1370; Bluetooth only once a phone address is

@@ -1,3 +1,21 @@
+# Xlipse 0.7-xlipse38
+
+A big upstream catch-up: touches and video feel quicker, the kernel sheds memory safer, and sideloaded apps can opt into shared app groups.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 38
+
+- **Snappier input and video.** Panel input is now read in batches instead of one record at a time, video copying has a fast path, and on Exynos the hardware decoder no longer waits to reorder frames, so video starts sooner.
+- **A safer kernel under memory pressure.** Reclaiming memory no longer scans every process's maps while holding the big kernel lock, idle background extensions can be shed earlier when the phone is short of memory, and several Mach and socket calls now answer exactly like iOS.
+- **Smarter GPU host.** Display swaps are combined into one request, render threads are placed on the phone's fast cores right when they start, and stale shader caches are dropped automatically after updates instead of causing wrong draws.
+- **Sideloaded apps can share an app group.** Unsigned IPAs can opt into one bundle-scoped app group, which helps apps that expect shared containers.
+- **Turkish is a selectable interface language now**, and the location daemon sleeps instead of polling once a second.
+
+Everything from 37 and earlier is included, including the Sileo fixes. The GPU drivers are unchanged from 32 (the proven ones on Xclipse); upstream's newest GPU rebase still misrenders on the Xclipse 940 and stays out.
+
+---
+
 # Xlipse 0.7-xlipse37
 
 Tweak installs now finish: the app registration step that failed at the end of an install is handled by Xlipse's installer daemon instead.
@@ -283,6 +301,24 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse38
+
+一次大的上游同步：触控和视频更跟手，内核在内存紧张时回收更安全，侧载应用可以选择共享 App Group。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 38 新增
+
+- **输入和视频更跟手。** 面板输入改为批量读取，不再逐条处理；视频复制有了快速路径；Exynos 硬件解码不再等待重排序帧，视频启动更早出画面。
+- **内存紧张时内核更安全。** 回收内存时不再拿着大锁扫描所有进程的映射；内存不足时可更早释放空闲的后台扩展；若干 Mach 和套接字调用现在与 iOS 返回完全一致。
+- **GPU 主机更聪明。** 显示交换合并为一个请求，渲染线程在启动的瞬间就被放到手机的快速核心上，更新后会自动丢弃过期的着色器缓存，不会再画错。
+- **侧载应用可以选择共享 App Group。** 未签名的 IPA 可以选择一个绑定自身 bundle 的共享组，方便需要共享容器的应用。
+- **土耳其语现在是可选的界面语言**，定位守护进程改为休眠等待，不再每秒轮询。
+
+37 以及之前的所有内容都包含在内，包括 Sileo 的修复。GPU 驱动与 32 相同（在 Xclipse 上验证过的版本）；上游最新的 GPU 重基仍会在 Xclipse 940 上画错，所以暂时不加入。
 
 ---
 

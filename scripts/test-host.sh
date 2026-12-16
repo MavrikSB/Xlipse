@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 
 sh tests/host/triagelogtest.sh
-# fwprep's preferences handling needs Go; skipped where it is not installed.
+
 sh tests/host/fwpreptest.sh
 
 if command -v go >/dev/null 2>&1; then
@@ -55,6 +55,7 @@ HOST_TESTS="
   codesigntest
   sysctltest
   framehinttest
+  gpulocktest
   peerwatchtest
   keventidletest
   keventservicetest
@@ -171,6 +172,7 @@ if [ -x "$CXX" ]; then
   link_test codesigntest   tests/host/codesigntest.cpp
   link_test sysctltest     tests/host/sysctltest.cpp
   link_test framehinttest  tests/host/framehinttest.cpp -ldl
+  link_test gpulocktest    tests/host/gpulocktest.cpp kernel/gpu.cpp
   link_test peerwatchtest  tests/host/peerwatchtest.cpp
   link_test pacgatest      tests/host/pacgatest.cpp kernel/pacga.cpp
   link_test keventidletest tests/host/keventidletest.cpp "$OBJ/kevent.o" "$OBJ/commpage.o" "$OBJ/counter.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/log.o"
@@ -276,6 +278,11 @@ fi
 if [ "$TARGET" = local ] && [ ! -x build/host/peerwatchtest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
     tests/host/peerwatchtest.cpp -o build/host/peerwatchtest
+fi
+
+if [ "$TARGET" = local ] && [ ! -x build/host/gpulocktest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    tests/host/gpulocktest.cpp kernel/gpu.cpp -o build/host/gpulocktest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/keventidletest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \

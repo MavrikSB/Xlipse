@@ -1,12 +1,14 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
-import java.io.BufferedInputStream;
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -18,24 +20,24 @@ final class PosterCache {
 
     private static final String[] GENERATED = {"descriptors", "staticdescriptors", "configurations"};
     private static final byte[] TEXTURE = {'A', 'A', 'P', 'L', '\r', '\n', 0x1a, '\n'};
-    private static final int BLOCKS = 16384; 
-    
-    private static final byte[] CLEAR = {(byte) 0xfc, (byte) 0xfd, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0};
+    private static final int BLOCKS = 16384;
+
+    private static final long CLEAR = 0xfcfdffffffffffffL;
 
     private interface Check {
         boolean of(File image) throws IOException;
     }
 
-    
-    
+
+
     static void refresh(File root) throws IOException {
         for (String provider : new String[]{"com.apple.MercuryPoster", "com.apple.WallpaperKit.CollectionsPoster"})
             setAside(new File(extensions(root), provider), "SnapshotCache.before-png", true, PosterCache::isTexture);
     }
 
-    
-    
-    
+
+
+
     static void refreshEmpty(File root) throws IOException {
         for (File provider : children(extensions(root)))
             setAside(provider, "SnapshotCache.empty", false, PosterCache::isEmpty);
@@ -46,8 +48,8 @@ final class PosterCache {
                 + "PRBPosterExtensionDataStore/61/Extensions");
     }
 
-    
-    
+
+
     private static void setAside(File provider, String as, boolean again, Check check) throws IOException {
         for (String kind : GENERATED) {
             for (File item : children(new File(provider, kind))) {
@@ -70,7 +72,7 @@ final class PosterCache {
     }
 
     private static boolean has(File cache, Check check) throws IOException {
-        
+
         for (File bundle : children(new File(cache, "PosterSnapshotCache.bundle/SnapshotBundles"))) {
             File image = new File(bundle, "Snapshot.pks/Resources/Composite.atx");
             if (!image.equals(image.getCanonicalFile()) || !image.isFile()) continue;
@@ -85,20 +87,41 @@ final class PosterCache {
         }
     }
 
-    
-    
+
+
     private static boolean isEmpty(File image) throws IOException {
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(image.toPath())))) {
-            long blocks = (image.length() - BLOCKS) / CLEAR.length;
+        try (FileInputStream file = new FileInputStream(image)) {
+            long blocks = (image.length() - BLOCKS) / 16;
             if (blocks <= 0) return false;
-            byte[] head = new byte[BLOCKS];
+            DataInputStream in = new DataInputStream(file);
+            byte[] head = new byte[TEXTURE.length];
             in.readFully(head);
-            if (!Arrays.equals(Arrays.copyOf(head, TEXTURE.length), TEXTURE)) return false;
-            byte[] block = new byte[CLEAR.length];
-            byte[] zeros = new byte[CLEAR.length];
-            for (long i = 0; i < blocks; i++) {
-                in.readFully(block);
-                if (!Arrays.equals(block, CLEAR) && (i == 0 || !Arrays.equals(block, zeros))) return false;
+            if (!Arrays.equals(head, TEXTURE)) {
+
+                if (file.getChannel().size() < BLOCKS) throw new EOFException();
+                return false;
+            }
+            file.getChannel().position(BLOCKS);
+
+            long first = in.readLong(), colour = in.readLong();
+            if (first != CLEAR || colour != 0) return false;
+            if (--blocks == 0) return true;
+
+
+            byte[] chunk = new byte[8192];
+            ByteBuffer data = ByteBuffer.wrap(chunk);
+            while (blocks > 0) {
+                int count = (int) Math.min(blocks, chunk.length / 16);
+                int n = in.read(chunk, 0, count * 16);
+                if (n < 0) throw new EOFException();
+                for (int i = 0; i < n; i += 16) {
+
+                    if (i + 16 > n) in.readFully(chunk, n, i + 16 - n);
+                    long tag = data.getLong(i);
+                    if (tag != CLEAR && tag != 0) return false;
+                    if (data.getLong(i + 8) != 0) return false;
+                    blocks--;
+                }
             }
             return true;
         }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <sys/sysinfo.h>
 #include <sys/socket.h>
@@ -22,6 +22,7 @@
 #include "loader.h"
 #include "log.h"
 #include "memobj.h"
+#include "path.h"
 #include "proc.h"
 #include "sensors.h"
 #include "sysctl_reply.h"
@@ -245,6 +246,7 @@ const Entry kEntries[] = {
     {"vm.vm_page_free_target", {0}, [] { return i32(4000); }},
     {"vm.shared_region_pager_reclaimed", {0}, [] { return i32(0); }},
     {"vm.malloc_ranges", {0}, [] { return str("0x400000000:0x500000000 0x780000000:0xfc0000000"); }},
+    {"machdep.cpu.brand_string", {0}, [] { return str(loader::is_macos() ? "Apple M1" : "Apple Silicon"); }},
     {"machdep.wake_abstime", {0}, [] { return i64(0); }},
     {"machdep.wake_conttime", {0}, [] { return i64(0); }},
     {"security.mac.amfi.developer_mode_status", {0}, [] { return i32(1); }},
@@ -327,6 +329,7 @@ struct Dyn { char name[96]; uint8_t val[256]; uint32_t len; bool set; };
 constexpr int kDynBase = 0x2000;
 constexpr char kIfCountName[] = "net.link.generic.system.ifcount";
 constexpr int kIfCountOid[] = {4, 18, 0, 1, 1};
+constexpr int kLocationWaitOid = 0x1ff9;
 constexpr int kLocationOid = 0x1ffd;
 constexpr int kResolve4Oid = 0x1fff;
 constexpr int kProcCpuType = 0x1ffe;
@@ -342,7 +345,7 @@ Sys read_proc_cputype(int32_t target, uint64_t oldp, uint64_t oldlenp, uint64_t 
   return read_value(cpu_type, oldp, oldlenp);
 }
 
-constexpr int kDns4Oid = 0x1ffa;  
+constexpr int kDns4Oid = 0x1ffa;
 constexpr char kDns4Name[] = "net.idroid.dns4";
 constexpr char kMotionName[] = "net.idroid.motion";
 constexpr int kMotionOid = 0x1ffb;
@@ -350,7 +353,7 @@ constexpr int kMotionOid = 0x1ffb;
 
 Sys motion_value(const uint64_t* a) {
   if (a[4] || !identity::phone() || !panel::motion_client(g_exe_path)) return Sys::fail(d::EPERM_);
-  uint8_t sample[152];  
+  uint8_t sample[152];
   uint64_t length = sizeof sample, cap = 0;
   if (!a[3]) return a[2] ? Sys::fail(d::EFAULT_) : Sys::ok();
   if (a[2] && !copy_in(&cap, a[3], sizeof cap)) return Sys::fail(d::EFAULT_);
@@ -375,6 +378,7 @@ Sys motion_value(const uint64_t* a) {
 }
 
 constexpr char kLocationName[] = "net.idroid.location";
+constexpr char kLocationWaitName[] = "net.idroid.location.wait";
 
 bool location_reader() {
   static char checked[sizeof g_exe_path];
@@ -387,17 +391,40 @@ bool location_reader() {
   return allowed;
 }
 
-Sys location_value(const uint64_t* a) {
+
+
+
+
+Sys location_value(const uint64_t* a, bool blocking_wait = false) {
   struct __attribute__((packed)) Value {
     uint32_t generation, zero;
     int64_t age_ms;
     sensors::Fix fix;
   } v{};
   static_assert(sizeof v == 52);
-  if (a[4] || !location_reader()) return Sys::fail(d::EPERM_);
-  uint32_t generation;
-  int64_t age_ms;
-  if (!sensors::location(&v.fix, &generation, &age_ms)) return Sys::fail(d::ENOENT_);
+  if (!location_reader()) return Sys::fail(d::EPERM_);
+  if (!blocking_wait && a[4]) return Sys::fail(d::EPERM_);
+  uint32_t seen_gen = 0;
+  int32_t timeout_ms = -1;
+  if (blocking_wait && a[4]) {
+    if (a[5] == 4) {
+      if (!copy_in(&seen_gen, a[4], 4)) return Sys::fail(d::EFAULT_);
+    } else if (a[5] == 8) {
+      uint32_t req[2] = {};
+      if (!copy_in(req, a[4], 8)) return Sys::fail(d::EFAULT_);
+      seen_gen = req[0];
+      timeout_ms = static_cast<int32_t>(req[1]);
+      if (timeout_ms < -1) return Sys::fail(d::EINVAL_);
+    } else {
+      return Sys::fail(d::EINVAL_);
+    }
+  }
+  uint32_t generation = 0;
+  int64_t age_ms = 0;
+  bool ok = blocking_wait
+                ? sensors::wait_location(seen_gen, timeout_ms, &v.fix, &generation, &age_ms)
+                : sensors::location(&v.fix, &generation, &age_ms);
+  if (!ok) return Sys::fail(blocking_wait ? d::EAGAIN_ : d::ENOENT_);
   v.generation = generation;
   v.age_ms = age_ms;
   if (!a[3]) return a[2] ? Sys::fail(d::EFAULT_) : Sys::ok();
@@ -504,8 +531,8 @@ Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) 
   if (pid <= 0 || !proc::info_of_pid(pid, &info) || info.exited) return Sys::fail(d::EINVAL_);
   const proc::Cred& caller = proc::cred();
   if (caller.euid != 0 && info.cred.euid != caller.euid) return Sys::fail(d::EINVAL_);
-  char data[4 + 512 * 2 + 1] = {};
-  if (!proc::path_of(pid, data + 4, 512)) return Sys::fail(d::EINVAL_);
+  char data[4 + path::kMax * 2 + 1] = {};
+  if (!proc::path_of(pid, data + 4, path::kMax)) return Sys::fail(d::EINVAL_);
   int32_t argc = 1;
   memcpy(data, &argc, sizeof argc);
   size_t len = strlen(data + 4) + 1;
@@ -524,7 +551,7 @@ Sys sysctl(Ctx&, const uint64_t* a) {
   const int* name = reinterpret_cast<const int*>(a[0]);
   unsigned n = static_cast<unsigned>(a[1]);
   if (n >= 2 && name[0] == 0 && name[1] == 3) {
-    
+
     auto reply_oid = [&](const void* oid, uint64_t size) {
       int e = sysctl_detail::write_oid_reply(a[2], a[3], oid, size, copy_in, copy_out);
       return e ? Sys::fail(e) : Sys::ok();
@@ -550,6 +577,10 @@ Sys sysctl(Ctx&, const uint64_t* a) {
       return reply_oid(&kMotionOid, sizeof kMotionOid);
     if (nl == sizeof(kLocationName) - 1 && !memcmp(nm, kLocationName, nl)) {
       int oid = kLocationOid;
+      return reply_oid(&oid, sizeof oid);
+    }
+    if (nl == sizeof(kLocationWaitName) - 1 && !memcmp(nm, kLocationWaitName, nl)) {
+      int oid = kLocationWaitOid;
       return reply_oid(&oid, sizeof oid);
     }
     const Entry* e = by_name(nm, nl);
@@ -582,7 +613,8 @@ Sys sysctl(Ctx&, const uint64_t* a) {
   if ((n == 1 || n == 2) && name[0] == kProcCpuType)
     return read_proc_cputype(n == 2 ? name[1] : proc::self_pid(), a[2], a[3], a[4]);
   if (n == 1 && name[0] == kMotionOid) return motion_value(a);
-  if (n == 1 && name[0] == kLocationOid) return location_value(a);
+  if (n == 1 && name[0] == kLocationOid) return location_value(a, false);
+  if (n == 1 && name[0] == kLocationWaitOid) return location_value(a, true);
   if (n == 1 && name[0] >= kDynBase && name[0] < kDynBase + g_ndyn) {
     Dyn& dv = g_dyn[name[0] - kDynBase];
     if (a[4]) {
@@ -624,7 +656,10 @@ Sys sysctlbyname(Ctx&, const uint64_t* a) {
   if (a[1] == sizeof(kProcCpuTypeName) - 1 && !memcmp(nm, kProcCpuTypeName, a[1]))
     return read_proc_cputype(proc::self_pid(), a[2], a[3], a[4]);
   if (a[1] == sizeof(kMotionName) - 1 && !memcmp(nm, kMotionName, a[1])) return motion_value(a);
-  if (a[1] == sizeof(kLocationName) - 1 && !memcmp(nm, kLocationName, a[1])) return location_value(a);
+  if (a[1] == sizeof(kLocationName) - 1 && !memcmp(nm, kLocationName, a[1]))
+    return location_value(a, false);
+  if (a[1] == sizeof(kLocationWaitName) - 1 && !memcmp(nm, kLocationWaitName, a[1]))
+    return location_value(a, true);
   const Entry* e = by_name(nm, a[1]);
   if (!e) {
     Dyn* dv = dyn_find(nm, a[1]);

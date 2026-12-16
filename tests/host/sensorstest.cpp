@@ -1,9 +1,11 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <thread>
+#include <unistd.h>
 
 #include "../../kernel/sensors.h"
 #include "../../kernel/shm.h"
@@ -82,6 +84,25 @@ int main() {
   sensors::report_location(report(40, boottime_ns() + 3600 * 1000000000LL));
   check(sensors::location(&f, &generation, &age) && generation == 3 && f.latitude == 40 && age < 5000,
         "a fix from the future counts as made now");
+
+
+  sensors::Fix wf{};
+  uint32_t wgen = 0;
+  int64_t wage = 0;
+  check(!sensors::wait_location(3, 20, &wf, &wgen, &wage),
+        "wait_location returns false on timeout without new fix");
+
+
+  const int64_t wait_start_ns = boottime_ns();
+  std::thread poster([] {
+    usleep(30000);
+    sensors::report_location(report(31.2304, boottime_ns()));
+  });
+  bool woke = sensors::wait_location(3, 1500, &wf, &wgen, &wage);
+  const int64_t elapsed_ms = (boottime_ns() - wait_start_ns) / 1000000;
+  poster.join();
+  check(woke && wgen == 4 && wf.latitude > 31.23 && wf.latitude < 31.24 && elapsed_ms < 500,
+        "wait_location wakes via futex on fresh report before timeout");
 
   if (failures) {
     printf("%d failed\n", failures);

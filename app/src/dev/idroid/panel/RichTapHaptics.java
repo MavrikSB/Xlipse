@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -19,6 +19,11 @@ final class RichTapHaptics extends Haptics {
     private boolean failed;
 
     static RichTapHaptics create(Context c) {
+
+
+
+        if (Build.VERSION.SDK_INT == 37 && "duchamp".equals(Build.DEVICE)
+                && "Xiaomi".equalsIgnoreCase(Build.MANUFACTURER)) return null;
         try {
             return new RichTapHaptics(c);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {

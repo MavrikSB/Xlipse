@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstdint>
@@ -104,6 +104,19 @@ int port_set_attributes(uint32_t name, int32_t flavor, const int32_t* info, uint
 int port_get_context(uint32_t name, uint64_t* context);
 int port_set_context(uint32_t name, uint64_t context);
 bool port_is_receive(uint32_t name);
+
+
+struct PortPeekReply {
+  uint32_t seqno;
+  uint32_t size;
+  uint32_t id;
+  uint32_t trailer_count;
+  uint8_t trailer[52];
+};
+int port_peek(int task, uint32_t name, uint32_t trailer_type, uint32_t seqno,
+              uint32_t trailer_capacity, PortPeekReply& out);
+
+
 
 struct MsgArgs {
   uint64_t options;

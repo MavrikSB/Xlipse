@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -35,7 +35,7 @@ final class HostSocket implements Closeable {
         this.in = new TimedInput(socket.getInputStream(), socket.getFileDescriptor());
     }
 
-    
+
     static HostSocket connect(File path) throws IOException {
         LocalSocket s = new LocalSocket(LocalSocket.SOCKET_STREAM);
         try {
@@ -57,12 +57,12 @@ final class HostSocket implements Closeable {
         return socket.getOutputStream();
     }
 
-    
+
     void setSoTimeout(int ms) {
         timeoutMs = Math.max(0, ms);
     }
 
-    
+
     @Override
     public void close() throws IOException {
         try { socket.shutdownInput(); } catch (IOException ignored) { }
@@ -73,6 +73,9 @@ final class HostSocket implements Closeable {
     private final class TimedInput extends InputStream {
         private final InputStream in;
         private final FileDescriptor fd;
+
+
+        private StructPollfd[] poll;
 
         TimedInput(InputStream in, FileDescriptor fd) {
             this.in = in;
@@ -102,19 +105,23 @@ final class HostSocket implements Closeable {
             HostSocket.this.close();
         }
 
-        
+
         private void await() throws IOException {
             int timeout = timeoutMs;
             if (timeout <= 0) return;
             long deadline = android.os.SystemClock.uptimeMillis() + timeout;
-            StructPollfd p = new StructPollfd();
-            p.fd = fd;
-            p.events = (short) OsConstants.POLLIN;
+            if (poll == null) {
+                StructPollfd p = new StructPollfd();
+                p.fd = fd;
+                p.events = (short) OsConstants.POLLIN;
+                poll = new StructPollfd[]{p};
+            }
             while (true) {
                 int left = (int) (deadline - android.os.SystemClock.uptimeMillis());
                 if (left <= 0) throw new SocketTimeoutException();
                 try {
-                    if (Os.poll(new StructPollfd[]{p}, left) > 0) return;
+                    poll[0].revents = 0;
+                    if (Os.poll(poll, left) > 0) return;
                 } catch (ErrnoException e) {
                     if (e.errno == OsConstants.EINTR) continue;
                     throw new IOException(e);

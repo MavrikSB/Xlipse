@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package main
 
@@ -31,11 +31,11 @@ const (
 )
 
 type codePatch struct {
-	padCPU      bool   
-	cpuSubcache string 
-	cpuApp      bool   
-	phone       bool   
-	alsoPad     bool   
+	padCPU      bool
+	cpuSubcache string
+	cpuApp      bool
+	phone       bool
+	alsoPad     bool
 	addr        uint64
 	expect      []uint32
 	words       []uint32
@@ -105,70 +105,76 @@ var codePatches = []codePatch{
 		words: []uint32{0xD503201F}},
 	{addr: 0x1843DA054, sum: "8714623e3f17da9f3d6fa1091a8f07e2f3e8afef6ea551aee478ea6ac0fe2ecb",
 		words: []uint32{0xF9415909, 0xB27D0129, 0xF9114E89, 0xD503201F}},
-	
-	
-	
-	
-	
+
+
+
+
+
 	{addr: 0x1A0687AC4, cpuSubcache: ".09", padCPU: true, sum: "3d086ff82ea1aca123d2ffba7a39a3b1fc80e502cc87552cc678999a2c44e7ec",
 		words: []uint32{0x52800020}},
-	
-	
+
+
 	{addr: posterPC, cpuSubcache: ".36", sum: "b0231dcf2ed0a506533eed70b809c2644cbfa6f3719e1a3270c6dd7bf5f69915",
 		words: posterSnapshot()},
-	
-	
-	
-	
-	
+
+
+
+
+
 	{addr: 0x1A88B49DC, phone: true, alsoPad: true, sum: "1e30ca8f9b771c2ac76d416391fe1abe6face628dbea9e76339411707d7e1252",
 		words: []uint32{0x52800002}},
 	{addr: 0x1B409055C, cpuSubcache: ".13", sum: "bcd421e838a0c4da10dfe6fbc5722e0402ce81a3eac35dee0ded37210d008096",
 		words: []uint32{branch(0x1B409055C, 0x1B40E8F5C)}},
 	{addr: 0x1C60B3DC0, cpuSubcache: ".17", sum: "4eef8fc7e52ca4aff89ea1862559cc88a4908aee046a2c448b11deb7391ecec6",
 		words: []uint32{0xB00D5948, 0x91338108}},
-	
-	
-	
-	
+
+
+
+
 	{addr: 0x204EF2CE0, cpuSubcache: ".28", cpuApp: true, sum: "c693e1a59039b59acf290d351674b8d49d6a2a0bd8383f90ef41b2c1e19295e6",
 		words: []uint32{branch(0x204EF2CE0, 0x204EF2CF8)}},
 	{addr: 0x204EB8A9C, cpuSubcache: ".28", cpuApp: true, sum: "6d2dac4a3f443bf3f00716095fc9b3f727c4d05a7c23a3dc9fb19eed7c73f78e",
 		words: []uint32{branch(0x204EB8A9C, 0x204EB9110)}},
-	
-	
-	
-	
-	
-	
+
+
+
+
+
+
 	{addr: 0x2051E8F9C, cpuSubcache: ".28", cpuApp: true, sum: "b5b2271f7ac63bb3e8bda7bd86321f8f47e1f11565615786cc0eff39933d40fb",
 		words: []uint32{branch(0x2051E8F9C, 0x2051EC290)}},
 	{addr: 0x2051E9018, cpuSubcache: ".28", cpuApp: true, sum: "a20231b72d9e2596f8afb88225d3536fefd9c5d03073462ebd9d91c488213c55",
 		words: []uint32{cbz64(0x2051E9018, 21, 0x2051E9050), 0xAA1303F4, 0xD63F02A0, branch(0x2051E9024, 0x2051E9050)}},
-	
-	
-	
+
+
+
 	{addr: 0x18BFF7CAC, phone: true, sum: "149d00acb1a8ab810e3dc36ee798d2d806179a6107fb48c3524cada2f352decd",
 		words: []uint32{branch(0x18BFF7CAC, 0x18BFF7D00)}},
 	{addr: 0x18C07A738, phone: true, sum: "081d2d7226185a2c2cae462a82d5197c19ab6977f7db695a0c81d46897c05a09",
 		words: []uint32{branch(0x18C07A738, 0x18C07A774)}},
-	
-	
-	
-	
-	
-	
-	
-	
-	
+
+
+
+
+
+
+
+
+
 	{addr: 0x227045778, phone: true, sum: "10c5a6548d1cbed0baaabd082601433c29beefa4e181d83cc31d2b08ef050d87",
 		words: []uint32{0xA925ABA8, 0xA928DBA9, 0xF02087EB, 0xF945E16C,
 			0xF946156D, 0xF940018C, 0xF94001AD, 0xA926B7AC}},
-	
-	
+
+
 	{addr: 0x2270457B8, phone: true, sum: "e26ea49c68fc940479701a30b6461dce4be53b016e1445afb0df5e47c2106f55",
 		words: []uint32{0xB5000099, branch(0x2270457BC, 0x22813F3C0) | 0x80000000,
 			0xAA1F03F7, branch(0x2270457C4, 0x227045888)}},
+
+
+
+
+	{addr: 0x1C5B15168, phone: true, sum: "b0c79a243ffeb5d6ee97e482931b92dfe3b5e0f526decef9d8d7066d70e32da5",
+		words: []uint32{0xD00DE828, 0xF9468500}},
 }
 
 const posterPC = 0x222D56470
@@ -550,7 +556,7 @@ var restoreForGPUByCache = map[string]bool{
 }
 
 func selectCodePatches(dir string) {
-	activePatches = nil 
+	activePatches = nil
 	for _, p := range codePatches {
 		if !p.phone {
 			activePatches = append(activePatches, p)
@@ -718,7 +724,7 @@ func saveCPUFile(main, dir, id, name string) error {
 			continue
 		}
 		if err := checkCPUCode(main+p.cpuSubcache, p); err != nil {
-			
+
 			if e := os.Remove(path); e != nil && !os.IsNotExist(e) {
 				return e
 			}
@@ -1027,8 +1033,8 @@ func patchCache(dir string) error {
 }
 
 const (
-	watchCachePatchVersion = "2\n"       
-	phoneCachePatchVersion = "phone-6\n" 
+	watchCachePatchVersion = "2\n"
+	phoneCachePatchVersion = "phone-7-library\n"
 )
 
 func refreshCachePatches(root string) error {
@@ -1166,7 +1172,7 @@ func imageAddresses(main string, names []string) ([]uint64, error) {
 	return at, err
 }
 
-const macCachePatchVersion = "mac-3\n" 
+const macCachePatchVersion = "mac-3\n"
 
 func refreshMacCachePatches(root string) error {
 	if !isMac(root) {

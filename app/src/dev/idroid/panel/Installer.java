@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -40,12 +40,12 @@ final class Installer {
     static final String ACTION = "dev.xlipse.panel.INSTALL";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
-    
+
     private static final java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger();
 
     private Installer() { }
 
-    
+
 
 
 
@@ -62,17 +62,17 @@ final class Installer {
         });
     }
 
-    
+
     static boolean busy() {
         return pending.get() > 0;
     }
 
-    
+
     static <T> T between(java.util.concurrent.Callable<T> task) throws Exception {
         return worker.submit(task).get();
     }
 
-    
+
     static String displayName(Context c, Uri u) {
         if ("file".equals(u.getScheme())) return u.getLastPathSegment();
         try (Cursor cur = c.getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -170,7 +170,7 @@ final class Installer {
     }
 
     static void manageHelper(Activity activity, Device device) {
-        if (!device.installed(activity)) {  
+        if (!device.installed(activity)) {
             toast(activity, activity.getString(R.string.ipa_no_ios));
             return;
         }
@@ -205,7 +205,7 @@ final class Installer {
                         if (newer) dialog.setNeutralButton(R.string.helper_update, (d, i) -> installHelper(activity, device));
                     } else dialog.setPositiveButton(R.string.helper_install, (d, i) -> installHelper(activity, device));
                     android.app.AlertDialog shown = dialog.show();
-                    
+
                     if (installed) Dialogs.danger(shown);
                 });
             } catch (IOException e) {
@@ -283,13 +283,14 @@ final class Installer {
         InstallJobs.Payload entries = new InstallJobs.Payload();
         File payloadRoot = new File(to.getCanonicalFile(), "Payload");
         Map<File, String> pendingSymlinks = new LinkedHashMap<>();
+        final long progressMs = 350;
         long last = android.os.SystemClock.elapsedRealtime();
         byte[] buf = new byte[1 << 16];
         for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
             any = true;
             boolean isSymlink = symlinks.nextIsSymlink(e.getName());
-            
-            
+
+
             if (IpaPayload.sidecar(e.getName())) continue;
             File f = entries.entry(to, e.getName());
             if (f == null) continue;
@@ -312,11 +313,18 @@ final class Installer {
             f.getParentFile().mkdirs();
             try (OutputStream out = new FileOutputStream(f)) {
                 for (int n; (n = zip.read(buf)) > 0; ) {
+
+
+                    while (n < buf.length && android.os.SystemClock.elapsedRealtime() - last < progressMs) {
+                        int more = zip.read(buf, n, buf.length - n);
+                        if (more <= 0) break;
+                        n += more;
+                    }
                     space.beforeWrite(n);
                     out.write(buf, 0, n);
                     job.bytes += n;
                     long now = android.os.SystemClock.elapsedRealtime();
-                    if (now - last >= 350) {
+                    if (now - last >= progressMs) {
                         store.save(job, "unpacking", "");
                         last = now;
                     }
@@ -342,7 +350,7 @@ final class Installer {
                                       IpaSpace space) throws IOException {
         if (pending.isEmpty()) return;
         Path root = payloadRoot.toPath().toAbsolutePath().normalize();
-        
+
         for (Map.Entry<File, String> entry : pending.entrySet()) {
             File linkFile = entry.getKey();
             File parent = linkFile.getParentFile();

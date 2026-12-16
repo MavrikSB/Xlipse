@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstddef>
@@ -45,12 +45,22 @@ void necp_duplicated(int from, int to, bool clofork = false, bool fileport = fal
 int necp_clofork(int fd, int flags = -1);
 void net_fd_closed(int fd);
 bool net_is_internal_fd(int fd);
+bool icmp_poll_err_is_readable(int fd);
+ssize_t icmp_format_errqueue_packet(int fd, uint8_t ee_type, uint8_t ee_code, uint32_t offender_ip,
+                                    uint32_t orig_dst_ip, const uint8_t* err_payload,
+                                    size_t err_payload_len, bool peek, uint8_t* dst_buf,
+                                    size_t dst_cap, bool* truncated_out = nullptr);
+uint32_t net_guest_ifindex_to_host(uint32_t gif);
+uint32_t net_host_ifindex_to_guest(uint32_t hif);
 void necp_before_fork();
 void necp_after_fork();
 enum class NecpReset { Fork, Spawn, Exec };
 void necp_reset(NecpReset how);
 
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap);
+
+
+void init_status_lock();
 
 
 

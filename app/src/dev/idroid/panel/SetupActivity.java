@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -30,11 +30,19 @@ import android.widget.TextView;
 
 import java.util.Locale;
 
-public final class SetupActivity extends Activity {
-    private enum Step { WELCOME, DEVICE, GPU, BACKGROUND, FIRMWARE, NOTICE, FIRST_BOOT }
 
-    
+
+
+
+
+
+public final class SetupActivity extends Activity {
+    private enum Step { WELCOME, DEVICE, GPU, BACKGROUND, FIRMWARE, FIRST_BOOT }
+
+
     static final String FIRMWARE_STEP = "dev.idroid.panel.setup.FIRMWARE";
+
+    static final String GPU_STEP = "dev.idroid.panel.setup.GPU";
 
     private Ui ui;
     private int WHITE, GREY, GREEN, BLUE, AMBER, RED, CARD;
@@ -46,18 +54,25 @@ public final class SetupActivity extends Activity {
     private ScrollView scroll;
     private Button back, next;
 
+
     private static Gpu.Probe gpu;
     private static Device gpuFor;
     private static boolean probing;
+
 
     private ProgressBar progress;
     private TextView progressText, progressDetail;
     private String firmwareShape;
     private boolean shownCleaning, shownStaging;
-    
+
     private boolean switching;
-    
+
     private ImmersiveMode immersive;
+
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
+    }
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -106,14 +121,16 @@ public final class SetupActivity extends Activity {
         bar.addView(next);
         root.addView(bar);
         setContentView(root);
-        
+
         immersive = ImmersiveMode.attach(this, root);
 
+        opened = Device.current(this);
         if (saved != null) step = Step.valueOf(saved.getString("step", Step.WELCOME.name()));
         else if (DownloadService.cleaning())
             step = getIntent().getBooleanExtra(FIRMWARE_STEP, false) ? Step.FIRMWARE : Step.DEVICE;
         else if (DownloadService.running() || getIntent().getBooleanExtra(FIRMWARE_STEP, false)) step = Step.FIRMWARE;
         else if (Kernel.hasFirmware(this) && Setup.phantom(this) == Setup.Phantom.ON) step = Step.BACKGROUND;
+        else if (bootRefused()) step = Step.GPU;
         else if (Setup.needsMacGuide(this)) step = Step.FIRST_BOOT;
         UpdateCheck.onLaunch(this);
     }
@@ -127,8 +144,12 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (immersive != null) immersive.apply();  
-        render();  
+        if (!isFinishing() && AppLanguage.needsRefresh(this)) {
+            recreate();
+            return;
+        }
+        if (immersive != null) immersive.apply();
+        render();
         main.post(tick);
     }
 
@@ -161,6 +182,7 @@ public final class SetupActivity extends Activity {
                 if (!firmwareShape().equals(firmwareShape)) render();
                 else updateProgress();
             } else if (step == Step.BACKGROUND && ++ticks % 2 == 0) {
+
                 if (Setup.phantom(SetupActivity.this) != shownPhantom) render();
             }
             main.postDelayed(this, 500);
@@ -176,9 +198,17 @@ public final class SetupActivity extends Activity {
     private void render() {
         body.removeAllViews();
         progress = null;
-        
+
         shownCleaning = DownloadService.cleaning();
         if (DownloadService.running() && !shownCleaning) step = Step.FIRMWARE;
+
+
+
+        if (step == Step.FIRMWARE && !shownCleaning && !DownloadService.running() && !Kernel.hasFirmware(this)
+                && !cpuAllowed() && !Boolean.FALSE.equals(cpuRendering())) {
+            step = Step.GPU;
+            firmwareNext = true;
+        }
         java.util.List<Step> steps = steps();
         int n = steps.indexOf(step), of = steps.size() - 1;
         stepLabel.setText(n <= 0 ? "" : getString(R.string.setup_step, n, of));
@@ -201,25 +231,32 @@ public final class SetupActivity extends Activity {
             case GPU: gpu(); break;
             case BACKGROUND: background(); break;
             case FIRMWARE: firmware(); break;
-            case NOTICE:
-                if (!noticeApplies()) { go(Step.FIRST_BOOT); return; }
-                notice(); break;
             case FIRST_BOOT: firstBoot(); break;
         }
         next.setAlpha(next.isEnabled() ? 1 : 0.4f);
     }
 
+
+
     private void welcome() {
         title.setText(words(getText(R.string.welcome_title)));
+
+
         text(body, getText(R.string.welcome_body), 16, WHITE);
         next.setText(R.string.welcome_start);
+
+
         TextView choose = text(body, getString(R.string.welcome_choose), 13, GREY);
         choose.setPadding(0, dp(4), 0, 0);
         Device current = Device.current(this);
         for (Device d : Device.listed()) deviceRow(d, d == current);
+
         text(body, getText(R.string.welcome_note), 13, GREY);
+
+
         next.setEnabled(!switching);
     }
+
 
     private void deviceRow(Device d, boolean chosen) {
         LinearLayout row = new LinearLayout(this);
@@ -258,6 +295,11 @@ public final class SetupActivity extends Activity {
         body.addView(row, wrap(dp(8)));
     }
 
+
+
+
+
+
     private void choose(Device d) {
         if (DownloadService.running()) {
             android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
@@ -288,11 +330,6 @@ public final class SetupActivity extends Activity {
         text(body, getText(R.string.device_body), 16, WHITE);
         boolean ok = true;
 
-        String xclipse = Setup.xclipse();
-        ok &= xclipse != null;
-        item(R.string.device_chip, xclipse != null ? getString(R.string.device_chip_ok, xclipse)
-                : getString(R.string.device_chip_bad), xclipse != null ? GREEN : RED);
-
         Setup.CpuCheck cpu = Setup.checkCpu();
         String missing = cpu.missingRequired;
         ok &= missing == null;
@@ -321,6 +358,7 @@ public final class SetupActivity extends Activity {
 
         memory();
 
+
         boolean storage = Setup.storageOk(this), storageLocal = Setup.storageOkLocal(this);
         ok &= storageLocal;
         String free = Setup.bytes(Setup.freeStorage(this));
@@ -332,15 +370,18 @@ public final class SetupActivity extends Activity {
         offerCleanup();
 
         if (!ok) {
-            boolean onlySpace = missing == null && kernel && xclipse != null;
+            boolean onlySpace = missing == null && kernel;
             if (onlySpace) button(body, getString(R.string.retry), v -> render());
             else text(body, getString(R.string.device_unsupported), 16, RED);
+
+
             if (onlySpace && !DownloadService.running() && !Kernel.hasFirmware(this)
                     && FirmwareDownload.have(this) > 0)
                 button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
         }
         next.setEnabled(ok);
     }
+
 
     private int soldMemory() {
         long total = Setup.totalMemory(this);
@@ -349,14 +390,12 @@ public final class SetupActivity extends Activity {
         return 32;
     }
 
+
     private boolean memoryOk() {
         int sold = soldMemory();
         return sold >= 8 || (sold == 6 && Device.current(this) == Device.PHONE);
     }
 
-    private boolean memoryBelowRecommended() {
-        return soldMemory() < 8;
-    }
 
     private String memoryText() {
         int sold = soldMemory();
@@ -367,26 +406,92 @@ public final class SetupActivity extends Activity {
         return getString(phone && sold == 4 ? R.string.device_memory_experimental : R.string.device_memory_low, size);
     }
 
+
+
     private void memory() {
         item(R.string.device_memory, memoryText(), memoryOk() ? GREEN : AMBER);
     }
 
     private java.util.List<Step> steps() {
-        java.util.List<Step> steps = new java.util.ArrayList<>(java.util.Arrays.asList(Step.values()));
-        if (!noticeApplies()) steps.remove(Step.NOTICE);
-        return steps;
+        return java.util.Arrays.asList(Step.values());
     }
 
-    private boolean noticeApplies() {
-        if (!Device.current(this).ios()) return false;
-        Boolean cpu = cpuRendering();
-        return memoryBelowRecommended() || cpu == null || cpu;
-    }
 
     private Boolean cpuRendering() {
         if (gpu == null || gpuFor != Device.current(this)) return null;
         return gpu.cpuRendering();
     }
+
+
+    private boolean firmwareNext;
+
+
+
+
+
+    private void offerCancelDownload() {
+        if (!DownloadService.running() && !Kernel.hasFirmware(this) && FirmwareDownload.have(this) > 0)
+            button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
+    }
+
+
+
+
+
+
+    private boolean bootRefused() {
+        return getIntent().getBooleanExtra(GPU_STEP, false) && Device.current(this) == opened;
+    }
+
+
+    private Device opened;
+
+
+    private boolean cpuAllowed() {
+        return Gpu.cpuAllowed(this, Kernel.home(this));
+    }
+
+
+    private static final int CPU_CONFIRM_SECONDS = 8;
+
+
+
+
+
+
+    private void chooseCpu() {
+        android.app.AlertDialog dialog = Dialogs.builder(this)
+                .setTitle(R.string.gpu_cpu_title)
+                .setMessage(words(getText(R.string.gpu_cpu_detail)))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.gpu_cpu_confirm, (d, which) -> {
+                    Gpu.chooseCpu(this, true);
+                    if (!probing) gpu = null;
+                    render();
+                })
+                .show();
+        Dialogs.danger(dialog);
+        Button confirm = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        confirm.setEnabled(false);
+        confirm.setAlpha(0.4f);
+        new Runnable() {
+            int left = CPU_CONFIRM_SECONDS;
+
+            @Override
+            public void run() {
+                if (!dialog.isShowing()) return;
+                if (left == 0) {
+                    confirm.setText(R.string.gpu_cpu_confirm);
+                    confirm.setEnabled(true);
+                    confirm.setAlpha(1);
+                    return;
+                }
+                confirm.setText(getString(R.string.gpu_cpu_wait, left--));
+                main.postDelayed(this, 1000);
+            }
+        }.run();
+    }
+
 
     private void askGpu() {
         if (gpuFor != Device.current(this) && !probing) gpu = null;
@@ -401,7 +506,7 @@ public final class SetupActivity extends Activity {
                 gpuFor = asked;
                 probing = false;
                 if (!isFinishing()
-                        && (step == Step.GPU || step == Step.NOTICE || step == Step.FIRMWARE))
+                        && (step == Step.GPU || step == Step.FIRMWARE))
                     render();
             });
         }, "gpu probe").start();
@@ -410,9 +515,17 @@ public final class SetupActivity extends Activity {
     private void gpu() {
         title.setText(words(getText(R.string.gpu_title)));
         text(body, getString(R.string.gpu_body), 16, WHITE);
+        boolean allowed = cpuAllowed();
         if (!Gpu.supportsHost()) {
-            item(R.string.gpu_title, getString(R.string.gpu_old_android), AMBER);
-            if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
+            if (allowed) {
+                item(R.string.gpu_title, getString(R.string.gpu_old_android), AMBER);
+                if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
+            } else {
+                item(R.string.gpu_title, getString(R.string.gpu_required_android), RED);
+                offerCancelDownload();
+                flat(button(body, getString(R.string.gpu_cpu_anyway), v -> chooseCpu()));
+                next.setEnabled(false);
+            }
             return;
         }
         askGpu();
@@ -426,16 +539,26 @@ public final class SetupActivity extends Activity {
         }
         int appsMsg = Device.current(this) == Device.WATCH ? R.string.gpu_apps : R.string.gpu_apps_device;
         int servicesMsg = Device.current(this) == Device.PAD ? R.string.gpu_pad_services : R.string.gpu_services;
-        int what = gpu == Gpu.Probe.YES ? R.string.gpu_ok
+
+
+        boolean blocked = (gpu.cpuRendering() || bootRefused()) && !allowed;
+        if (firmwareNext && !blocked) {
+            firmwareNext = false;
+            go(Step.FIRMWARE);
+            return;
+        }
+        int what = blocked ? (gpu == Gpu.Probe.NO_HOST ? R.string.gpu_required_build : R.string.gpu_unsupported)
+                : gpu == Gpu.Probe.YES ? R.string.gpu_ok
                 : gpu == Gpu.Probe.EXPERIMENTAL ? R.string.gpu_experimental
                 : gpu == Gpu.Probe.APPS ? appsMsg
                 : gpu == Gpu.Probe.SERVICES ? servicesMsg
                 : gpu == Gpu.Probe.NO_HOST ? R.string.gpu_no_host : R.string.gpu_refused;
-        int color = gpu == Gpu.Probe.YES || gpu == Gpu.Probe.APPS ? GREEN
+        int color = blocked ? RED : gpu == Gpu.Probe.YES || gpu == Gpu.Probe.APPS ? GREEN
                 : gpu == Gpu.Probe.EXPERIMENTAL ? BLUE : AMBER;
         item(R.string.gpu_title, getString(what), color);
         if (gpu == Gpu.Probe.NO_HOST || gpu == Gpu.Probe.REFUSED) {
-            if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
+            if (blocked) text(body, getString(R.string.gpu_required_report), 14, GREY);
+            else if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
             String detail = Gpu.probeDetail(this, gpu);
             text(body, detail, 14, GREY);
             Button copy = button(body, getString(R.string.gpu_copy), null);
@@ -444,6 +567,11 @@ public final class SetupActivity extends Activity {
                         ClipData.newPlainText(getString(R.string.gpu_title), detail));
                 copy.setText(R.string.phantom_copied);
             });
+        }
+        if (blocked) {
+            offerCancelDownload();
+            flat(button(body, getString(R.string.gpu_cpu_anyway), v -> chooseCpu()));
+            next.setEnabled(false);
         }
     }
 
@@ -460,10 +588,10 @@ public final class SetupActivity extends Activity {
             case ON: item(R.string.phantom_item, getString(R.string.phantom_on), RED); break;
         }
         if (p == Setup.Phantom.ON) {
-            
+
             text(body, getString(R.string.phantom_adb_verify, getString(R.string.phantom_did_adb)), 15, WHITE);
             code("adb shell \"dumpsys activity settings | grep max_phantom_processes\"");
-            
+
             if (Build.VERSION.SDK_INT >= 33) {
                 if (!Setup.developerOptions(this)) {
                     text(body, getText(R.string.phantom_how_devoptions), 15, WHITE);
@@ -515,6 +643,7 @@ public final class SetupActivity extends Activity {
         next.setEnabled(p != Setup.Phantom.ON);
     }
 
+
     private String firmwareShape() {
         FirmwareDownload.Status s = FirmwareDownload.status;
         return Kernel.hasFirmware(this) + "/" + FirmwareDownload.downloaded(this) + "/" + DownloadService.running()
@@ -540,6 +669,7 @@ public final class SetupActivity extends Activity {
                     else render();
                 }).show());
     }
+
 
     static String installStep(android.content.Context c) {
         String step = FirmwareInstall.stepName();
@@ -586,7 +716,7 @@ public final class SetupActivity extends Activity {
             text(body, getString(R.string.local_hint), 14, GREY);
         }
         if (DownloadService.installing() || FirmwareDownload.downloaded(this)) {
-            
+
             item(R.string.firmware_title, getString(R.string.firmware_downloaded), GREEN);
             text(body, getString(R.string.install_body), 15, WHITE);
             if (DownloadService.installing() || DownloadService.running()) {
@@ -615,6 +745,11 @@ public final class SetupActivity extends Activity {
         progressText = text(body, "", 15, WHITE);
         progressDetail = text(body, "", 14, GREY);
         updateProgress();
+        LinearLayout connections = ui.card(body, null);
+        ui.row(connections, getString(R.string.settings_download_connections),
+                FirmwareConnectionChooser.label(this, FirmwareConnectionChooser.get(this)),
+                v -> FirmwareConnectionChooser.show(this, ui, this::render));
+        ui.footer(connections, getString(R.string.settings_download_connections_help));
 
         if (running) {
             button(body, getString(R.string.firmware_pause), v -> DownloadService.pause(this));
@@ -632,12 +767,18 @@ public final class SetupActivity extends Activity {
                     requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
                 DownloadService.start(this);
                 FirmwareDownload.status.phase = FirmwareDownload.Phase.CONNECTING;
+
                 FirmwareInstall.status.phase = FirmwareInstall.Phase.IDLE;
                 main.postDelayed(this::render, 100);
             });
         }
+
         if (started) button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
     }
+
+
+
+
 
     private void cancelDownload() {
         Dialogs.danger(Dialogs.builder(this)
@@ -701,61 +842,6 @@ public final class SetupActivity extends Activity {
         progressDetail.setTextColor(color);
     }
 
-    private void notice() {
-        title.setText(words(getText(R.string.notice_title)));
-        Boolean cpu = cpuRendering();
-        LinearLayout card = ui.card(body, null, AMBER);
-        noticeHead(card);
-        if (Boolean.TRUE.equals(cpu))
-            ui.noteRow(card, getString(R.string.gpu_title), getString(R.string.notice_cpu));
-        if (memoryBelowRecommended())
-            ui.noteRow(card, getString(R.string.device_memory),
-                    getString(R.string.notice_memory, soldMemory() + " GB"));
-        ui.footer(card, getText(R.string.notice_expected));
-        if (cpu == null) {
-            askGpu();
-            ProgressBar spinner = new ProgressBar(this);
-            spinner.setIndeterminateTintList(ColorStateList.valueOf(GREEN));
-            body.addView(spinner, wrap(dp(16)));
-            text(body, getString(R.string.gpu_checking), 15, GREY);
-            next.setEnabled(false);
-        }
-        next.setText(getString(R.string.notice_continue));
-    }
-
-    private void noticeHead(LinearLayout card) {
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.VERTICAL);
-        head.setPadding(dp(16), dp(16), dp(16), dp(14));
-        TextView mark = new TextView(this);
-        mark.setText("!");
-        mark.setTextColor(AMBER);
-        mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        mark.setTypeface(Typeface.DEFAULT_BOLD);
-        mark.setGravity(Gravity.CENTER);
-        GradientDrawable badge = new GradientDrawable();
-        badge.setShape(GradientDrawable.OVAL);
-        badge.setColor(Color.argb(0x24, Color.red(AMBER), Color.green(AMBER), Color.blue(AMBER)));
-        mark.setBackground(badge);
-        int size = dp(36);
-        head.addView(mark, new LinearLayout.LayoutParams(size, size));
-        TextView t = new TextView(this);
-        t.setText(words(getText(R.string.notice_banner_title)));
-        t.setTextColor(WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(10), 0, 0);
-        head.addView(t);
-        TextView b = new TextView(this);
-        b.setText(words(getText(R.string.notice_banner_body)));
-        b.setTextColor(GREY);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        b.setLineSpacing(0, 1.2f);
-        b.setPadding(0, dp(4), 0, 0);
-        head.addView(b);
-        card.addView(head);
-    }
-
     private void firstBoot() {
         title.setText(words(getText(R.string.first_boot_title)));
         boolean mac = Device.current(this) == Device.MAC;
@@ -770,6 +856,8 @@ public final class SetupActivity extends Activity {
             finish();
         });
     }
+
+
 
     private void open(String action) {
         try {
@@ -787,6 +875,7 @@ public final class SetupActivity extends Activity {
         return ui.wrap(top);
     }
 
+
     private CharSequence words(CharSequence s) {
         return ui.words(s);
     }
@@ -795,6 +884,7 @@ public final class SetupActivity extends Activity {
         TextView t = ui.text(parent, s, sp, color, parent == body ? dp(12) : 0);
         return t;
     }
+
 
     private void item(int label, String finding, int color) {
         ui.check(body, getText(label), finding, color);

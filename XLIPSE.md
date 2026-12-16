@@ -884,6 +884,32 @@ dpkg's "files list file missing" warnings on every install (they also
 flood Sileo's log view, which renders the whole log at once; with the
 warnings gone the remaining log is short). Version 0.7-xlipse37 (490).
 
+## 0.7-xlipse38
+
+Scanned upstream (64 new main commits, 96 open PRs) and merged main to
+`c8171364`, then cherry-picked the small self-contained open PRs that help
+any GPU and therefore an Xclipse build: #2486 (kernel scaler skips
+blending clears/opaque pixels over video), #2487 (Installer coalesces
+short ZIP reads), #2469 (BundleAssets stamp-miss buffer reuse), #2461
+(PosterCache batched texture scan), #2412 (trailing-slash paths require
+dirs, with pathtrailtest), #2449 (mach_port_destroy, MIG 3205),
+#2463 (mach_port_peek), #2473 (task_threads for the calling task; its
+signals.h declaration restored by hand), #2306 (gpu-host places client
+threads when they start and forgets placements when they end). #2311
+(rvg-helper frame-critical) was already in via the merge. GPU drivers
+unchanged: the proven `ea3ae5c` series, pin rebase #2242 stays Phase 2
+(it corrupts on the Xclipse 940). Looked at and not taken this round:
+#2485 (metal2vulkan patch series, Phase 2), #2476 (GPU worker scan and
+touch overhead; touches our simplified Gpu.java, PanelView and Settings
+and needs device measurement), #2446 (IOSurface ref cleanup and GPU
+client reset, +3369 lines across ipc/proc/gpu) and #2447 (IOSurface I/O
+off the surface lock, +1227): both kernel reworks want a phone-attached
+test before they land blind. Adreno/Mali/PanVK/Turnip work skipped as
+always. The merge itself, with Xlipse's divergences preserved, is in the
+merge commit message. Version 0.7-xlipse38 (500). Built here (ikernel,
+gpu-host at -Werror, fwprep, Java, guest daemons rebuilt in WSL, signed
+APK), not yet run on a phone.
+
 ## Build
 
 ```

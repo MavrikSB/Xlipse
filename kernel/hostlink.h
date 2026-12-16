@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
+
 
 
 
@@ -100,10 +101,10 @@
 namespace idroid::hostlink {
 
 inline constexpr int kDefaultPort = 27042;
-extern int g_port;        
-extern const char* g_panel_socket;  
-extern const char* g_audio_socket;  
-extern int g_refresh_hz;  
+extern int g_port;
+extern const char* g_panel_socket;
+extern const char* g_audio_socket;
+extern int g_refresh_hz;
 
 
 enum Sensor : int { kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMotion = 4, kOrientation = 5 };
@@ -111,14 +112,14 @@ inline constexpr int kSensors = 5;
 
 struct Input {
   enum Kind : uint32_t { kTouch, kTrackpad, kKey, kStylus, kDisconnected, kWheel, kSensor, kDeviceMotion, kPointer } kind;
-  int source;  
-  uint32_t a, b;  
-  float x, y, z;  
-  float pressure;  
-  float altitude;  
-  float azimuth;   
-  float motion[10];  
-  uint64_t time_ns;  
+  int source;
+  uint32_t a, b;
+  float x, y, z;
+  float pressure;
+  float altitude;
+  float azimuth;
+  float motion[10];
+  uint64_t time_ns;
 };
 using InputSink = void (*)(const Input&);
 
@@ -154,7 +155,7 @@ struct TorchSession {
   int client = -1;
   int owner_pidfd = -1;
   int32_t watched_pid = 0;
-  bool allow_pidfd = true;  
+  bool allow_pidfd = true;
   uint8_t rec[16] = {};
   size_t have = 0;
   uint32_t sent_cmd_gen = 0;
@@ -170,6 +171,7 @@ struct TorchSession {
 
 
 void power(bool on);
+void brightness(uint32_t slider);
 
 
 void sensor_interval(Sensor sensor, uint32_t us);
@@ -202,15 +204,15 @@ int audio_open(bool cloexec);
 
 
 inline constexpr char kVolumeDevice[] = "/dev/idroid-volume";
-inline constexpr uint32_t kVolumeMagic = 0x4C564449;  
+inline constexpr uint32_t kVolumeMagic = 0x4C564449;
 
 
 
 
-inline constexpr uint32_t kVolumeReplayMagic = 0x52564449;  
+inline constexpr uint32_t kVolumeReplayMagic = 0x52564449;
 extern const char* g_volume_socket;
 int volume_open(bool cloexec);
 void volume_before_fork();
 void volume_after_fork(bool child);
 
-}  
+}

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -99,6 +99,12 @@ static int interfaces(void) {
 static int routing_socket(void) {
   int orig = socket(PF_ROUTE, SOCK_RAW, 0);
   if (orig < 0) { perror("PF_ROUTE"); return 1; }
+  int type = -1;
+  socklen_t type_len = sizeof type;
+  int bad = getsockopt(orig, SOL_SOCKET, SO_TYPE, &type, &type_len) != 0 ||
+            type_len != sizeof type || type != SOCK_RAW;
+  if (bad) printf("routing socket SO_TYPE: %d\n", type);
+
   int fd = kqueue();
   if (fd < 0 || close(fd) || dup2(orig, fd) != fd) { close(orig); return 1; }
   close(orig);
@@ -155,6 +161,19 @@ static int refused(void) {
 }
 
 static int datagram(struct sockaddr* addr);
+static int socket_pair_type(int expected) {
+  int pair[2];
+  if (socketpair(AF_UNIX, expected, 0, pair) != 0) { perror("socketpair"); return 1; }
+  int type = -1;
+  socklen_t len = sizeof type;
+  int bad = getsockopt(pair[0], SOL_SOCKET, SO_TYPE, &type, &len) != 0 ||
+            len != sizeof type || type != expected;
+  close(pair[0]);
+  close(pair[1]);
+  printf("socketpair type %d: %s (type %d)\n", expected, bad ? "failed" : "ok", type);
+  return bad;
+}
+
 static int sockopts_and_close_reuse(void);
 static int listener(void);
 static int through_dup(int edge);
@@ -242,9 +261,10 @@ int main(int argc, char** argv) {
   struct sockaddr_in6 v6 = {.sin6_len = sizeof v6, .sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT};
   int bad = datagram((struct sockaddr*)&v4) | datagram((struct sockaddr*)&v6) | sockopts_and_close_reuse() |
             listener() | through_dup(0) | through_dup(1) | evfilt_sock_through_dup() | interfaces() |
-  bad |= interface_selection(AF_INET, 25) | interface_selection(AF_INET6, 125) | interface_selection(AF_INET6, 9);
-  bad |= multicast_metadata();
-            routing_socket() | refused();
+            interface_selection(AF_INET, 25) | interface_selection(AF_INET6, 125) | interface_selection(AF_INET6, 9) |
+            multicast_metadata() |
+            routing_socket() | refused() | socket_pair_type(SOCK_STREAM) |
+            socket_pair_type(SOCK_DGRAM);
   if (argc == 2) bad |= http(atoi(argv[1]));
   puts(bad ? "FAILED" : "done");
   return bad;
@@ -350,8 +370,8 @@ static int listener(void) {
   bad |= ioctl(c, 0xc0407398ul, &info) || info.index != 1 || info.error || !(info.flags & 2) ||
          info.src_len != sizeof dst || info.dst_len != sizeof dst || dst.sin_family != AF_INET ||
          dst.sin_port != addr.sin_port || dst.sin_addr.s_addr != addr.sin_addr.s_addr;
-  
-  
+
+
   enum { sock_filter = -13, connected = 0x800, disconnected = 0x1000 };
   struct kevent64_s watch = {.ident = s, .filter = sock_filter, .flags = EV_ADD | EV_DISPATCH,
                              .fflags = connected | disconnected};
@@ -475,7 +495,7 @@ static int evfilt_sock_through_dup(void) {
   }
   if (seen != 3) { printf("EVFILT_SOCK dup: ready %d of 3 (lo=%d hi=%d)\n", seen, c_lo, c_hi); goto out; }
   s = accept(ls, NULL, NULL);
-  
+
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp) != 0) { perror("EVFILT_SOCK dup: socketpair"); goto out; }
   sp_hi = fcntl(sp[0], F_DUPFD_CLOEXEC, 1050);
   if (sp_hi < 1050) { perror("EVFILT_SOCK dup: unix F_DUPFD_CLOEXEC"); goto out; }
@@ -494,7 +514,7 @@ static int evfilt_sock_through_dup(void) {
     printf("EVFILT_SOCK dup: high unix socketpair missed NOTE_DISCONNECTED (fd=%d)\n", sp_hi);
     goto out;
   }
-  
+
   fileport_t fp = MACH_PORT_NULL;
   if (fileport_makeport(c_lo, &fp)) { perror("EVFILT_SOCK dup: fileport connected"); goto out; }
   mach_port_deallocate(mach_task_self(), fp);

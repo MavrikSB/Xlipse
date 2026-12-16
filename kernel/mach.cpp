@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <sched.h>
 #include <sys/mman.h>
@@ -114,14 +114,16 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     case M_thread_self_trap: {
       ThreadHost* th = c.th;
       if (!th) return 0;
-      if (!th->thread_port_key && th->thread_port)
-        th->thread_port_key = ipc::kobject_key(th->thread_port, mig::Kobj::kThread);
-      uint32_t cur = ipc::kobject_copyout_send(th->thread_port_key, mig::Kobj::kThread);
+
+
+      uint64_t key = __atomic_load_n(&th->thread_port_key, __ATOMIC_ACQUIRE);
+      uint32_t cur = ipc::kobject_copyout_send(key, mig::Kobj::kThread);
       if (!cur) {
         cur = ipc::kobject_port(mig::Kobj::kThread, 0);
-        th->thread_port_key = ipc::kobject_key(cur, mig::Kobj::kThread);
+        key = ipc::kobject_key(cur, mig::Kobj::kThread);
       }
-      if (th->thread_port != cur) __atomic_store_n(&th->thread_port, cur, __ATOMIC_RELEASE);
+      __atomic_store_n(&th->thread_port, cur, __ATOMIC_RELEASE);
+      __atomic_store_n(&th->thread_port_key, key, __ATOMIC_RELEASE);
       return cur;
     }
     case M_mach_reply_port: return ipc::port_allocate(1);
@@ -198,15 +200,15 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       if (a[3]) put<int32_t>(a[3], 0);
       return KERN_SUCCESS;
     case M_mach_vm_reclaim_update_kernel_accounting_trap: {
-      
+
       uint64_t data = 0;
       if (ipc::kobject_of(static_cast<uint32_t>(a[0]), &data) != mig::Kobj::kTask ||
           static_cast<int>(data) != ipc::current_task())
-        return 16;  
+        return 16;
       uint64_t bytes = 0, ts = 0;
       int kr = vm::reclaim_update_accounting(&bytes, &ts);
-      if (!kr && a[1] && !copy_out(a[1], &bytes, sizeof bytes)) return 1;  
-      if (!kr && a[2] && !copy_out(a[2], &ts, sizeof ts)) return 1;        
+      if (!kr && a[1] && !copy_out(a[1], &bytes, sizeof bytes)) return 1;
+      if (!kr && a[2] && !copy_out(a[2], &ts, sizeof ts)) return 1;
       return static_cast<uint64_t>(kr);
     }
 
@@ -251,7 +253,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       const bool signal = n == M_semaphore_timedwait_signal_trap;
       const uint32_t sec = static_cast<uint32_t>(a[signal ? 2 : 1]);
       const uint32_t ns = static_cast<uint32_t>(a[signal ? 3 : 2]);
-      if (ns >= 1000000000) return 18;  
+      if (ns >= 1000000000) return 18;
       const int64_t timeout = static_cast<int64_t>(sec) * 1000000000 + ns;
       if (signal) return ipc::semaphore_wait(static_cast<uint32_t>(a[0]), timeout, static_cast<uint32_t>(a[1]));
       return ipc::semaphore_wait(static_cast<uint32_t>(a[0]), timeout);
@@ -283,7 +285,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       return KERN_SUCCESS;
     }
     case M_task_for_pid: {
-      
+
       int32_t pid = static_cast<int32_t>(a[1]);
       int t = proc::task_of_pid(pid);
       uint32_t name = t >= 0 ? ipc::task_port_name(t, pid) : 0;

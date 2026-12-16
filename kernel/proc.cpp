@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "bluetooth.h"
 #include "proc.h"
@@ -115,21 +115,21 @@ struct Proc {
   std::atomic<uint32_t> suspend_seq;
   uint32_t execs;
   uint32_t forks;
-  char path[512];
-  ExecImage image;                
-  char comm[17];                  
-  Cred cred;                      
-  uint32_t persona;               
-  int32_t asid;                   
-  bool task_gone;                 
-  bool sandboxed;                 
-  uint32_t child_exited;          
-  char container[512];            
-  char pending_container[512];    
-  char cwd[512];                  
-  uint64_t coalition_id[2];       
+  char path[path::kMax];
+  ExecImage image;
+  char comm[17];
+  Cred cred;
+  uint32_t persona;
+  int32_t asid;
+  bool task_gone;
+  bool sandboxed;
+  uint32_t child_exited;
+  char container[512];
+  char pending_container[512];
+  char cwd[512];
+  uint64_t coalition_id[2];
   bool tweak_injected;
-  uint64_t start_abstime;         
+  uint64_t start_abstime;
   uint64_t tcp_rx_bytes, tcp_tx_bytes, tcp_rx_packets, tcp_tx_packets;
   uint64_t udp_rx_bytes, udp_tx_bytes, udp_rx_packets, udp_tx_packets;
 };
@@ -212,7 +212,7 @@ void set_comm(Proc& p, const char* full_path) {
 void note_exec() {
   {
     shm::Hold h(g->lock);
-    self().dyld = {};  
+    self().dyld = {};
     self().execs++;
   }
   shm::wake_all(&g->events);
@@ -381,8 +381,39 @@ int task_of_pid(int32_t pid) {
   return p && !p->exited ? p->task : -1;
 }
 
+void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_cap) {
+  ExecImage img = {};
+  img.host_pid = getpid();
+  img.fd = -1;
+  char hp[path::kMax], canonical[path::kMax];
+  const bool resolved = path::resolve(gpath, true, hp, canonical) == 0;
+
+
+  const char* stored = resolved ? canonical : gpath;
+  int fd = resolved ? open(hp, O_RDONLY | O_CLOEXEC) : -1;
+  struct stat st;
+  if (fd >= 0 && fstat(fd, &st) == 0) {
+    img.dev = st.st_dev;
+    img.ino = st.st_ino;
+    img.size = static_cast<uint64_t>(st.st_size);
+    img.mtime_ns = static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+    img.fd = fcntl(fd, F_DUPFD_CLOEXEC, fileport::kPrivate);
+  }
+  if (fd >= 0) close(fd);
+  if (g_image_fd >= 0) close(g_image_fd);
+  g_image_fd = img.fd;
+  {
+    shm::Hold h(g->lock);
+    snprintf(self().path, sizeof self().path, "%s", stored);
+    set_comm(self(), stored);
+    self().image = img;
+  }
+  if (canonical_out && canonical_cap) snprintf(canonical_out, canonical_cap, "%s", stored);
+}
+
 void exec_image(const char* path_in, const char* const* argv_in, const char* const* envp_in) {
-  char path_buf[1024];
+
+  char path_buf[path::kMax];
   snprintf(path_buf, sizeof path_buf, "%s", path_in);
   int argc = 0, nenv = 0;
   while (argv_in && argv_in[argc]) ++argc;
@@ -588,27 +619,29 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
     log_program(base ? base + 1 : path_buf);
   }
 
-  ILOG(kLoad, "exec %s: fd0 %s", path_buf, fcntl(0, F_GETFD) >= 0 ? "open" : "closed");
+  char resolved[path::kMax];
+  snprintf(resolved, sizeof resolved, "%s", path_buf);
+  ILOG(kLoad, "exec %s: fd0 %s", resolved, fcntl(0, F_GETFD) >= 0 ? "open" : "closed");
   bsd_aio::reset();
   iosurface::reset();
   gpu::reset();
   loader::reset_and_map_shared_cache(loader::shared_cache_dir());
   commpage::install();
   loader::Image exe;
-  if (int e = loader::map_executable(path_buf, &exe)) {
-    logf("ikernel: cannot load %s: errno %d", path_buf, e);
+  if (int e = loader::map_executable(resolved, &exe)) {
+    logf("ikernel: cannot load %s: errno %d", resolved, e);
     on_exit(127 << 8);
     _exit(127);
   }
   static const char* const kProfileKeys[] = {"com.apple.private.sandbox.profile:embedded",
                                              "com.apple.private.sandbox.profile", "seatbelt-profiles"};
-  bool profile = strstr(path_buf, kAppsDir) != nullptr;
+  bool profile = strstr(resolved, kAppsDir) != nullptr;
   char value[128];
   for (const char* key : kProfileKeys)
-    if (trap::entitlement(path_buf, key, value, sizeof value) && strcmp(value, "temporary-sandbox")) profile = true;
-  if (trap::entitlement(path_buf, "com.apple.private.security.container-required", value, sizeof value)) profile = true;
+    if (trap::entitlement(resolved, key, value, sizeof value) && strcmp(value, "temporary-sandbox")) profile = true;
+  if (trap::entitlement(resolved, "com.apple.private.security.container-required", value, sizeof value)) profile = true;
   if (profile) set_sandboxed();
-  probes_enable(only_matches(path_buf));
+  probes_enable(only_matches(resolved));
   ThreadHost* th = current_thread();
   if (!th) th = thread_prepare();
   th->host_tid = static_cast<int32_t>(gettid());
@@ -617,6 +650,7 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
     ipc::port_deallocate(th->thread_port);
   }
   th->thread_port = ipc::kobject_port(mig::Kobj::kThread, 0);
+  __atomic_store_n(&th->thread_port_key, ipc::kobject_key(th->thread_port, mig::Kobj::kThread), __ATOMIC_RELEASE);
   th->reply_port = 0;
   th->in_call = nullptr;
   th->call_state = 0;
@@ -625,7 +659,7 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   guest_signals_on_exec(th);
 
   uint64_t lo, hi;
-  uint64_t sp = loader::build_stack(exe, path_buf, argc, argv, envp, &lo, &hi, th->thread_port);
+  uint64_t sp = loader::build_stack(exe, resolved, argc, argv, envp, &lo, &hi, th->thread_port);
   loader::Image dyld;
   if (int e = loader::map_dylinker("/usr/lib/dyld", &dyld)) fatal("cannot load dyld: errno %d", e);
 
@@ -634,14 +668,14 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
     self().dyld = {dyld.all_image_info_addr, dyld.all_image_info_size, false};
   }
 
-  
+
   while (true) {
     uint32_t seq = self().suspend_seq.load();
     if (__atomic_load_n(&self().suspend_count, __ATOMIC_ACQUIRE) <= 0) break;
     shm::wait(&self().suspend_seq, seq, -1);
   }
 
-  ILOG(kLoad, "exec %s: dyld %#llx sp %#llx", path_buf, (unsigned long long)dyld.entry,
+  ILOG(kLoad, "exec %s: dyld %#llx sp %#llx", resolved, (unsigned long long)dyld.entry,
        (unsigned long long)sp);
   threads::GuestRegs r{};
   r.pc = dyld.entry;
@@ -702,7 +736,7 @@ void on_exit(int status) {
     {
       shm::Hold h(g->lock);
       self().status = status;
-      self().exited = true;  
+      self().exited = true;
       if (Proc* parent = by_pid(self().ppid))
         __atomic_store_n(&parent->child_exited, 1, __ATOMIC_RELEASE);
     }
@@ -714,9 +748,9 @@ void on_exit(int status) {
       self().task_gone = true;
     }
   }
-  
-  
-  
+
+
+
   shm::quiesce_others();
 }
 
@@ -795,24 +829,57 @@ bool is_webkit_helper(std::string_view gp) {
          gp.find("com.apple.WebKit.GPU") != std::string_view::npos;
 }
 
+}
+
+bool is_early_shed_appex(const char* path) {
+  if (!path || !*path) return false;
+  const std::string_view gp(path);
+  const size_t appex = gp.find(".appex/");
+  if (appex == std::string_view::npos || is_webkit_helper(gp)) return false;
+  const size_t slash = gp.rfind('/', appex);
+  const std::string_view bundle =
+      (slash == std::string_view::npos) ? gp.substr(0, appex) : gp.substr(slash + 1, appex - slash - 1);
+  return bundle.find("Widget") != std::string_view::npos ||
+         bundle.find("Poster") != std::string_view::npos ||
+         bundle.find("Wallpaper") != std::string_view::npos ||
+         bundle.find("Complication") != std::string_view::npos;
+}
+
+bool should_shed_tier0(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
+                       int tier0_appex_count) {
+  if (total_kb <= 0) return false;
+  long pct = avail_kb * 100 / total_kb;
+  if (pct < 12) return true;
+  if (pct >= 35 || tier0_appex_count <= 16) return false;
+  long swap_used_kb = (swap_total_kb > swap_free_kb && swap_free_kb >= 0)
+                          ? (swap_total_kb - swap_free_kb)
+                          : 0;
+  return (swap_used_kb * 100 / total_kb) >= 25 || tier0_appex_count > 32;
+}
+
+namespace {
+
 void shed_under_pressure() {
   static std::atomic<int64_t> last_ns{0};
   const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                           std::chrono::steady_clock::now().time_since_epoch())
                           .count();
-  
-  
-  
+
+
+
   int64_t last = last_ns.load();
   if (now - last < 1000000000LL) return;
   if (!last_ns.compare_exchange_strong(last, now)) return;
 
-  long total_kb = 0, avail_kb = 0;
-  if (FILE* f = fopen("/proc/meminfo", "r")) {
+  long total_kb = 0, avail_kb = 0, swap_total_kb = 0, swap_free_kb = 0;
+  int seen = 0;
+  if (FILE* f = fopen("/proc/meminfo", "re")) {
     char line[128];
-    while (fgets(line, sizeof line, f)) {
-      if (sscanf(line, "MemTotal: %ld", &total_kb) == 1) continue;
-      if (sscanf(line, "MemAvailable: %ld", &avail_kb) == 1) break;
+    while (seen < 4 && fgets(line, sizeof line, f)) {
+      if (sscanf(line, "MemTotal: %ld", &total_kb) == 1) { ++seen; continue; }
+      if (sscanf(line, "MemAvailable: %ld", &avail_kb) == 1) { ++seen; continue; }
+      if (sscanf(line, "SwapTotal: %ld", &swap_total_kb) == 1) { ++seen; continue; }
+      if (sscanf(line, "SwapFree: %ld", &swap_free_kb) == 1) { ++seen; continue; }
     }
     fclose(f);
   }
@@ -820,8 +887,26 @@ void shed_under_pressure() {
   long pct = avail_kb * 100 / total_kb;
   if (pct < 0) pct = 0;
   if (pct > 100) pct = 100;
-  g->mem_level = static_cast<int32_t>(pct);
-  if (pct >= 12) return;
+
+
+
+
+
+
+
+
+  const bool low_mem = pct < 12;
+  int early_appex = 0;
+  if (!low_mem && pct < 35) {
+    shm::Hold h(g->lock);
+    for (const auto& p : g->procs) {
+      if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
+      if (is_early_shed_appex(p.path)) ++early_appex;
+    }
+  }
+  const bool shed_tier0 = should_shed_tier0(total_kb, avail_kb, swap_total_kb, swap_free_kb, early_appex);
+  g->mem_level = static_cast<int32_t>(shed_tier0 && pct >= 20 ? 20 : pct);
+  if (!shed_tier0) return;
   const bool severe = pct < 6;
 
   struct Victim {
@@ -841,14 +926,16 @@ void shed_under_pressure() {
       if (gp.find(".appex/") != std::string_view::npos) {
         if (is_webkit_helper(gp)) {
           if (!severe) continue;
-          tier = 1;  
+          tier = 1;
+        } else if (low_mem || is_early_shed_appex(p.path)) {
+          tier = 0;
         } else {
-          tier = 0;  
+          continue;
         }
       } else if (severe && !is_protected_daemon(p.path) &&
                gp.find(".app/") == std::string_view::npos &&
                (gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/")))
-        tier = 1;  
+        tier = 1;
       else
         continue;
       victims[n].pid = p.pid;
@@ -858,10 +945,10 @@ void shed_under_pressure() {
       ++n;
     }
   }
-  
-  
-  
-  
+
+
+
+
   constexpr int kCooldownCap = 512;
   constexpr int64_t kCooldownNs = 20000000000LL;
   static struct {
@@ -902,7 +989,7 @@ void shed_under_pressure() {
   }
 }
 
-}  
+}
 
 
 
@@ -953,9 +1040,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     if (attr) memcpy(&psa_flags, reinterpret_cast<void*>(attr), 2);
     if (!(psa_flags & 0x40)) return trap::Sys::fail(d::EPERM_);
   }
-  char hpath[path::kMax];
+  char hpath[path::kMax], canonical[path::kMax];
   const char* gpath = reinterpret_cast<const char*>(a[1]);
-  if (int e = path::resolve(gpath, true, hpath)) return trap::Sys::fail(e);
+  if (int e = path::resolve(gpath, true, hpath, canonical)) return trap::Sys::fail(e);
   if (access(hpath, X_OK) != 0) return trap::Sys::fail(d::err(errno));
 
   short flags = 0;
@@ -974,7 +1061,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     fa = desc[3];
     pa = desc[5];
     if (desc[8] >= 48 && desc[9] && vm::range_in_guest(desc[9], 48)) {
-      
+
       const uint8_t* ci = reinterpret_cast<const uint8_t*>(desc[9]);
       memcpy(&spawn_coal[0], ci, 8);
       memcpy(&spawn_coal[1], ci + 24, 8);
@@ -1051,8 +1138,24 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     }
   }
   char** argv = copy_strings(a[3]);
+
+
+  bool spawn_has_chdir = false;
+  if (fa && gpath[0] != '/') {
+    int count = 0;
+    memcpy(&count, reinterpret_cast<uint8_t*>(fa) + 4, 4);
+    for (int i = 0; i < count && i < 256; ++i) {
+      int type = 0;
+      memcpy(&type, reinterpret_cast<uint8_t*>(fa) + 8 + i * 1040, 4);
+      if (type == 5 || type == 6) {
+        spawn_has_chdir = true;
+        break;
+      }
+    }
+  }
+  const char* spawn_path = spawn_has_chdir ? gpath : canonical;
   const char* added[18];
-  const int nadded = guest_env(gpath, added);
+  const int nadded = guest_env(spawn_path, added);
   char** envp = copy_strings(a[4], added, nadded);
   if (!spawn_container[0] && envp) {
     auto is_container_home = [](const char* v) {
@@ -1121,8 +1224,8 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     shm::wake_all(&g->events);
     p.task = slot;
     p.suspend_count = (flags & 0x80) ? 1 : 0;
-    snprintf(p.path, sizeof p.path, "%s", gpath);
-    set_comm(p, gpath);
+    snprintf(p.path, sizeof p.path, "%s", spawn_path);
+    set_comm(p, spawn_path);
   }
 
   if (pa) {
@@ -1259,7 +1362,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
           break;
         }
         case 3: { int fl = fcntl(fd, F_GETFD); if (fl >= 0) fcntl(fd, F_SETFD, fl & ~FD_CLOEXEC); break; }
-        case 5:  
+        case 5:
           if (path::chdir(reinterpret_cast<const char*>(act + 8)) == 0) set_cwd(path::process_cwd());
           break;
         default: ILOG(kMissing, "posix_spawn file action %d", type); break;
@@ -1321,7 +1424,7 @@ trap::Sys fork() {
     p.task = slot;
     snprintf(p.path, sizeof p.path, "%s", self().path);
     p.dyld = self().dyld;
-    p.image = self().image;  
+    p.image = self().image;
     memcpy(p.comm, self().comm, sizeof p.comm);
     self().forks++;
     shm::wake_all(&g->events);
@@ -1360,21 +1463,20 @@ trap::Sys fork() {
     th->thread_port = ipc::kobject_port(mig::Kobj::kThread, 0);
     th->reply_port = 0;
     guest_signals_on_fork(th);
+    __atomic_store_n(&th->thread_port_key, ipc::kobject_key(th->thread_port, mig::Kobj::kThread), __ATOMIC_RELEASE);
   }
   trap::necp_reset(trap::NecpReset::Fork);
   return trap::Sys::ok(static_cast<uint64_t>(pid), 1);
 }
 
 trap::Sys execve(trap::Ctx& c, const uint64_t* a) {
-  char hpath[path::kMax];
+  char hpath[path::kMax], canonical[path::kMax];
   const char* gpath = reinterpret_cast<const char*>(a[0]);
-  if (int e = path::resolve(gpath, true, hpath)) return trap::Sys::fail(e);
+  if (int e = path::resolve(gpath, true, hpath, canonical)) return trap::Sys::fail(e);
   if (access(hpath, X_OK) != 0) return trap::Sys::fail(d::err(errno));
-  char path_copy[1024];
-  snprintf(path_copy, sizeof path_copy, "%s", gpath);
   char** argv = copy_strings(a[1]);
   const char* added[18];
-  const int nadded = guest_env(gpath, added);
+  const int nadded = guest_env(canonical, added);
   char** envp = copy_strings(a[2], added, nadded);
   stay_if_ending();
   threads::kill_others();
@@ -1386,7 +1488,7 @@ trap::Sys execve(trap::Ctx& c, const uint64_t* a) {
   trap::reset_sync_after_fork();
   note_exec();
   trap::necp_reset(trap::NecpReset::Exec);
-  exec_image(path_copy, argv, envp);
+  exec_image(canonical, argv, envp);
 }
 
 static thread_local int32_t t_assumed_by;
@@ -1416,11 +1518,11 @@ void set_sandboxed() { self().sandboxed = true; }
 bool sandboxed(int32_t pid) {
   shm::Hold h(g->lock);
   Proc* p = by_pid(pid);
-  
-  
-  
-  
-  
+
+
+
+
+
   if (p && identity::phone() && !strcmp(self().path, "/usr/libexec/lsd") &&
       !strcmp(p->path, "/usr/libexec/locationd"))
     return false;
@@ -1521,11 +1623,11 @@ int filter_pids(int type, uint32_t arg, int32_t (&out)[kMaxProcs]) {
     if (!p.used || p.exited || p.host_pid <= 0) continue;
     bool ok = false;
     switch (type) {
-      case 1: ok = true; break;                                  
-      case 2: ok = static_cast<uint32_t>(p.pgid) == arg; break;  
-      case 4: ok = p.cred.euid == arg; break;                    
-      case 5: ok = p.cred.ruid == arg; break;                    
-      case 6: ok = static_cast<uint32_t>(p.ppid) == arg; break;  
+      case 1: ok = true; break;
+      case 2: ok = static_cast<uint32_t>(p.pgid) == arg; break;
+      case 4: ok = p.cred.euid == arg; break;
+      case 5: ok = p.cred.ruid == arg; break;
+      case 6: ok = static_cast<uint32_t>(p.ppid) == arg; break;
       default: ok = (p.pid == self().pid); break;
     }
     if (ok) out[n++] = p.pid;
@@ -1929,6 +2031,40 @@ trap::Sys wait4(trap::Ctx& c, const uint64_t* a) {
   }
 }
 
+
+
+
+
+int terminate_process(int32_t gpid) {
+  pid_t hpid;
+  {
+    shm::Hold h(g->lock);
+    Proc* p = by_pid(gpid);
+    if (!p || p->exited || p->host_pid <= 0) return d::ESRCH_;
+    hpid = p->host_pid;
+  }
+  if (::kill(hpid, SIGKILL) != 0) return d::err(errno);
+
+
+
+  for (int i = 0; i < 50; ++i) {
+    char path[40], buf[128];
+    snprintf(path, sizeof path, "/proc/%d/stat", hpid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) break;
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) break;
+    buf[n] = 0;
+    const char* paren = strrchr(buf, ')');
+    if (paren && (paren[2] == 'Z' || paren[2] == 'X')) break;
+    usleep(2000);
+  }
+  shm::wake_all(&g->events);
+  return 0;
+}
+
+
 trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
   int32_t gpid = static_cast<int32_t>(a[0]);
   int sig = darwin_signal_to_linux(static_cast<int>(a[1]));
@@ -2032,7 +2168,7 @@ bool is_image_fd(int fd) { return fd >= 0 && fd == g_image_fd; }
 bool update_dyld_info(uint64_t addr, uint64_t size) {
   shm::Hold h(g->lock);
   DyldInfo& info = self().dyld;
-  
+
   if (info.finalized) return false;
   info = {addr, size, info.addr != 0 && addr != 0};
   return true;

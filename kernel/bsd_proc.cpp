@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
 #include <dirent.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -43,7 +44,7 @@ const char* exe_name(const char* path) {
 
 time_t g_start = time(nullptr);
 
-}  
+}
 
 
 
@@ -94,6 +95,20 @@ bool can_inspect(int32_t target, int32_t caller) {
   return proc::cred_of_pid(target, &tc) && tc.euid == proc::cred().euid;
 }
 
+
+
+
+bool can_signal(int32_t target, int32_t caller) {
+  if (target == caller) return true;
+  if (target == 1) return false;
+  const proc::Cred cc = proc::cred();
+  if (cc.euid == 0) return true;
+  proc::Cred tc{};
+  return proc::cred_of_pid(target, &tc) &&
+         (cc.ruid == tc.ruid || cc.ruid == tc.svuid ||
+          cc.euid == tc.ruid || cc.euid == tc.svuid);
+}
+
 void fill_vinfo_stat(uint8_t* dst, const struct stat& st) {
   uint32_t dev = static_cast<uint32_t>(st.st_dev);
   uint16_t mode = static_cast<uint16_t>(st.st_mode);
@@ -138,11 +153,11 @@ int vnode_type_of(mode_t m) {
 }
 
 uint32_t fd_type_of(const struct stat& st) {
-  if (S_ISSOCK(st.st_mode)) return 2;  
-  if (S_ISFIFO(st.st_mode)) return 6;  
+  if (S_ISSOCK(st.st_mode)) return 2;
+  if (S_ISFIFO(st.st_mode)) return 6;
   if (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode) || S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode))
-    return 1;  
-  return 5;    
+    return 1;
+  return 5;
 }
 
 bool host_to_guest_path(const char* hpath, char* out, size_t cap) {
@@ -166,7 +181,7 @@ bool is_hidden_fd(int32_t target, int32_t caller, int fd, int self_dir_fd = -1) 
   return fd >= fileport::kPrivate;
 }
 
-}  
+}
 
 
 
@@ -192,7 +207,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
   const int32_t caller = proc::self_pid();
   int self = caller;
   int32_t target_ppid = 0;
-  char target_path[512] = {};
+  char target_path[path::kMax] = {};
   if (call == 2) {
     int32_t t = pid ? pid : self;
     if (!proc::path_of(t, target_path, sizeof target_path)) return Sys::fail(d::ESRCH_);
@@ -201,10 +216,10 @@ Sys proc_info(Ctx&, const uint64_t* a) {
     pid = t;
   }
   switch (call) {
-    case 1: {  
+    case 1: {
       int32_t bufsize = static_cast<int32_t>(cap);
-      
-      
+
+
       if ((!identity::ios() || proc::cred().euid == 0) &&
           (pid == 1 || pid == 2 || pid == 4 || pid == 5 || pid == 6)) {
         int32_t pids[proc::kMaxProcs];
@@ -247,12 +262,12 @@ Sys proc_info(Ctx&, const uint64_t* a) {
         proc::Memory m{};
         if (proc::memory(hp, m)) {
           uint32_t csw = static_cast<uint32_t>(m.csw);
-          memcpy(task + 80, &csw, 4);  
+          memcpy(task + 80, &csw, 4);
         }
         memcpy(b, task, sizeof task);
       };
       switch (flavor) {
-        case 1: {  
+        case 1: {
           int hp = proc::host_pid_of(pid);
           if (hp <= 0) return Sys::fail(d::ESRCH_);
           if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
@@ -283,7 +298,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           if (fit && !idroid::trap::copy_out(buf, fds.data(), fit)) return Sys::fail(d::EFAULT_);
           return Sys::ok(fit);
         }
-        case 2: {  
+        case 2: {
           if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
           uint8_t b[136 + 96] = {};
           bsdinfo(b);
@@ -333,15 +348,15 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           memcpy(b + 32, &idv, 4);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 4: {  
+        case 4: {
           if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
           uint8_t b[96] = {};
           taskinfo(b);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 8: case 22: case 23: {  
-          
-          
+        case 8: case 22: case 23: {
+
+
           int hp = proc::host_pid_of(pid);
           if (hp <= 0) return Sys::fail(d::ESRCH_);
           if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
@@ -388,9 +403,9 @@ Sys proc_info(Ctx&, const uint64_t* a) {
             memcpy(b + 8, &inh, 4);
             memcpy(b + 12, &flags, 4);
             memcpy(b + 16, &off, 8);
-            memcpy(b + 60, &share_mode, 4);  
-            memcpy(b + 80, &lo, 8);          
-            memcpy(b + 88, &sz, 8);          
+            memcpy(b + 60, &share_mode, 4);
+            memcpy(b + 80, &lo, 8);
+            memcpy(b + 88, &sz, 8);
             if (fpath[0]) {
               if (have_stat) {
                 fill_vinfo_stat(b + 96, st);
@@ -406,7 +421,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           if (!found) return Sys::fail(d::EINVAL_);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 9: {  
+        case 9: {
           int hp = proc::host_pid_of(pid);
           if (hp <= 0) return Sys::fail(d::ESRCH_);
           if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
@@ -433,11 +448,11 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           fill_stat(b + 1176, path::root());
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 30: {  
+        case 30: {
           uint32_t platform = loader::g_platform;
           return copy_out(buf, cap, &platform, 4);
         }
-        case 20: {  
+        case 20: {
           uint64_t ids[2] = {1, 2};
           proc::coalition_of_pid(pid, ids);
           uint64_t b[5] = {ids[0], ids[1], 0, 0, 0};
@@ -449,7 +464,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           return Sys::fail(d::ENOTSUP_);
       }
     }
-    case 3: {  
+    case 3: {
       int32_t t = pid ? pid : caller;
       int hp = proc::host_pid_of(t);
       if (hp <= 0) return Sys::fail(d::ESRCH_);
@@ -462,7 +477,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       struct stat st{};
       if (stat(fpath, &st) != 0) return Sys::fail(d::EBADF_);
       uint32_t actual_type = fd_type_of(st);
-      if (flavor == 1 || flavor == 2) {  
+      if (flavor == 1 || flavor == 2) {
         if (actual_type != 1) return Sys::fail(d::EBADF_);
         uint8_t b[24 + 152 + 1024] = {};
         memcpy(b + 16, &actual_type, 4);
@@ -480,16 +495,16 @@ Sys proc_info(Ctx&, const uint64_t* a) {
         size_t sz = flavor == 1 ? (24 + 152) : (24 + 152 + 1024);
         return copy_out(buf, cap, b, sz);
       }
-      if (flavor == 3) {  
+      if (flavor == 3) {
         if (!S_ISSOCK(st.st_mode)) return Sys::fail(d::ENOTSOCK_);
         uint8_t b[24 + 768] = {};
         uint32_t ftype = 2;
         memcpy(b + 16, &ftype, 4);
         fill_vinfo_stat(b + 24, st);
         uint64_t handle = static_cast<uint64_t>(st.st_ino);
-        memcpy(b + 24 + 136, &handle, 8);  
-        int family = 0;                    
-        int stype = 0, proto = 0, kind = 0;  
+        memcpy(b + 24 + 136, &handle, 8);
+        int family = 0;
+        int stype = 0, proto = 0, kind = 0;
         if (t == caller) {
           int hdom = 0;
           socklen_t slen = sizeof hdom;
@@ -502,15 +517,15 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &slen) != 0) stype = 0;
           slen = sizeof proto;
           if (getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &proto, &slen) != 0) proto = 0;
-          if (kind == 1 && stype == SOCK_STREAM) kind = 2;  
+          if (kind == 1 && stype == SOCK_STREAM) kind = 2;
         }
-        memcpy(b + 24 + 152, &stype, 4);   
-        memcpy(b + 24 + 156, &proto, 4);   
-        memcpy(b + 24 + 160, &family, 4);  
-        memcpy(b + 24 + 232, &kind, 4);    
+        memcpy(b + 24 + 152, &stype, 4);
+        memcpy(b + 24 + 156, &proto, 4);
+        memcpy(b + 24 + 160, &family, 4);
+        memcpy(b + 24 + 232, &kind, 4);
         return copy_out(buf, cap, b, sizeof b);
       }
-      if (flavor == 6) {  
+      if (flavor == 6) {
         if (!S_ISFIFO(st.st_mode)) return Sys::fail(d::EBADF_);
         uint8_t b[24 + 160] = {};
         uint32_t ftype = 6;
@@ -520,7 +535,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
         memcpy(b + 24 + 136, &handle, 8);
         return copy_out(buf, cap, b, sizeof b);
       }
-      if (flavor == 7) {  
+      if (flavor == 7) {
         if (actual_type != 5) return Sys::fail(d::EBADF_);
         uint8_t b[24 + 144] = {};
         uint32_t ftype = 5;
@@ -530,7 +545,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       }
       return Sys::fail(d::ENOTSUP_);
     }
-    case 9: {  
+    case 9: {
       static const uint32_t kSizes[7] = {96, 144, 160, 248, 296, 304, 464};
       if (flavor < 0 || flavor > 6) return Sys::fail(d::EINVAL_);
       if (pid <= 0) return Sys::fail(d::ESRCH_);
@@ -540,15 +555,15 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       uint64_t usage[58] = {};
       uint8_t task[96] = {};
       task_counters(hp, task, false);
-      memcpy(usage + 2, task + 16, 16);  
-      memcpy(usage + 6, task + 56, 4);   
+      memcpy(usage + 2, task + 16, 16);
+      memcpy(usage + 6, task + 56, 4);
       proc::Memory m{};
       if (proc::memory(hp, m)) {
         usage[7] = m.locked;
         usage[8] = m.resident;
         usage[9] = m.footprint();
       }
-      usage[10] = proc::start_abstime_of(pid);  
+      usage[10] = proc::start_abstime_of(pid);
       if (flavor >= 2) {
         auto io = proc::disk_io(hp);
         usage[18] = io.read;
@@ -557,17 +572,17 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           uint64_t u = 0, s = 0;
           memcpy(&u, task + 16, 8);
           memcpy(&s, task + 24, 8);
-          usage[20] = u + s;  
+          usage[20] = u + s;
           if (flavor >= 4) {
-            usage[29] = io.written;    
-            usage[30] = m.peak;        
-            usage[33] = (u + s) * 40;  
+            usage[29] = io.written;
+            usage[30] = m.peak;
+            usage[33] = (u + s) * 40;
           }
         }
       }
       return idroid::trap::copy_out(buf, usage, kSizes[flavor]) ? Sys::ok() : Sys::fail(d::EFAULT_);
     }
-    case 0xb: {  
+    case 0xb: {
       const uint32_t euid = proc::cred().euid;
       if (identity::ios() && euid != 0) return Sys::fail(d::EPERM_);
       int coal_type = (pid == 1) ? -1 : (pid == 2 ? flavor : -2);
@@ -583,12 +598,25 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       if (fit && !idroid::trap::copy_out(buf, entries, fit)) return Sys::fail(d::EFAULT_);
       return Sys::ok(fit);
     }
-    case 5:   
-    case 8:   
-    case 0xe: 
+    case 7: {
+
+
+
+      if (pid <= 0) return Sys::fail(d::EINVAL_);
+      if (pid == caller) return Sys::fail(d::EPERM_);
+
+      if (proc::host_pid_of(pid) <= 0) return Sys::fail(d::ESRCH_);
+      if (!can_signal(pid, caller)) return Sys::fail(d::EPERM_);
+      int error = proc::terminate_process(pid);
+      if (error) return Sys::fail(error);
+      return Sys::ok(SIGKILL);
+    }
+    case 5:
+    case 8:
+    case 0xe:
       return Sys::ok();
-    case 0xf:  
-      
+    case 0xf:
+
       if (pid != self || !proc::update_dyld_info(buf, static_cast<uint32_t>(cap)))
         return Sys::fail(d::EINVAL_);
       return Sys::ok();

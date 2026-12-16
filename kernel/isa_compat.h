@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 
@@ -9,6 +9,13 @@
 namespace idroid::isa_compat {
 
 void init();
+bool emulates_address_pac();
+
+
+bool emulates_generic_pac();
+const uint64_t* generic_key();
+void set_pacga_stubs(bool on);
+bool pacga_stubs();
 bool emulate(ucontext_t* uc);
 
 void note_image(uint64_t header, uint64_t len);

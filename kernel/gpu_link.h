@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstdint>
@@ -27,8 +27,32 @@ enum Op : uint32_t {
   kSurfaceRam = 12,
   kSurfaceLock = 13,
   kSurfaceGone = 14,
-  kScalerSurfaceLock = 15,
+
+
+
+
+  kSwap = 15,
+  kScalerSurfaceLock = 16,
 };
+
+enum class SwapResult : uint64_t {
+  Separate,
+  WaitFailed,
+  Panel,
+  Held,
+  Copied,
+  Released,
+};
+
+
+template <class Wait, class Present, class Signal>
+SwapResult run_swap(Wait wait, Present present, Signal signal) {
+  if (!wait()) return SwapResult::WaitFailed;
+  uint64_t copied = 0;
+  if (!present(&copied)) return SwapResult::Panel;
+  if (!copied) return SwapResult::Held;
+  return signal() ? SwapResult::Released : SwapResult::Copied;
+}
 
 struct Request {
   uint32_t magic;

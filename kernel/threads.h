@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -20,7 +20,7 @@ struct Registration {
   uint64_t thread_start, wqthread, pthread_size;
   uint64_t dispatchqueue_offset;
   uint32_t tsd_offset;
-  uint32_t mach_thread_self_offset;  
+  uint32_t mach_thread_self_offset;
 };
 extern Registration g_reg;
 
@@ -56,4 +56,4 @@ void kevent_request(bool manager);
 
 void workloop_request(uint64_t id, int32_t qos);
 
-}  
+}

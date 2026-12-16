@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "wifi.h"
 
@@ -642,16 +642,10 @@ Sys handle_set_a80211(const A80211Req& req) {
       }
       return Sys::ok();
     }
-    case 19: {
-      if (g_shared) {
-        {
-          shm::Hold hold(g_shared->lock);
-          push_80211_event_locked(kEvtPowerChanged);
-        }
-        shm::futex_wake_all(&g_shared->event_seq);
-      }
+    case 19:
+
+
       return Sys::ok();
-    }
     case 20: {
       Report r{};
       current(&r);

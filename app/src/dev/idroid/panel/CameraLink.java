@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -40,6 +40,8 @@ import org.json.JSONException;
 
 final class CameraLink implements Closeable {
     static final String ENABLED = "iphone_camera_enabled";
+    static final String HAS_WIDE = "camera_has_ultra_wide";
+    static final String PREFER_WIDE = "iphone_prefer_ultra_wide";
     static final int REQUEST = 71;
     private final Activity activity;
     private final HandlerThread thread = new HandlerThread("camera-frames");
@@ -51,8 +53,9 @@ final class CameraLink implements Closeable {
         final boolean front;
         final boolean wide;
         int pendingPreviewShots;
-        
-        
+        boolean asked;
+
+
         Size sentPreview, sentStill;
         Client(LocalSocket socket, boolean front, boolean wide) {
             this.socket = socket;
@@ -67,17 +70,18 @@ final class CameraLink implements Closeable {
     private volatile Client current;
     private volatile boolean closed;
     private volatile boolean paused;
-    
+    private boolean requestingPermission;
+
     private volatile boolean lost;
     private Client activeClient;
-    
+
     private int generation;
-    
+
     private volatile int retries, errors;
     private static final int LIMIT = 5;
     private final Runnable retry = this::recover;
     private final CameraManager.AvailabilityCallback availability = new CameraManager.AvailabilityCallback() {
-        
+
         @Override public void onCameraAvailable(String id) { recover(); }
         @Override public void onCameraAccessPrioritiesChanged() { recover(); }
     };
@@ -92,7 +96,7 @@ final class CameraLink implements Closeable {
 
     CameraLink(Activity activity) throws IOException {
         this.activity = activity;
-        path = new File(Kernel.home(activity), "camera.sock");  
+        path = new File(Kernel.home(activity), "camera.sock");
         path.delete();
         bound = new LocalSocket(LocalSocket.SOCKET_STREAM);
         bound.bind(new LocalSocketAddress(path.toString(), LocalSocketAddress.Namespace.FILESYSTEM));
@@ -137,17 +141,12 @@ final class CameraLink implements Closeable {
                 current = client;
             }
             if (previous != null) {
-                
+
                 handler.post(() -> releaseCameraIf(previous));
                 disconnect(previous.socket);
             }
             Client active = client;
-            activity.runOnUiThread(() -> {
-                if (closed || current != active) return;
-                if (activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
-                    handler.post(() -> open(active));
-                else activity.requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST);
-            });
+            activity.runOnUiThread(() -> startWhenAllowed(active));
             while (socket.getInputStream().read() == 1)
                 handler.post(() -> captureStill(active));
         } catch (IOException e) {
@@ -166,15 +165,33 @@ final class CameraLink implements Closeable {
         }
     }
 
+    private void startWhenAllowed(Client client) {
+        if (closed || paused || current != client || requestingPermission) return;
+        if (granted()) handler.post(() -> open(client));
+        else if (!client.asked) {
+            client.asked = requestingPermission = true;
+            activity.requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST);
+        }
+    }
+
+    private boolean granted() {
+        return activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
     void permissionResult(boolean allowed) {
+        requestingPermission = false;
         Client client = current;
-        if (client == null) return;
+        if (closed || client == null) return;
+        client.asked = true;
         if (allowed) handler.post(() -> open(client));
-        else disconnect(client.socket);
+
+
+        else if (!paused) android.widget.Toast.makeText(activity, R.string.camera_permission_off,
+                android.widget.Toast.LENGTH_LONG).show();
     }
 
     private void open(Client client) {
-        if (closed || paused || current != client) return;
+        if (closed || paused || current != client || !granted()) return;
         releaseCamera();
         lost = false;
         handler.removeCallbacks(retry);
@@ -189,7 +206,12 @@ final class CameraLink implements Closeable {
                 if (!Integer.valueOf(facing).equals(info.get(CameraCharacteristics.LENS_FACING))) continue;
                 Size[] sizes = yuvSizes(info);
                 if (sizes == null || stillSize(activity, info, sizes) == null) continue;
-                Float zoom = client.wide ? widestZoom(info) : null;
+
+
+
+                boolean preferWide = !client.front && Device.current(activity) == Device.PHONE
+                        && activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(PREFER_WIDE, false);
+                Float zoom = client.wide || preferWide ? widestZoom(info) : null;
                 if (client.wide && zoom == null) continue;
                 Integer mount = info.get(CameraCharacteristics.SENSOR_ORIENTATION);
                 int degrees = mount == null ? 0 : (mount + 270) % 360;
@@ -213,7 +235,7 @@ final class CameraLink implements Closeable {
                         if (camera == device) releaseCamera();
                         else device.close();
                         Log.w("iDroidCamera", "Android took the camera away");
-                        lose();  
+                        lose();
                     }
                     @Override public void onError(CameraDevice device, int error) {
                         if (opened != generation) { device.close(); return; }
@@ -228,7 +250,7 @@ final class CameraLink implements Closeable {
             }
         } catch (CameraAccessException | SecurityException e) {
             Log.w("iDroidCamera", "Cannot open requested camera", e);
-            if (e instanceof CameraAccessException) {  
+            if (e instanceof CameraAccessException) {
                 lose();
                 return;
             }
@@ -423,7 +445,7 @@ final class CameraLink implements Closeable {
     private void startPreview(Client client, Size[] sizes, CameraCharacteristics info) {
         try {
             OutputStream out = client.socket.getOutputStream();
-            
+
             Size still = client.sentStill != null ? client.sentStill : stillSize(activity, info, sizes);
             Size preview = client.sentPreview != null ? client.sentPreview : previewSize(activity, sizes);
             if (preview == null) preview = still;
@@ -434,7 +456,7 @@ final class CameraLink implements Closeable {
             catch (IllegalArgumentException e) { retryPreviewOnly(client); }
         } catch (IOException | CameraAccessException | IllegalStateException | IllegalArgumentException e) {
             Log.w("iDroidCamera", "Preview configuration failed", e);
-            
+
             if (e instanceof CameraAccessException || e instanceof IllegalStateException) lose();
             else disconnect(client.socket);
         }
@@ -465,7 +487,8 @@ final class CameraLink implements Closeable {
                         client.sentStill = new Size(still.getWidth(), still.getHeight());
                     }
                     Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + reader.getWidth() + "x" +
-                          reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation);
+                          reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation
+                          + (zoomRatio == null ? "" : " zoom " + zoomRatio));
                     configured.setRepeatingRequest(preview, null, handler);
                 } catch (CameraAccessException | IllegalStateException e) { lose(); }
                 catch (IOException e) { disconnect(client.socket); }
@@ -479,7 +502,7 @@ final class CameraLink implements Closeable {
     }
 
     private void retryPreviewOnly(Client client) throws CameraAccessException {
-        
+
         if (stillReader == null || (client.sentStill != null && !client.sentStill.equals(client.sentPreview))) {
             disconnect(client.socket);
             return;
@@ -550,7 +573,7 @@ final class CameraLink implements Closeable {
         } catch (CameraAccessException | IllegalStateException e) { lose(); }
     }
 
-    
+
 
     private void lose() {
         lost = true;
@@ -581,7 +604,7 @@ final class CameraLink implements Closeable {
         try { peer.shutdownOutput(); } catch (IOException ignored) {}
     }
 
-    
+
 
     void pause() {
         paused = true;
@@ -596,7 +619,7 @@ final class CameraLink implements Closeable {
         retries = errors = 0;
         Client client = current;
         Log.i("iDroidCamera", "resumed, " + (client != null ? "iOS connected" : "no stream"));
-        if (client != null) handler.post(() -> open(client));
+        if (client != null) startWhenAllowed(client);
     }
 
     private void releaseNow() {

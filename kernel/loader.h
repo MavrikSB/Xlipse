@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstdint>
@@ -25,10 +25,18 @@ const char* shared_cache_dir();
 void map_shared_cache(const char* guest_dir);
 void reset_and_map_shared_cache(const char* guest_dir);
 
+
+
+
+void patch_pacga(uint64_t site, uint32_t insn);
+
+
+bool is_pacga_branch(uint64_t site, uint32_t insn);
+
 struct Image {
-  uint64_t mh = 0;  
-  uint64_t entry = 0;  
-  uint64_t all_image_info_addr = 0;  
+  uint64_t mh = 0;
+  uint64_t entry = 0;
+  uint64_t all_image_info_addr = 0;
   uint64_t all_image_info_size = 0;
   uint64_t dev = 0, ino = 0;
   uint32_t platform = 2;

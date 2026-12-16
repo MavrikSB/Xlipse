@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "vm.h"
 
@@ -35,11 +35,11 @@ ReclaimRing g_reclaim;
 std::atomic_flag g_reclaim_lock = ATOMIC_FLAG_INIT;
 
 constexpr uint64_t kMaxPages = (kGuestHiMax - kGuestLo) / kPage;
-uint64_t g_bits[kMaxPages / 64];  
+uint64_t g_bits[kMaxPages / 64];
 std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
-uint64_t g_alloc_cur = 0;  
-uint64_t g_heap_cur = 0;   
-std::atomic<uint64_t> g_used_pages{0};  
+uint64_t g_alloc_cur = 0;
+uint64_t g_heap_cur = 0;
+std::atomic<uint64_t> g_used_pages{0};
 
 constexpr int kMaxRoRanges = 256;
 Range g_ro_ranges[kMaxRoRanges];
@@ -178,7 +178,7 @@ void clear_outside_nesting(uint64_t lo, uint64_t hi) {
   }
 }
 
-}  
+}
 
 void reserve_all() {
   if (identity::mac()) g_guest_hi = kGuestHiMac;
@@ -187,7 +187,7 @@ void reserve_all() {
   if (r != reinterpret_cast<void*>(kGuestLo))
     fatal("cannot reserve the guest range %#llx..%#llx: %s", (unsigned long long)kGuestLo,
           (unsigned long long)g_guest_hi, strerror(errno));
-  
+
   set_range((kNestingStart - kGuestLo) / kPage, (kNestingEnd - kNestingStart) / kPage, true);
   memobj::bump_maps_gen();
 }
@@ -196,7 +196,7 @@ void reset() {
   memobj::reset_local();
   mmap(reinterpret_cast<void*>(kGuestLo), g_guest_hi - kGuestLo, PROT_NONE,
        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-  
+
   clear_outside_nesting(kGuestLo, g_guest_hi);
   set_range((kNestingStart - kGuestLo) / kPage, (kNestingEnd - kNestingStart) / kPage, true);
   g_alloc_cur = 0;
@@ -321,8 +321,8 @@ uint64_t allocate(uint64_t len, uint64_t hint, uint64_t align) {
   uint64_t h = hint < kGuestLo ? 0 : (round_down(hint) - kGuestLo) / kPage;
   if (h > top) h = top;
   uint64_t* cur = hint == kAllocHint ? &g_alloc_cur : (hint == kHeapRangeLo ? &g_heap_cur : nullptr);
-  
-  
+
+
   uint64_t pref_hi = hint == kAllocHint ? (kDefaultRangeEnd - kGuestLo) / kPage
                    : (hint == kHeapRangeLo ? (kHeapRangeHi - kGuestLo) / kPage : top);
   uint64_t r = UINT64_MAX;
@@ -335,11 +335,11 @@ uint64_t allocate(uint64_t len, uint64_t hint, uint64_t align) {
   } else {
     r = search(h, pref_hi);
   }
-  
-  
-  
-  
-  
+
+
+
+
+
   if (r == UINT64_MAX && hint == kAllocHint && h) {
     uint64_t lo_hi = h + n < pref_hi ? h + n : pref_hi;
     r = search(0, lo_hi);
@@ -376,7 +376,7 @@ bool is_heap_tag(uint32_t tag) {
 }
 
 int map_anon(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, int prot) {
-  if (size == 0 || size > UINT64_MAX - (kPage - 1)) return 4;  
+  if (size == 0 || size > UINT64_MAX - (kPage - 1)) return 4;
   uint64_t len = round_up(size);
   if (!len) return 4;
   uint64_t addr = *addr_io;
@@ -386,23 +386,23 @@ int map_anon(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, in
     const uint64_t eff_mask = mask & addr_bits;
     if (eff_mask >= kPage) {
       align = 1ull << (64 - __builtin_clzll(eff_mask));
-      if (align >= g_guest_hi) return 3;  
+      if (align >= g_guest_hi) return 3;
     }
   }
-  if (flags & 1) {  
+  if (flags & 1) {
     bool heap = is_heap_tag(flags >> 24);
     uint64_t lo = heap ? kHeapRangeLo : kGuestLo, hi = heap ? kHeapRangeHi : kDefaultRangeEnd;
     uint64_t hint = (addr >= lo && addr < hi) ? addr : (heap ? kHeapRangeLo : kAllocHint);
     addr = allocate(len, hint, align);
-    if (addr && (addr < lo || addr + len > hi)) {  
+    if (addr && (addr < lo || addr + len > hi)) {
       mark(addr, len, false);
       addr = 0;
     }
-    if (!addr) return 3;  
+    if (!addr) return 3;
   } else if (addr < kGuestLo || (addr & (kPage - 1))) {
-    return 1;  
+    return 1;
   } else if (!range_in_guest(addr, len)) {
-    return 3;  
+    return 3;
   } else if (!(flags & 0x4000) && !is_free(addr, len)) {
     return 3;
   }
@@ -441,7 +441,7 @@ bool promote_private_exec_anon(void* at, uint64_t addr, uint64_t len, int target
   return true;
 }
 
-}  
+}
 
 int protect(uint64_t a, uint64_t size, int prot) {
   if (size == 0) return 0;
@@ -464,14 +464,14 @@ int protect(uint64_t a, uint64_t size, int prot) {
   } bump;
   void* at = reinterpret_cast<void*>(addr);
   if (was_exec_ro) {
-    
-    
+
+
     int rwx = prot | PROT_EXEC;
     if (mprotect(at, len, rwx) == 0 || promote_private_exec_anon(at, addr, len, rwx)) return 0;
   }
   if (mprotect(at, len, prot) == 0) return 0;
-  
-  
+
+
   if (errno == EACCES && (prot & PROT_EXEC) && have_private_reg && len <= (16ull << 20)) {
     if (cur_reg.prot & PROT_READ) {
       if (promote_private_exec_anon(at, addr, len, prot)) return 0;
@@ -480,7 +480,7 @@ int protect(uint64_t a, uint64_t size, int prot) {
       mprotect(at, len, cur_reg.prot);
     }
   }
-  return 2;  
+  return 2;
 }
 
 int deallocate(uint64_t a, uint64_t size) {
@@ -492,10 +492,10 @@ int deallocate(uint64_t a, uint64_t size) {
   return 0;
 }
 
-bool write_code(uint64_t addr, const void* bytes, size_t n) {
+bool write_code(uint64_t addr, const void* bytes, size_t n, bool cache_kept) {
   uint64_t page = round_down(addr), len = round_up(addr + n) - page;
   memobj::prepare_write(page, len);
-  note_ro_cache_write(page, len);
+  if (!cache_kept) note_ro_cache_write(page, len);
   void* at = reinterpret_cast<void*>(page);
   if (mprotect(at, len, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
     memcpy(reinterpret_cast<void*>(addr), bytes, n);
@@ -522,9 +522,9 @@ namespace {
 
 
 
-std::mutex g_share_lock;  
+std::mutex g_share_lock;
 std::atomic<uint64_t> g_held_lo{0}, g_held_hi{0};
-std::atomic<uint32_t> g_holding{0};  
+std::atomic<uint32_t> g_holding{0};
 std::atomic<int64_t> g_released_ns{0};
 
 int64_t monotonic_ns() {
@@ -670,7 +670,7 @@ bool copy_populated_pages(int fd, uint64_t addr, uint64_t len) {
   return true;
 }
 
-}  
+}
 
 bool make_shareable(uint64_t addr, uint64_t len, int prot) {
   memobj::prepare_write(addr, len);
@@ -689,13 +689,13 @@ bool make_shareable(uint64_t addr, uint64_t len, int prot) {
   g_held_lo = addr;
   g_held_hi = addr + len;
   g_holding = 1;
-  
-  
+
+
   mprotect(at, len, PROT_READ);
   const bool sparse_ok = (kind == ShareSource::kPrivateAnon) && copy_populated_pages(fd, addr, len);
   if (!sparse_ok &&
       !pwrite_all(fd, static_cast<const uint8_t*>(at), static_cast<size_t>(len), 0)) {
-    
+
     for (uint64_t o = 0; o < len; o += kPage)
       (void)!pwrite(fd, reinterpret_cast<void*>(addr + o), kPage, static_cast<off_t>(o));
   }
@@ -712,7 +712,7 @@ bool make_shareable(uint64_t addr, uint64_t len, int prot) {
 bool share_at(uint64_t src, uint64_t len, uint64_t dst) {
   memobj::on_unmap(dst, len);
   note_ro_cache_write(dst, len);
-  
+
   bool ok = mremap(reinterpret_cast<void*>(src), 0, len, MREMAP_MAYMOVE | MREMAP_FIXED,
                    reinterpret_cast<void*>(dst)) != MAP_FAILED;
   memobj::bump_maps_gen();
@@ -722,7 +722,7 @@ bool share_at(uint64_t src, uint64_t len, uint64_t dst) {
 bool write_held(uint64_t addr) {
   if (addr < g_held_lo.load() || addr >= g_held_hi.load()) return false;
   while (g_holding.load() == 1) shm::wait(&g_holding, 1, 100 * 1000000ll);
-  
+
   return monotonic_ns() - g_released_ns.load() < 2 * 1000000000ll;
 }
 
@@ -773,8 +773,8 @@ static_assert(sizeof(ReclaimEntry) == kReclaimEntrySize);
 
 int reclaim_flush_locked(uint32_t max_entries, uint64_t* bytes_reclaimed_out) {
   *bytes_reclaimed_out = 0;
-  if (!g_reclaim.addr || !g_reclaim.len) return 4;  
-  if (!all_used(g_reclaim.addr, g_reclaim.size)) return 1;  
+  if (!g_reclaim.addr || !g_reclaim.len) return 4;
+  if (!all_used(g_reclaim.addr, g_reclaim.size)) return 1;
   auto* base = reinterpret_cast<uint8_t*>(g_reclaim.addr);
   auto* head_p = reinterpret_cast<std::atomic<uint64_t>*>(base + kReclaimHeadOff);
   auto* busy_p = reinterpret_cast<std::atomic<uint64_t>*>(base + kReclaimBusyOff);
@@ -788,13 +788,13 @@ int reclaim_flush_locked(uint32_t max_entries, uint64_t* bytes_reclaimed_out) {
     uint64_t head = head_p->load(std::memory_order_relaxed);
     uint64_t tail = tail_p->load(std::memory_order_acquire);
     if (head >= tail) break;
-    if (tail - head > g_reclaim.len) return 4;  
+    if (tail - head > g_reclaim.len) return 4;
     uint64_t want = tail - head;
     if (want > max_entries - done) want = max_entries - done;
     if (want > 64) want = 64;
     uint64_t target = head + want;
 
-    
+
     busy_p->store(target, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_seq_cst);
     uint64_t tail2 = tail_p->load(std::memory_order_relaxed);
@@ -818,7 +818,7 @@ int reclaim_flush_locked(uint32_t max_entries, uint64_t* bytes_reclaimed_out) {
       slot = {};
       if (!addr || !sz) continue;
       if (!range_in_guest(addr, sz)) continue;
-      
+
       if (addr < g_reclaim.addr + g_reclaim.size && addr + sz > g_reclaim.addr) continue;
       if (addr < kNestingEnd && addr + sz > kNestingStart) continue;
       if (act == kReclaimActionFree) {
@@ -841,15 +841,15 @@ int reclaim_flush_locked(uint32_t max_entries, uint64_t* bytes_reclaimed_out) {
   return 0;
 }
 
-}  
+}
 
 int reclaim_allocate(uint32_t len, uint32_t max_len, uint64_t* addr_out,
                      uint64_t* timestamp_out) {
-  if (!len || !max_len || max_len < len) return 4;  
+  if (!len || !max_len || max_len < len) return 4;
   constexpr uint64_t kMaxCap = (kReclaimMaxBufferSize - kReclaimHeaderSize) / kReclaimEntrySize;
-  if (max_len > kMaxCap) return 3;  
+  if (max_len > kMaxCap) return 3;
   uint64_t bytes = round_up(kReclaimHeaderSize + static_cast<uint64_t>(max_len) * kReclaimEntrySize);
-  if (!bytes || bytes > kReclaimMaxBufferSize) return 3;  
+  if (!bytes || bytes > kReclaimMaxBufferSize) return 3;
   ReclaimGuard g;
   if (g_reclaim.addr) return kReclaimResourceShortage;
   uint64_t addr = 0;
@@ -873,12 +873,12 @@ int reclaim_resize(uint32_t new_len, uint64_t* bytes_reclaimed_out,
                    uint64_t* timestamp_out) {
   *bytes_reclaimed_out = 0;
   if (timestamp_out) *timestamp_out = 0;
-  if (!new_len) return 4;  
+  if (!new_len) return 4;
   ReclaimGuard g;
-  if (!g_reclaim.addr) return 16;  
-  if (new_len > g_reclaim.max_len) return 3;  
+  if (!g_reclaim.addr) return 16;
+  if (new_len > g_reclaim.max_len) return 3;
   uint64_t new_size = round_up(kReclaimHeaderSize + static_cast<uint64_t>(new_len) * kReclaimEntrySize);
-  if (!new_size || new_size > g_reclaim.size) return 3;  
+  if (!new_size || new_size > g_reclaim.size) return 3;
   int kr = reclaim_flush_locked(UINT32_MAX, bytes_reclaimed_out);
   if (kr) return kr;
   g_reclaim.len = new_len;
@@ -897,7 +897,7 @@ int reclaim_query(uint64_t* addr_out, uint64_t* size_out) {
 
 int reclaim_update_accounting(uint64_t* bytes_reclaimed_out, uint64_t* timestamp_out) {
   ReclaimGuard g;
-  if (!g_reclaim.addr) return 56;  
+  if (!g_reclaim.addr) return 56;
   *bytes_reclaimed_out = 0;
   if (timestamp_out) *timestamp_out = commpage::absolute_time();
   return 0;
@@ -905,4 +905,4 @@ int reclaim_update_accounting(uint64_t* bytes_reclaimed_out, uint64_t* timestamp
 
 void reset_reclaim_lock_after_fork() { g_reclaim_lock.clear(); }
 
-}  
+}

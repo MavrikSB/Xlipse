@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -9,6 +9,7 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 
 final class WindowBrightness {
+    static final String GUEST = "windowBrightnessGuest";
     private static final String KEY = "windowBrightness";
 
     private static final String FOLLOW = "windowBrightnessFollowSystem";
@@ -28,6 +29,12 @@ final class WindowBrightness {
 
     private static boolean followsSystem(SharedPreferences prefs) {
         return prefs.getBoolean(FOLLOW, !prefs.contains(KEY));
+    }
+
+    static void apply(Activity a, int guest) {
+        if (guest >= 0 && prefs(a).getBoolean(GUEST, false) && Device.current(a) == Device.PHONE)
+            set(a.getWindow(), guest);
+        else apply(a);
     }
 
     static void apply(Activity a) {

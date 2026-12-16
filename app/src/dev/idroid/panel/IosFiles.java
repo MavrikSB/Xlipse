@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -48,7 +48,7 @@ public final class IosFiles extends DocumentsProvider {
     static final String AUTHORITY = "dev.idroid.panel.files";
 
     private static final String FILES = "files", MOBILE = "mobile";
-    
+
     private static final String LOCAL_STORAGE = "group.com.apple.FileProvider.LocalStorage";
     private static final String METADATA = ".com.apple.mobile_container_manager.metadata.plist";
 
@@ -70,7 +70,7 @@ public final class IosFiles extends DocumentsProvider {
         return new File(d.home(c), "root/private/var/mobile");
     }
 
-    
+
     static File localStorage(Context c) {
         return localStorage(c, Device.current(c));
     }
@@ -81,7 +81,7 @@ public final class IosFiles extends DocumentsProvider {
         for (File g : groups) {
             File storage = new File(g, "File Provider Storage");
             if (!storage.isDirectory()) continue;
-            
+
             File meta = new File(g, METADATA);
             if (meta.length() <= 0 || meta.length() > 65536) continue;
             byte[] bytes = new byte[(int) meta.length()];
@@ -100,7 +100,7 @@ public final class IosFiles extends DocumentsProvider {
         return d.name().toLowerCase(Locale.ROOT) + "." + kind;
     }
 
-    
+
     private Device device(String root) {
         int dot = root.indexOf('.');
         if (dot < 0) return null;
@@ -119,7 +119,7 @@ public final class IosFiles extends DocumentsProvider {
         return null;
     }
 
-    
+
     private File file(String id) throws FileNotFoundException {
         int colon = id.indexOf(':');
         File base = colon < 0 ? null : base(id.substring(0, colon));
@@ -127,12 +127,12 @@ public final class IosFiles extends DocumentsProvider {
         return inside(base, id.substring(colon + 1), id);
     }
 
-    
+
     private static File inside(File base, String rel, String id) throws FileNotFoundException {
         return IosFileTree.inside(base, rel, id);
     }
 
-    
+
 
 
 
@@ -140,7 +140,7 @@ public final class IosFiles extends DocumentsProvider {
         c.getContentResolver().notifyChange(DocumentsContract.buildRootsUri(AUTHORITY), null, false);
     }
 
-    
+
     static String rootsState(Context c) {
         StringBuilder b = new StringBuilder();
         for (Device d : Device.listed())
@@ -180,11 +180,12 @@ public final class IosFiles extends DocumentsProvider {
     private void addRoot(MatrixCursor c, Device d, String kind, int title, int summary, File dir) {
         if (!dir.isDirectory()) return;
         String id = rootId(d, kind);
+        Context text = AppLanguage.wrap(getContext());
         MatrixCursor.RowBuilder row = c.newRow();
         row.add(Root.COLUMN_ROOT_ID, id);
         row.add(Root.COLUMN_DOCUMENT_ID, id + ":");
-        row.add(Root.COLUMN_TITLE, d.words(getContext().getString(title)).toString());
-        row.add(Root.COLUMN_SUMMARY, d.words(getContext().getString(summary)).toString());
+        row.add(Root.COLUMN_TITLE, d.words(text.getString(title)).toString());
+        row.add(Root.COLUMN_SUMMARY, d.words(text.getString(summary)).toString());
         row.add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE | Root.FLAG_LOCAL_ONLY | Root.FLAG_SUPPORTS_IS_CHILD);
         row.add(Root.COLUMN_ICON, R.mipmap.ic_launcher);
         row.add(Root.COLUMN_AVAILABLE_BYTES, dir.getUsableSpace());
@@ -204,7 +205,7 @@ public final class IosFiles extends DocumentsProvider {
     public Cursor queryChildDocuments(String parentId, String[] projection, String sortOrder)
             throws FileNotFoundException {
         MatrixCursor c = new MatrixCursor(projection != null ? projection : DOCUMENT_COLUMNS);
-        
+
         int colon = parentId.indexOf(':');
         File base = colon < 0 ? null : base(parentId.substring(0, colon));
         if (base == null) throw new FileNotFoundException("no root for " + parentId);
@@ -229,10 +230,15 @@ public final class IosFiles extends DocumentsProvider {
             flags |= Document.FLAG_SUPPORTS_DELETE | Document.FLAG_SUPPORTS_RENAME;
         MatrixCursor.RowBuilder row = c.newRow();
         row.add(Document.COLUMN_DOCUMENT_ID, id);
-        String root = root(id);
-        Device d = top ? device(root) : null;
-        row.add(Document.COLUMN_DISPLAY_NAME, top ? (d != null ? d : Device.PHONE).words(getContext().getString(
-                root.endsWith("." + FILES) ? R.string.files_root_files : R.string.files_root_mobile)).toString() : f.getName());
+        String name = f.getName();
+        if (top) {
+            String root = root(id);
+            Device d = device(root);
+            Context text = AppLanguage.wrap(getContext());
+            name = (d != null ? d : Device.PHONE).words(text.getString(
+                    root.endsWith("." + FILES) ? R.string.files_root_files : R.string.files_root_mobile)).toString();
+        }
+        row.add(Document.COLUMN_DISPLAY_NAME, name);
         row.add(Document.COLUMN_MIME_TYPE, mime(f));
         row.add(Document.COLUMN_SIZE, f.isDirectory() ? null : f.length());
         row.add(Document.COLUMN_LAST_MODIFIED, f.lastModified());
@@ -272,10 +278,10 @@ public final class IosFiles extends DocumentsProvider {
         File f = file(id);
         if (f.isDirectory()) throw new FileNotFoundException(id + " is a folder");
         int access = ParcelFileDescriptor.parseMode(mode);
-        if ((access & ParcelFileDescriptor.MODE_WRITE_ONLY) == 0)  
+        if ((access & ParcelFileDescriptor.MODE_WRITE_ONLY) == 0)
             return ParcelFileDescriptor.open(f, access);
-        
-        
+
+
         String key = identity(f);
         if (key != null) {
             synchronized (WRITERS) {
@@ -288,7 +294,7 @@ public final class IosFiles extends DocumentsProvider {
                         if (key != null) {
                             synchronized (WRITERS) {
                                 if (WRITERS.computeIfPresent(key, (k, n) -> n > 1 ? n - 1 : null) == null)
-                                    PLACEHOLDERS.remove(key);  
+                                    PLACEHOLDERS.remove(key);
                             }
                         }
                         shared(f);
@@ -304,12 +310,12 @@ public final class IosFiles extends DocumentsProvider {
         }
     }
 
-    
+
 
 
 
     private static final java.util.Map<String, Integer> WRITERS = new java.util.HashMap<>();
-    
+
     private static final java.util.Set<String> PLACEHOLDERS = new java.util.HashSet<>();
 
     private static String identity(File f) {
@@ -321,7 +327,7 @@ public final class IosFiles extends DocumentsProvider {
         }
     }
 
-    
+
     static boolean writing(File f) {
         String key = identity(f);
         synchronized (WRITERS) {
@@ -329,7 +335,7 @@ public final class IosFiles extends DocumentsProvider {
         }
     }
 
-    
+
     static boolean placeholder(File f) {
         String key = identity(f);
         synchronized (WRITERS) {
@@ -340,7 +346,7 @@ public final class IosFiles extends DocumentsProvider {
     @Override
     public AssetFileDescriptor openDocumentThumbnail(String id, Point size, CancellationSignal signal)
             throws FileNotFoundException {
-        
+
         ParcelFileDescriptor pfd = ParcelFileDescriptor.open(file(id), ParcelFileDescriptor.MODE_READ_ONLY);
         return new AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH);
     }
@@ -351,7 +357,7 @@ public final class IosFiles extends DocumentsProvider {
         String name = displayName.replace('/', '_');
         if (name.isEmpty() || name.equals(".") || name.equals("..")) name = "_";
         File f = new File(dir, name);
-        for (int n = 2; f.exists(); n++) {  
+        for (int n = 2; f.exists(); n++) {
             int dot = name.lastIndexOf('.');
             String stem = dot > 0 ? name.substring(0, dot) : name, ext = dot > 0 ? name.substring(dot) : "";
             f = new File(dir, stem + " (" + n + ")" + ext);
@@ -394,12 +400,12 @@ public final class IosFiles extends DocumentsProvider {
         changed(parent(id));
     }
 
-    
+
     private static boolean delete(File f) {
         return IosFileTree.delete(f);
     }
 
-    
+
     static void shared(File f) {
         if (!f.setReadable(true, false) || !f.setWritable(true, false))
             Log.w(TAG, "cannot share " + f);

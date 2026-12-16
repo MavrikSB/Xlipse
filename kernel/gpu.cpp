@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "gpu.h"
 
@@ -158,8 +158,8 @@ bool adopt(const char* from, const std::vector<uint8_t>& bytes) {
 std::string g_host;
 
 std::mutex g_plain_lock;
-std::vector<int> g_plain;      
-std::vector<int> g_plain_all;  
+std::vector<int> g_plain;
+std::vector<int> g_plain_all;
 
 std::mutex g_ram_lock;
 int g_ram_fd = -1;
@@ -210,7 +210,7 @@ bool connect_host(int fd) {
   addr.sun_family = AF_UNIX;
   const size_t len = g_host.size();
   memcpy(addr.sun_path, g_host.data(), len);
-  if (g_host[0] == '@') addr.sun_path[0] = 0;  
+  if (g_host[0] == '@') addr.sun_path[0] = 0;
   return connect(fd, reinterpret_cast<sockaddr*>(&addr),
                  static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + len)) == 0;
 }
@@ -255,7 +255,7 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   reply.msg_controllen = sizeof control;
   do n = recvmsg(fd, &reply, MSG_CMSG_CLOEXEC);
   while (n < 0 && errno == EINTR);
-  if (n < 0) return false;  
+  if (n < 0) return false;
   int got = -1;
   for (cmsghdr* cm = CMSG_FIRSTHDR(&reply); cm; cm = CMSG_NXTHDR(&reply, cm))
     if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) memcpy(&got, CMSG_DATA(cm), sizeof got);
@@ -378,10 +378,10 @@ int take_plain() {
       g_plain.pop_back();
       return fd;
     }
-    
+
     fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
-    
+
     if (fd < fileport::kPrivate) {
       const int high = fcntl(fd, F_DUPFD_CLOEXEC, fileport::kPrivate);
       if (high >= 0) {
@@ -401,7 +401,7 @@ int32_t any_call(gpulink::Op op, std::initializer_list<uint64_t> in, uint64_t* o
   const int fd = take_plain();
   if (fd < 0) return kIOReturnNotReady;
   const int32_t r = plain_call(fd, op, in, out0);
-  
+
   give_plain(fd, r != kIOReturnNotReady);
   return r;
 }
@@ -416,7 +416,7 @@ void tell_gone_ports() {
     names.assign(g_gone->names, g_gone->names + g_gone->count);
     g_gone->count = 0;
   }
-  
+
   int fd = -1;
   for (uint64_t name : names) {
     if (fd < 0) fd = take_plain();
@@ -676,7 +676,7 @@ void after_fork(bool child) {
 void reset_after_fork() {
   new (&g_lock) std::mutex();
   new (&g_plain_lock) std::mutex();
-  close_plain();  
+  close_plain();
   new (&g_ram_lock) std::mutex();
   new (&g_calls_lock) std::mutex();
   g_calls = {};
@@ -846,6 +846,22 @@ bool event_wait(uint64_t name, uint64_t value, uint32_t timeout_ms) {
 }
 
 void event_signal(uint64_t name, uint64_t value) { display_call(gpulink::kEventSignal, {name, value}); }
+
+gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t period_ns,
+                                 uint64_t wait_name, uint64_t wait_value, uint32_t timeout_ms,
+                                 uint64_t signal_name, uint64_t signal_value) {
+  uint64_t out = 0;
+  const int32_t result = display_call(gpulink::kSwap, {surface, since_ns, period_ns, wait_name,
+                                                       wait_value, timeout_ms, signal_name, signal_value}, &out);
+  if (result == kIOReturnUnsupported) return gpulink::SwapResult::Separate;
+
+  if (result != 0 || !out) {
+
+    event_wait(wait_name, wait_value, timeout_ms);
+    return gpulink::SwapResult::Panel;
+  }
+  return static_cast<gpulink::SwapResult>(out);
+}
 
 bool present_surface(uint32_t surface, bool* copied, uint64_t since_ns, uint64_t period_ns) {
   uint64_t out = 0;

@@ -1,9 +1,11 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "gpu_link.h"
 
 namespace idroid::gpu {
 
@@ -48,6 +50,20 @@ bool scaler_event_signal(uint64_t name, uint64_t value);
 bool scaler_surface_lock(uint32_t surface, uint64_t event, uint64_t ready, uint64_t release, uint32_t timeout_ms);
 
 bool present_surface(uint32_t surface, bool* copied = nullptr, uint64_t since_ns = 0, uint64_t period_ns = 0);
+
+
+gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t period_ns,
+                                 uint64_t wait_name, uint64_t wait_value, uint32_t timeout_ms,
+                                 uint64_t signal_name, uint64_t signal_value);
+
+
+
+
+
+
+
+
+
 
 bool surface_ram(int* fd, uint64_t* size);
 void surface_lock(uint32_t id, bool read_only);

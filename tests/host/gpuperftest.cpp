@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../../gpu/host/gpu_perf.hpp"
@@ -39,8 +40,8 @@ struct Fake {
   bool refuse_nice = false, refuse_cpus = false;
   std::chrono::steady_clock::time_point now{};
   int scans = 0;
-  std::vector<std::pair<int32_t, int>> nices;               
-  std::vector<std::pair<int32_t, std::vector<int>>> pins;    
+  std::vector<std::pair<int32_t, int>> nices;
+  std::vector<std::pair<int32_t, std::vector<int>>> pins;
   std::vector<std::string> log;
 };
 
@@ -126,8 +127,8 @@ void test_plan_of_the_phone() {
 void test_no_plan() {
   Fake fake;
   g = &fake;
-  
-  
+
+
   check(gpu_plan({{2035000, {0, 1, 2, 3}}}, {0, 1, 2, 3}).why ==
             "none (one cluster that may run now: 4 CPUs at 2035000 kHz)",
         "one cluster is no big.LITTLE");
@@ -137,11 +138,11 @@ void test_no_plan() {
   check(gpu_plan({{2035000, {0, 1, 2, 3}}}, {4, 5}).why ==
             "none (no cluster of the policies may run in this process's cpuset)",
         "policies this process may not run on are no placement either");
-  
+
   check(gpu_plan({{2000000, {0, 1, 2, 3}}, {2100000, {4, 5, 6, 7}}}, {0, 1, 2, 3, 4, 5, 6, 7}).why ==
             "none (a symmetric CPU: 8 CPUs at 2000000 kHz)",
         "clusters within a tenth are one speed");
-  
+
   check(gpu_plan({{1000000, {2, 3, 4, 5, 6, 7}}, {3000000, {0, 1}}}, {0, 1, 2, 3, 4, 5, 6, 7}).why ==
             "none (the P set is 2 of 8 CPUs: fewer than four)",
         "a P set of two is no placement");
@@ -151,8 +152,8 @@ void test_online_cpus() {
   Fake fake;
   g = &fake;
   fake.policies = sm8735();
-  
-  
+
+
   fake.allowed = {0, 1, 2, 3, 4, 5};
   GpuPlan plan = gpu_plan(fake.policies, fake.allowed);
   check(plan.has_p_cores && joined(plan.cpus) == "0,1,2,3",
@@ -169,15 +170,15 @@ void test_online_cpus() {
 
 void test_cpuset_and_online() {
   check(joined(gpu_online({0, 1, 2, 3}, {0, 1, 2, 3})) == "0,1,2,3", "a cpuset that is all online");
-  
+
   check(joined(gpu_online({0, 1, 2, 3}, {0, 1})) == "0,1", "a cpuset with two CPUs offline");
   check(joined(gpu_online({4, 5, 6, 7}, {0, 1, 2, 3, 4, 5, 6, 7})) == "4,5,6,7",
         "a cpuset narrower than the CPU");
   check(gpu_online({4, 5}, {0, 1, 2, 3}).empty(), "a cpuset of only offline CPUs is empty");
   check(joined(gpu_online({}, {0, 1, 2})) == "0,1,2", "no cpuset read: the online set");
   check(joined(gpu_online({0, 2}, {})) == "0,2", "no online list: the cpuset");
-  
-  
+
+
   GpuPlan plan = gpu_plan(sm8735(), gpu_online({6, 7}, {0, 1, 2, 3, 4, 5, 6, 7}));
   check(!plan.has_p_cores, "a cpuset of the E cluster alone has no P set");
   check(plan.why == "none (one cluster that may run now: 2 CPUs at 2035000 kHz)",
@@ -243,8 +244,8 @@ void test_placement_scan() {
   check(placed == std::vector<int32_t>({101, 102, 104, 105, 106}),
         "the frame threads are the five of the seven");
   check(fake.nices.size() == 5, "and only they are placed");
-  
-  
+
+
   check(placed.size() == 5 && placed.front() == 101 && placed.back() == 106,
         "in the order they are listed");
   int niced = 0;
@@ -253,7 +254,7 @@ void test_placement_scan() {
   check(niced == 5, "each gets the render priority");
   check(fake.pins.size() == 5, "each is pinned to the P set");
 
-  
+
   fake.now += std::chrono::milliseconds(499);
   perf.apply_placement();
   check(fake.scans == 1 && fake.nices.size() == 5, "a call within 500 ms does not scan");
@@ -262,13 +263,13 @@ void test_placement_scan() {
   check(fake.scans == 2, "500 ms after the last scan, another one");
   check(fake.nices.size() == 5, "and no thread is placed twice");
 
-  
+
   fake.threads[1].comm = "m2v-submit";
   fake.now += std::chrono::milliseconds(500);
   perf.apply_placement();
   check(fake.nices.size() == 6 && fake.nices[5].first == 101, "a renamed tid is placed again");
 
-  
+
   fake.threads.erase(fake.threads.begin() + 1);
   fake.now += std::chrono::milliseconds(500);
   perf.apply_placement();
@@ -297,7 +298,7 @@ void test_refusal_log() {
   check(logged("the CPU placement: the affinity for reims-vgpu.wind (22) on tid 101 was refused; "
                "the next scan tries it again") == 3,
         "with the call, the errno and the thread");
-  
+
   fake.refuse_cpus = false;
   fake.now += std::chrono::milliseconds(500);
   perf.apply_placement();
@@ -327,8 +328,8 @@ void test_refusal_budgets() {
     check(logged("the affinity for") == 0, "and the affinity is not blamed for it");
   }
   {
-    
-    
+
+
     Fake fake;
     g = &fake;
     fake.policies = sm8735();
@@ -344,7 +345,7 @@ void test_refusal_budgets() {
           "both refused names the affinity");
   }
   {
-    
+
     Fake fake;
     g = &fake;
     fake.policies = sm8735();
@@ -402,6 +403,59 @@ void test_no_plan_no_scan() {
   check(fake.pins.empty(), "and no affinity, a pin to every CPU being none");
 }
 
+
+
+void test_direct_placement() {
+  Fake fake;
+  g = &fake;
+  fake.policies = sm8735();
+  fake.allowed = {0, 1, 2, 3, 4, 5, 6, 7};
+  fake.threads = {{100, "gpu-host"}};
+  GpuPerf perf(seam_say, test_seams());
+  perf.init();
+  fake.now = std::chrono::steady_clock::time_point(std::chrono::seconds(100));
+  perf.apply_placement();
+  check(fake.scans == 1 && fake.nices.empty(), "the first scan finds no frame thread");
+
+  fake.threads.push_back({110, "gpu-client-0"});
+  check(perf.place_thread(110, "gpu-client-0"), "the client thread takes the placement at once");
+  check(fake.nices.size() == 1 && fake.nices[0] == std::make_pair(int32_t(110), -8),
+        "with its render priority");
+  check(fake.pins.size() == 1 && fake.pins[0].first == 110 && joined(fake.pins[0].second) == "0,1,2,3,4,5",
+        "and the six performance CPUs");
+  check(perf.place_thread(110, "gpu-client-0"), "placing it again is a no-op");
+  check(fake.nices.size() == 1, "no second call");
+  fake.now += std::chrono::milliseconds(100);
+  perf.apply_placement();
+  check(fake.scans == 1, "the scan still waits its 500 ms");
+  fake.now += std::chrono::milliseconds(400);
+  perf.apply_placement();
+  check(fake.scans == 2 && fake.nices.size() == 1, "and then does not place it twice");
+
+  check(!perf.place_thread(111, "gpu-host"), "a non-frame thread is left alone");
+  check(perf.place_thread(112, "gpu-client-1"), "a second client thread");
+  fake.threads.push_back({112, "gpu-client-1"});
+  check(perf.place_thread(113, "reims-vgpu.windows-overlong"),
+        "a comm longer than 15 bytes is placed under its truncated name");
+  fake.threads.push_back({113, "reims-vgpu.wind"});
+  check(fake.nices.size() == 3, "three threads placed in total");
+
+  fake.refuse_cpus = true;
+  fake.threads.push_back({114, "gpu-client-2"});
+  check(!perf.place_thread(114, "gpu-client-2"), "a refused client thread does not take it");
+  check(logged("the affinity for gpu-client-2 (22) on tid 114 was refused") == 1,
+        "its refusal is said once");
+  fake.refuse_cpus = false;
+  fake.now += std::chrono::milliseconds(500);
+  perf.apply_placement();
+  check(fake.nices.size() == 5 && fake.nices.back().first == 114,
+        "the next scan retries it and places it");
+
+  perf.forget_thread(114);
+  check(perf.place_thread(114, "gpu-client-2"), "a reused TID takes the placement again");
+  check(fake.nices.size() == 6, "with a fresh call");
+}
+
 void test_frame_thread_names() {
   check(GpuPerf::is_frame_thread("reims-vgpu.wind"), "the window thread");
   check(GpuPerf::is_frame_thread("reims-vgpu.windows"), "Linux's 15-byte truncation of it");
@@ -411,11 +465,12 @@ void test_frame_thread_names() {
   check(GpuPerf::is_frame_thread("gpu-service") && GpuPerf::is_frame_thread("display-link"),
         "the host's service thread and the display relay's");
   for (const char* comm : {"rvg-control", "rvg-refresh", "rvg-ring0-0", "rvg-surfaces-0",
-                           "rvg-lane-0", "rvg-queue-0", "rvg-lane", "rvg-queue\n"}) {
+                           "rvg-lane-0", "rvg-queue-0", "rvg-lane", "rvg-queue\n",
+                           "rvg-helper", "rvg-helper\n"}) {
     check(FrameHint::classify_comm(comm) == FrameHint::ThreadKind::kVgpu, comm);
     check(GpuPerf::is_frame_thread(comm), comm);
   }
-  for (const char* comm : {"rvg-compile-0", "rvg-views-age", "rvg-shape-age", "rvg-queuer"}) {
+  for (const char* comm : {"rvg-compile-0", "rvg-views-age", "rvg-shape-age", "rvg-queuer", "rvg-helpers"}) {
     check(FrameHint::classify_comm(comm) == FrameHint::ThreadKind::kLibrary, comm);
     check(!GpuPerf::is_frame_thread(comm), comm);
   }
@@ -423,7 +478,7 @@ void test_frame_thread_names() {
   check(!GpuPerf::is_frame_thread("gpu-host") && !GpuPerf::is_frame_thread(""), "and nothing else");
 }
 
-}  
+}
 
 int main() {
   test_parse_cpulist();
@@ -438,6 +493,7 @@ int main() {
   test_refusal_budgets();
   test_scan_without_init();
   test_no_plan_no_scan();
+  test_direct_placement();
   test_frame_thread_names();
   printf("%s: %d failure(s)\n", failures ? "FAIL" : "ok", failures);
   return failures != 0;

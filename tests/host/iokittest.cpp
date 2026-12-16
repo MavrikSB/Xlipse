@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <pthread.h>
 #include <sys/stat.h>
@@ -31,6 +31,8 @@
 #include "../../kernel/vm.h"
 
 namespace idroid {
+
+char g_exe_path[1024] = {};
 
 static int g_thread_spawns = 0;
 int create_host_thread(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*) {
@@ -88,6 +90,9 @@ bool scaler_event_signal(uint64_t, uint64_t) { return true; }
 bool scaler_surface_lock(uint32_t, uint64_t, uint64_t, uint64_t, uint32_t) { return true; }
 bool event_wait(uint64_t, uint64_t, uint32_t) { return true; }
 void event_signal(uint64_t, uint64_t) {}
+gpulink::SwapResult swap_surface(uint32_t, uint64_t, uint64_t, uint64_t, uint64_t, uint32_t, uint64_t, uint64_t) {
+  return gpulink::SwapResult::Separate;
+}
 bool present_surface(uint32_t, bool*, uint64_t, uint64_t) { return false; }
 }
 
@@ -109,6 +114,7 @@ static InputSink deliver_input;
 void start() {}
 void set_input_sink(InputSink sink) { deliver_input = sink; }
 void power(bool) {}
+void brightness(uint32_t) {}
 void sensor_interval(Sensor, uint32_t) {}
 void set_scanout(bool (*)(Picture*), void (*)()) {}
 void changed(bool) { ++g_changed_calls; }
@@ -128,7 +134,7 @@ void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t pw, uint3
   g_cursor_rec.ph = ph;
   g_cursor_rec.visible = vis;
 }
-}  
+}
 
 namespace battery {
 bool g_enabled = false;
@@ -139,7 +145,7 @@ uint64_t add_interest(uint32_t, const uint64_t[8], uint64_t) {
   ++g_interest_calls;
   return 0xBEEF;
 }
-}  
+}
 
 namespace wifi {
 bool enabled() { return false; }
@@ -160,7 +166,7 @@ bool hold(uint32_t id, Props* out, void** base) {
     out->element_width = 1;
     out->element_height = 1;
     out->alloc_size = sizeof g_fake_cursor_bgra;
-    out->pixel_format = 0x42475241u;  
+    out->pixel_format = 0x42475241u;
     *base = g_fake_cursor_bgra;
     return true;
   }
@@ -173,7 +179,7 @@ bool hold(uint32_t id, Props* out, void** base) {
     out->element_width = 1;
     out->element_height = 1;
     out->alloc_size = sizeof g_fake_desktop_bgra;
-    out->pixel_format = 0x42475241u;  
+    out->pixel_format = 0x42475241u;
     *base = g_fake_desktop_bgra;
     return true;
   }
@@ -192,7 +198,7 @@ namespace scaler {
 int32_t method(uint32_t, const std::string&) { return 0; }
 bool knows(const iosurface::Props&) { return false; }
 void copy(const iosurface::Props&, const uint8_t*, Rect, const iosurface::Props&, uint8_t*, Box, uint32_t, bool) {}
-}  
+}
 
 namespace ipc {
 mig::Kobj kobject_of(uint32_t name, uint64_t* data) {
@@ -468,7 +474,30 @@ static void* use_services(void* arg) {
   return nullptr;
 }
 
+static void test_swap() {
+  using Result = gpulink::SwapResult;
+  auto check = [](bool ready, bool shown, bool copy, bool signaled, Result want, int calls) {
+    int order = 0;
+    auto got = gpulink::run_swap(
+        [&] { order = order * 10 + 1; return ready; },
+        [&](uint64_t* copied) {
+          order = order * 10 + 2;
+          *copied = copy;
+          return shown;
+        },
+        [&] { order = order * 10 + 3; return signaled; });
+    expect("swap result", static_cast<int32_t>(got), static_cast<int32_t>(want));
+    expect("swap call order", order, calls);
+  };
+  check(false, true, true, true, Result::WaitFailed, 1);
+  check(true, false, true, true, Result::Panel, 12);
+  check(true, true, false, true, Result::Held, 12);
+  check(true, true, true, false, Result::Copied, 123);
+  check(true, true, true, true, Result::Released, 123);
+}
+
 int main() {
+  test_swap();
   const char* tmp = getenv("TMPDIR");
   if (!tmp || !*tmp) tmp = access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
   char root[path::kMax];
@@ -622,18 +651,18 @@ int main() {
 
   test_touch_startup();
 
-  
-  
+
+
   {
     std::string interest;
     const char kType[] = "IOGeneralInterest";
-    const uint32_t size = sizeof(kType);  
+    const uint32_t size = sizeof(kType);
     const uint32_t padded = (size + 3) & ~3u;
     put32(interest, 0);
     put32(interest, size);
     interest.append(kType, size);
     interest.append(padded - size, '\0');
-    put32(interest, 1);  
+    put32(interest, 1);
     put32(interest, 0x12345678);
     put32(interest, 0);
 
@@ -644,7 +673,7 @@ int main() {
     expect("battery node found", bnode != ~0ull, 1);
 
     mig::Request rq{};
-    rq.id = 2869;  
+    rq.id = 2869;
     rq.kobj_data = bnode;
     rq.nports = 1;
     rq.ports[0] = 0x100;
@@ -666,12 +695,12 @@ int main() {
                outEnabled.reply_notifier == 0xBEEF && battery::g_interest_calls == 1, 1);
   }
 
-  
+
   memset(g_fake_cursor_bgra, 0, sizeof g_fake_cursor_bgra);
-  g_fake_cursor_bgra[0] = 0x11;  
-  g_fake_cursor_bgra[1] = 0x22;  
-  g_fake_cursor_bgra[2] = 0x33;  
-  g_fake_cursor_bgra[3] = 0x44;  
+  g_fake_cursor_bgra[0] = 0x11;
+  g_fake_cursor_bgra[1] = 0x22;
+  g_fake_cursor_bgra[2] = 0x33;
+  g_fake_cursor_bgra[3] = 0x44;
   g_test_mac = true;
   iokit::g_panel_width = 0;
   iokit::g_panel_height = 0;
@@ -689,17 +718,17 @@ int main() {
     memcpy(&inband[0x11c], dst, 16);
     memcpy(&inband[0x14c], &mask, 4);
     std::string req;
-    put32(req, 5);  
-    put32(req, 0);  
+    put32(req, 5);
+    put32(req, 0);
     put32(req, static_cast<uint32_t>(inband.size()));
     req.append(inband);
     while (req.size() & 3) req.push_back(0);
-    put64(req, 0);  
-    put64(req, 0);  
-    put32(req, 0);  
-    put32(req, 0);  
-    put64(req, 0);  
-    put64(req, 0);  
+    put64(req, 0);
+    put64(req, 0);
+    put32(req, 0);
+    put32(req, 0);
+    put64(req, 0);
+    put64(req, 0);
     return ask(2865, static_cast<uint32_t>(fb_conn), req, nullptr, mig::Kobj::kIoConnect);
   };
 
@@ -742,7 +771,7 @@ int main() {
   expect("cursor hidden", g_cursor_rec.visible ? 1 : 0, 0);
   g_test_mac = false;
 
-  
+
   auto checkStr = [&](const char* what, const std::string& got, const std::string& want) {
     if (got != want) {
       printf("FAIL %s: got '%s', want '%s'\n", what, got.c_str(), want.c_str());
@@ -780,7 +809,7 @@ int main() {
   expect("IOPlatformExpertDevice superclass", ask(2860, 0, supReq, &payload, mig::Kobj::kIoMain), 0);
   checkStr("IOPlatformExpertDevice superclass name", cstrFrom(payload), "IOService");
 
-  
+
   std::string dtPathReq, svcPedPathReq, svcArmPathReq;
   putCStr(dtPathReq, "IODeviceTree:/");
   expect("from_path IODeviceTree:/", ask(2809, 0, dtPathReq, nullptr, mig::Kobj::kIoMain, &ports), 0);
@@ -804,7 +833,7 @@ int main() {
   checkStr("IOPlatformUUID copied to IOPlatformExpertDevice", propXml(pedNode, "IOPlatformUUID"),
            "<string>6B0E3C9A-1D27-4F2A-9C11-D27A00000001</string>");
 
-  
+
   auto askRec = [&](uint32_t node, const char* plane, const char* key, std::string* ool) {
     std::string req;
     putCStr(req, plane);
@@ -823,7 +852,7 @@ int main() {
          askRec(0, "IODeviceTree", "serial-number", &recOol), 0);
   expect("recursive downward IODeviceTree skips IOService-only child",
          askRec(0, "IODeviceTree", "Text", &recOol), kIOReturnNotFound);
-  
+
   expect("recursive empty plane does not descend",
          askRec(0, "", "IOPlatformSerialNumber", &recOol), kIOReturnNotFound);
   expect("recursive unknown plane does not descend",
@@ -835,7 +864,7 @@ int main() {
          askRec(pedNode, "UnknownPlane", "IOPlatformSerialNumber", &recOol), 0);
   checkStr("recursive unknown plane start entry value", recOol, "<string>F2LXJ0NN0D27</string>");
 
-  
+
   iokit::set_serial("C02CUSTOM987");
   checkStr("override IOPlatformSerialNumber on IOPlatformExpertDevice",
            propXml(pedNode, "IOPlatformSerialNumber"), "<string>C02CUSTOM987</string>");
@@ -844,7 +873,7 @@ int main() {
   checkStr("override IOPlatformSerialNumber on AppleARMPE",
            propXml(armNode, "IOPlatformSerialNumber"), "<string>C02CUSTOM987</string>");
 
-  
+
   iokit::set_serial("");
   checkStr("restored default IOPlatformSerialNumber",
            propXml(pedNode, "IOPlatformSerialNumber"), "<string>F2LXJ0NN0D27</string>");

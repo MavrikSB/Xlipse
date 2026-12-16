@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -51,6 +51,7 @@ public final class SettingsActivity extends Activity {
     private boolean resumedOnce;
     private boolean micEnabled;
     private boolean restartingMac;
+    private Boolean padZoomShown;
     private String lastMacDisplayDesc = "";
     private TextView back, title;
     private LinearLayout body;
@@ -60,12 +61,15 @@ public final class SettingsActivity extends Activity {
     private AlertDialog crashes;
     private static final int REQUEST_LAN = 37;
     private static final String LAN = android.Manifest.permission.ACCESS_LOCAL_NETWORK;
-    private TextView lanDetail;
+    private TextView lanDetail, locationDetail;
     private DisplayManager displayManager;
     private android.content.SharedPreferences panelPrefs;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener panelPrefListener =
             (prefs, key) -> {
                 if (PanelView.MAC_TRACKPAD.equals(key)) refreshMacTouchIfVisible();
+
+
+                if (PanelView.PAD_ZOOM.equals(key)) render();
             };
     private final DisplayManager.DisplayListener desktopDisplayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int displayId) { refreshDesktopIfVisible(); }
@@ -101,16 +105,26 @@ public final class SettingsActivity extends Activity {
             if (displayManager != null) {
                 displayManager.registerDisplayListener(desktopDisplayListener, new Handler(Looper.getMainLooper()));
             }
-            if (panelPrefs == null) panelPrefs = getSharedPreferences("panel", MODE_PRIVATE);
-            panelPrefs.registerOnSharedPreferenceChangeListener(panelPrefListener);
-            refreshMacTouchIfVisible();
         }
+        if (panelPrefs == null) panelPrefs = getSharedPreferences("panel", MODE_PRIVATE);
+        panelPrefs.registerOnSharedPreferenceChangeListener(panelPrefListener);
+        if (Device.current(this) == Device.MAC) refreshMacTouchIfVisible();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (!isFinishing() && AppLanguage.needsRefresh(this)) {
+            recreate();
+            return;
+        }
         if (resumedOnce && page == Page.MAIN && Device.current(this) == Device.PHONE
                 && micEnabled != MicLink.enabled(this)) render();
+
+
+        if (resumedOnce && page == Page.MAIN && Device.current(this) == Device.PAD
+                && padZoomShown != null
+                && padZoomShown != getSharedPreferences("panel", MODE_PRIVATE).getBoolean(PanelView.PAD_ZOOM, true))
+            render();
         if (resumedOnce && Device.current(this) == Device.MAC) {
             if (page == Page.MAIN) {
                 if (desktopDetail != null) desktopDetail.setText(desktopSummary());
@@ -118,6 +132,7 @@ public final class SettingsActivity extends Activity {
             } else if (page == Page.MAC_DESKTOP && !isFinishing() && !isDestroyed()) render();
         }
         if (lanDetail != null) lanDetail.setText(lanSummary());
+        if (locationDetail != null) locationDetail.setText(locationSummary());
         resumedOnce = true;
     }
 
@@ -135,6 +150,11 @@ public final class SettingsActivity extends Activity {
         super.onActivityResult(request, result, data);
         InstallActivity.picked(this, request, result, data);
         AndroidFolder.picked(this, request, result, data);
+    }
+
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
     }
 
     @Override
@@ -225,8 +245,11 @@ public final class SettingsActivity extends Activity {
     }
 
     private void render() {
+        if (isFinishing() || isDestroyed()) return;
         body.removeAllViews();
+        locationDetail = null;
         updateDetail = logsDetail = desktopDetail = macTouchDetail = null;
+        padZoomShown = null;
         switch (page) {
             case MAIN: main(); break;
             case ABOUT: about(); break;
@@ -290,11 +313,21 @@ public final class SettingsActivity extends Activity {
         if (checking) updateDetail.setText(R.string.update_checking);
         g = group(getString(R.string.settings_device));
         Device current = Device.current(this);
+        g = group(getString(R.string.settings_language));
+        row(g, getString(R.string.settings_language_app), AppLanguage.summary(this), v -> chooseLanguage());
+        if (current.ios())
+            row(g, getString(R.string.settings_language_guest), AppLanguage.guestSummary(this), v -> chooseGuestLanguage());
+        ui.footer(g, getString(current.ios() ? R.string.settings_language_guest_note : R.string.settings_language_note));
+        g = group(getString(R.string.settings_device));
         for (Device d : Device.listed()) {
             boolean now = d == current;
             String detail = d.system + " " + d.version + (now ? " · " + getString(R.string.settings_device_current) : "");
             row(g, d.name, detail, v -> { if (!now) switchTo(d); });
         }
+        ui.row(g, getString(R.string.settings_download_connections),
+                FirmwareConnectionChooser.label(this, FirmwareConnectionChooser.get(this)),
+                R.string.settings_download_connections_help,
+                v -> FirmwareConnectionChooser.show(this, ui, this::render));
         if (current == Device.MAC) {
             LinearLayout desktop = group(null);
             desktopDetail = row(desktop, getString(R.string.mac_desktop_title), desktopSummary(), v -> go(Page.MAC_DESKTOP));
@@ -317,6 +350,10 @@ public final class SettingsActivity extends Activity {
                     v -> AndroidFolder.choose(this, current));
             row(g, getString(R.string.ipa_history), getString(R.string.ipa_history_detail),
                     v -> { Installer.recover(this); InstallHistory.show(this); });
+            row(g, getString(R.string.net_check), getString(R.string.net_check_detail),
+                    v -> NetworkCheck.show(this, current));
+            locationDetail = row(g, getString(R.string.location_access), getString(locationSummary()),
+                    v -> appPermissions());
         }
         if (Build.VERSION.SDK_INT >= 37) {
             lanDetail = row(g, getString(R.string.net_lan), getString(lanSummary()), v -> manageLan());
@@ -348,6 +385,17 @@ public final class SettingsActivity extends Activity {
                     getString(on ? R.string.settings_nav_bar_on : R.string.settings_nav_bar_off), on,
                     (button, checked) -> {
                         prefs.edit().putBoolean(MainActivity.NAV_BAR, checked).apply();
+                        button.post(this::render);
+                    });
+        }
+        if (current == Device.PAD) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            boolean on = prefs.getBoolean(PanelView.PAD_ZOOM, true);
+            padZoomShown = on;
+            ui.switchRow(g, getString(R.string.settings_pad_zoom),
+                    getString(on ? R.string.settings_pad_zoom_on : R.string.settings_pad_zoom_off), on,
+                    (button, checked) -> {
+                        prefs.edit().putBoolean(PanelView.PAD_ZOOM, checked).apply();
                         button.post(this::render);
                     });
         }
@@ -413,6 +461,12 @@ public final class SettingsActivity extends Activity {
         bar.leftMargin = bar.rightMargin = dp(16);
         bar.bottomMargin = dp(12);
         g.addView(brightness, bar);
+        if (current == Device.PHONE) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            ui.switchRow(g, getString(R.string.panel_guest), getString(R.string.panel_guest_detail),
+                    prefs.getBoolean(WindowBrightness.GUEST, false),
+                    (button, checked) -> prefs.edit().putBoolean(WindowBrightness.GUEST, checked).apply());
+        }
         if (current == Device.MAC) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             String label = getString(R.string.settings_mac_touch);
@@ -432,6 +486,10 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(input, getString(R.string.settings_mac_keyboard_button),
                     getString(R.string.settings_mac_keyboard_button_detail), kbButton,
                     (button, checked) -> prefs.edit().putBoolean(MacControls.PREF_KEYBOARD_BUTTON, checked).apply());
+            boolean topHandle = prefs.getBoolean(MacControls.PREF_TOP_HANDLE, true);
+            ui.switchRow(input, getString(R.string.settings_mac_top_handle),
+                    getString(R.string.settings_mac_top_handle_detail), topHandle,
+                    (button, checked) -> prefs.edit().putBoolean(MacControls.PREF_TOP_HANDLE, checked).apply());
             ui.footer(input, getString(R.string.settings_mac_touch_external));
         }
         Gpu.RefreshMode refresh = Gpu.RefreshMode.current(this);
@@ -455,6 +513,10 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(guest, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
                     prefs.getBoolean(CameraLink.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());
+            if (prefs.getBoolean(CameraLink.HAS_WIDE, false))
+                ui.switchRow(guest, getString(R.string.camera_wide), getString(R.string.camera_wide_detail),
+                        prefs.getBoolean(CameraLink.PREFER_WIDE, false),
+                        (button, checked) -> prefs.edit().putBoolean(CameraLink.PREFER_WIDE, checked).apply());
             row(guest, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
             boolean optedIn = MicLink.optedIn(this);
             micEnabled = MicLink.enabled(this);
@@ -473,6 +535,7 @@ public final class SettingsActivity extends Activity {
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = ui.row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail),
                 R.string.settings_logs_help, v -> shareLogs());
+        row(g, getString(R.string.logs_text), getString(R.string.logs_text_detail), v -> previewLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);
         g = group(getString(R.string.settings_developer_diagnostics));
         row(g, getString(R.string.diag_title), null, v -> diagnostics.show(this));
@@ -487,6 +550,23 @@ public final class SettingsActivity extends Activity {
                 v -> confirmShutdownAll());
     }
 
+    private void chooseLanguage() {
+        String[] labels = AppLanguage.labels(this);
+        ui.choose(getString(R.string.settings_language), labels, AppLanguage.selected(this), which -> {
+            AppLanguage.save(this, AppLanguage.TAGS[which]);
+            IosFiles.rootsChanged(this);
+            recreate();
+        });
+    }
+
+    private void chooseGuestLanguage() {
+        String[] labels = AppLanguage.guestLabels(this);
+        ui.choose(getString(R.string.settings_language_guest), labels, AppLanguage.guestSelected(this), which -> {
+            AppLanguage.saveGuest(this, AppLanguage.TAGS[which]);
+            render();
+        });
+    }
+
     private void chooseRefreshMode(Gpu.RefreshMode current) {
         Gpu.RefreshMode[] modes = Gpu.RefreshMode.values();
         String[] labels = new String[modes.length];
@@ -498,7 +578,7 @@ public final class SettingsActivity extends Activity {
     }
 
 
-    
+
     private void editSerial() {
         String system = Device.current(this).system;
         String defaultSerial = Kernel.defaultSerial(this);
@@ -595,7 +675,7 @@ public final class SettingsActivity extends Activity {
                 .show());
     }
 
-    
+
 
 
 
@@ -622,15 +702,15 @@ public final class SettingsActivity extends Activity {
             runOnUiThread(() -> {
                 MainActivity.closeTask();
                 if (!isFinishing() && !isDestroyed()) finishAndRemoveTask();
-                
-                
+
+
                 new Handler(Looper.getMainLooper()).postDelayed(
                         () -> android.os.Process.killProcess(android.os.Process.myPid()), 300);
             });
         }, "shutdown-all").start();
     }
 
-    
+
 
 
 
@@ -668,7 +748,7 @@ public final class SettingsActivity extends Activity {
             android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
             return;
         }
-        if (Installer.busy()) {  
+        if (Installer.busy()) {
             android.widget.Toast.makeText(this, R.string.settings_delete_system_installing, android.widget.Toast.LENGTH_LONG).show();
             return;
         }
@@ -695,15 +775,15 @@ public final class SettingsActivity extends Activity {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.settings_delete_system_delete, (dialog, which) -> {
                     if (DownloadService.running() || deleting) return;
-                    if (Installer.busy()) {  
+                    if (Installer.busy()) {
                         android.widget.Toast.makeText(this, R.string.settings_delete_system_installing, android.widget.Toast.LENGTH_LONG).show();
                         return;
                     }
                     deleting = true;
                     final android.content.Context app = getApplicationContext();
                     new Thread(() -> {
-                        
-                        
+
+
                         boolean moved;
                         try {
                             moved = Installer.between(() -> Kernel.deleteSystem(app, d));
@@ -714,9 +794,9 @@ public final class SettingsActivity extends Activity {
                         final boolean all = moved;
                         runOnUiThread(() -> {
                             if (now) {
-                                
-                                
-                                
+
+
+
                                 android.content.Intent open = d.installed(app)
                                         ? new android.content.Intent(app, MainActivity.class)
                                         : new android.content.Intent(app, SetupActivity.class).putExtra(SetupActivity.FIRMWARE_STEP, true);
@@ -752,7 +832,7 @@ public final class SettingsActivity extends Activity {
         }, "delete system files").start();
     }
 
-    
+
     private String qualityLabel(PhoneDisplay mode) {
         if (mode.quality == PhoneDisplay.AUTO) return getString(R.string.phone_quality_auto);
         String label = mode.scale + "× · " + mode.mode();
@@ -1333,7 +1413,15 @@ public final class SettingsActivity extends Activity {
             requestPermissions(new String[]{LAN}, REQUEST_LAN);
             return;
         }
-        
+        appPermissions();
+    }
+
+    private int locationSummary() {
+        return LocationLink.granted(this) ? R.string.location_allowed : R.string.location_denied;
+    }
+
+
+    private void appPermissions() {
         try {
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.fromParts("package", getPackageName(), null)));
@@ -1477,6 +1565,33 @@ public final class SettingsActivity extends Activity {
         }, "app-crashes").start();
     }
 
+    private void previewLogs() {
+        if (collecting) return;
+        collecting = true;
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            String text = LogShare.excerpt(app);
+            runOnUiThread(() -> {
+                collecting = false;
+                if (isFinishing() || isDestroyed()) return;
+                android.widget.EditText editor = new android.widget.EditText(this);
+                editor.setMaxLines(10);
+                editor.setTextSize(13);
+                editor.setSaveEnabled(false);
+                editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40000)});
+                editor.setText(text);
+                Dialogs.builder(this).setTitle(R.string.logs_text).setMessage(R.string.logs_text_detail)
+                        .setView(editor).setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.exit_share, (d, w) ->
+                                LogShare.shareSummary(this, editor.getText().toString())).show();
+            });
+        }, "log-preview").start();
+    }
+
+
     private void shareLogs() {
         if (collecting) return;
         collecting = true;
@@ -1508,7 +1623,24 @@ public final class SettingsActivity extends Activity {
     }
 
     private void feedback() {
-        UpdateCheck.open(this, SOURCE + "/issues/new/choose");
+        String soc = Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : Build.HARDWARE;
+        String phone = Build.MANUFACTURER + " " + Build.MODEL + ", " + soc
+                + ", Android " + Build.VERSION.RELEASE;
+        String version = version();
+
+
+        String[] choices = {getString(R.string.feedback_prefill) + "\n" + version + " · " + phone,
+                getString(R.string.feedback_chooser)};
+        Dialogs.builder(this).setTitle(R.string.settings_feedback)
+                .setItems(choices, (dialog, which) -> {
+
+                    String url = which == 0 ? android.net.Uri.parse(SOURCE + "/issues/new").buildUpon()
+                            .appendQueryParameter("template", "bug.yml")
+                            .appendQueryParameter("version", version)
+                            .appendQueryParameter("device", phone).build().toString()
+                            : SOURCE + "/issues/new/choose";
+                    UpdateCheck.open(this, url);
+                }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
     static String device(android.content.Context c) {

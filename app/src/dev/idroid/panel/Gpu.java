@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -14,6 +14,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -182,6 +184,17 @@ final class Gpu {
         return w > 0 && h > 0 ? new int[]{w, h} : null;
     }
 
+    static boolean cpuChosen(Context c) {
+        return false;
+    }
+
+    static void chooseCpu(Context c, boolean on) {
+    }
+
+    static boolean cpuAllowed(Context c, File home) {
+        return false;
+    }
+
     static String probeDetail(Context c, Probe outcome) {
         StringBuilder detail = new StringBuilder();
         if (outcome != Probe.NO_HOST) {
@@ -345,9 +358,44 @@ final class Gpu {
         return allowed;
     }
 
+
+    private static void invalidateStaleCache(Context c, File dir, File host, File bundleDst) {
+        File bundleBin = new File(bundleDst, "reims-graphics");
+        if (!bundleBin.exists()) bundleBin = new File(bundleDst, "Contents/MacOS/reims-graphics");
+        File apk = new File(c.getApplicationInfo().sourceDir);
+        String fp = apk.length() + ":" + apk.lastModified()
+                + "|" + host.length() + ":" + host.lastModified()
+                + "|" + bundleBin.length() + ":" + bundleBin.lastModified()
+                + "|" + Build.FINGERPRINT;
+        File marker = new File(dir, ".cache-version");
+        List<String> prev = Kernel.lines(marker);
+        if (!prev.isEmpty() && fp.equals(prev.get(0).trim())) return;
+        File cacheDir = new File(dir, ".cache");
+        deleteTree(new File(cacheDir, "reims-vgpu-rt"));
+        deleteTree(new File(cacheDir, "mesa"));
+        try (FileOutputStream out = new FileOutputStream(marker)) {
+            out.write((fp + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.w(TAG, "cannot write gpu cache version marker", e);
+        }
+    }
+
+    private static void deleteTree(File f) {
+        if (f == null || !f.exists()) return;
+        if (!Files.isSymbolicLink(f.toPath())) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File child : children) deleteTree(child);
+            }
+        }
+        f.delete();
+    }
+
+
     private static boolean installBundle(Context c, String from, File to) throws IOException {
+        File stamp = BundleAssets.stampFile(new File(c.getFilesDir(), "bundle-stamps"), from, to);
         return BundleAssets.install(
-                new File(c.getApplicationInfo().sourceDir), from, to, false, GuestFiles::chmod) > 0;
+                new File(c.getApplicationInfo().sourceDir), from, to, false, GuestFiles::chmod, stamp) > 0;
     }
 
     private static boolean says(File log, long from, String what) {

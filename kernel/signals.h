@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstdint>
 #include <pthread.h>
 #include <ucontext.h>
+#include <vector>
 
 namespace idroid {
 
@@ -11,33 +12,33 @@ namespace idroid {
 
 
 struct ThreadHost {
-  static constexpr uint64_t kMagic = 0x524f4944;  
+  static constexpr uint64_t kMagic = 0x524f4944;
   static constexpr uint64_t kStackSize = 0x40000;
   static constexpr uint64_t kAltStackOffset = 0x2000;
-  uint64_t magic;       
-  uint64_t host_x18;    
-  uint64_t tsd;         
-  uint32_t thread_port; 
-  uint32_t reply_port;  
-  uint64_t guest_tid;   
-  int32_t host_tid;     
-  int32_t in_handler;   
-  uint64_t host_tpidr;  
-  ucontext_t* in_call;  
-  uint64_t tmp_x15;     
-  uint64_t tmp_x16;     
-  uint32_t pending_sigs;   
-  uint32_t guest_sigmask;  
-  int32_t suspend_count;   
-  uint32_t traps;          
-  alignas(16) uint64_t fast_q[64];  
-  alignas(16) ucontext_t fast_uc;   
-  
-  
+  uint64_t magic;
+  uint64_t host_x18;
+  uint64_t tsd;
+  uint32_t thread_port;
+  uint32_t reply_port;
+  uint64_t guest_tid;
+  int32_t host_tid;
+  int32_t in_handler;
+  uint64_t host_tpidr;
+  ucontext_t* in_call;
+  uint64_t tmp_x15;
+  uint64_t tmp_x16;
+  uint32_t pending_sigs;
+  uint32_t guest_sigmask;
+  int32_t suspend_count;
+  uint32_t traps;
+  alignas(16) uint64_t fast_q[64];
+  alignas(16) ucontext_t fast_uc;
+
+
   int32_t stopped;
   ucontext_t* stopped_uc;
-  int32_t call_state;  
-  
+  int32_t call_state;
+
   uint32_t sigsuspend_restore_mask;
   uint32_t sigsuspend_temp_mask;
   uint8_t has_sigsuspend_restore;
@@ -52,10 +53,10 @@ struct ThreadHost {
   uint64_t restart_x0;
   uint64_t restart_x16;
   uint64_t restart_pstate;
-  
+
   uint64_t thread_port_key;
-  
-  
+
+
   uint32_t fast_fpsr;
   uint32_t fast_fpcr;
 };
@@ -82,13 +83,13 @@ ThreadHost* thread_prepare();
 
 
 void thread_retire();
-void threads_retired_reset();  
-ThreadHost* current_thread();  
+void threads_retired_reset();
+ThreadHost* current_thread();
 
 
 
 
-inline constexpr int kDumpSignal = 30;  
+inline constexpr int kDumpSignal = 30;
 
 
 
@@ -96,8 +97,9 @@ inline constexpr int kDumpSignal = 30;
 
 
 
-inline constexpr int kSuspendSignal = 63;  
+inline constexpr int kSuspendSignal = 63;
 int thread_suspend_port(uint32_t port);
+void copy_live_thread_ports(std::vector<uint32_t>& ports);
 int thread_resume_port(uint32_t port);
 
 
@@ -150,10 +152,10 @@ void poke_add(uint64_t addr, uint32_t insn);
 void probes_enable(bool on);
 bool probes_configured();
 extern uint32_t g_probe_after;
-void probe_tick();  
+void probe_tick();
 void install_seccomp();
 
-}  
+}
 
 
 extern "C" void idroid_enter_guest_regs(const uint64_t* regs) __attribute__((noreturn));

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -13,6 +13,7 @@ import android.os.IBinder;
 import android.util.Log;
 
 public final class BackgroundService extends Service {
+    static final String STOP_ON_REMOVE = "stopPhoneOnTaskRemoval";
     private static final String CHANNEL = "running";
     private static final int NOTIFICATION = 2;
 
@@ -29,6 +30,11 @@ public final class BackgroundService extends Service {
     static void stop() {
         BackgroundService s = running;
         if (s != null) s.stopSelf();
+    }
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
     }
 
     @Override

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -50,6 +50,11 @@ public final class InstallActivity extends Activity {
         } catch (SecurityException e) {
             Toast.makeText(source, R.string.ipa_invalid_selection, Toast.LENGTH_LONG).show();
         }
+    }
+
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
     }
 
     @Override
@@ -110,15 +115,15 @@ public final class InstallActivity extends Activity {
             out.add(intent.getData());
         } else if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
             boolean single = Intent.ACTION_SEND.equals(action);
-            
-            
+
+
             if (!intent.hasExtra(Intent.EXTRA_STREAM)) return clipFiles(intent.getClipData(), single);
             if (single) {
                 Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
                 if (stream instanceof Uri) out.add((Uri) stream);
             } else {
                 ArrayList<?> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-                
+
                 LinkedHashSet<Uri> unique = new LinkedHashSet<>();
                 if (streams != null) for (Object stream : streams)
                     if (stream instanceof Uri) unique.add((Uri) stream);

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -120,8 +120,8 @@ inline GpuPlan gpu_plan(const std::vector<GpuPolicy>& policies, const std::vecto
   }
   char line[256];
   if (live.empty()) {
-    
-    
+
+
     snprintf(line, sizeof line, "none (%s)", policies.empty()
                  ? "no cpufreq policy to read: a virtual CPU, or a kernel without cpufreq"
                  : "no cluster of the policies may run in this process's cpuset");
@@ -143,28 +143,28 @@ inline GpuPlan gpu_plan(const std::vector<GpuPolicy>& policies, const std::vecto
   }
   plan.min_khz = min_khz;
   plan.max_khz = max_khz;
-  
-  
-  
+
+
+
   if (max_khz <= min_khz + min_khz / 10) {
     snprintf(line, sizeof line, "none (a symmetric CPU: %zu CPUs at %ld kHz)", total, min_khz);
     plan.why = line;
     return plan;
   }
-  
-  
-  
-  
-  
+
+
+
+
+
   std::unordered_set<int> p_set;
   for (const GpuPolicy& p : live) {
     if (p.max_khz <= min_khz + min_khz / 20) continue;
     for (int c : p.cpus) p_set.insert(c);
   }
-  
-  
-  
-  
+
+
+
+
   if (p_set.size() < 4) {
     snprintf(line, sizeof line, "none (the P set is %zu of %zu CPUs: fewer than four)", p_set.size(),
              total);
@@ -183,48 +183,48 @@ inline GpuPlan gpu_plan(const std::vector<GpuPolicy>& policies, const std::vecto
 
 class GpuPerf {
  public:
-  
+
   struct Thread {
     int32_t tid = 0;
     std::string comm;
   };
 
-  
-  
+
+
   struct Seams {
     std::vector<GpuPolicy> (*policies)() = nullptr;
     std::vector<int> (*allowed)() = nullptr;
     std::vector<Thread> (*threads)() = nullptr;
-    int (*set_nice)(int32_t tid, int nice_val) = nullptr;                  
-    int (*set_cpus)(int32_t tid, const std::vector<int>& cpus) = nullptr;  
+    int (*set_nice)(int32_t tid, int nice_val) = nullptr;
+    int (*set_cpus)(int32_t tid, const std::vector<int>& cpus) = nullptr;
     std::chrono::steady_clock::time_point (*now)() = nullptr;
   };
 
-  
+
   explicit GpuPerf(void (*say)(const char* fmt, ...)) : say_(say) { defaults(); }
-  
+
   GpuPerf(void (*say)(const char* fmt, ...), const Seams& seams) : say_(say), seams_(seams) {}
 
-  
+
   void init() {
     std::lock_guard<std::mutex> hold(lock_);
     plan_locked();
   }
 
-  
+
   bool has_p_cores() const { return plan_.has_p_cores; }
   const std::vector<int>& p_cpus() const { return plan_.cpus; }
 
-  
+
   struct Refusal {
     bool refused = false;
-    bool affinity = false;  
+    bool affinity = false;
     int error = 0;
   };
 
-  
-  
-  
+
+
+
   bool boost_tid(int32_t tid, int nice_val, bool pin_p, Refusal* refused = nullptr) {
     Refusal r;
     if (seams_.set_nice(tid, nice_val) != 0) {
@@ -232,7 +232,7 @@ class GpuPerf {
       r.error = errno;
     }
     if (pin_p && plan_.has_p_cores && seams_.set_cpus(tid, plan_.cpus) != 0) {
-      
+
       r.refused = true;
       r.affinity = true;
       r.error = errno;
@@ -241,9 +241,30 @@ class GpuPerf {
     return !r.refused;
   }
 
-  
-  
-  
+
+
+
+
+  bool place_thread(int32_t tid, const char* comm) {
+    std::lock_guard<std::mutex> hold(lock_);
+    plan_locked();
+    std::string name = comm ? comm : "";
+
+
+    if (name.size() > 15) name.resize(15);
+    return place_one_locked(Thread{tid, name});
+  }
+
+
+
+  void forget_thread(int32_t tid) {
+    std::lock_guard<std::mutex> hold(lock_);
+    boosted_.erase(tid);
+  }
+
+
+
+
   void apply_placement() {
     std::lock_guard<std::mutex> hold(lock_);
     plan_locked();
@@ -255,32 +276,14 @@ class GpuPerf {
     std::unordered_set<int32_t> live;
     for (const Thread& t : seams_.threads()) {
       live.insert(t.tid);
-      if (!is_frame_thread(t.comm)) continue;
-      auto it = boosted_.find(t.tid);
-      if (it != boosted_.end() && it->second == t.comm) continue;
-      Refusal refused;
-      if (boost_tid(t.tid, -8, true, &refused)) {
-        boosted_[t.tid] = t.comm;
-      } else if (refused.refused) {
-        
-        
-        
-        
-        int& seen = refused.affinity ? affinity_refusals_ : nice_refusals_;
-        if (seen < 3) {
-          ++seen;
-          say_("the CPU placement: %s for %s (%d) on tid %d was refused; the next scan tries it again",
-               refused.affinity ? "the affinity" : "the render priority", t.comm.c_str(),
-               refused.error, static_cast<int>(t.tid));
-        }
-      }
+      place_one_locked(t);
     }
     for (auto it = boosted_.begin(); it != boosted_.end();)
       if (live.count(it->first)) ++it; else it = boosted_.erase(it);
   }
 
-  
-  
+
+
   static bool is_frame_thread(const std::string& comm) {
     const auto kind = FrameHint::classify_comm(comm.c_str());
     return kind == FrameHint::ThreadKind::kWindow || kind == FrameHint::ThreadKind::kFrame ||
@@ -290,8 +293,36 @@ class GpuPerf {
   const GpuPlan& plan() const { return plan_; }
 
  private:
-  
-  
+
+
+
+  bool place_one_locked(const Thread& t) {
+    if (!is_frame_thread(t.comm)) return false;
+    auto it = boosted_.find(t.tid);
+    if (it != boosted_.end() && it->second == t.comm) return true;
+    Refusal refused;
+    if (boost_tid(t.tid, -8, true, &refused)) {
+      boosted_[t.tid] = t.comm;
+      return true;
+    }
+    if (refused.refused) {
+
+
+
+
+      int& seen = refused.affinity ? affinity_refusals_ : nice_refusals_;
+      if (seen < 3) {
+        ++seen;
+        say_("the CPU placement: %s for %s (%d) on tid %d was refused; the next scan tries it again",
+             refused.affinity ? "the affinity" : "the render priority", t.comm.c_str(),
+             refused.error, static_cast<int>(t.tid));
+      }
+    }
+    return false;
+  }
+
+
+
   void plan_locked() {
     if (planned_) return;
     planned_ = true;
@@ -314,7 +345,7 @@ class GpuPerf {
     seams_.now = &GpuPerf::steady_now;
   }
 
-  
+
   static std::string format_cpus(const std::vector<int>& cpus) {
     std::string out;
     size_t i = 0;
@@ -333,7 +364,7 @@ class GpuPerf {
     return out;
   }
 
-  
+
   static long read_number(const char* path) {
     FILE* f = fopen(path, "r");
     if (!f) return 0;
@@ -355,7 +386,7 @@ class GpuPerf {
     return text;
   }
 
-  
+
   static std::vector<GpuPolicy> sysfs_policies() {
     std::vector<GpuPolicy> policies;
     DIR* d = opendir("/sys/devices/system/cpu/cpufreq");
@@ -380,9 +411,9 @@ class GpuPerf {
     return policies;
   }
 
-  
-  
-  
+
+
+
   static std::vector<int> self_allowed() {
     std::vector<int> cpus;
     FILE* f = fopen("/proc/self/status", "r");
@@ -399,7 +430,7 @@ class GpuPerf {
     return gpu_online(cpus, gpu_parse_cpulist(text.c_str()));
   }
 
-  
+
   static std::vector<Thread> self_threads() {
     std::vector<Thread> threads;
     DIR* d = opendir("/proc/self/task");
@@ -441,13 +472,13 @@ class GpuPerf {
 
   void (*say_)(const char* fmt, ...) = nullptr;
   Seams seams_{};
-  std::mutex lock_;  
+  std::mutex lock_;
   GpuPlan plan_{};
   bool planned_ = false;
-  int nice_refusals_ = 0;      
+  int nice_refusals_ = 0;
   int affinity_refusals_ = 0;
-  
-  
+
+
   std::unordered_map<int32_t, std::string> boosted_;
-  std::chrono::steady_clock::time_point placed_at_{};  
+  std::chrono::steady_clock::time_point placed_at_{};
 };

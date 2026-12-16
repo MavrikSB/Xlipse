@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -30,14 +30,14 @@ public final class MainActivity extends Activity {
     private VolumeLink volume;
     private android.media.AudioManager audio;
     private int maxVolume;
-    private float guestVolume = -1;  
-    
-    
+    private float guestVolume = -1;
+
+
     private volatile float sentVolume = -1;
-    private volatile long guestAt;   
-    private volatile int volumeAtHide = -1;  
-    private volatile boolean linkDecided;  
-    private volatile boolean muteReplay;  
+    private volatile long guestAt;
+    private volatile int volumeAtHide = -1;
+    private volatile boolean linkDecided;
+    private volatile boolean muteReplay;
     private PanelView panel;
     private GuestQuickActions quickActions;
     private PerformanceOverlay performance;
@@ -55,7 +55,7 @@ public final class MainActivity extends Activity {
             panel.syncRotation();
         }
     };
-    private Kernel.EndListener end;  
+    private Kernel.EndListener end;
     private BootHelp bootHelp;
     private boolean watch;
     private boolean mac;
@@ -64,12 +64,12 @@ public final class MainActivity extends Activity {
     private MacControls macControls;
     private MacExternalDisplay macExternal;
     private final ReturnKey returnKey = new ReturnKey();
-    private Thread bootWatch;  
-    private int bootWatched = -1;  
+    private Thread bootWatch;
+    private int bootWatched = -1;
     private final java.lang.ref.WeakReference<MainActivity> self = new java.lang.ref.WeakReference<>(this);
     private static java.lang.ref.WeakReference<MainActivity> visible;
 
-    
+
     static void closeTask() {
         MainActivity a = visible == null ? null : visible.get();
         if (a == null) return;
@@ -157,6 +157,11 @@ public final class MainActivity extends Activity {
     };
 
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (UnsupportedActivity.turnAway(this)) return;
@@ -213,7 +218,7 @@ public final class MainActivity extends Activity {
         }
         link = new PanelLink(panel, this);
         panel.setLink(link);
-        if (device.ios()) LocationLink.ask(this);  
+        if (device.ios()) LocationLink.ask(this);
         if (device.ios()) {
             homeReady = new HomeReady(this, panel, new GuestShare(this, device.home(this)), () -> {
                 if (orientationLock != null) orientationLock.onHomeReady();
@@ -244,7 +249,7 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 34) followBackGestures();
         else if (Build.VERSION.SDK_INT >= 33) takeBack();
         if (!watch) Installer.recover(this);
-        if (savedInstanceState == null) Installer.handle(this, getIntent());  
+        if (savedInstanceState == null) Installer.handle(this, getIntent());
         if (device == Device.PHONE) {
             quickActions = new GuestQuickActions(this, panel);
             bootHelp = new BootHelp(this);
@@ -560,7 +565,7 @@ public final class MainActivity extends Activity {
         catch (java.io.IOException e) { android.util.Log.w("iDroidCamera", "Cannot serve camera", e); }
     }
 
-    
+
     private void syncRequestedOrientation() {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             runOnUiThread(this::syncRequestedOrientation);
@@ -587,7 +592,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean small, android.content.res.Configuration config) {
         super.onPictureInPictureModeChanged(small, config);
-        
+
         if (mic != null) mic.focus(!small && resumed && hasWindowFocus());
         if (panel == null) return;
         if (quickActions != null) quickActions.setActive(resumed && !small);
@@ -625,9 +630,18 @@ public final class MainActivity extends Activity {
         if (panel != null && !mac && !watch) panel.syncRotation();
     }
 
+    private void applyPanelBrightness() {
+        if (panel != null) panel.applyBrightness(this);
+        else WindowBrightness.apply(this);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (!isFinishing() && AppLanguage.needsRefresh(this)) {
+            recreate();
+            return;
+        }
         resumed = true;
         syncMacDisplay();
         if (quickActions != null) quickActions.setActive(!isInPictureInPictureMode());
@@ -639,7 +653,7 @@ public final class MainActivity extends Activity {
         }
         if (panel != null && !isInPictureInPictureMode()) openCameraLink();
         updatePip();
-        WindowBrightness.apply(this);
+        applyPanelBrightness();
         applyImmersiveMode();
         syncPerformanceOverlay(isInPictureInPictureMode());
     }
@@ -692,7 +706,7 @@ public final class MainActivity extends Activity {
         if (hasFocus) GuestClipboard.onPanelFocus(this);
         if (hasFocus) {
             if (decor != null) decor.removeCallbacks(releaseKeysIfUnfocused);
-            WindowBrightness.apply(this);
+            applyPanelBrightness();
             if (pendingQuickActions) {
                 pendingQuickActions = false;
                 quickActions.show();
@@ -722,10 +736,10 @@ public final class MainActivity extends Activity {
             panel.handOffEarly(!first && Device.current(app).ios());
             BootStats previous = Kernel.stats;
             Kernel.State state = Kernel.boot(app);
-            
+
             if (state == Kernel.State.RUNNING && MicLink.available(app)) {
                 runOnUiThread(() -> {
-                    if (link != startLink) return;  
+                    if (link != startLink) return;
                     mic = new MicLink(this);
                     mic.focus(resumed && hasWindowFocus() && !isInPictureInPictureMode());
                 });
@@ -738,16 +752,26 @@ public final class MainActivity extends Activity {
                 startSound.start(AudioLink.socketPath(app));
             }
             if (homeReady != null) {
-                
-                
+
+
                 synchronized (homeReady) {
                     if (!startLink.stopped()) homeReady.start();
                 }
             }
-            if (state == Kernel.State.FAILED)
+            if (state == Kernel.State.FAILED) {
                 panel.setStatus(Device.current(app).words(app.getString(R.string.status_failed)).toString(),
-                        app.getString(R.string.status_failed_detail));
-            else if (first) {
+                        Kernel.gpuRequired() ? Device.current(app).words(app.getString(R.string.gpu_required)).toString()
+                                : app.getString(R.string.status_failed_detail));
+
+
+                if (Kernel.gpuRequired()) runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    startActivity(new android.content.Intent(app, SetupActivity.class).putExtra(SetupActivity.GPU_STEP, true)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                    finish();
+                });
+            } else if (first) {
                 panel.clearFailure();
                 panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
             }
@@ -761,10 +785,10 @@ public final class MainActivity extends Activity {
         haptics = HapticLink.open(this);
         volume = new VolumeLink(new java.io.File(Kernel.home(this), "volume.sock").getPath(),
                 this::onGuestVolume, mac ? this::syncMacVolume : this::decideReturn);
-        linkDecided = false;  
+        linkDecided = false;
         volume.start();
-        
-        
+
+
         if (mac || watch) audio.registerAudioDeviceCallback(deviceCallback, volumeHandler);
         volumeHandler.postDelayed(volumePoll, 1000);
         android.content.IntentFilter ringer = new android.content.IntentFilter(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION);
@@ -772,8 +796,8 @@ public final class MainActivity extends Activity {
         else registerReceiver(ringerMode, ringer);
         if (macExternal != null) macExternal.start();
         if (Device.current(this) == Device.PHONE) motionLink = MotionLink.start(this);
-        if (Device.current(this).ios()) LocationLink.start(this);  
-        
+        if (Device.current(this).ios()) LocationLink.start(this);
+
         if (Device.current(this).ios()) SendToAndroid.start(this);
     }
 
@@ -788,8 +812,8 @@ public final class MainActivity extends Activity {
         final int boot = Kernel.generation();
         if (bootWatch != null && bootWatch.isAlive() && bootWatched == boot) return;
         bootWatched = boot;
-        
-        
+
+
         final java.lang.ref.WeakReference<MainActivity> owner = self;
         bootWatch = new Thread(() -> {
             for (int i = 0; i < 150; i++) {
@@ -808,10 +832,10 @@ public final class MainActivity extends Activity {
                 }
                 if (boot != Kernel.generation()) return;
                 if (!Kernel.ended()) continue;
-                Kernel.report(boot, BackgroundService::stop);  
+                Kernel.report(boot, BackgroundService::stop);
                 if (owner.get() == null) return;
                 String why = Kernel.why(app);
-                Kernel.report(boot, () -> {  
+                Kernel.report(boot, () -> {
                     MainActivity a = owner.get();
                     if (a != null) a.panel.showFailure(
                             Device.current(app).words(app.getString(R.string.status_failed)).toString(),
@@ -831,14 +855,14 @@ public final class MainActivity extends Activity {
             if (bootHelp != null && resumed && !isInPictureInPictureMode()) bootHelp.update();
             float v = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) maxVolume;
             boolean landing = android.os.SystemClock.uptimeMillis() - guestAt < 1500;
-            
-            
+
+
             if (linkDecided && volumeAtHide < 0 && !landing
                     && (sentVolume < 0 || Math.abs(v - sentVolume) > 0.5f / maxVolume)) {
                 sentVolume = v;
                 saveSentVolume(v);
-                
-                
+
+
                 if (mac) guestVolume = v;
                 VolumeLink l = volume;
                 if (l != null) l.set(v);
@@ -862,41 +886,41 @@ public final class MainActivity extends Activity {
     }
 
     private void syncMacVolume() {
-        volumeAtHide = -1;  
+        volumeAtHide = -1;
         float v = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) maxVolume;
         sentVolume = v;
         saveSentVolume(v);
-        
-        
+
+
         muteReplay = true;
         guestVolume = v;
         VolumeLink l = volume;
         if (l != null) l.set(v);
-        linkDecided = true;  
+        linkDecided = true;
     }
 
-    
+
 
 
 
 
 
     private void decideReturn() {
-        muteReplay = false;  
+        muteReplay = false;
         int step = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
         int atHide = volumeAtHide;
-        volumeAtHide = -1;  
+        volumeAtHide = -1;
         try {
-            
-            
-            
+
+
+
             int known;
             if (atHide >= 0) known = atHide;
             else if (sentVolume >= 0) known = Math.round(sentVolume * maxVolume);
-            else return;  
-            if (step == known) return;  
-            
-            
+            else return;
+            if (step == known) return;
+
+
             muteReplay = true;
             guestVolume = step / (float) maxVolume;
             sentVolume = guestVolume;
@@ -904,7 +928,7 @@ public final class MainActivity extends Activity {
             VolumeLink l = volume;
             if (l != null) l.set(guestVolume);
         } finally {
-            linkDecided = true;  
+            linkDecided = true;
         }
     }
 
@@ -912,28 +936,28 @@ public final class MainActivity extends Activity {
         getSharedPreferences("volume", MODE_PRIVATE).edit().putFloat("sent", v).apply();
     }
 
-    
+
 
 
 
     private void onGuestVolume(float v, boolean replay) {
         if (replay) {
             if (muteReplay) {
-                muteReplay = false;  
+                muteReplay = false;
                 return;
             }
         } else if (muteReplay) {
-            muteReplay = false;  
+            muteReplay = false;
         }
         guestVolume = v;
         guestAt = android.os.SystemClock.uptimeMillis();
-        sentVolume = v;  
+        sentVolume = v;
         saveSentVolume(v);
         applyGuestVolume();
     }
 
     private void applyGuestVolume() {
-        if (!linkDecided) return;  
+        if (!linkDecided) return;
         float v = guestVolume;
         if (v < 0) return;
         int step = Math.round(v * maxVolume);

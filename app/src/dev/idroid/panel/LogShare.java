@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -38,19 +38,57 @@ final class LogShare {
                     + "\n\n" + listing(home));
             for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
+            tail(out, PREVIOUS, new File(home, PREVIOUS), PREVIOUS_BYTES);
             logcat(out);
             for (String d : CRASH_DIRS) crashReports(out, new File(home, d));
         });
+    }
+
+
+    static String excerpt(Context c) {
+        File home = Kernel.home(c);
+        StringBuilder text = new StringBuilder(SettingsActivity.device(c));
+        appendExcerpt(text, new File(home, "gpu-probe.log"), 8192);
+        appendExcerpt(text, new File(home, "ikernel.log"), 24576);
+        return text.toString();
+    }
+
+
+    static void appendExcerpt(StringBuilder text, File file, int limit) {
+        if (!file.isFile()) return;
+        try (RandomAccessFile r = new RandomAccessFile(file, "r")) {
+            long end = r.length(), start = Math.max(0, end - limit - 1);
+            byte[] buf = new byte[(int) (end - start)];
+            r.seek(start);
+            r.readFully(buf);
+            int first = buf.length;
+            int lines = 0;
+            while (first > 0) {
+                if (buf[--first] == '\n' && first < buf.length - 1 && ++lines == 100) {
+                    first++;
+                    break;
+                }
+            }
+            if (first == 0 && buf.length > limit) {
+                while (first < buf.length && buf[first++] != '\n') {}
+            }
+            if (first < buf.length) {
+                text.append("\n--- ").append(file.getName()).append(" ---\n")
+                        .append(new String(buf, first, buf.length - first, java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (IOException ignored) {
+
+        }
     }
 
     interface Contents {
         void write(ZipOutputStream out) throws IOException;
     }
 
-    private static File lastArchive;  
+    private static File lastArchive;
 
-    
-    
+
+
     static synchronized File archive(File dir, Contents contents) throws IOException {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no " + dir);
         String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
@@ -120,16 +158,16 @@ final class LogShare {
         out.closeEntry();
     }
 
-    
+
     static void tail(ZipOutputStream out, String name, File f, long max) throws IOException {
         if (!f.isFile()) return;
         try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
             long len = r.length(), from = Math.max(0, len - max);
             out.putNextEntry(new ZipEntry(name));
             if (from > 0) out.write(("[the first " + from + " of " + len + " bytes are left out]\n").getBytes("UTF-8"));
-            
-            
-            
+
+
+
             boolean skip = from > 0;
             long start = skip ? from - 1 : from;
             r.seek(start);
@@ -147,6 +185,44 @@ final class LogShare {
             out.closeEntry();
         }
     }
+
+    private static final String PREVIOUS = "ikernel.previous.log";
+    private static final int PREVIOUS_BYTES = 64 * 1024;
+
+
+
+    static void beforeBoot(File home) {
+        File previous = new File(home, PREVIOUS);
+        File tmp = null;
+        try (RandomAccessFile in = new RandomAccessFile(new File(home, "ikernel.log"), "r")) {
+            long end = in.length();
+            long start = Math.max(0, end - PREVIOUS_BYTES);
+            in.seek(start == 0 ? 0 : start - 1);
+            int preceding = start == 0 ? '\n' : in.read();
+            byte[] data = new byte[(int) (end - start)];
+            in.readFully(data);
+            int offset = 0;
+            if (preceding != '\n') {
+                while (offset < data.length && data[offset++] != '\n') {}
+            }
+            if (offset == data.length) {
+                previous.delete();
+                return;
+            }
+            tmp = File.createTempFile("previous-boot-", ".tmp", home);
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(data, offset, data.length - offset);
+            }
+            if (!tmp.renameTo(previous)) previous.delete();
+            else tmp = null;
+        } catch (IOException ignored) {
+
+            previous.delete();
+        } finally {
+            if (tmp != null) tmp.delete();
+        }
+    }
+
 
     private static void logcat(ZipOutputStream out) throws IOException {
         Process p;

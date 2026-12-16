@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -33,8 +33,8 @@ final class GuestFiles {
     static void install(Context c, File root, boolean enableCamera) {
         Device device = Device.current(c);
         if (device == Device.MAC) {
-            copy(c, "assets/audio-mac/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
-            copy(c, "assets/daemons-mac/", new File(root, "usr/libexec"));
+            copyCached(c, "assets/audio-mac/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
+            copyCached(c, "assets/daemons-mac/", new File(root, "usr/libexec"));
             daemonJobs(c, root);
             timeZone(root, device);
             registry(c, root);
@@ -46,9 +46,9 @@ final class GuestFiles {
             return;
         }
         if (device == Device.PHONE) MicLink.prepare(c, root.getParentFile());
-        copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
-        copy(c, "assets/daemons/", new File(root, "usr/libexec"));
-        copy(c, "assets/display/", new File(root, "usr/lib"));
+        copyCached(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
+        copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
+        copyCached(c, "assets/display/", new File(root, "usr/lib"));
         if (device == Device.PHONE) refreshScreenCache(c, root);
         installSileoBootstrap(c, root);
         daemonJobs(c, root);
@@ -823,9 +823,11 @@ final class GuestFiles {
 
     private static void camera(Context c, File root) {
         File staging = new File(c.getFilesDir(), "camera-provider");
-        if (copy(c, "assets/camera/", staging) == 0) return;
+        if (copyCached(c, "assets/camera/", staging) == 0) return;
         try {
             org.json.JSONObject lenses = CameraLink.capabilities(c);
+            c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit()
+                    .putBoolean(CameraLink.HAS_WIDE, lenses.has(CameraLink.ULTRA_WIDE)).apply();
             File inventory = new File(c.getFilesDir(), "camera-capabilities.json");
             android.util.AtomicFile file = new android.util.AtomicFile(inventory);
             FileOutputStream out = file.startWrite();
@@ -939,9 +941,21 @@ final class GuestFiles {
     }
 
     static int copy(Context c, String prefix, File to) {
+        return copy(c, prefix, to, false);
+    }
+
+
+    private static int copyCached(Context c, String prefix, File to) {
+        return copy(c, prefix, to, true);
+    }
+
+    private static int copy(Context c, String prefix, File to, boolean useStamp) {
         try {
+            File stamp = useStamp
+                    ? BundleAssets.stampFile(new File(c.getFilesDir(), "bundle-stamps"), prefix, to)
+                    : null;
             return BundleAssets.install(
-                    new File(c.getApplicationInfo().sourceDir), prefix, to, true, GuestFiles::chmod);
+                    new File(c.getApplicationInfo().sourceDir), prefix, to, true, GuestFiles::chmod, stamp);
         } catch (IOException e) {
             Log.w(TAG, "cannot install " + prefix, e);
             return 0;

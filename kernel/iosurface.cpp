@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "iosurface.h"
 #include "display_scale.h"
@@ -654,11 +654,11 @@ void compress_normalize(Props& p) {
     p.element_height = 1;
   };
   switch (p.pixel_format) {
-    case 0x26424741: clear_compressed_single(0x42475241, 4); break;  
-    case 0x26526841: clear_compressed_single(0x52476841, 8); break;  
-    case 0x26773372: clear_compressed_single(0x77333072, 4); break;  
-    case 0x26323068: clear_compressed_single(0x32433068, 4); break;  
-    case 0x26623338: {  
+    case 0x26424741: clear_compressed_single(0x42475241, 4); break;
+    case 0x26526841: clear_compressed_single(0x52476841, 8); break;
+    case 0x26773372: clear_compressed_single(0x77333072, 4); break;
+    case 0x26323068: clear_compressed_single(0x32433068, 4); break;
+    case 0x26623338: {
       p.pixel_format = 0x62336138;
       p.alloc_size = 0;
       p.bytes_per_row = 0;
@@ -691,14 +691,19 @@ void compress_normalize(Props& p) {
   }
 }
 
+
+bool biplanar_format(uint32_t format) {
+  return format == 0x34323076 || format == 0x34323066 ||
+         format == 0x78343230 || format == 0x78663230;
+}
+
+
 bool layout_at(Props& p, uint64_t row_align) {
   compress_normalize(p);
   if (!p.pixel_format && !p.bytes_per_element && !p.plane_count && !p.alloc_size) p.pixel_format = 0x42475241;
   if (!p.element_width) p.element_width = 1;
   if (!p.element_height) p.element_height = 1;
-  bool biplanar = p.pixel_format == 0x34323076 || p.pixel_format == 0x34323066 ||
-                  p.pixel_format == 0x78343230 || p.pixel_format == 0x78663230;
-  if (biplanar && !p.plane_count) {
+  if (biplanar_format(p.pixel_format) && !p.plane_count) {
     bool ten = (p.pixel_format >> 24) == 'x';
     p.plane_count = 2;
     p.planes[0] = {p.width, p.height, 0, 0, 0, static_cast<uint16_t>(ten ? 2 : 1), 1, 1};
@@ -772,6 +777,7 @@ bool planes_overlap(const Props& p) {
 }
 
 bool layout(Props& p) {
+  const Props asked = p;
   const uint64_t host = gpu::surface_row_alignment();
   if (host > kRowAlign) {
     Props wide = p;
@@ -780,7 +786,21 @@ bool layout(Props& p) {
       return true;
     }
   }
-  return layout_at(p, kRowAlign) && !planes_overlap(p);
+  if (layout_at(p, kRowAlign) && !planes_overlap(p)) return true;
+
+
+
+
+  if (!biplanar_format(asked.pixel_format) || !asked.plane_count) return false;
+  Props derived = asked;
+  derived.plane_count = 0;
+  derived.bytes_per_row = 0;
+  derived.bytes_per_element = 0;
+  derived.offset = 0;
+  for (Plane& pl : derived.planes) pl = {};
+  if (!layout_at(derived, kRowAlign) || planes_overlap(derived)) return false;
+  p = derived;
+  return true;
 }
 
 void port_gone(uint32_t id) { drop_global(id); }
@@ -1113,9 +1133,9 @@ uint64_t trap(uint32_t index, const uint64_t* p) {
       return local(id, &l) ? 0 : static_cast<uint32_t>(kIOReturnNotFound);
     }
     case 5: {
-      
-      
-      
+
+
+
       if (!detach(id)) return static_cast<uint32_t>(kIOReturnNotFound);
       drop_global(id);
       return 0;

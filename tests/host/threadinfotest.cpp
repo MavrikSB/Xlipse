@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -60,7 +60,7 @@ int reclaim_allocate(uint32_t, uint32_t, uint64_t*, uint64_t*) { return 4; }
 int reclaim_flush(uint32_t, uint64_t*, uint64_t*) { return 4; }
 int reclaim_resize(uint32_t, uint64_t*, uint64_t*) { return 4; }
 int reclaim_query(uint64_t*, uint64_t*) { return 4; }
-}  
+}
 
 namespace ipc {
 int current_task() { return 0; }
@@ -79,6 +79,7 @@ int registered_get(int, int, uint32_t*) { return 4; }
 int registered_set(int, int, uint32_t) { return 0; }
 int port_deallocate(uint32_t) { return 0; }
 int port_get_refs(int, uint32_t, uint32_t, uint32_t*) { return 4; }
+int port_peek(int, uint32_t, uint32_t, uint32_t, uint32_t, PortPeekReply&) { return 4; }
 int port_get_context(uint32_t, uint64_t*) { return 4; }
 int port_set_context(uint32_t, uint64_t) { return 0; }
 mig::Kobj kobject_of(uint32_t, uint64_t*) { return mig::Kobj::kNone; }
@@ -87,11 +88,14 @@ static uint32_t owned_thread;
 uint64_t kobject_key(uint32_t name, mig::Kobj kind) {
   return name && name == owned_thread && kind == mig::Kobj::kThread ? 1 : 0;
 }
+uint32_t kobject_copyout_send(uint64_t key, mig::Kobj kind) {
+  return key == 1 && kind == mig::Kobj::kThread ? owned_thread : 0;
+}
 void processor_set_counts(uint32_t& tasks, uint32_t& threads) { tasks = 1; threads = 1; }
 bool port_space_basic_info(int, uint32_t& table_size, uint32_t& inuse) { table_size = 0; inuse = 0; return false; }
 void set_reclaim_buffer(uint64_t, uint64_t) {}
 bool get_reclaim_buffer(int, uint64_t*, uint64_t*) { return false; }
-}  
+}
 
 namespace proc {
 int32_t self_pid() { return getpid(); }
@@ -108,7 +112,7 @@ int task_suspend_resume(int, bool) { return 0; }
 bool crash_report(int, int, uint64_t, uint64_t, uint64_t, uint64_t) { return false; }
 int darwin_signal_to_linux(int s) { return s; }
 void note_exit(int) {}
-}  
+}
 
 namespace memobj {
 int make_entry(uint64_t*, uint64_t, uint32_t, uint32_t, uint32_t*) { return 4; }
@@ -122,19 +126,19 @@ int logical_prot(uint64_t, int p) { return p; }
 bool cow_fault(uint64_t) { return false; }
 bool prepare_write(uint64_t, uint64_t) { return false; }
 bool region(uint64_t, Region*) { return false; }
-}  
+}
 
 namespace identity {
 bool ios() { return true; }
-}  
+}
 
 namespace iokit {
 bool serve(mig::Kobj, const mig::Request&, mig::ReplySpec&) { return false; }
-}  
+}
 
 namespace kevent {
 void dump_state() {}
-}  
+}
 
 namespace trap {
 void dispatch(Ctx&, int) {}
@@ -148,27 +152,27 @@ int translate_signal(int s) { return s; }
 bool deliver_signal(int, const siginfo_t*, ucontext_t*) { return false; }
 int32_t audit_auid_of(int32_t) { return -1; }
 bool entitlement(const char*, const char*, char*, size_t) { return false; }
-}  
+}
 
 namespace loader {
 struct CrashInfo { uint64_t addr; const char* name; };
 int crash_infos(CrashInfo*, int) { return 0; }
 bool image_at(uint64_t, char*, size_t, uint64_t*) { return false; }
-}  
+}
 
 namespace isa {
 bool emulate(ucontext_t*, uint32_t) { return false; }
-}  
+}
 
 namespace isa_compat {
 void note_copy(uint64_t, uint64_t, uint64_t) {}
-}  
+}
 
 namespace commpage {
 uint64_t absolute_time() { return 0; }
-}  
+}
 
-}  
+}
 
 using namespace idroid;
 
@@ -215,7 +219,8 @@ static bool call_thread_info(uint32_t port, mig::Kobj kind, int32_t flavor, uint
   uint8_t reply[1024] = {};
   uint32_t rsize = 0;
   uint64_t notifier = 0;
-  mig::serve(ctx, kind, rq, reply, sizeof reply, &rsize, &notifier);
+  std::vector<uint32_t> reply_send_refs;
+  mig::serve(ctx, kind, rq, reply, sizeof reply, &rsize, &notifier, reply_send_refs);
   if (rsize < 36) return false;
   memcpy(&out->id, reply + 20, 4);
   memcpy(&out->ret, reply + 32, 4);
@@ -259,7 +264,7 @@ int main() {
   self->tsd = kSelfTsd;
   __atomic_store_n(&self->thread_port, kSelfPort, __ATOMIC_RELEASE);
 
-  
+
   ReplyView r1{};
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 3, 10, 8, &r1), "self basic reply parsed");
   check(r1.id == kMigThreadInfo + 100, "self basic reply id");
@@ -270,7 +275,7 @@ int main() {
   check(b1[2] >= 0 && b1[3] >= 0 && b1[3] < 1000000, "self basic system_time range");
   check(b1[5] == 1 && b1[6] == 1 && b1[8] == 0, "self basic policy=TIMESHARE state=RUNNING susp=0");
 
-  
+
   volatile uint64_t sink = 0;
   for (uint64_t i = 0; i < 2000000; ++i) sink = sink + i;
   (void)sink;
@@ -286,7 +291,7 @@ int main() {
                 static_cast<uint64_t>(b2[2]) * 1000000ull + static_cast<uint64_t>(b2[3]);
   check(t2 >= t1, "self basic CPU time monotonic");
 
-  
+
   ReplyView rid{};
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 4, 6, 8, &rid), "self identifier parsed");
   check(rid.ret == kKernSuccess && rid.count == 6, "self identifier KERN_SUCCESS count 6");
@@ -301,7 +306,7 @@ int main() {
   check(rid_big.ret == kKernSuccess && rid_big.count == 32,
         "self identifier oversized count preserved (matches XNU)");
 
-  
+
   ReplyView rext{};
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 5, 28, 8, &rext), "self extended parsed");
   check(rext.ret == kKernSuccess && rext.count == 28, "self extended KERN_SUCCESS count 28");
@@ -315,7 +320,7 @@ int main() {
         "self extended policy/state/pri");
   check(strcmp(reinterpret_cast<const char*>(eb + 48), "twoyi-test") == 0, "self extended name");
 
-  
+
   PeerState peer{};
   pthread_t pt{};
   int prc = create_host_thread(&pt, nullptr, peer_main, &peer);
@@ -360,8 +365,8 @@ int main() {
   check(pext_ns[0] + pext_ns[1] >= pt1 * 1000ull, "peer extended CPU time in nanoseconds >= basic");
   check(strcmp(reinterpret_cast<const char*>(pext.words) + 48, "peer ) worker") == 0, "peer extended name");
 
-  
-  
+
+
   struct rlimit orig_nofile{};
   if (getrlimit(RLIMIT_NOFILE, &orig_nofile) == 0) {
     struct rlimit zero_nofile = orig_nofile;
@@ -374,7 +379,7 @@ int main() {
     }
   }
 
-  
+
   ThreadHost* pth = peer.th.load(std::memory_order_acquire);
   __atomic_store_n(&pth->suspend_count, 1, __ATOMIC_SEQ_CST);
   ReplyView psusp{};
@@ -393,7 +398,7 @@ int main() {
   check(call_thread_info(PeerState::kPort, mig::Kobj::kThread, 10, 5, 8, &sched) &&
         sched.ret == kKernInvalidArgument, "retired peer timeshare rejected");
 
-  
+
   ReplyView err{};
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 3, 9, 8, &err) && err.ret == kKernInvalidArgument,
         "basic short count rejected");
@@ -410,9 +415,9 @@ int main() {
   check(call_thread_info(kSelfPort, mig::Kobj::kThread, 3, 10, 4, &err) && err.ret == kKernInvalidArgument,
         "truncated request rejected");
 
-  
-  
-  
+
+
+
   {
     const uint64_t saved_tsd = self->tsd;
     self->tsd = 0x16fe00000ull;
@@ -450,7 +455,7 @@ int main() {
           "ARM_EXCEPTION_STATE64 answers 4 zero words");
   }
 
-  
+
   {
     auto call_task_info = [](int32_t fl, uint32_t cnt, int32_t* ret_out, uint32_t* cnt_out, uint32_t* first_word) {
       uint8_t body[16] = {0, 0, 0, 0, 1, 0, 0, 0};
@@ -460,7 +465,7 @@ int main() {
       rq.size = 40;
       rq.remote = 0x103;
       rq.local = 0x2003;
-      rq.id = 3405;  
+      rq.id = 3405;
       rq.kobj_pid = getpid();
       rq.body = body;
       if (!mig::parse(rq)) return false;
@@ -468,7 +473,8 @@ int main() {
       uint8_t reply[512] = {};
       uint32_t rsize = 0;
       uint64_t notifier = 0;
-      mig::serve(ctx, mig::Kobj::kTask, rq, reply, sizeof reply, &rsize, &notifier);
+      std::vector<uint32_t> reply_send_refs;
+      mig::serve(ctx, mig::Kobj::kTask, rq, reply, sizeof reply, &rsize, &notifier, reply_send_refs);
       memcpy(ret_out, reply + 32, 4);
       if (*ret_out == 0) {
         memcpy(cnt_out, reply + 36, 4);
@@ -488,13 +494,13 @@ int main() {
           "TASK_EXTMOD_INFO (19) rejects short 15-word buffer");
     check(call_task_info(19, 16, &tret, &tcnt, nullptr) && tret == kKernSuccess && tcnt == 16,
           "TASK_EXTMOD_INFO (19) returns 16 words");
-    check(call_task_info(24, 16, &tret, &tcnt, nullptr) && tret == 46 ,
+    check(call_task_info(24, 16, &tret, &tcnt, nullptr) && tret == 46  ,
           "obsolete TASK_TRACE_MEMORY_INFO (24) returns KERN_NOT_SUPPORTED");
     check(call_task_info(28, 1, &tret, &tcnt, &tw0) && tret == kKernSuccess && tcnt == 1 && tw0 == 0x3u,
           "TASK_FLAGS_INFO (28) returns TF_LP64 | TF_64B_DATA");
   }
 
-  
+
   {
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -505,7 +511,7 @@ int main() {
       void* mp = mmap(reinterpret_cast<void*>(cand), 0x8000, PROT_READ | PROT_WRITE,
                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
       if (mp == reinterpret_cast<void*>(cand)) {
-        
+
         munmap(reinterpret_cast<void*>(cand + 0x4000), 0x4000);
         gbase = cand;
         break;
@@ -531,7 +537,8 @@ int main() {
         uint8_t reply[128] = {};
         uint32_t rsize = 0;
         uint64_t notifier = 0;
-        mig::serve(ctx, mig::Kobj::kTask, rq, reply, sizeof reply, &rsize, &notifier);
+        std::vector<uint32_t> reply_send_refs;
+        mig::serve(ctx, mig::Kobj::kTask, rq, reply, sizeof reply, &rsize, &notifier, reply_send_refs);
         memcpy(ret_out, reply + 32, 4);
         if (*ret_out == 0 && outsize_out) memcpy(outsize_out, reply + 36, 8);
         return true;
@@ -545,29 +552,29 @@ int main() {
                 memcmp(reinterpret_cast<void*>(gbase + 256), kSrcText, sizeof kSrcText) == 0,
             "mach_vm_read_overwrite copies bytes into guest buffer");
 
-      
+
       memcpy(reinterpret_cast<void*>(gbase + 512), "0123456789abcdef", 16);
       check(run_read_overwrite(3809, gbase + 512, 16, gbase + 516, &ret, &outsize) &&
                 ret == kKernSuccess && outsize == 16 &&
                 memcmp(reinterpret_cast<void*>(gbase + 516), "0123456789abcdef", 16) == 0,
             "vm_read_overwrite stages overlapping same-task range without aliasing");
 
-      
+
       memcpy(reinterpret_cast<void*>(gbase + 0x4000 - 8), "TAILBYTE", 8);
       memset(reinterpret_cast<void*>(gbase + 1024), 0xa5, 32);
       check(run_read_overwrite(4808, gbase + 0x4000 - 8, 16, gbase + 1024, &ret, nullptr) &&
-                ret == 1 ,
+                ret == 1  ,
             "mach_vm_read_overwrite across unmapped boundary returns KERN_INVALID_ADDRESS");
       bool untouched = true;
       for (int i = 0; i < 32; ++i)
         if (reinterpret_cast<const uint8_t*>(gbase + 1024)[i] != 0xa5) untouched = false;
       check(untouched, "failed partial mach_vm_read_overwrite leaves destination sentinel untouched");
 
-      
+
       auto* code = reinterpret_cast<uint32_t*>(gbase + 2048);
-      code[0] = 0xAA1203E8u;  
-      code[1] = 0x927DF108u;  
-      code[2] = 0xF9401D00u;  
+      code[0] = 0xAA1203E8u;
+      code[1] = 0x927DF108u;
+      code[2] = 0xF9401D00u;
       ucontext_t uc{};
       uc.uc_mcontext.pc = gbase + 2048 + 8;
       uc.uc_mcontext.regs[18] = 0;
@@ -577,8 +584,8 @@ int main() {
                 uc.uc_mcontext.regs[8] == 0x16fe00000ull,
             "try_heal_zero_x18_tsd_fault heals verified rewritten TPIDRRO_EL0 sequence");
 
-      code[4] = 0xD2800000u;  
-      code[5] = 0xF9000001u;  
+      code[4] = 0xD2800000u;
+      code[5] = 0xF9000001u;
       ucontext_t uc_null{};
       uc_null.uc_mcontext.pc = gbase + 2048 + 20;
       uc_null.uc_mcontext.regs[18] = 0;

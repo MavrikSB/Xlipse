@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package main
 
@@ -37,8 +37,8 @@ type value interface{}
 type (
 	vStr   string
 	vData  []byte
-	vNum   uint64 
-	vU32   uint64 
+	vNum   uint64
+	vU32   uint64
 	vBool  bool
 	vArray []value
 	vDict  []kv
@@ -129,8 +129,8 @@ func parseDT(b []byte) (*dtNode, error) {
 
 
 func im4pPayload(b []byte) ([]byte, error) {
-	
-	
+
+
 	header := func(p int) (tag byte, start, end int, err error) {
 		if p+2 > len(b) {
 			return 0, 0, 0, fmt.Errorf("short IM4P")
@@ -214,8 +214,8 @@ var fills = map[string][]byte{
 var added = map[string][]kv{
 	"sep": {{"sepfw-loaded", vData(u32(1))}},
 	"chosen": {
-		
-		
+
+
 		{"display-scale", vData(u32(3))},
 	},
 }
@@ -223,13 +223,13 @@ var added = map[string][]kv{
 
 var phoneAdded = map[string][]kv{
 	"chosen": {
-		
-		
-		
-		
-		
-		
-		
+
+
+
+
+
+
+
 		{"certificate-production-status", vData(u32(1))},
 		{"certificate-security-mode", vData(u32(1))},
 		{"effective-production-status-ap", vData(u32(0))},
@@ -386,15 +386,15 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		deviceFills, deviceAdded = padFills, padAdded()
 	}
 	tree := dtToNodes(dt, id)
-	
-	
+
+
 	services := []*regNode{
 		service("IOResources", "IOResources", base, vDict{{"IOKit", vBool(true)}, {"IOBSD", vBool(true)},
 			{"IOConsoleUsers", vBool(true)}}, id),
 		service("AppleMobileFileIntegrity", "AppleMobileFileIntegrity", base, nil, id),
 		service("IOPMrootDomain", "IOPMrootDomain", base,
 			vDict{{"SleepSupported", vBool(false)}, {"System Capabilities", vNum(0x1f)}}, id),
-		service("IOCoreSurfaceRoot", "IOSurfaceRoot", base, nil, id), 
+		service("IOCoreSurfaceRoot", "IOSurfaceRoot", base, nil, id),
 		service("AppleSEPManager", "AppleSEPManager", base, nil, id),
 		service("AppleKeyStore", "AppleKeyStore", base, nil, id),
 	}
@@ -405,7 +405,7 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),
 		service("IOUserServer", "IOUserServer", base, nil, id),
 	)
-	
+
 	media := []string{"IOMedia", "IOStorage", "IOService", "IORegistryEntry", "OSObject"}
 	const apfsContent = "41504653-0000-11AA-AA11-00306543ECAC"
 	roleValues := map[string]uint64{"System": 0x1, "User": 0x2, "Recovery": 0x4, "VM": 0x8, "Preboot": 0x10,
@@ -457,15 +457,15 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		children: []*regNode{container}}}
 	services = append(services, physical)
 
-	
-	
-	
-	
-	
-	
+
+
+
+
+
+
 	services = append(services, hidService(id, "touchscreen", "Touchscreen", 0x0D, 0x04, vDict{{"DisplayIntegrated", vBool(true)}}))
 	services = append(services, hidService(id, "buttons", "Buttons", 0x0C, 0x01, nil))
-	
+
 	if !watch {
 		services = append(services, stylusService(id))
 		services = append(services, motionServices(id)...)
@@ -486,9 +486,9 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		}
 		return nil
 	}
-	
-	
-	
+
+
+
 	if fs := find(tree, "filesystems"); fs != nil {
 		fs.props.del("e-apfs")
 	}
@@ -505,16 +505,16 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 			drop(c, name)
 		}
 	}
-	
-	
-	
+
+
+
 	drop(tree, "wlan")
-	
-	
-	
+
+
+
 	drop(tree, "baseband")
-	
-	
+
+
 	if disp0 := find(tree, "disp0"); disp0 != nil {
 		disp0.children = append(disp0.children, &regNode{name: "disp0", class: "IOMobileFramebufferShim",
 			chain: append([]string{"IOMobileFramebufferShim", "IOMobileFramebuffer"}, base...), planes: 1, id: id.take(),
@@ -522,11 +522,13 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 				{"IOUserClientClass", vStr("IOMobileFramebufferUserClient")}, {"IOMFBDisplayExternal", vBool(false)},
 				{"IOMFBNumLayers", framebufferLayers()}}})
 	}
-	if node := find(tree, "backlight"); node != nil && lcd(dt) {
+
+
+	if node := find(tree, "backlight"); node != nil && (lcd(dt) || strings.HasPrefix(cstr(m), "iPhone")) {
 		node.children = append(node.children, backlightService(node, id))
 	}
-	
-	
+
+
 	model, compatible, board := []byte("iPhone14,7\x00"), []byte("D27AP\x00iPhone14,7\x00AppleARM\x00"), "D27AP"
 	if m, ok := dt.prop("model"); ok && len(m) > 1 {
 		model = m
@@ -619,7 +621,7 @@ func batteryService(id *ids) *regNode {
 				{"FullAvailableCapacity", vNum(3279)}, {"AppleRawMaxCapacity", vNum(3279)},
 				{"AppleRawCurrentCapacity", vNum(0)}, {"StateOfCharge", vNum(0)},
 				{"Voltage", vNum(0)}, {"CycleCount", vNum(0)}}},
-			
+
 			{"Serial", vStr("IDROIDBATTERY001")}}, id)
 }
 
@@ -695,7 +697,7 @@ func (s *ser) value(v value, last bool) {
 		e = sEnd
 	}
 	switch x := v.(type) {
-	case vStr: 
+	case vStr:
 		s.word(sString | e | uint32(len(x)))
 		s.bytes([]byte(x))
 	case vData:
@@ -781,7 +783,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 
 
-const registryVersion = "7\n"
+const registryVersion = "8\n"
 
 
 
@@ -847,7 +849,7 @@ func refreshRegistry(root, tree string) (bool, error) {
 		return false, fmt.Errorf("registry.bin is missing or invalid (%w) and no device tree is available", regErr)
 	}
 	switch string(stamp) {
-	case "", "1\n", "2\n", "3\n", "4\n", "5\n", "6\n":
+	case "", "1\n", "2\n", "3\n", "4\n", "5\n", "6\n", "7\n":
 		return true, migrateRegistry(dir)
 	default:
 		return false, fmt.Errorf("cannot migrate registry version %q without its device tree", stamp)
@@ -910,9 +912,9 @@ func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 	_, writeErr := tmp.Write(data)
 	var syncErr error
 	if writeErr == nil {
-		
-		
-		
+
+
+
 		syncErr = tmp.Sync()
 	}
 	closeErr := tmp.Close()

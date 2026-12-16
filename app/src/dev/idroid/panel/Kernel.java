@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -46,14 +46,21 @@ final class Kernel {
     static volatile BootStats stats;
     private static volatile String activeMacPanelSpec;
     private static volatile File lastMacPanelFile;
-    private static Process process;  
+    private static Process process;
     private static final String AVC_DECODER = "--avc-decoder";
     private static final String HEVC_DECODER = "--hevc-decoder";
-    private static VideoDecoderLink video;  
-    private static volatile int generation;  
-    private static final Object bootLock = new Object();  
+    private static VideoDecoderLink video;
+    private static volatile int generation;
+    private static final Object bootLock = new Object();
 
     enum State { NO_FIRMWARE, RUNNING, FAILED }
+
+
+    private static volatile boolean gpuRequired;
+
+    static boolean gpuRequired() {
+        return gpuRequired;
+    }
 
     private Kernel() { }
 
@@ -76,6 +83,10 @@ final class Kernel {
             throw new IOException(c.getString(R.string.settings_device_busy));
         if (Installer.busy())
             throw new IOException(c.getString(R.string.settings_delete_system_installing));
+
+
+        if (!Gpu.cpuAllowed(c, home(c)) && Gpu.probe(c).cpuRendering())
+            throw new IOException(c.getString(R.string.gpu_required));
         offline(c);
         return boot(c, true);
     }
@@ -83,6 +94,7 @@ final class Kernel {
     private static State boot(Context c, boolean safe) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
         if (process != null && process.isAlive()) return State.RUNNING;
+        gpuRequired = false;
         ExitReport.finish();
         NetworkLink.start(c, home(c));
         panelPort = savedPort(c);
@@ -121,9 +133,9 @@ final class Kernel {
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
-        
-        
-        
+
+
+
         cmd.add("--panel-port");
         cmd.add("0");
         cmd.add("--panel-socket");
@@ -173,8 +185,18 @@ final class Kernel {
             cmd.add("0");
         }
         java.util.List<String> gpu = safe ? java.util.Collections.emptyList() : Gpu.start(c, home, display, camera);
-        cmd.addAll(gpu);
         boolean cpuDisplay = gpu.isEmpty() || gpu.contains("--gpu-only");
+        if (cpuDisplay && !safe && program.isEmpty() && !Gpu.cpuAllowed(c, home)
+                && !BootStats.requestsGpu(withProgram(extra))) {
+
+
+
+            synchronized (boot) { boot.failed = true; }
+            gpuRequired = true;
+            Log.e(TAG, "the GPU cannot draw for " + device.system + " (files/gpu-host.log): not started");
+            return State.FAILED;
+        }
+        cmd.addAll(gpu);
         if (cpuDisplay) {
             int limited = Gpu.limitedRate(c);
             if (limited > 0) {
@@ -204,7 +226,7 @@ final class Kernel {
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
-        if (device.ios()) Locales.apply(c, new File(home, "root"));  
+        if (device.ios()) Locales.apply(c, new File(home, "root"));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         Gpu.keepPrevious(new File(home, "ikernel.log"));
         File ended = new File(home, "ikernel.reboot");
@@ -215,6 +237,7 @@ final class Kernel {
             if (video != null) cmd.addAll(beforeExtra, decoders);
         }
         try {
+            LogShare.beforeBoot(home);
             ProcessBuilder builder = new ProcessBuilder(cmd)
                     .directory(home)
                     .redirectErrorStream(true)
@@ -249,8 +272,8 @@ final class Kernel {
         }
     }
 
-    
-    
+
+
     private static java.util.List<String> takeDecoderOptions(java.util.List<String> args) {
         java.util.List<String> requested = new java.util.ArrayList<>();
         for (int i = 0; i < args.size() && args.get(i).startsWith("-"); ) {
@@ -266,6 +289,15 @@ final class Kernel {
             video.close();
             video = null;
         }
+    }
+
+
+    private static java.util.List<String> withProgram(java.util.List<String> args) {
+        java.util.List<String> command = new java.util.ArrayList<>();
+        command.add("ikernel");
+        command.addAll(args);
+        command.add("/sbin/launchd");
+        return command;
     }
 
     private static State launchFailed(Context c, BootStats boot, String reason, Exception e) {
@@ -375,7 +407,7 @@ final class Kernel {
         throw new IOException("iOS processes are still running");
     }
 
-    
+
     static File trash(Context c) {
         return new File(c.getFilesDir(), "deleting");
     }
@@ -402,7 +434,7 @@ final class Kernel {
         return FirmwareInstall.deleteTree(trash(c));
     }
 
-    
+
     private static boolean panelEnabled(java.util.List<String> extra, String expected) {
         String socket = expected;
         for (int i = 0; i + 1 < extra.size(); ) {
@@ -415,14 +447,14 @@ final class Kernel {
         return expected.equals(socket);
     }
 
-    
+
     static synchronized void restartPhone(Context c) {
         if (Device.current(c) != Device.PHONE || !hasFirmware(c)) return;
         switchTo(c, Device.PHONE);
         boot(c);
     }
 
-    
+
     static synchronized boolean restartWaitingPhone(Context c, BootStats expected) {
         if (expected == null || expected != stats || process == null || process != expected.child
                 || Device.current(c) != Device.PHONE || !hasFirmware(c)) return false;
@@ -434,7 +466,7 @@ final class Kernel {
         return true;
     }
 
-    
+
     static synchronized void restartMac(Context c) {
         if (Device.current(c) != Device.MAC || !hasFirmware(c)) return;
         switchTo(c, Device.MAC);
@@ -488,12 +520,12 @@ final class Kernel {
 
     private static final int HALT_STATUS = 'H', RESTART_STATUS = 'R';
 
-    
+
     static boolean expectedExit(int status) {
         return status == 0 || status == HALT_STATUS || status == RESTART_STATUS;
     }
 
-    
+
 
 
 
@@ -511,8 +543,8 @@ final class Kernel {
                 return;
             }
             synchronized (Kernel.class) {
-                if (process != p) return;  
-                closeVideo();  
+                if (process != p) return;
+                closeVideo();
             }
             boolean restart;
             synchronized (bootLock) {
@@ -612,7 +644,7 @@ final class Kernel {
         }
     }
     static synchronized void restart(Context c) {
-        synchronized (bootLock) { ++generation; }  
+        synchronized (bootLock) { ++generation; }
         shutdown();
         long deadline = android.os.SystemClock.uptimeMillis() + PANEL_GONE_MS;
         while (panelAnswers(c) && android.os.SystemClock.uptimeMillis() < deadline)
@@ -676,10 +708,10 @@ final class Kernel {
             if (!arg.startsWith("-")) break;
             if ("--serial".equals(arg) && i + 1 < extra.size()) {
                 String v = extra.get(++i);
-                if (v.length() > 63) v = v.substring(0, 63);  
+                if (v.length() > 63) v = v.substring(0, 63);
                 effective = v.isEmpty() ? defaultSerial : v;
             } else if (!"--no-qos-nice".equals(arg) && i + 1 < extra.size()) {
-                i++;  
+                i++;
             }
         }
         return effective;
@@ -750,10 +782,19 @@ final class Kernel {
     }
 
     static synchronized void shutdownAll() {
-        synchronized (bootLock) { ++generation; }  
+        synchronized (bootLock) { ++generation; }
         shutdown();
     }
-    private static boolean panelAnswers(Context c) {
+
+
+
+
+
+
+
+
+
+    static boolean panelAnswers(Context c) {
         File path = PanelLink.socketPath(c);
         if (!path.exists()) return false;
         if (DisplayLink.LOADED) return DisplayLink.listening(path.getPath());
@@ -793,7 +834,7 @@ final class Kernel {
     }
 
     private static void killAll() {
-        closeVideo();  
+        closeVideo();
         long began = android.os.SystemClock.uptimeMillis();
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return;
@@ -850,13 +891,13 @@ final class Kernel {
         }
     }
 
-    
+
     private static String exePath(String path) {
         final String suffix = " (deleted)";
         return path.endsWith(suffix) ? path.substring(0, path.length() - suffix.length()) : path;
     }
 
-    
+
 
 
 

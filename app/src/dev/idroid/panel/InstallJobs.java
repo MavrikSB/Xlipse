@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.File;
@@ -174,8 +174,8 @@ final class InstallJobs {
     }
 
     static File payloadFile(File staging, String name) throws IOException {
-        
-        
+
+
         int start = 0;
         while (name.startsWith("./", start)) start += 2;
         name = name.substring(start);
@@ -203,6 +203,23 @@ final class InstallJobs {
 
     private boolean published(String id) {
         return new File(inbox, id).isDirectory() || new File(transactions, id).isDirectory();
+    }
+
+
+
+    boolean guestBusy() {
+        for (File dir : new File[]{inbox, transactions}) {
+            File[] entries = dir.listFiles();
+            if (entries == null) {
+                if (dir.exists()) return true;
+                continue;
+            }
+            for (File entry : entries) {
+                String name = entry.getName();
+                if (!name.startsWith(".") && !name.endsWith(".part") && entry.isDirectory()) return true;
+            }
+        }
+        return false;
     }
 
     List<Job> list() {

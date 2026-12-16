@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include "signals.h"
 
@@ -32,11 +32,13 @@
 #include "avc.h"
 #include "commpage.h"
 #include "darwin.h"
+#include "ipc.h"
 #include "isa_compat.h"
 #include "kevent.h"
 #include "loader.h"
 #include "log.h"
 #include "memobj.h"
+#include "mig.h"
 #include "proc.h"
 #include "trap.h"
 #include "vm.h"
@@ -512,6 +514,20 @@ void stop_if_suspended(ThreadHost* th, ucontext_t* uc) {
   if (load(&th->suspend_count) > 0) park(th, uc);
 }
 
+void copy_live_thread_ports(std::vector<uint32_t>& ports) {
+
+  RetiredHold hold;
+  for (const auto& slot : g_live) {
+    ThreadHost* th = slot.load(std::memory_order_acquire);
+    if (!th) continue;
+    uint64_t key = __atomic_load_n(&th->thread_port_key, __ATOMIC_ACQUIRE);
+    uint32_t port = ipc::kobject_copyout_send(key, mig::Kobj::kThread);
+    if (!port) continue;
+    __atomic_store_n(&th->thread_port, port, __ATOMIC_RELEASE);
+    ports.push_back(port);
+  }
+}
+
 int thread_suspend_port(uint32_t port) {
   ThreadHost* th = live_find(port);
   if (!th) {
@@ -551,9 +567,9 @@ int thread_resume_port(uint32_t port) {
 int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_t* count) {
   ThreadHost* th = live_find(port);
   if (!th) return 4;
-  constexpr uint32_t kWords = 68;   
-  constexpr uint32_t kExcWords = 4; 
-  constexpr uint32_t kNeonWords = 132;  
+  constexpr uint32_t kWords = 68;
+  constexpr uint32_t kExcWords = 4;
+  constexpr uint32_t kNeonWords = 132;
   uint32_t head = flavor == 1 ? 2 : 0;
   if (flavor == 17 ? *count < kNeonWords
       : flavor == 7 ? *count < kExcWords
@@ -691,7 +707,7 @@ void read_proc_thread_comm(int32_t host_tid, char out[64]) {
 
 uint64_t g_dispatchqueue_offset = 0;
 
-}  
+}
 
 void set_dispatchqueue_offset(uint64_t off) {
   __atomic_store_n(&g_dispatchqueue_offset, off, __ATOMIC_RELAXED);
@@ -721,10 +737,10 @@ int thread_info_port(uint32_t port, int32_t flavor, uint32_t* out, uint32_t* cou
     return 0;
   }
 
-  if (flavor == 10) {  
+  if (flavor == 10) {
     if (*count < 5 || (!self && thread_gone(host_tid))) return 4;
-    
-    
+
+
     const int32_t info[5] = {63, 31, 31, 0, -1};
     memcpy(out, info, sizeof info);
     *count = 5;
@@ -732,12 +748,12 @@ int thread_info_port(uint32_t port, int32_t flavor, uint32_t* out, uint32_t* cou
   }
 
   if (flavor == 11 || flavor == 12) {
-    
-    
-    
+
+
+
     const uint32_t pwords = flavor == 12 ? 4u : 5u;
     if (*count < pwords || (!self && thread_gone(host_tid))) return 4;
-    return 28;  
+    return 28;
   }
 
   if (flavor != 3 && flavor != 5) {
@@ -992,7 +1008,7 @@ std::atomic_flag g_probe_busy = ATOMIC_FLAG_INIT;
 struct ReleaseProbe {
   ~ReleaseProbe() { g_probe_busy.clear(std::memory_order_release); }
 };
-constexpr uint32_t kProbeBrk = 0xD420FA00, kRearmBrk = 0xD420FA20;  
+constexpr uint32_t kProbeBrk = 0xD420FA00, kRearmBrk = 0xD420FA20;
 
 bool poke(uint64_t addr, uint32_t insn) { return vm::write_code(addr, &insn, 4); }
 
@@ -1006,15 +1022,15 @@ bool is_branch(uint32_t i) {
 
 bool probe_hit(ucontext_t* uc) {
   auto& m = uc->uc_mcontext;
-  
-  
+
+
   int i = 0;
   while (i < g_nprobes && m.pc != g_probes[i].addr && m.pc != g_probes[i].addr + 4) ++i;
   if (i == g_nprobes) return false;
 
-  
-  
-  
+
+
+
   if (g_decoder_registration && m.pc == avc::kRegistration) {
     if ((avc::requested & avc::kAvc) && m.regs[0] == 0x61766331 && m.regs[2] == avc::kFactory) {
       m.regs[2] = reinterpret_cast<uintptr_t>(&avc::create);
@@ -1060,7 +1076,7 @@ bool probe_hit(ucontext_t* uc) {
       p.armed = poke(p.addr, kProbeBrk);
       return true;
     }
-    
+
     if (m.pc == p.addr || m.pc == p.addr + 4) {
       uint32_t saved = m.pc == p.addr ? p.orig : p.next_orig;
       uint32_t now;
@@ -1315,20 +1331,20 @@ bool try_heal_zero_x18_tsd_fault(ucontext_t* uc, uint64_t faddr, uint64_t tsd) {
         (prev & 0xfe1ffc1fu) == 0xd61f0000u) {
       break;
     }
-    if (prev == (0xAA1203E0u | cur_reg)) {  
+    if (prev == (0xAA1203E0u | cur_reg)) {
       if (uc->uc_mcontext.regs[rn] != expected_val) return false;
       uc->uc_mcontext.regs[18] = tsd;
       uc->uc_mcontext.regs[rn] = (masked_low3 ? (tsd & ~7ull) : tsd) + expected_val;
       return true;
     }
-    if ((prev & 0xFFFFFC00u) == 0x927DF000u && (prev & 31) == cur_reg) {  
+    if ((prev & 0xFFFFFC00u) == 0x927DF000u && (prev & 31) == cur_reg) {
       if (expected_val != 0) break;
       masked_low3 = true;
       cur_reg = (prev >> 5) & 31;
       if (cur_reg >= 31) break;
       continue;
     }
-    if ((prev & 0xFF800000u) == 0x91000000u && (prev & 31) == cur_reg) {  
+    if ((prev & 0xFF800000u) == 0x91000000u && (prev & 31) == cur_reg) {
       uint32_t sh = ((prev >> 22) & 1) ? 12u : 0u;
       expected_val += static_cast<uint64_t>((prev >> 10) & 0xfffu) << sh;
       cur_reg = (prev >> 5) & 31;
@@ -1448,10 +1464,10 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
       crash_report(sig, si, uc, "breakpoint (brk)");
       break;
     case SIGSEGV: {
-      
-      
-      
-      
+
+
+
+
       ThreadHost* th = current_thread();
       if (si->si_code == SEGV_MAPERR && th &&
           try_heal_zero_x18_tsd_fault(uc, reinterpret_cast<uint64_t>(si->si_addr), th->tsd)) {
@@ -1497,10 +1513,10 @@ void probes_enable(bool on) {
     g_nprobes = 0;
   }
   g_probes_on = on;
-  g_probe_traps = 0;  
-  
-  
-  
+  g_probe_traps = 0;
+
+
+
   if (avc::requested && !probes_configured() && !strcmp(g_exe_path, avc::kService) && has_decoder_abi()) {
     g_decoder_registration = true;
     g_probes_on = false;
@@ -1852,7 +1868,6 @@ void guest_signals_on_exec(ThreadHost* th) {
     th->altstack_sp = 0;
     th->altstack_size = 0;
     th->altstack_flags = kDarwinSsDisable;
-    th->thread_port_key = 0;
   }
 }
 

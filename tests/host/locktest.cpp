@@ -16,6 +16,7 @@
 
 #include "../../kernel/bsd_lock.h"
 #include "../../kernel/commpage.h"
+#include "../../kernel/darwin.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/vm.h"
@@ -61,7 +62,8 @@ struct DFlock {
   int16_t type, whence;
 };
 enum : int16_t { kRead = 1, kUnlock = 2, kWrite = 3 };
-enum : int { kGetlk = 7, kSetlk = 8, kOfdSetlk = 90, kOfdGetlk = 92 };
+enum : int { kGetlk = 7, kSetlk = 8, kSetlkwTimeout = 10,
+             kOfdSetlk = 90, kOfdGetlk = 92, kOfdSetlkwTimeout = 93 };
 
 static DFlock* g_lock_buf;
 
@@ -71,6 +73,23 @@ static trap::Sys guest_lock(int fd, int cmd, DFlock& df) {
   memcpy(&df, g_lock_buf, sizeof df);
   return r;
 }
+
+
+
+static void check_timeout(int fd, int cmd, int& failures) {
+  const timespec timeout{0, 750000};
+  memcpy(g_lock_buf + 1, &timeout, sizeof timeout);
+  DFlock df{120, 1, 0, kWrite, SEEK_SET};
+  const double start = now();
+  const auto r = guest_lock(fd, cmd, df);
+  const double elapsed = now() - start;
+
+  const bool ok = r.err == darwin::ETIMEDOUT_ && elapsed >= timeout.tv_nsec / 1e9;
+  printf("timed lock %d: %s (err %d, %.1f us)\n", cmd, ok ? "ok" : "FAILED", r.err, elapsed * 1e6);
+  if (!ok) failures++;
+}
+
+
 
 struct Found {
   int16_t type;
@@ -191,6 +210,8 @@ int main() {
       } else {
         check_query("F_OFD_GETLK: no process named for an OFD lock", name, ofd, kOfdGetlk,
                     DFlock{0, 0, 0, kRead, SEEK_SET}, {kWrite, -1, 0, 0}, failures);
+        check_timeout(fd, kSetlkwTimeout, failures);
+        check_timeout(fd, kOfdSetlkwTimeout, failures);
         guest_lock(ofd, kOfdSetlk, unlocked);
       }
       check_query("F_GETLK: no lock when nothing holds one", nullptr, fd, kGetlk,

@@ -57,9 +57,7 @@ EXPECTED_HOST_ORDER = [
     "procpathtest",
     "fchmodexttest",
     "coalitionpolicytest",
-=======
     "systemeventtest",
->>>>>>> 414fe74d (kernel: record a system event instead of refusing the call)
     "workqtest",
     "locktest",
 ]

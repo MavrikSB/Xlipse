@@ -1,3 +1,18 @@
+# Xlipse 0.7-xlipse42
+
+The app now says its own name: Xlipse, not iDroid.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 42
+
+- **The welcome screen greets you as Xlipse**, and so do every other screen, dialog, notification, error message and translated string (all languages): after the app became Xlipse, the text still said iDroid.
+- **Nothing else changed.** This is 0.7-xlipse40's kernel, GPU drivers and behavior with the rename only. The 41 experiment was rolled back.
+
+Everything from 40 and earlier is included.
+
+---
+
 # Xlipse 0.7-xlipse40
 
 A scanning-and-tuning pass: the kernel takes fewer side trips on your messages and timers, audio and touch threads get priority, and a new gated GPU-path optimization for Xclipse is ready to measure.
@@ -337,6 +352,21 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse42
+
+应用现在用自己的名字称呼自己：Xlipse，而不是 iDroid。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 42 新增
+
+- **欢迎界面以 Xlipse 问候你**，其他所有界面、对话框、通知、错误提示和翻译文本（所有语言）也一样：应用改名为 Xlipse 之后，文字里仍然留着 iDroid 的名字。
+- **其他没有变化。** 这就是 0.7-xlipse40 的内核、GPU 驱动和行为，只改了显示名称。41 的实验已回滚。
+
+40 以及之前的所有内容都包含在内。
 
 ---
 

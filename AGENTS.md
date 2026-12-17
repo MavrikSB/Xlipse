@@ -202,7 +202,10 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   `refs/idroid/proven39`, 0.7-xlipse39 APK rebuilt (fast paths on). In 40, PR #2307's
   empty-fetch-restart skip was backported to the proven series as metal patch 0061
   (`XLIPSE_FAST_FETCH_SKIP`, 1<<9, outside the default mask until measured on the S24);
-  the December series itself remains blocked as above.
+  measured clean on the S24 later on Dec 17 (mask 1023 left on the test phone: Home
+  Screen, populated Weather widget open/close, Settings scroll, no corruption), shipped
+  default still bits 0-7 pending a fps A/B; the December series itself remains blocked
+  as above.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
   and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).

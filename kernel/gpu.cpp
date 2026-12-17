@@ -405,9 +405,11 @@ void close_plain() {
   g_plain.clear();
 }
 
+constexpr size_t kMaxIdlePlain = 1;
+
 void give_plain(int fd, bool good) {
   std::lock_guard<std::mutex> hold(g_plain_lock);
-  if (good && fd >= fileport::kPrivate && g_plain.size() < 4) {
+  if (good && fd >= fileport::kPrivate && g_plain.size() < kMaxIdlePlain) {
     g_plain.push_back(fd);
     return;
   }

@@ -56,13 +56,12 @@ struct Msg {
   Msg* next;
   uint32_t bits;
   uint32_t id;
-  uint32_t dest_right;
   uint32_t reply_port;
-  uint8_t reply_right;
   uint32_t dest_send_port;
   uint64_t io_notifier;
-  bool starts_io_interest;
   uint32_t ndesc;
+  uint8_t dest_right, reply_right;
+  bool starts_io_interest;
   Desc* descs;
   uint8_t* body;
   uint32_t body_len;
@@ -71,7 +70,18 @@ struct Msg {
   uint32_t sender_ruid, sender_rgid;
   int32_t sender_auid;
   int32_t sender_asid;
+  uint8_t small_body[24];
+
+  void init_body(uint32_t len) {
+    body_len = len;
+    body = len <= sizeof small_body ? small_body : static_cast<uint8_t*>(shm::alloc_raw(len));
+  }
+
+  void free_body() {
+    if (body && body != small_body) shm::free(body);
+  }
 };
+static_assert(sizeof(Msg) <= 112);
 
 struct NotifyRef {
   uint32_t port;
@@ -587,8 +597,7 @@ void notify(NotifyRef r, uint32_t msgid, uint32_t value) {
   Msg* m = shm::make<Msg>();
   m->id = msgid;
   m->dest_right = R_SEND_ONCE;
-  m->body_len = 12;
-  m->body = static_cast<uint8_t*>(shm::alloc(12));
+  m->init_body(12);
   static const uint8_t kNdr[8] = {0, 0, 0, 0, 1, 0, 0, 0};
   memcpy(m->body, kNdr, 8);
   memcpy(m->body + 8, &value, 4);
@@ -732,7 +741,7 @@ void destroy_msg(Msg* m) {
     }
   }
   shm::free(m->descs);
-  shm::free(m->body);
+  m->free_body();
   shm::free(m);
 }
 
@@ -920,6 +929,13 @@ uint32_t g_timers[kTimerList];
 uint32_t g_ntimers = 0;
 bool g_timers_by_id = false;
 
+void track_timer(uint32_t id) {
+  if (g_ntimers < kTimerList && (!g_timers_by_id || !g_ntimers || g_timers[g_ntimers - 1] < id))
+    g_timers[g_ntimers++] = id;
+  else
+    g_ntimers = kRebuildTimers;
+}
+
 uint32_t insert_in(int t, uint32_t id, uint8_t right) {
   if (!id) return 0;
   if (id == kDead || !g->ports[id].alive) return kDead;
@@ -946,14 +962,7 @@ uint32_t insert_in(int t, uint32_t id, uint8_t right) {
   else if (right == R_RECEIVE) {
     e->recv = true;
     p.recv_task = t;
-    if (p.kind == Kind::kTimer && t == g_task) {
-
-
-      if (g_ntimers < kTimerList && (!g_timers_by_id || !g_ntimers || g_timers[g_ntimers - 1] < id))
-        g_timers[g_ntimers++] = id;
-      else
-        g_ntimers = kRebuildTimers;
-    }
+    if (p.kind == Kind::kTimer && t == g_task) track_timer(id);
     ILOG(kLoad, "ipc: receive right of port %u arrives in task %d (pid %d) as %#x (queued %u)", id, t,
          g->tasks[t].pid, n, p.count);
   }
@@ -1167,9 +1176,8 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
     destroy_msg(m);
     return MACH_SEND_INVALID_DATA;
   }
-  m->body_len = static_cast<uint32_t>(end - p);
-  if (m->body_len) {
-    m->body = static_cast<uint8_t*>(shm::alloc_raw(m->body_len));
+  if (p != end) {
+    m->init_body(static_cast<uint32_t>(end - p));
     memcpy(m->body, p, m->body_len);
   }
   *out = m;
@@ -1187,7 +1195,7 @@ void free_msg_storage(Msg* m) {
     }
   }
   if (m->descs) shm::free(m->descs);
-  if (m->body) shm::free(m->body);
+  m->free_body();
   shm::free(m);
 }
 
@@ -1504,8 +1512,8 @@ bool timer_look(uint32_t id, uint64_t now, uint64_t* next) {
   if (p.deadline <= now) {
     p.armed = false;
     Msg* m = shm::make<Msg>();
-    m->body_len = 24;
-    m->body = static_cast<uint8_t*>(shm::alloc(24));
+    static_assert(sizeof(Msg::small_body) >= 24);
+    m->init_body(24);
     m->dest_right = R_SEND;
     enqueue(id, m);
   } else if (p.deadline < *next) {
@@ -2780,8 +2788,7 @@ bool io_interest_notify(uint64_t key, uint32_t msg_id, const void* body, uint32_
   m->descs[0].type = 0;
   m->descs[0].port = service;
   m->descs[0].right = R_SEND;
-  m->body_len = size;
-  m->body = static_cast<uint8_t*>(shm::alloc_raw(size));
+  m->init_body(size);
   memcpy(m->body, body, size);
   if (notifier.interest_active) {
     notifier.interest_queued = true;
@@ -3004,6 +3011,11 @@ int mk_timer_arm(uint32_t name, uint64_t deadline) {
     IpcHold h;
     Entry* e = entry(name);
     if (!e || g->ports[e->port].kind != Kind::kTimer) return 4;
+    if (g->ports[e->port].recv_task == g_task) {
+      bool listed = g_ntimers == kRebuildTimers;
+      for (uint32_t k = 0; k < g_ntimers && !listed; ++k) listed = g_timers[k] == e->port;
+      if (!listed) track_timer(e->port);
+    }
     g->ports[e->port].deadline = deadline;
     g->ports[e->port].armed = true;
     const uint64_t now_abs = commpage::absolute_time();

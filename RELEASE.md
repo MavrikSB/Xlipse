@@ -1,3 +1,22 @@
+# Xlipse 0.7-xlipse40
+
+A scanning-and-tuning pass: the kernel takes fewer side trips on your messages and timers, audio and touch threads get priority, and a new gated GPU-path optimization for Xclipse is ready to measure.
+
+This build was not tested on a phone yet. Still only for Exynos phones with an Xclipse GPU.
+
+## New in 40
+
+- **Messages take a shortcut.** Short replies, notifications and timer expiries now ride inside the message itself instead of grabbing a second chunk of shared memory under the kernel lock, so Mach traffic under load grabs the lock less.
+- **Timers are tracked smarter.** Arming a timer whose receive right came from another process no longer scans the whole timer list when a rebuild is already queued.
+- **Audio and touch stop waiting.** The audio and panel threads now ask Android for urgent priority, and the kernel's touch and audio links run at a raised priority too.
+- **Fewer idle GPU workers.** Returned GPU sockets are no longer pooled four deep per process; one warm socket is enough, and the rest close instead of holding a thread each in the GPU host.
+- **A path check is stricter,** and a crash-dump buffer in the GPU host can no longer be overrun by a long symbol name.
+- **GPU (Xclipse, opt-in for now).** A new fast-path bit skips an empty restart on the framebuffer-fetch split path that Xclipse always takes; it ships off until measured on a phone.
+
+Everything from 39 and earlier is included. The GPU drivers are the proven ones on Xclipse; upstream's newest GPU rebase still misrenders there and stays out, as do system Apple ID sign-in and App Store downloads (they need real Apple hardware keys).
+
+---
+
 # Xlipse 0.7-xlipse39
 
 Wi-Fi scan results now reach iOS, and a long list of small kernel and installer fixes from upstream and its open pull requests is in.
@@ -318,6 +337,25 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse40
+
+一次扫描与调优更新：内核处理消息和定时器时少走弯路，音频和触控线程优先级提高，另有一个新的、面向 Xclipse 的 GPU 路径优化（默认关闭，等待实测）。
+
+这个版本尚未在手机上测试。仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 40 新增
+
+- **消息走捷径。** 短回复、通知和定时器到期消息现在直接放在消息本身里，不再在内核锁下额外申请一块共享内存，负载时 Mach 通信抢锁更少。
+- **定时器跟踪更聪明。** 当重建已经排队时，给接收权来自其他进程的定时器上发条，不再扫描整个定时器列表。
+- **音频和触控不再等待。** 音频和面板线程现在向 Android 申请紧急优先级，内核的触控与音频链路也提高了优先级。
+- **空闲 GPU 工作线程更少。** 归还的 GPU 套接字不再每进程囤四个；留一个热套接字就够，其余直接关闭，不再每个在 GPU 主机里占一个线程。
+- **路径检查更严格，**GPU 主机崩溃转储缓冲区也不会被过长的符号名写穿。
+- **GPU（Xclipse，目前需手动开启）。** 新的快速路径位跳过帧缓冲抓取拆分路径上的一次空重启（Xclipse 必然走这条路径）；实测前默认关闭。
+
+39 以及之前的所有内容都包含在内。GPU 驱动仍是 Xclipse 上已验证的版本；上游最新的 GPU 换版在 Xclipse 上仍会渲染错误，暂不引入。系统级 Apple ID 登录和 App Store 下载同样没有（需要真实 Apple 硬件密钥）。
 
 ---
 

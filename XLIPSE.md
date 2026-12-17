@@ -939,6 +939,57 @@ blocked on the Xclipse corruption bisect). Still not taken: #2446
 #2584 and #2485 (gpu/patches series, Phase 2). Version
 0.7-xlipse39 (510). Built here, not yet run on a phone.
 
+## 0.7-xlipse40
+
+Third `/startscanning` pass, run with the phone disconnected, so
+build-verified here and not yet run on a phone. Upstream main fetched
+to `e8f8d3c0` (168 commits since `b8ea4818`, `v0.10` tagged) and all
+115 open PRs scanned. No full merge this pass: a 168-commit merge
+cannot be device-verified without the phone, and upstream's GPU work
+since `b8ea4818` sits on the December series that misrenders on
+Xclipse (Phase 2). Curated takes instead, each adapted to this tree
+with comments stripped:
+
+- kernel: #2792's timer-list rebuild tracking in `mk_timer_arm`
+  (`track_timer` shared with `insert_in`; registration for timers this
+  task owns, scan skipped while a rebuild is pending).
+- kernel: #2580 keeps short Mach bodies (up to 24 bytes) inside the
+  shared `Msg` block, so small replies, notifications and timer
+  expiries take no second arena allocation under the IPC lock.
+- kernel: #2668 caps the idle plain GPU socket pool at one per
+  process; each idle clientless socket holds a gpu-host client thread.
+- perf: #2667 raises the audio and touch link threads (app
+  urgent-audio/display priority; ikernel nice -8 under kernel comm
+  names), over Xlipse's existing AudioLink sync.
+- kernel: PR #2955 checks the root-directory boundary in
+  `fd_guest_path` (`path::strip_root`); a path that merely shares the
+  root as a string prefix is no longer stripped as if inside it.
+- gpu-host: PR #2966 clamps the `snprintf` offset in the signal
+  backtrace, whose would-be length could run past the stack buffer.
+- gpu: metal patch 0061 backports open PR #2307 to the proven
+  `ea3ae5c` series: on the split-fetch path (no raster order and no
+  feedback loop, the Xclipse shape) the empty rendering instance is
+  no longer ended and restarted before the first split triangle when
+  nothing has drawn yet, while `in_place_ordered` still emits the
+  by-region barrier. Gated as the new fast bit
+  `XLIPSE_FAST_FETCH_SKIP` (1<<9), outside the default mask until
+  measured on the S24; the December-only `fetch_split_tail` half of
+  #2307 does not exist in this series.
+
+Left for a phone-attached pass: the full main merge to `e8f8d3c0`
+(including #2860/#2888 boot work and #2611 hidden-display pacing),
+PR #2900/#2688 (IOKit GPU-reply allocations; `iokittest` wants the
+device), #2617/#2618 (frame beat and hint wire changes), #2496 (glass
+scissor patches, December series), #2960 (shm orphan reclaim inside
+the shared arena), #2963 (P-core hotplug placement), #2760/#2789
+(`task_threads` key-fallback rework; this tree already answers
+`task_threads` from the 32 take), and the Phase 2 December bisect.
+Not taken: PR #2294 (software FairPlay emulation: a protection
+bypass that still cannot pass Apple's server-side device
+attestation, so system Apple ID sign-in and App Store downloads stay
+unsupported, as recorded in KNOWN-ISSUES). GPU pins unchanged (proven
+series). Version 0.7-xlipse40 (520).
+
 ## Build
 
 ```

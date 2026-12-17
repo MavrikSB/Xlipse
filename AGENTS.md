@@ -138,7 +138,7 @@ scripts/sym.sh 0x18053efd8          # symbolize guest address against work/fw sh
 
 ## Xlipse
 
-Xlipse is iDroid v0.7.1 plus upstream main to `b8ea4818` (merged in 0.7-xlipse39, the second `/startscanning` pass; `c8171364` in 38, `c47c1ea8` in 32, `aece28c`/v0.9 in 31, `18505b66` in 30, `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
+Xlipse is iDroid v0.7.1 plus upstream main to `b8ea4818` (merged in 0.7-xlipse39, the second `/startscanning` pass; 40 took curated commits and PRs from main to `e8f8d3c0` without a full merge because the phone was disconnected, see the `/startscanning` bullet; `c8171364` in 38, `c47c1ea8` in 32, `aece28c`/v0.9 in 31, `18505b66` in 30, `f2adafd` in 26, cherry-picks in 29), plus 0.7-xlipse27's measured GPU paths (on by default since 0.7-xlipse28), made for Samsung phones with an Exynos chip
 and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600); it refuses to start anywhere else. The
 test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 
@@ -199,7 +199,10 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   corruption is the December series itself, not our patches. The phone was left on
   that test build, mistaken for laggy by the owner: it has fast paths off, so never
   install a bisect build as the release. Restored after: work trees back on
-  `refs/idroid/proven39`, 0.7-xlipse39 APK rebuilt (fast paths on).
+  `refs/idroid/proven39`, 0.7-xlipse39 APK rebuilt (fast paths on). In 40, PR #2307's
+  empty-fetch-restart skip was backported to the proven series as metal patch 0061
+  (`XLIPSE_FAST_FETCH_SKIP`, 1<<9, outside the default mask until measured on the S24);
+  the December series itself remains blocked as above.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
   and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).
@@ -327,7 +330,17 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   Xclipse as elsewhere in this file, and labelled Xclipse-exclusive in the docs where it
   ships only in Xlipse's Xclipse build), then keep optimizing ikernel and the GPU drivers
   for Xclipse until the pass stops yielding safe, verified wins — build-verify everything,
-  and measure on the S24 whenever the phone is attached.
+  and measure on the S24 whenever the phone is attached. In the 40 pass (Dec 17, phone
+  disconnected): main fetched to `e8f8d3c0` (168 commits, `v0.10`) and all 115 open PRs
+  scanned, but no full merge (cannot be device-verified blind, and upstream's post-`b8ea4818`
+  GPU work sits on the December series). Taken, adapted with comments stripped: #2792
+  (timer tracking), #2580 (short Mach bodies inline), #2668 (GPU socket pool cap), #2667
+  (audio/touch priorities), PR #2955 (`strip_root` boundary), PR #2966 (gpu-host signal
+  clamp), and metal patch 0061 backporting PR #2307's empty fetch-split skip as
+  `XLIPSE_FAST_FETCH_SKIP` (1<<9, outside the default mask until measured). Left for a
+  phone-attached pass: the full merge to `e8f8d3c0`, #2860/#2888, #2611, PR #2900/#2688,
+  #2617/#2618, #2496, #2960, #2963, #2760/#2789. Not taken: PR #2294 (software FairPlay;
+  protection bypass, and server attestation still fails without real hardware keys).
 - **Phones:** more than one phone may be on adb; pass `-s SERIAL`. Never touch a phone the
   owner hasn't named, and ask before changing anything on theirs.
 - **Delivery:** commit on branch `xlipse` with `-s`, then fast-forward the owner's GitHub clone;

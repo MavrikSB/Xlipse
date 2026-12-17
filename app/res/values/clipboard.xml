@@ -6,5 +6,5 @@
     <string name="clip_failed">No text or clipboard unavailable</string>
     <string name="clip_long">Text exceeds 4087 UTF-8 bytes</string>
     <string name="clip_title">Clipboard</string>
-    <string name="clip_detail">Transfer plain text through iDroid Assistant</string>
+    <string name="clip_detail">Transfer plain text through Xlipse Assistant</string>
 </resources>

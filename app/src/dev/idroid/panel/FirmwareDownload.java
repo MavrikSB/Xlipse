@@ -320,7 +320,7 @@ final class FirmwareDownload {
                 }
             p += 46 + nameLen + extraLen + commentLen;
         }
-        if (plan.size() != device.members.length) throw new Failed("the archive lacks members iDroid needs", false);
+        if (plan.size() != device.members.length) throw new Failed("the archive lacks members Xlipse needs", false);
         java.util.Collections.sort(plan, (x, y) -> Long.compare(x.compressedSize, y.compressedSize));
         for (Member m : plan) {
             ByteBuffer h = ByteBuffer.wrap(get(m.header, 30)).order(ByteOrder.LITTLE_ENDIAN);

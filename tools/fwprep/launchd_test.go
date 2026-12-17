@@ -163,7 +163,7 @@ func TestDNSJob(t *testing.T) {
 
 
 func TestJobRepruneOldRoot(t *testing.T) {
-	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", "p1-2-v22\n", ""} {
+	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", "p1-2-v22\n", "p1-2-v23\n", ""} {
 		name := strings.TrimSpace(stamp)
 		if name == "" {
 			name = "unstamped"
@@ -207,7 +207,7 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 	}
 	const chronodKey = "/System/Library/LaunchDaemons/com.apple.chronod.plist"
 	onDemand := []string{
-		"com.apple.photoanalysisd", "com.apple.siriactionsd", "com.apple.linkd",
+		"com.apple.corespeechd", "com.apple.photoanalysisd", "com.apple.siriactionsd", "com.apple.linkd",
 		"com.apple.intelligentroutingd", "com.apple.generativeexperiencesd",
 		"com.apple.amsaccountsd", "com.apple.appstored", "com.apple.itunesstored",
 		"com.apple.jetpackassetd", "com.apple.duetexpertd", "com.apple.mobileassetd",

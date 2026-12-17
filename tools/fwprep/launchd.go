@@ -15,7 +15,7 @@ import (
 
 
 
-const launchdPruneVersion = "p1-2-v23\n"
+const launchdPruneVersion = "p1-2-v24\n"
 
 
 
@@ -123,7 +123,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.ThreadCommissionerService",
 
 	"com.apple.sirittsd",
-	"com.apple.corespeechd",
 	"com.apple.ospredictiond",
 	"com.apple.milod",
 
@@ -309,6 +308,7 @@ var launchdReenabledLabels = append([]string{
 	"com.apple.sharingd",
 	"com.apple.donotdisturbd",
 	"com.apple.liveactivitiesd",
+	"com.apple.corespeechd",
 	"com.apple.photoanalysisd",
 	"com.apple.siriactionsd",
 	"com.apple.linkd",

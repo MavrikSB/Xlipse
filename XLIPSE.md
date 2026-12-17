@@ -990,6 +990,14 @@ attestation, so system Apple ID sign-in and App Store downloads stay
 unsupported, as recorded in KNOWN-ISSUES). GPU pins unchanged (proven
 series). Version 0.7-xlipse40 (520).
 
+Measured on the S24 the same day with `files/gpu-fast-mask` set to
+1023 (bit 9 on): the Home Screen, the populated Weather widget,
+opening and closing Weather, and Settings scrolling all render clean
+across repeated captures, with no corruption tiles (the December
+build corrupted this same widget). The shipped default mask still
+covers bits 0-7 only until a scroll fps A/B confirms the gain; the
+test phone keeps the mask file meanwhile.
+
 ## Build
 
 ```

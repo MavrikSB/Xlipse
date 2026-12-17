@@ -175,6 +175,15 @@ var codePatches = []codePatch{
 
 	{addr: 0x1C5B15168, phone: true, sum: "b0c79a243ffeb5d6ee97e482931b92dfe3b5e0f526decef9d8d7066d70e32da5",
 		words: []uint32{0xD00DE828, 0xF9468500}},
+	{addr: 0x229366CC8, phone: true, sum: "317b8e10c436d1fbeeac46a1cafd61454a2065094bf7358c18f8dcdd6e0f1fcc",
+		words: []uint32{branch(0x229366CC8, 0x2300DDD40) | 0x80000000, branch(0x229366CCC, 0x2300DD6D0) | 0x80000000,
+			0xF9000A80, 0x52800000, 0xD503201F, 0xD503201F}},
+	{addr: 0x229366B18, phone: true, sum: "91022e14e8c56f352a3a5ba7648def667b8febcce5b0d53e3f737029dabafc4e",
+		words: []uint32{0x910103E0}},
+	{addr: 0x229366B38, phone: true, sum: "7ea2dcc43a918c6b5740cb8103c81f68b8f4d4a588f63c84371eb715408678a9",
+		words: []uint32{branch(0x229366B38, 0x2300DE040) | 0x80000000, 0x910103E0}},
+	{addr: 0x229366B5C, phone: true, sum: "27b44ae046e4fe6856c456d0d2b573ccbbb3e71ba58c0e4327f5a2fbd26ac7d3",
+		words: []uint32{branch(0x229366B5C, 0x2300DE040) | 0x80000000}},
 }
 
 const posterPC = 0x222D56470
@@ -1034,7 +1043,7 @@ func patchCache(dir string) error {
 
 const (
 	watchCachePatchVersion = "2\n"
-	phoneCachePatchVersion = "phone-7-library\n"
+	phoneCachePatchVersion = "phone-10\n"
 )
 
 func refreshCachePatches(root string) error {

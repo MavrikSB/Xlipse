@@ -998,6 +998,20 @@ build corrupted this same widget). The shipped default mask still
 covers bits 0-7 only until a scroll fps A/B confirms the gain; the
 test phone keeps the mask file meanwhile.
 
+## 0.7-xlipse42
+
+The app now calls itself Xlipse everywhere it speaks to you: the
+welcome screen said iDroid even though the launcher label was already
+Xlipse, and so did the Settings heading, dialogs, notifications, the
+exit report, a firmware error and 53 string files across all
+translations. This is 0.7-xlipse40 with only that rename: the kernel,
+the GPU series and the behavior are 40's. Functional identifiers keep
+their names (`dev.idroid.panel` package, `IDROID_*` environment
+variables, `libidroidrelay`/`idroidpanel` libraries, guest paths like
+`iDroidInbox` and `iDroidAudio.driver`, log tags). The 41 experiment
+was rolled back; its source is kept on the `xlipse41-backup` branch.
+Version 0.7-xlipse42 (540).
+
 ## Build
 
 ```

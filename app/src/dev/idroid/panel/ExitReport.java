@@ -60,7 +60,7 @@ final class ExitReport {
         String detail = code == 0 ? c.getString(R.string.exit_launch)
                 : c.getString(R.string.exit_status, p.getLong("seconds", 0), code,
                         c.getResources().getStringArray(R.array.exit_categories)[p.getInt("category", 0)]);
-        return "iDroid " + p.getString("version", "") + " / Android API " + p.getInt("api", 0)
+        return "Xlipse " + p.getString("version", "") + " / Android API " + p.getInt("api", 0)
                 + " / " + p.getString("system", p.getBoolean("watch", false) ? "watchOS" : "iOS")
                 + "\n" + p.getString("time", "") + "\n" + detail;
     }

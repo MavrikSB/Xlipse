@@ -180,6 +180,7 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
                         const char* base, bool no_link_anywhere,
                         struct stat* st_out, bool* have_st) {
   if (have_st) *have_st = false;
+  if (!guest) return darwin::EFAULT_;
   char pending[kMax], out[kMax], link[kMax], tmp[kMax];
   size_t plen = strlen(guest);
   if (plen >= kMax) return darwin::ENAMETOOLONG_;

@@ -1012,6 +1012,33 @@ variables, `libidroidrelay`/`idroidpanel` libraries, guest paths like
 was rolled back; its source is kept on the `xlipse41-backup` branch.
 Version 0.7-xlipse42 (540).
 
+## 0.7-xlipse43
+
+Measured on the S24 (SM-S921B) against 42 before keeping. iOS's
+own frame threads are now under the host's performance hint: ikernel
+names the compositor's swap thread once (SwapEnd) and each app's main
+thread at its first QoS setup (new `kFrameThread` gpulink request;
+spawn type from `psa_apptype` also starts apps at user-interactive
+QoS, as XNU does), and gpu-host holds a second ADPF session over
+them. On the S24 the guest session engaged (4 to 9+ threads as apps
+opened), app open/close worst frame dropped 271 ms to 120 ms and
+slow-drag median 49 to 55 fps. Also re-taken from the 41 backup,
+measured clean (Home Screen, Weather open/close, Settings scroll,
+typing): metal 0062 (fetch-split tail skip), 0063
+(`XLIPSE_FAST_SCISSOR`, clip the final scratch discard to the scissor
+hint instead of full-frame work in glass passes) and 0064 (default
+fast mask covers both bits). Plus the earlier scanning-pass takes
+that 42 excluded (AirPlay HomePod clock, en0 IPv6 listing, DNS
+publication guard, CoreSpeech on demand, poll/select allocations,
+`mach_wait_until` deadline fix, NULL-path EFAULT, refresh-interval
+dictionary, loader header/record reuse, procargs exact bytes,
+statfs root accounting, TCP speaker listener recovery, panel
+fallback bitmap ownership, gpu-host Submit-detach check, GPU cache
+marker ordering). Not taken: #2617/#3356 frame pacing (its graft
+needs intermediate iokit/input rework our tree lacks), #3139 shader
+pre-compilation and #3005/#3006 (need device-verified grafts onto
+the proven pins). Version 0.7-xlipse43 (550).
+
 ## Build
 
 ```

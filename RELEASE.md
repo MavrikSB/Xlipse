@@ -1,3 +1,19 @@
+# Xlipse 0.7-xlipse43
+
+Faster app openings: iOS's own frame threads now get the same CPU boost as the GPU host's, and two Xclipse fast paths are on by default.
+
+Still only for Exynos phones with an Xclipse GPU. Measured on a Galaxy S24 before release.
+
+## New in 43
+
+- **App-open animations spike less.** The thread that draws iOS's screen and each app's main thread now run under Android's performance hint alongside the GPU host's threads, so the slower cores boost while a page lays out at the start of a swipe or opening. On the S24 the worst single frame during app open/close dropped from 271 ms to 120 ms.
+- **Glass passes do less work (Xclipse).** Scissored blur/glass passes no longer process the whole frame, and an empty restart on the framebuffer-fetch path is skipped; both fast-path bits are now on by default.
+- **Smaller fixes:** AirPlay audio to HomePods, IPv6 addresses listed for the Wi-Fi interface, steadier DNS updates, dictation speech service available, and a batch of kernel correctness fixes from upstream.
+
+Everything from 42 and earlier is included.
+
+---
+
 # Xlipse 0.7-xlipse42
 
 The app now says its own name: Xlipse, not iDroid.
@@ -352,6 +368,22 @@ iDroid's newest GPU change is not included: it uses a rendering path the Xclipse
 Needs a Samsung phone with an Exynos chip and an Xclipse GPU (Exynos 2200, 2400/2400e, 2500, 2600). On other phones Xlipse doesn't start.
 
 If something looks wrong, share your logs from Settings → Share logs.
+
+---
+
+# Xlipse 0.7-xlipse43
+
+应用打开更流畅：iOS 自己的帧线程现在和 GPU 主机线程一样能获得 CPU 加速，两个 Xclipse 快速路径默认开启。
+
+仍然只支持搭载 Xclipse GPU 的 Exynos 手机。发布前已在 Galaxy S24 上实测。
+
+## 43 新增
+
+- **应用打开动画的卡顿尖峰更小。** 绘制 iOS 屏幕的线程和每个应用的主线程现在与 GPU 主机线程一起运行在 Android 性能提示之下，页面在滑动或打开之初开始布局时，慢核心会获得加速。在 S24 上，应用打开/关闭时的单帧最坏耗时从 271 ms 降到 120 ms。
+- **玻璃效果少做无用功（Xclipse）。** 带剪裁的模糊/玻璃通道不再处理整帧，帧缓冲抓取路径上的一次空重启也被跳过；两个快速路径位现在默认开启。
+- **小修复：** AirPlay 音频到 HomePod、Wi-Fi 接口列出 IPv6 地址、DNS 更新更稳定、听写语音服务可用，以及一批来自上游的内核正确性修复。
+
+42 以及之前的所有内容都包含在内。
 
 ---
 

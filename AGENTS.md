@@ -151,6 +151,7 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   commit message and in the existing `.md` files (`XLIPSE.md`, `RELEASE.md`, this file, `docs/`),
   and do not create new `.md` files unless absolutely necessary.
 - **Naming:** the app calls itself Xlipse in every user-facing string since 0.7-xlipse42 (the welcome screen, Settings, dialogs, notifications and all translations); only display text changed: the `dev.idroid.panel` package, `IDROID_*` environment variables, library names, guest paths and log tags stay. 41 was rolled back and its source is kept on `xlipse41-backup`.
+- **43 (measured on the S24):** #2618 hand-grafted (guest frame-thread hint session + `psa_apptype` spawn plumbing; worst open/close frame 271→120 ms, guest session engaged in `gpu-host.log`), metal 0062–0064 re-taken from `xlipse41-backup` (clean Home/Weather/Settings/typing). #2617/#3356 frame pacing aborted: its graft needs intermediate iokit/input rework (unconfirmed swaps, connection generations) our tree lacks. Held: #3139, #3005 (patch doesn't apply to our `cache.rs`), #3006 (applicability unconfirmed).
 - **Build:** `python scripts/build-xlipse.py` gives `build/xlipse/xlipse.apk`, signed with
   `build/xlipse.keystore` (keep it: every update must be signed with the same key). After every
   build, also copy the APK raw to `C:\Users\asser\OneDrive\Desktop\Android projects\` named

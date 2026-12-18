@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Thu, 17 Dec 2026 15:50:39 +0200
+Subject: [PATCH] Xlipse: skip the fetch-split restart after a split draw
+
+Second half of the ea3ae5c backport of tiann/iDroid PR #2307 (and the tail rule PR #2496 builds on): a split framebuffer-fetch draw already orders its triangles in place, so when the previous draw in this rendering instance was itself a split fetch, the next split draw needs no end/barrier/begin restart; in_place_owed is set so its first triangle still pays the in-pass barrier. Gated behind XLIPSE_FAST_FETCH_SKIP (0061), outside the default mask until measured on the S24.
+
+Upstream-Status: Pending
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ .../metal2vulkan-runtime/src/render_encoder.rs  | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index 5008fce6fcd198024f5aff045389a11143c2abdd..3f6b406bfca1092e72ba128387e8b4b4956e2029 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -1004,6 +1004,7 @@ pub struct RenderCommandEncoder {
+     /// every begin or `interrupt()` restart) so the load-to-first-read barrier is never skipped
+     /// after an ordinary draw or mid-pass restart.
+     in_place_first_pending: bool,
++    fetch_split_tail: bool,
+     /// The pass's set 3, the input attachments, written at its first draw that reads in place.
+     inputs: Option<vk::DescriptorSet>,
+     /// Set 3 is bound in the pass's command buffer, and no bind since may have left it unbound.
+@@ -1117,6 +1118,7 @@ impl CommandBuffer {
+                     in_place: InPlace::default(),
+                     in_place_owed: false,
+                     in_place_first_pending: true,
++                    fetch_split_tail: false,
+                     inputs: None,
+                     inputs_bound: false,
+                     facts: Facts::default(),
+@@ -2953,12 +2955,14 @@ impl RenderCommandEncoder {
+ 
+     /// Restart before splitting a framebuffer-fetch draw. `ordered` clears `drew`, so first
+     /// mark pending writes stale in case a fetched attachment uses a shadow.
+-    fn order_fetch_split(&mut self) -> Result<(), Error> {
++    fn order_fetch_split(&mut self, tail: bool) -> Result<(), Error> {
+         // Keep the Adreno 750 store-and-reload restart before split fetch triangles even on draw 1.
+         self.ensure_pass_open();
+         if self.drew {
+             self.shadowed.iter_mut().for_each(Shadowed::barrier);
+-        } else if crate::xlipse_fast_bit(crate::XLIPSE_FAST_FETCH_SKIP) {
++        }
++        if crate::xlipse_fast_bit(crate::XLIPSE_FAST_FETCH_SKIP) && (!self.drew || tail) {
++            self.in_place_owed = true;
+             return Ok(());
+         }
+         self.ordered()
+@@ -3847,6 +3851,8 @@ impl RenderCommandEncoder {
+         call: Call<'_>,
+         instances: Option<[u32; 2]>,
+     ) -> Result<(), Error> {
++        let fetch_split_tail = self.fetch_split_tail;
++        self.fetch_split_tail = false;
+         let Some(state) = &self.pipeline else {
+             return Err(Error::Refused(Refusal::NoPipeline));
+         };
+@@ -3983,7 +3989,7 @@ impl RenderCommandEncoder {
+                         && vertex_count.is_multiple_of(3)
+                         && vertex_start.checked_add(vertex_count).is_some() =>
+                 {
+-                    self.order_fetch_split()?;
++                    self.order_fetch_split(fetch_split_tail)?;
+                     for offset in (0..vertex_count).step_by(3) {
+                         self.draw(
+                             (topology, restart),
+@@ -3994,6 +4000,7 @@ impl RenderCommandEncoder {
+                             instances,
+                         )?;
+                     }
++                    self.fetch_split_tail = true;
+                     return Ok(());
+                 }
+                 Call::Indexed {
+@@ -4006,7 +4013,7 @@ impl RenderCommandEncoder {
+                         IndexType::UInt16 => 2,
+                         IndexType::UInt32 => 4,
+                     };
+-                    self.order_fetch_split()?;
++                    self.order_fetch_split(fetch_split_tail)?;
+                     for offset in (0..index_count).step_by(3) {
+                         let indices = IndexBuffer {
+                             offset: indices.offset + u64::from(offset) * size,
+@@ -4022,6 +4029,7 @@ impl RenderCommandEncoder {
+                             instances,
+                         )?;
+                     }
++                    self.fetch_split_tail = true;
+                     return Ok(());
+                 }
+                 _ => {}
+@@ -5677,6 +5685,7 @@ impl RenderCommandEncoder {
+         unsafe { self.pass.begin(&core.device, self.command, true) };
+         self.wrote = false;
+         self.in_place_first_pending = true;
++        self.fetch_split_tail = false;
+         recorded
+     }
+ 

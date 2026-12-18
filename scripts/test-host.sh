@@ -281,6 +281,7 @@ if [ "$TARGET" = local ] && [ ! -x build/host/knownfiletest ]; then
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/sysctltest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/host/sysctltest.cpp -o build/host/sysctltest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/framehinttest ]; then

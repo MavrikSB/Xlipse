@@ -25,6 +25,7 @@ EXPECTED_HOST_ORDER = [
     "stattest",
     "xattrtest",
     "bundletest",
+    "audiolinktest",
     "torchtest",
     "wifitest",
     "fileporttest",

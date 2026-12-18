@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Thu, 17 Dec 2026 16:06:07 +0200
+Subject: [PATCH] Xlipse: default fast mask covers FETCH_SKIP and SCISSOR bits
+
+Measured on the S24 (SM-S921B, Xclipse 940): with mask 2047, jiggle runs 59.8 presents/s at 15.9 ms GPU/frame (was 57.2/s at 16.9 ms before 0062/0063), paging holds the 60 Hz cadence at about 16.6 ms median interval and 10 ms GPU/frame, and Home Screen, Weather widget open/close and Settings scroll show no corruption. Bits 9 and 10 join the default mask.
+
+Upstream-Status: Pending
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ crates/metal2vulkan-runtime/src/lib.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/lib.rs b/crates/metal2vulkan-runtime/src/lib.rs
+index 0bee57712f97939f60f2661d986d390a6c5702f1..6a5c89361de71ce71b11286d198e5282c9e2191c 100644
+--- a/crates/metal2vulkan-runtime/src/lib.rs
++++ b/crates/metal2vulkan-runtime/src/lib.rs
+@@ -58,7 +58,7 @@ pub fn xlipse_fast_bit(bit: u32) -> bool {
+     let mask = *MASK.get_or_init(|| {
+         std::env::var_os("XLIPSE_GPU_FAST_MASK")
+             .and_then(|v| v.to_string_lossy().parse::<u32>().ok())
+-            .unwrap_or(0xff)
++            .unwrap_or(0x7ff)
+     });
+     mask & bit != 0
+ }

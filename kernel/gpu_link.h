@@ -33,6 +33,7 @@ enum Op : uint32_t {
 
   kSwap = 15,
   kScalerSurfaceLock = 16,
+  kFrameThread = 17,
 };
 
 enum class SwapResult : uint64_t {

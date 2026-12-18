@@ -62,6 +62,7 @@ class FrameHint {
     int64_t (*now)() = nullptr;
     int32_t (*self)() = nullptr;
     ThreadKind (*thread_kind)(int32_t tid) = nullptr;
+    bool (*guest_comm)(int32_t tid, char (&comm)[64]) = nullptr;
     CreateSession create = nullptr;
     UpdateTarget update_target = nullptr;
     ReportActual report = nullptr;
@@ -144,6 +145,25 @@ class FrameHint {
     return true;
   }
 
+  void add_guest(int32_t tid, bool compositor = false) {
+    char comm[64] = {};
+    std::lock_guard<std::mutex> hold(lock_);
+    if (!seams_.guest_comm || !seams_.guest_comm(tid, comm)) return;
+    for (auto it = guests_.begin(); it != guests_.end(); ++it) {
+      if (it->tid != tid) continue;
+      if (it->comm == comm && (it->compositor || !compositor)) return;
+      guests_.erase(it);
+      break;
+    }
+    guests_.push_back({tid, comm, compositor});
+    if (guests_.size() > kMaxGuests) prune_guests();
+    if (guests_.size() > kMaxGuests) {
+      auto app = std::find_if(guests_.begin(), guests_.end(), [](const Guest& guest) { return !guest.compositor; });
+      guests_.erase(app != guests_.end() ? app : guests_.begin());
+    }
+    guests_changed_ = true;
+  }
+
  private:
   static constexpr int64_t kSecondNs = 1000000000;
   static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
@@ -151,6 +171,7 @@ class FrameHint {
   static constexpr size_t kTimes = 256;
 
   static constexpr size_t kMaxSessionThreads = 32;
+  static constexpr size_t kMaxGuests = 128;
 
 
 
@@ -162,21 +183,32 @@ class FrameHint {
     if (unsupported_ || !load()) return;
     const int64_t now = seams_.now();
     if (threads_at_ < 0 || now - threads_at_ >= kThreadRefreshNs) update_threads(now);
-    if (!session_) return;
+    if (guests_changed_ || guests_at_ < 0 || now - guests_at_ >= kThreadRefreshNs) update_guests(now);
+    if (!session_ && !guest_session_) return;
     const int64_t effective_target = (period_ns * 3) / 4;
-    if (effective_target != target_ns_ && seams_.update_target(session_, effective_target) == 0)
+    if (session_ && effective_target != target_ns_ && seams_.update_target(session_, effective_target) == 0)
       target_ns_ = effective_target;
+    if (guest_session_ && effective_target != guest_target_ns_ &&
+        seams_.update_target(guest_session_, effective_target) == 0)
+      guest_target_ns_ = effective_target;
     int64_t reported_ns = actual_ns;
+    bool resume = false;
     if (last_report_at_ >= 0 && now - last_report_at_ > kIdleGapNs) {
       reported_ns = std::max(actual_ns, effective_target * 2);
-      if (seams_.notify_workload_increase)
+      resume = true;
+      if (session_ && seams_.notify_workload_increase)
         seams_.notify_workload_increase(session_, true, true, "idroid-resume");
     }
     last_report_at_ = now;
-    if (reported_ns != actual_ns || start_ns <= 0 || start_ns > now - actual_ns ||
+    if (session_ && (reported_ns != actual_ns || start_ns <= 0 || start_ns > now - actual_ns ||
         cpu_ns <= 0 || gpu_ns <= 0 || cpu_ns > actual_ns || gpu_ns > actual_ns ||
-        !report_components(start_ns, actual_ns, cpu_ns, gpu_ns))
+        !report_components(start_ns, actual_ns, cpu_ns, gpu_ns)))
       seams_.report(session_, reported_ns);
+    if (guest_session_) {
+      if (resume && seams_.notify_workload_increase)
+        seams_.notify_workload_increase(guest_session_, true, true, "idroid-resume");
+      seams_.report(guest_session_, reported_ns);
+    }
     note(now, actual_ns, drawn);
   }
 
@@ -203,6 +235,7 @@ class FrameHint {
     if (!seams_.now) seams_.now = &FrameHint::now_ns;
     if (!seams_.self) seams_.self = &FrameHint::self_tid;
     if (!seams_.thread_kind) seams_.thread_kind = &FrameHint::thread_kind;
+    if (!seams_.guest_comm) seams_.guest_comm = &FrameHint::any_thread_comm;
   }
 
   static int64_t now_ns() {
@@ -216,6 +249,16 @@ class FrameHint {
   static bool thread_comm(int32_t tid, char (&comm)[64]) {
     char path[48];
     snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const ssize_t n = read(fd, comm, sizeof comm - 1);
+    close(fd);
+    return n > 0;
+  }
+
+  static bool any_thread_comm(int32_t tid, char (&comm)[64]) {
+    char path[48];
+    snprintf(path, sizeof path, "/proc/%d/comm", tid);
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     const ssize_t n = read(fd, comm, sizeof comm - 1);
@@ -364,6 +407,74 @@ class FrameHint {
     refused(first);
   }
 
+  void prune_guests() {
+    for (auto it = guests_.begin(); it != guests_.end();) {
+      char comm[64] = {};
+      if (!seams_.guest_comm(it->tid, comm) || it->comm != comm)
+        it = guests_.erase(it);
+      else
+        ++it;
+    }
+  }
+
+  std::vector<int32_t> ranked_guests() const {
+    std::vector<int32_t> ranked;
+    ranked.reserve(guests_.size());
+    for (bool compositor : {true, false})
+      for (auto it = guests_.rbegin(); it != guests_.rend(); ++it)
+        if (it->compositor == compositor) ranked.push_back(it->tid);
+    return ranked;
+  }
+
+  bool try_guests(const std::vector<int32_t>& ranked, size_t count) {
+    std::vector<int32_t> take(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(count));
+    std::sort(take.begin(), take.end());
+    if (guest_session_ && take == guest_tids_) return true;
+    if (guest_session_ && seams_.set_threads) {
+      if (seams_.set_threads(guest_session_, take.data(), take.size()) != 0) return false;
+    } else {
+      const int64_t target = guest_target_ns_ ? guest_target_ns_ : target_ns_ ? target_ns_ : kSecondNs / 60;
+      void* session = seams_.create(manager_, take.data(), take.size(), target);
+      if (!session) return false;
+      if (guest_session_) seams_.close(guest_session_);
+      guest_session_ = session;
+      guest_target_ns_ = target;
+    }
+    guest_tids_ = std::move(take);
+    guest_refused_ = false;
+    if (count < ranked.size())
+      say_("the frame hint: a session of %zu of iOS's %zu threads", count, ranked.size());
+    else
+      say_("the frame hint: a session of iOS's %zu threads", count);
+    return true;
+  }
+
+  void update_guests(int64_t now) {
+    guests_changed_ = false;
+    guests_at_ = now;
+    prune_guests();
+    const std::vector<int32_t> ranked = ranked_guests();
+    if (ranked == guest_asked_) return;
+    guest_asked_ = ranked;
+    if (ranked.empty()) {
+      if (guest_session_) seams_.close(guest_session_);
+      guest_session_ = nullptr;
+      guest_tids_.clear();
+      return;
+    }
+    size_t n = std::min(ranked.size(), kMaxSessionThreads);
+    const size_t first = n;
+    const size_t cap = platform_limit();
+    while (!try_guests(ranked, n)) {
+      if (n <= 1) {
+        if (!guest_refused_) say_("the frame hint: iOS's %zu threads were refused", first);
+        guest_refused_ = true;
+        return;
+      }
+      n = cap && cap < n ? cap : (n + 1) / 2;
+    }
+  }
+
 
 
   bool hal_unsupported() {
@@ -400,10 +511,10 @@ class FrameHint {
       say_("the frame hint: %zu frames in %.2f s took %.1f ms from swap to picture at the median (longest %.1f) "
            "against %.2f ms; %zu threads",
            times_.size(), seconds, times_[times_.size() / 2] / 1e6, times_.back() / 1e6,
-           target_ns_ / 1e6, tids_.size());
+           target_ns_ / 1e6, tids_.size() + guest_tids_.size());
     } else {
       say_("the frame hint: 0 frames drawn in %.2f s against %.2f ms; %zu threads", seconds,
-           target_ns_ / 1e6, tids_.size());
+           target_ns_ / 1e6, tids_.size() + guest_tids_.size());
     }
     if (timed_out_)
       say_("the frame hint: %zu presents timed out waiting for the window's draw in %.2f s",
@@ -421,6 +532,19 @@ class FrameHint {
   void* manager_ = nullptr;
   void* session_ = nullptr;
   std::vector<int32_t> tids_;
+  struct Guest {
+    int32_t tid;
+    std::string comm;
+    bool compositor;
+  };
+  std::vector<Guest> guests_;
+  bool guests_changed_ = false;
+  int64_t guests_at_ = -1;
+  void* guest_session_ = nullptr;
+  std::vector<int32_t> guest_tids_;
+  std::vector<int32_t> guest_asked_;
+  int64_t guest_target_ns_ = 0;
+  bool guest_refused_ = false;
   std::vector<int32_t> all_;
   int64_t threads_at_ = -1;
   int64_t last_report_at_ = -1;

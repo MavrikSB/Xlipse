@@ -42,6 +42,7 @@
 #include "commpage.h"
 #include "cpu_topo.h"
 #include "fileport.h"
+#include "gpu.h"
 #include "hostlink.h"
 #include "identity.h"
 #include "iokit.h"
@@ -2295,8 +2296,10 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         uint8_t* data = gp<uint8_t>(a[3]);
         memcpy(&threads::g_reg.tsd_offset, data + 24, 4);
         memcpy(&threads::g_reg.mach_thread_self_offset, data + 32, 4);
-        uint64_t main_qos = 1u << (8 + 4 - 1) | 0xff, hint = 0x16f000000ull;
+        const bool app = proc::spawned_as_app();
+        uint64_t main_qos = 1u << (8 + (app ? 6 : 4) - 1) | 0xff, hint = 0x16f000000ull;
         memcpy(data + 16, &main_qos, 8);
+        if (app) gpu::frame_thread();
         memcpy(data + 40, &hint, 8);
         uint32_t policy = 0x100 | 0;
         memcpy(data + 48, &policy, 4);

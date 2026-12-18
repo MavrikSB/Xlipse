@@ -33,6 +33,7 @@ void note_tweak_culprit(const char* dylib_name, bool from_backtrace);
 void stay_if_ending();
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a);
+bool spawned_as_app();
 trap::Sys execve(trap::Ctx& c, const uint64_t* a);
 trap::Sys fork();
 trap::Sys wait4(trap::Ctx& c, const uint64_t* a);

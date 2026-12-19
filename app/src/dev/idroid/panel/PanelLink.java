@@ -31,11 +31,12 @@ final class PanelLink {
     private static final int WHEEL = 0x52434449;
     private static final int NO_PICTURES = 0x504E4449;
     private static final int SENSOR_RATE = 0x52534449;
-    private static final int SENSOR = 0x4E534449;
     private static final int DEVICE_MOTION = 0x4D444449;
     private static final int CURSOR_OPT_IN = 0x55434449;
     private static final int CURSOR_IMAGE = 0x42434449;
     private static final int CURSOR_POS = 0x50434449;
+    private static final int COLOR_OPT_IN = 0x4F434449;
+    private static final int COLOR_MATRIX = 0x58434449;
     private static final int STYLUS_ATTR = 0x41504449;
     private static final int STYLUS = 0x4E504449;
     private static final int GAMEPAD_DEVICE = 0x44474449;
@@ -76,6 +77,8 @@ final class PanelLink {
         void onConnection(PanelLink source, int connection);
         default void onCursorImage(int width, int height, ByteBuffer pixels) {}
         default void onCursorPos(int x, int y, int w, int h, int panelW, int panelH, boolean visible) {}
+        /** The display's colour matrix (Night Shift, True Tone): row-major, on linear RGB. */
+        default void onColorMatrix(PanelLink source, float[] matrix) {}
     }
 
     private final Listener listener;
@@ -213,10 +216,8 @@ final class PanelLink {
 
 
         if (!running || socket == null) return;
-        boolean priority = sensor == MotionSensors.ORIENTATION;
-        if (!priority && outbox.full()) return;
-        (priority ? sample(nanos, SENSOR) : motionSample(nanos, SENSOR))
-                .putInt(sensor).putFloat(x).putFloat(y).putFloat(z);
+        if (outbox.isEmpty()) notifyAll();
+        outbox.reading(nanos, sensor, x, y, z);
     }
 
 
@@ -422,6 +423,7 @@ final class PanelLink {
 
                     if (DisplayLink.LOADED) packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0);
                     packet(CURSOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
+                    packet(COLOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
                 }
                 sendRinger();
                 sensors.seedHostOrientation();
@@ -472,6 +474,14 @@ final class PanelLink {
                         if (!running) return;
                         cursorPixels.rewind();
                         listener.onCursorImage(a, b, cursorPixels);
+                    } else if (magic == COLOR_MATRIX) {
+                        byte[] body = new byte[36];
+                        in.readFully(body);
+                        if (!running) return;
+                        ByteBuffer mb = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);
+                        float[] m = new float[9];
+                        for (int i = 0; i < 9; i++) m[i] = mb.getFloat();
+                        listener.onColorMatrix(this, m);
                     } else if (magic == CURSOR_POS) {
                         int x = (short) (a & 0xFFFF);
                         int y = (short) ((a >>> 16) & 0xFFFF);

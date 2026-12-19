@@ -89,6 +89,8 @@ constexpr uint32_t kTimeMagic = 0x4d544449;
 constexpr uint32_t kTimeSampleMagic = 0x53544449;
 constexpr uint32_t kNoPicturesMagic = 0x504e4449;
 constexpr uint32_t kCursorOptInMagic = 0x55434449;
+constexpr uint32_t kColorMatrixMagic = 0x58434449;
+constexpr uint32_t kColorOptInMagic = 0x4f434449;
 constexpr uint32_t kSensorRateMagic = 0x52534449;
 constexpr uint32_t kSensorMagic = 0x4e534449;
 constexpr uint32_t kStylusAttrMagic = 0x41504449;
@@ -98,8 +100,6 @@ constexpr uint32_t kGamepadMotorMagic = 0x56474449;
 constexpr uint32_t kPadSensorMagic = 0x53474449;
 constexpr uint32_t kPadColorMagic = 0x43474449;
 constexpr uint32_t kPadEnableMagic = 0x45474449;
-
-
 struct PadOutput {
   int owner = -1;
   uint32_t generation = 0;
@@ -134,13 +134,15 @@ uint32_t g_cursor_w = 0, g_cursor_h = 0;
 std::vector<uint8_t> g_cursor_rgba;
 uint32_t g_cursor_pos_seq = 0;
 uint32_t g_cursor_pos_hdr[3] = {};
-
+uint32_t g_color_seq = 0;
+float g_color_matrix[9] = {};
 struct PanelClient {
   int fd;
   bool gone = false;
   bool sample_clock = false;
   bool host_shown = true;
   bool wants_cursor = false;
+  bool wants_color = false;
 };
 std::atomic<InputSink> g_sink{nullptr};
 std::atomic<bool> g_started{false};
@@ -287,6 +289,12 @@ void* touch_main(void* arg) {
       pthread_cond_broadcast(&g_cond);
       pthread_mutex_unlock(&g_lock);
       continue;
+    } else if (magic == kColorOptInMagic) {
+      pthread_mutex_lock(&g_lock);
+      client->wants_color = w[0] != 0;
+      pthread_cond_broadcast(&g_cond);
+      pthread_mutex_unlock(&g_lock);
+      continue;
     } else {
       break;
     }
@@ -418,6 +426,7 @@ void* serve_client(void* arg) {
   uint32_t sent_sensor_us[kSensors + 1] = {};
   uint32_t sent_cursor_img = 0;
   uint32_t sent_cursor_pos = 0;
+  uint32_t sent_color = 0;
   auto sensor_changed = [&]() {
     for (int s = 1; s <= kSensors; ++s)
       if (sent_sensor_us[s] != g_sensor_us[s]) return s;
@@ -431,6 +440,8 @@ void* serve_client(void* arg) {
     int sensor = 0;
     bool cursor_img = false;
     bool cursor_pos_changed = false;
+    bool color_changed = false;
+    float color[9];
     int scan_cap_fps = kMaxFps;
 
     pthread_mutex_lock(&g_lock);
@@ -442,8 +453,9 @@ void* serve_client(void* arg) {
                    g_cursor_img_seq != 0 && sent_cursor_img != g_cursor_img_seq;
       cursor_pos_changed = !gone && !power_changed && !sensor && !cursor_img &&
                            client.wants_cursor && sent_cursor_pos != g_cursor_pos_seq;
+      color_changed = client.wants_color && sent_color != g_color_seq;
       if (gone || power_changed || client.sample_clock || sensor || cursor_img || cursor_pos_changed ||
-          changed_pad() != kGamepads || changed_led() != kKeyboards) break;
+          color_changed || changed_pad() != kGamepads || changed_led() != kKeyboards) break;
 
       if (g_changes == seen) {
         pthread_cond_wait(&g_cond, &g_lock);
@@ -502,6 +514,11 @@ void* serve_client(void* arg) {
       hdr[1] = g_cursor_pos_hdr[0];
       hdr[2] = g_cursor_pos_hdr[1];
       hdr[3] = g_cursor_pos_hdr[2];
+    } else if (color_changed) {
+      sent_color = g_color_seq;
+      hdr[0] = kColorMatrixMagic;
+      hdr[1] = sent_color;
+      memcpy(color, g_color_matrix, sizeof color);
     } else if (unsigned slot = changed_led(); slot < kKeyboards) {
       hdr[0] = kKeyboardLedMagic;
       hdr[1] = slot;
@@ -545,6 +562,7 @@ void* serve_client(void* arg) {
     if (gone) break;
     if (hdr[0] && hdr[0] != kCursorImageMagic) {
       if (!write_all(fd, hdr, sizeof hdr)) break;
+      if (hdr[0] == kColorMatrixMagic && !write_all(fd, color, sizeof color)) break;
       continue;
     }
     if (cursor_img) {
@@ -1973,6 +1991,18 @@ void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba) {
   g_cursor_rgba.assign(rgba, rgba + bytes);
   ++g_cursor_img_seq;
   pthread_cond_broadcast(&g_cond);
+  pthread_mutex_unlock(&g_lock);
+}
+
+void color_matrix(const float m[9]) {
+  if (!served()) return;
+  start();
+  pthread_mutex_lock(&g_lock);
+  if (g_color_seq == 0 || memcmp(g_color_matrix, m, sizeof g_color_matrix) != 0) {
+    memcpy(g_color_matrix, m, sizeof g_color_matrix);
+    if (++g_color_seq == 0) g_color_seq = 1;
+    pthread_cond_broadcast(&g_cond);
+  }
   pthread_mutex_unlock(&g_lock);
 }
 

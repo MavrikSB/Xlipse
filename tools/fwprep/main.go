@@ -62,8 +62,8 @@ func usage() {
        fwprep camera ROOT PROVIDER CAPABILITIES.json
        fwprep registry DEVICETREE OUT.bin
        fwprep registry -root DIR [DEVICETREE]
-       fwprep data -root DIR -ikernel PATH [-lockscreen]
-       fwprep job -root DIR [-packages]
+       fwprep data -root DIR -ikernel PATH [-lockscreen] [-island-fill yes|no|keep]
+       fwprep job -root DIR [-packages] [-island-fill yes|no]
        fwprep locale -root DIR [-locale L] [-languages A,B] [-hour24 yes|no] [-dark yes|no]
        fwprep wifi -root DIR [-remove]
        fwprep sileo list

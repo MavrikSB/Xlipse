@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/blacktop/lzfse-cgo"
+	"golang.org/x/sys/unix"
 )
 
 
@@ -429,7 +430,7 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 	if !watch {
 		services = append(services, stylusService(id))
 		services = append(services, motionServices(id)...)
-		services = append(services, ringerService(id), keyboardService(id), gamepadService(id), mouseService(id))
+		services = append(services, ringerService(id), keyboardService(id), gamepadService(id), mouseService(id), lightService(id))
 	}
 
 	services = append(services, batteryService(id))
@@ -604,6 +605,10 @@ func motionServices(id *ids) []*regNode {
 		hidService(id, "orientation", "Device Orientation", 0x20, 0x8A, nil)}
 }
 
+func lightService(id *ids) *regNode {
+	return hidService(id, "als", "ALS", 0xFF00, 0x04, vDict{{"ALSSensorType", vNum(9)}})
+}
+
 func ringerService(id *ids) *regNode {
 	return hidService(id, "ringer", "Ringer", 0x0B, 0x01, nil)
 }
@@ -755,13 +760,13 @@ func makeRegistry(devicetree, out string, camera bool) error {
 	return os.WriteFile(out, serializeRegistry(nodeValue(reg)), 0o644)
 }
 
-const registryVersion = "13\n"
+const registryVersion = "14\n"
 
 const watchRegistryVersion = "3.2\n"
 
 const macRegistryVersion = "mac-5\n"
 
-const padRegistryVersion = "pad-4\n"
+const padRegistryVersion = "pad-5\n"
 
 func stampFor(dt *dtNode) string {
 	if m, _ := dt.prop("model"); strings.HasPrefix(cstr(m), "Watch") {
@@ -809,7 +814,7 @@ func refreshRegistry(root, tree string) (bool, error) {
 		return false, fmt.Errorf("registry.bin is missing or invalid (%w) and no device tree is available", regErr)
 	}
 	switch string(stamp) {
-	case "", "1\n", "2\n", "3\n", "4\n", "5\n", "6\n", "7\n", "8\n", "9\n", "10\n", "11\n", "12\n":
+	case "", "1\n", "2\n", "3\n", "4\n", "5\n", "6\n", "7\n", "8\n", "9\n", "10\n", "11\n", "12\n", "13\n":
 		return true, migrateRegistry(dir)
 	default:
 		return false, fmt.Errorf("cannot migrate registry version %q without its device tree", stamp)
@@ -862,6 +867,10 @@ func writeFileAtomic(path string, data []byte) error {
 }
 
 func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
+	return writeFileAtomicWithXattrs(path, data, mode, nil)
+}
+
+func writeFileAtomicWithXattrs(path string, data []byte, mode os.FileMode, xattrs map[string][]byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
@@ -870,6 +879,13 @@ func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
+	}
+	for name, val := range xattrs {
+		if err := unix.Fsetxattr(int(tmp.Fd()), name, val, 0); err != nil &&
+			err != unix.ENOTSUP && err != unix.EOPNOTSUPP && err != unix.ENOSYS {
+			tmp.Close()
+			return err
+		}
 	}
 	_, writeErr := tmp.Write(data)
 	var syncErr error

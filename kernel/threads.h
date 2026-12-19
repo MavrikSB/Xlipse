@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <ucontext.h>
 
+#include "qos_nice.h"
 #include "trap.h"
 
 namespace idroid::threads {
@@ -33,11 +34,7 @@ struct GuestState {
 };
 static_assert(sizeof(GuestState) == 68 * 4, "ARM_THREAD_STATE64_COUNT words");
 
-
-
-int spawn(const GuestRegs& r, uint32_t thread_port, bool suspended = false);
-
-
+int spawn(const GuestRegs& r, uint32_t thread_port, bool suspended = false, uint32_t initial_qos = 0);
 int spawn_state(const GuestState& st, uint32_t thread_port);
 
 trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a);
@@ -50,19 +47,13 @@ void reset_after_fork();
 
 void kill_others();
 
-
-
-
-
-
 extern bool g_qos_nice;
-
 void qos_nice_init();
-
-
+void qos_nice_reset_self();
 void qos_nice_apply(uint32_t qos);
-
 void qos_nice_background(bool background);
+void qos_nice_set_self(qos_nice::SetSelfAction act);
+bool qos_nice_apply_policy(uint32_t port, qos_nice::PolicyAction act);
 
 
 void kevent_request(bool manager);

@@ -3877,16 +3877,22 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_workq_open: return Sys::ok();
     case B_workq_kernreturn: return threads::workq_kernreturn(c, a);
     case B_bsdthread_ctl: {
-
-
-
-      if (a[0] == 0x800 ) {
-        if (a[3] != 0) return Sys::fail(d::EINVAL_);
-        int n = cpu_topo::qos_max_parallelism(cpu_topo::info(), a[1], a[2]);
-        if (n == -2) return Sys::fail(d::ENOTSUP_);
-        return n < 0 ? Sys::fail(d::EINVAL_) : Sys::ok(static_cast<uint64_t>(n));
+      switch (a[0]) {
+        case qos_nice::kCtlQosMaxParallelism: {
+          if (a[3] != 0) return Sys::fail(d::EINVAL_);
+          int n = cpu_topo::qos_max_parallelism(cpu_topo::info(), a[1], a[2]);
+          if (n == -2) return Sys::fail(d::ENOTSUP_);
+          return n < 0 ? Sys::fail(d::EINVAL_) : Sys::ok(static_cast<uint64_t>(n));
+        }
+        case qos_nice::kCtlSetSelf: {
+          const auto act = qos_nice::decode_bsdthread_set_self(a[1], a[3]);
+          if (act.err) return Sys::fail(act.err);
+          if (act.update_qos || act.clear_rt) threads::qos_nice_set_self(act);
+          return Sys::ok();
+        }
+        default:
+          return Sys::ok();
       }
-      return Sys::ok();
     }
     case B___semwait_signal: case B___semwait_signal_nocancel: {
 

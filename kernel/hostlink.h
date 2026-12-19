@@ -134,8 +134,10 @@ extern const char* g_audio_socket;
 extern int g_refresh_hz;
 
 
-enum Sensor : int { kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMotion = 4, kOrientation = 5 };
-inline constexpr int kSensors = 5;
+enum Sensor : int {
+  kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMotion = 4, kOrientation = 5, kAmbientLight = 6
+};
+inline constexpr int kSensors = 6;
 
 inline constexpr unsigned kKeyboards = 8;
 inline constexpr unsigned kMice = 8;
@@ -280,6 +282,7 @@ void set_scanout(bool (*lock)(Picture*), void (*unlock)());
 
 void changed(bool shown_by_host = false);
 void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba);
+void color_matrix(const float m[9]);
 void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w, uint32_t panel_h,
                 bool visible);
 

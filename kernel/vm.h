@@ -105,6 +105,10 @@ void release(uint64_t addr, uint64_t len);
 
 
 int map_anon(uint64_t* addr, uint64_t size, uint64_t mask, uint32_t flags, int prot);
+int map_staged(uint64_t* addr, uint64_t len, uint64_t mask, uint32_t flags, int prot, void* staged);
+using PrepareMapping = int (*)(void* context, void** staged);
+int map_prepared(uint64_t* addr, uint64_t len, uint64_t mask, uint32_t flags, int prot,
+                 PrepareMapping prepare, void* context);
 int protect(uint64_t addr, uint64_t size, int prot);
 int deallocate(uint64_t addr, uint64_t size);
 
@@ -134,13 +138,7 @@ void share_after_fork();
 
 bool write_code(uint64_t addr, const void* bytes, size_t n, bool cache_kept = false);
 
-
-
-
-
-bool make_shareable(uint64_t addr, uint64_t len, int prot);
-
-
+bool make_shareable(uint64_t addr, uint64_t len, int prot, int backing_fd = -1);
 bool share_at(uint64_t src, uint64_t len, uint64_t dst);
 
 

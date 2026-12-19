@@ -192,9 +192,16 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 			f := video
 			if strings.Contains(p, "Photo") {
 				f = format
-			} else if strings.HasSuffix(p, "640x480") && lens.Width >= 640 && lens.Height >= 480 {
-				f = "640x480"
-				formats[f] = map[string]any{"Width": 640, "Height": 480, "CaptureStreamFormat": format, "MaxFrameRateOverride": 30}
+			} else {
+				for _, size := range [][2]int{{640, 480}, {1920, 1080}, {3840, 2160}} {
+					w, h := size[0], size[1]
+					key := fmt.Sprintf("%dx%d", w, h)
+					if strings.HasSuffix(p, key) && lens.Width >= w && lens.Height >= h {
+						f = key
+						formats[f] = map[string]any{"Width": w, "Height": h, "CaptureStreamFormat": format, "MaxFrameRateOverride": 30}
+						break
+					}
+				}
 			}
 			presets[p] = map[string]any{"DeviceFormat": f, "MinFrameRate": 15, "MaxFrameRate": 30}
 		}

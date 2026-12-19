@@ -29,6 +29,28 @@ public final class TorchLinkTest {
         return ByteBuffer.wrap(s.encodeStatus()).order(ByteOrder.LITTLE_ENDIAN).getFloat(12);
     }
 
+    private static void testOpenCameraTakesTheTorchsPlace() {
+        TorchLinkState s = newFlashState(5);
+        s.onTorchModeUnavailable();
+        check((statusFlags(s) & TorchLinkState.FLAG_AVAILABLE) == 0, "no camera session, no torch");
+        s.setCamera(true);
+        check((statusFlags(s) & TorchLinkState.FLAG_AVAILABLE) != 0, "a camera session offers the torch");
+        check((statusFlags(s) & TorchLinkState.FLAG_ON) == 0, "and starts dark");
+        s.setCameraOn(false);
+        check((statusFlags(s) & TorchLinkState.FLAG_ON) == 0, "a refused request leaves it dark");
+        s.setCameraOn(true);
+        s.onTorchModeUnavailable();
+        check((statusFlags(s) & TorchLinkState.FLAG_ON) != 0 && statusLevel(s) == 1.0f,
+                "a late unavailable callback leaves the camera's torch on");
+        s.setCamera(false);
+        check((statusFlags(s) & (TorchLinkState.FLAG_AVAILABLE | TorchLinkState.FLAG_ON)) == 0,
+                "closing the camera ends it");
+        s.setCameraOn(true);
+        check((statusFlags(s) & TorchLinkState.FLAG_ON) == 0, "no camera, nothing to light");
+        s.onTorchModeChanged(false, 0);
+        check((statusFlags(s) & TorchLinkState.FLAG_AVAILABLE) != 0, "Android's torch is back");
+    }
+
     private static void testDelayedOffBeforeBarrierAndOnAfter() {
         TorchLinkState s = newFlashState(5);
         long e1 = s.onLocalOnSucceeded(3);
@@ -267,6 +289,7 @@ public final class TorchLinkTest {
     }
 
     public static void main(String[] args) {
+        testOpenCameraTakesTheTorchsPlace();
         testDelayedOffBeforeBarrierAndOnAfter();
         testDelayedOffAfterBarrierAndOnAfter();
         testRapidSuccessiveToggles();

@@ -195,10 +195,13 @@ final class Kernel {
             macPanelSpec = effectiveMacPanelSpec(c, extra);
             saveMacPanelSpec(c, macPanelSpec);
         }
-
-
+        String islandOverride = device == Device.PHONE ? BootStats.dynamicIslandOverride(extra) : null;
+        String islandMode = device == Device.PHONE
+                ? BootStats.resolveDynamicIslandMode(panelPrefs.getString(DYNAMIC_ISLAND, "off"), extra)
+                : "off";
+        boolean islandFill = "always".equals(islandMode);
         Runnable guestPrep = () -> {
-            GuestFiles.install(c, root, camera, sileoSetting);
+            GuestFiles.install(c, root, camera, sileoSetting, islandFill);
             syncAppliedSerial(home, bootSerial);
             if (device.ios()) Locales.apply(c, root);
         };
@@ -256,10 +259,9 @@ final class Kernel {
                 cmd.add("--phone-display");
                 cmd.add(display.spec());
             }
-            String island = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getString(DYNAMIC_ISLAND, "off");
-            if (!"off".equals(island) && !extra.contains("--dynamic-island")) {
+            if (!"off".equals(islandMode) && islandOverride == null) {
                 cmd.add("--dynamic-island");
-                cmd.add(island);
+                cmd.add(islandMode);
             }
         }
         if (cpuDisplay) {

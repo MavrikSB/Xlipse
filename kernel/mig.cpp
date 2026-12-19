@@ -1657,6 +1657,28 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       n = r.spec(sp);
       return 0;
     }
+    case gen::MIG_mach_port_peek: {
+      if ((rq.bits & MACH_MSGH_BITS_COMPLEX) || rq.data_size != 16) {
+        n = r.simple(-304 /*MIG_BAD_ARGUMENTS*/);
+        return 0;
+      }
+      if (kind != Kobj::kTask) {
+        n = r.simple(16 /*KERN_INVALID_TASK*/);
+        return 0;
+      }
+      struct {
+        uint32_t seqno, size;
+        int32_t id;
+        uint32_t cnt;
+        uint8_t trailer[68];
+      } out{};
+      out.seqno = arg<uint32_t>(rq, 8);
+      out.cnt = std::min<uint32_t>(arg<uint32_t>(rq, 12), sizeof out.trailer);
+      int kr = ipc::port_peek(static_cast<int>(rq.kobj_data), rq.kobj_pid, arg<uint32_t>(rq, 0),
+                              arg<uint32_t>(rq, 4), &out.seqno, &out.size, &out.id, out.trailer, &out.cnt);
+      n = kr ? r.simple(kr) : r.simple(KERN_SUCCESS, &out, 16 + ((out.cnt + 3) & ~3u));
+      return 0;
+    }
     case gen::MIG_mach_port_get_context_from_user: {
 
       if (kind == Kobj::kTask && static_cast<int>(rq.kobj_data) != ipc::current_task()) {
@@ -1754,6 +1776,24 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       n = kr ? r.simple(kr) : r.simple(KERN_SUCCESS, reply, 4 * (1 + count));
       return 0;
     }
+    case gen::MIG_thread_policy_set: {
+      if (kind != Kobj::kThread || (rq.bits & MACH_MSGH_BITS_COMPLEX) || rq.data_size < 8) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
+      const uint32_t flavor = arg<uint32_t>(rq, 0), count = arg<uint32_t>(rq, 4);
+      if (count > qos_nice::kThreadPolicyStateMax || rq.data_size < 8 + 4 * count) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
+      int32_t words[qos_nice::kThreadPolicyStateMax] = {};
+      if (count) memcpy(words, rq.data + 8, 4 * count);
+      const auto act = qos_nice::decode_thread_policy_set(flavor, count, words);
+      if (act.kr == KERN_SUCCESS && act.op != qos_nice::PolicyOp::kNoop)
+        threads::qos_nice_apply_policy(rq.remote, act);
+      n = r.simple(act.kr);
+      return 0;
+    }
     case gen::MIG_thread_policy_get: {
 
 
@@ -1844,7 +1884,6 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
 
   switch (rq.id) {
     case gen::MIG_mach_port_assert_attributes:
-    case gen::MIG_thread_policy_set:
     case gen::MIG_thread_set_policy:
     case gen::MIG_thread_policy:
     case gen::MIG_thread_wire:

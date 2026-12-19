@@ -46,20 +46,18 @@ final class GuestFiles {
 
     private GuestFiles() { }
 
-    static void install(Context c, File root, boolean enableCamera, boolean enableSileo) {
+    static void install(Context c, File root, boolean enableCamera, boolean enableSileo, boolean islandFill) {
         Device device = Device.current(c);
         if (device == Device.MAC) {
             copyCached(c, "assets/audio-mac/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
             copyCached(c, "assets/daemons-mac/", new File(root, "usr/libexec"));
-            daemonJobs(c, root, false);
+            daemonJobs(c, root, false, null);
             timeZone(root, device);
             registry(c, root);
             return;
         }
         if (!device.ios()) {
-
-
-            daemonJobs(c, root, false);
+            daemonJobs(c, root, false, null);
             registry(c, root);
             return;
         }
@@ -68,9 +66,8 @@ final class GuestFiles {
         copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
         copyCached(c, "assets/gamepad/", new File(root, "System/Library/HIDPlugins/ServiceFilters"));
         appCryptex(c, root, device);
-
-
-        daemonJobs(c, root, enableSileo && SileoBootstrap.isInstalled(root));
+        daemonJobs(c, root, enableSileo && SileoBootstrap.isInstalled(root),
+                device == Device.PHONE ? (islandFill ? "yes" : "no") : null);
         shallowFramebuffer(root);
         timeZone(root, device);
         registry(c, root);
@@ -424,12 +421,12 @@ final class GuestFiles {
         }
     }
 
-
-
-
-
-
-    private static void daemonJobs(Context c, File root, boolean packages) {
+    /**
+     * fwprep owns the job cache, which a firmware install replaces: `fwprep job` decides what
+     * a root needs (an older prune version, a missing stamp, iDroid's jobs, the guest daemons
+     * present) and changes nothing where it is current, so it runs before every boot.
+     */
+    private static void daemonJobs(Context c, File root, boolean packages, String islandFill) {
         if (!new File(root, "System/Library/xpc/launchd.plist").exists()
                 && !new File(root, "System/Library/xpc/launchd.plist.orig").exists()) return;
         try {
@@ -441,6 +438,10 @@ final class GuestFiles {
             java.util.List<String> command = new java.util.ArrayList<>(
                     java.util.Arrays.asList(fwprep.getPath(), "job", "-root", root.getPath()));
             if (packages) command.add("-packages");
+            if (islandFill != null) {
+                command.add("-island-fill");
+                command.add(islandFill);
+            }
             Process p = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))

@@ -27,6 +27,8 @@ final class TorchLinkState {
     private boolean pendingOff;
     private int pendingLocalOffs;
     private long ownershipEpoch;
+    private boolean cameraReady;
+    private boolean cameraOn;
     private long settledEpoch;
 
     static int levelToStrength(float level, int maxStrength) {
@@ -55,6 +57,16 @@ final class TorchLinkState {
         pendingLocalOffs = 0;
         ownershipEpoch = 0;
         settledEpoch = 0;
+    }
+
+    /** Android takes the torch away while the camera is open; its session lights the LED instead. */
+    void setCamera(boolean ready) {
+        cameraReady = ready;
+        cameraOn = false;
+    }
+
+    void setCameraOn(boolean on) {
+        cameraOn = cameraReady && on;
     }
 
     boolean isAvailable() {
@@ -207,9 +219,11 @@ final class TorchLinkState {
         int flags = 0;
         if (hardwareKnown) flags |= FLAG_KNOWN;
         if (hasFlash) flags |= FLAG_HAS_FLASH;
-        if (hasFlash && available) flags |= FLAG_AVAILABLE;
-        if (hasFlash && on) flags |= FLAG_ON;
-        float level = strengthToLevel(hasFlash && on, strength, maxStrength);
+        boolean lit = cameraReady ? cameraOn : on;
+        if (hasFlash && (cameraReady || available)) flags |= FLAG_AVAILABLE;
+        if (hasFlash && lit) flags |= FLAG_ON;
+        float level = cameraReady ? (hasFlash && lit ? 1.0f : 0.0f)
+                : strengthToLevel(hasFlash && lit, strength, maxStrength);
         b.putInt(STATUS_MAGIC);
         b.putInt(flags);
         b.putInt(hasFlash ? maxStrength : 0);

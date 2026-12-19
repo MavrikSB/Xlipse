@@ -160,12 +160,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private boolean trackpadDrawn;
     private volatile boolean panelOn = true;
     private BootStats stats;
+    private final ColorTransform color = new ColorTransform();
     private long linkBaseline;
 
     void observe(PanelLink source, BootStats boot, boolean fresh) {
         boolean resetOrientation = false;
         synchronized (lock) {
             if (link != source) return;
+            if (stats != boot) color.set(null);
             stats = boot;
             linkBaseline = linkFrames;
             if (boot != null && !fresh) {
@@ -286,7 +288,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private long readyStamp;
     private final Runnable orientationResync = () -> {
         synchronized (lock) { orientationResyncPosted = false; }
-        updateQuarterTurns(getWidth(), getHeight());
+        syncRotation();
         PanelLink target;
         synchronized (lock) { target = link; }
         if (target != null) target.resyncOrientation();
@@ -453,6 +455,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 post(pendingRotationLayout);
             }
         }
+        if (w <= 0 || h <= 0) return;
+        layoutScreen(w, h);
+        draw();
     }
 
 
@@ -464,7 +469,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         syncRotation();
     }
 
-    private int updateQuarterTurns(int width, int height) {
+    private int displayQuarterTurns(int width, int height) {
         int q = 0;
         if (!watch && !mac && !portraitLocked) {
             Display d = getDisplay();
@@ -483,6 +488,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
             if (naturalLandscape) q = (q + 1) & 3;
         }
+        return q;
+    }
+
+    private int updateQuarterTurns(int width, int height) {
+        int q = displayQuarterTurns(width, height);
         PanelLink target;
         synchronized (lock) {
             quarterTurns = q;
@@ -497,6 +507,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
+        // Display callbacks can precede traversal. A posted retry may still see the old
+        // bounds, and a locked or split-screen window need never match display parity.
+        if (changed && !watch && !mac) syncRotation();
         if (Build.VERSION.SDK_INT >= 29) updateGestureExclusion(right - left, bottom - top);
     }
 
@@ -585,6 +598,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         if (!hasExternal) {
             DisplayLink.surface(this, holder.getSurface());
+            color.target(this);
             syncCursorLayer();
             placeLayer();
             applyRateNow();
@@ -620,7 +634,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 trackpadDrawn = false;
                 hasExternal = externalHolder != null;
             }
-            if (!hasExternal) DisplayLink.surface(this, null);
+            if (!hasExternal) {
+                color.target(null);
+                DisplayLink.surface(this, null);
+            }
         }
     }
 
@@ -662,6 +679,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
             if (targetChanged) {
                 DisplayLink.surface(this, activeView, activeSurface);
+                color.target(activeSurface != null ? activeView : null);
                 if (activeSurface != null) syncCursorLayer();
             }
         }
@@ -682,7 +700,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
 
     private void layoutScreen(int width, int height) {
-        int q = updateQuarterTurns(width, height);
+        int q = displayQuarterTurns(width, height);
         float aspect = defaultAspect;
         int panelWidth = 0, panelHeight = 0;
         long hostSize = 0;
@@ -734,6 +752,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         laidOutSize = hostSize;
         float left = (width - w) / 2, top = (height - h) / 2;
         int l, t, r, b;
+        PanelLink target;
         synchronized (lock) {
             if (zoomButton != null && zoom > 1f) {
 
@@ -757,11 +776,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 t = Math.max(0, t);
                 b = Math.min(height, b);
             }
+            // Readers must see the transform and its fitted rectangle together.
+            quarterTurns = q;
+            target = link;
             screen.set(l, t, r, b);
             nativeSizeLayout = nativeSize;
             outline.rewind();
             if (watch) outline.addRoundRect(screen, (r - l) * WATCH_CORNER, (r - l) * WATCH_CORNER, android.graphics.Path.Direction.CW);
         }
+        if (target != null) target.setDisplayQuarterTurns(q);
         pixelScale = panelWidth > 0 ? (r - l) / (float) panelWidth : 0;
         placeLayer();
         Runnable told = onLayout;
@@ -1570,6 +1593,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
             panel.draw();
             panel.keepMoving();
+        }
+    }
+
+    @Override
+    public void onColorMatrix(PanelLink source, float[] matrix) {
+        synchronized (lock) {
+            if (link != source) return;
+            color.set(matrix);
         }
     }
 

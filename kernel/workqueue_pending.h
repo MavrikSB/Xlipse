@@ -15,6 +15,7 @@ constexpr uint32_t kFlagOvercommit = 0x00010000;
 struct Request {
   uint32_t upcall_flags = 0;
   uint64_t wl_id = 0;
+  uint32_t sched_qos = 0;
 
   bool constrained() const {
     return !(upcall_flags & (kFlagOvercommit | kFlagKevent | kFlagWorkloop | kFlagManager));
@@ -124,7 +125,8 @@ class EventOverflow {
 
 
     const auto limited = queue.limited_count();
-    const Event e{rq.wl_id, rq.upcall_flags, static_cast<uint16_t>(limited_done_ + limited),
+    const Event e{rq.wl_id, rq.upcall_flags, rq.sched_qos,
+                  static_cast<uint16_t>(limited_done_ + limited),
                   static_cast<uint16_t>(ready_done_ + PendingRequests::kCapacity - limited)};
     if (workq) {
       position_[manager] = count_ + 1;
@@ -157,7 +159,7 @@ class EventOverflow {
       } else {
         head_ = (head_ + 1) % MaxWorkloops;
       }
-      out = {e.flags, e.id};
+      out = {e.flags, e.id, e.sched_qos};
       return true;
     }
     return queue.pop(allow, out);
@@ -175,6 +177,7 @@ class EventOverflow {
   struct Event {
     uint64_t id;
     uint32_t flags;
+    uint32_t sched_qos;
     uint16_t limited, ready;
   };
   unsigned head_ = 0, count_ = 0;

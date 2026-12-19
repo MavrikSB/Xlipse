@@ -69,6 +69,9 @@ struct ThreadHost {
 
 
   std::atomic<uint32_t>* location_wait;
+  uint32_t qos_policy_state;
+  int32_t nice_delta;
+  int32_t nice_lock;
 };
 static_assert(__builtin_offsetof(ThreadHost, host_x18) == 8);
 static_assert(__builtin_offsetof(ThreadHost, host_tpidr) == 48);
@@ -107,22 +110,12 @@ uint32_t live_threads(LiveThread* out, uint32_t max);
 void thread_retire();
 void threads_retired_reset();
 ThreadHost* current_thread();
-
-
+ThreadHost* self_thread();
+bool thread_with_port(uint32_t port, void (*fn)(ThreadHost* th, void* ctx), void* ctx);
 
 
 inline constexpr int kDumpSignal = 30;
-
-
-
-
-
-
-
 inline constexpr int kSuspendSignal = 63;
-
-
-
 inline constexpr int kTerminateSignal = 62;
 int thread_suspend_port(uint32_t port);
 int thread_resume_port(uint32_t port);

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,9 +17,10 @@ import (
 	"time"
 
 	"github.com/blacktop/go-plist"
+	"golang.org/x/sys/unix"
 )
 
-func prepareData(root, ikernel string, lockscreen bool) error {
+func prepareData(root, ikernel string, lockscreen bool, islandFill string) error {
 	v := filepath.Join(root, "private/var")
 	devID, err := ensureDeviceIdentity(root)
 	if err != nil {
@@ -77,12 +79,16 @@ func prepareData(root, ikernel string, lockscreen bool) error {
 	if err := os.MkdirAll(managed, 0o755); err != nil {
 		return err
 	}
-	prefs := map[string]any{"SBDisallowGlassTime": true}
-	if !lockscreen {
-		prefs["SBDontLockEver"] = true
-	}
-	if err := writePlist(filepath.Join(managed, "com.apple.springboard.plist"), prefs); err != nil {
-		return err
+	if islandFill == "keep" {
+		if _, err := os.Lstat(filepath.Join(root, springBoardManagedRelPath)); !os.IsNotExist(err) {
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "fwprep: cannot stat SpringBoard managed preferences: %v\n", err)
+			}
+		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, false); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
+		}
+	} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, islandFill == "yes" && !isWatch(root)); err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 	}
 	if err := writePlist(filepath.Join(managed, ".GlobalPreferences.plist"), map[string]any{"CAEnableDeepFramebuffer": false}); err != nil {
 		return err
@@ -518,13 +524,149 @@ func clearSetAside(root string) {
 	}
 }
 
+const (
+	springBoardManagedRelPath = "private/var/Managed Preferences/mobile/com.apple.springboard.plist"
+	islandFillKey             = "SBAlwaysRenderSystemApertureFillOnGPU"
+)
+
+var guestMetaXattrs = [...]string{"user.idroid.mode", "user.idroid.owner"}
+
+func readGuestMetaXattrs(fd int) map[string][]byte {
+	var saved map[string][]byte
+	var buf [64]byte
+	for _, name := range guestMetaXattrs {
+		n, err := unix.Fgetxattr(fd, name, buf[:])
+		if err != nil || n <= 0 {
+			continue
+		}
+		if saved == nil {
+			saved = make(map[string][]byte, len(guestMetaXattrs))
+		}
+		saved[name] = append([]byte(nil), buf[:n]...)
+	}
+	return saved
+}
+
+func syncSpringBoardIslandFill(root string, fill bool) error {
+	return syncSpringBoardManagedPrefs(root, false, false, fill)
+}
+
+func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen, fill bool) error {
+	path := filepath.Join(root, springBoardManagedRelPath)
+	info, err := os.Lstat(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return err
+		}
+		doc := map[string]any{}
+		if !setLockscreen || !lockscreen {
+			doc["SBDontLockEver"] = true
+		}
+		if fill {
+			doc[islandFillKey] = true
+		}
+		if len(doc) == 0 {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		data, err := plist.Marshal(doc, plist.BinaryFormat)
+		if err != nil {
+			return err
+		}
+		return writeFileAtomicMode(path, data, 0o644)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file", springBoardManagedRelPath)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	finfo, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
+	if !finfo.Mode().IsRegular() {
+		f.Close()
+		return fmt.Errorf("%s: not a regular file", springBoardManagedRelPath)
+	}
+	xattrs := readGuestMetaXattrs(int(f.Fd()))
+	raw, err := io.ReadAll(f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	var rootVal any
+	format, err := plist.Unmarshal(raw, &rootVal)
+	if err != nil {
+		return fmt.Errorf("%s: %w", springBoardManagedRelPath, err)
+	}
+	doc, ok := rootVal.(map[string]any)
+	if !ok {
+		return fmt.Errorf("%s: not a dictionary", springBoardManagedRelPath)
+	}
+	_, hasFill := doc[islandFillKey]
+	changed := false
+	if setLockscreen {
+		if lockscreen {
+			if _, ok := doc["SBDontLockEver"]; ok {
+				delete(doc, "SBDontLockEver")
+				changed = true
+			}
+		} else if v, ok := doc["SBDontLockEver"].(bool); !ok || !v {
+			doc["SBDontLockEver"] = true
+			changed = true
+		}
+	} else if len(doc) == 0 || (len(doc) == 1 && hasFill) {
+		doc["SBDontLockEver"] = true
+		changed = true
+	}
+	if fill {
+		if v, ok := doc[islandFillKey].(bool); !ok || !v {
+			doc[islandFillKey] = true
+			changed = true
+		}
+	} else if hasFill {
+		delete(doc, islandFillKey)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if len(doc) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if format != plist.BinaryFormat && format != plist.XMLFormat {
+		format = plist.BinaryFormat
+	}
+	data, err := plist.Marshal(doc, format)
+	if err != nil {
+		return err
+	}
+	mode := finfo.Mode().Perm()
+	if mode == 0 {
+		mode = 0o644
+	}
+	return writeFileAtomicWithXattrs(path, data, mode, xattrs)
+}
+
 func dataCmd(args []string) error {
 	fl := flag.NewFlagSet("data", flag.ExitOnError)
 	root := fl.String("root", "", "the root")
 	ikernel := fl.String("ikernel", "", "ikernel, which runs the firmware's newfs_apfs for the disk")
 	lockscreen := fl.Bool("lockscreen", false, "keep the phone's lock screen")
+	islandFill := fl.String("island-fill", "no", "yes, no, or keep: draw the idle Dynamic Island pill in SpringBoard")
 	fl.Parse(args)
 	if *root == "" || fl.NArg() != 0 {
+		usage()
+	}
+	if *islandFill != "yes" && *islandFill != "no" && *islandFill != "keep" {
 		usage()
 	}
 	if b, err := os.ReadFile(filepath.Join(*root, "System/Library/CoreServices/SystemVersion.plist")); err == nil &&
@@ -534,7 +676,7 @@ func dataCmd(args []string) error {
 	if *ikernel == "" {
 		usage()
 	}
-	if err := prepareData(*root, *ikernel, *lockscreen); err != nil {
+	if err := prepareData(*root, *ikernel, *lockscreen, *islandFill); err != nil {
 		return err
 	}
 	clearSetAside(*root)

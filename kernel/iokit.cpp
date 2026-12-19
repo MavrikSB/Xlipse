@@ -3012,9 +3012,7 @@ constexpr uint32_t kUsageStylus = 0x20;
 constexpr uint32_t kUsagePageAppleVendor = 0xFF00, kUsagePageAppleVendorMotion = 0xFF0C, kUsagePageSensor = 0x20;
 constexpr uint32_t kUsageAccel = 0x03, kUsageGyro = 0x09, kUsageCompass = 0x0A;
 constexpr uint32_t kUsageDeviceMotion = 0x05, kUsageDeviceOrientation = 0x8A;
-
-
-
+constexpr uint32_t kUsageAmbientLight = 0x04;
 constexpr uint32_t kUsagePageTelephony = 0x0B, kUsageTelephonyPhone = 0x01, kUsageRinger = 0x2E;
 
 struct HidService {
@@ -3730,6 +3728,41 @@ void device_motion_from_host(int node, const float* m, uint64_t time_ns) {
     if (h.node == node) hid_enqueue(h, &e, sizeof e);
 }
 
+struct HidAmbientLightEventData {
+  uint32_t size, type, options;
+  uint8_t depth, reserved[3];
+  uint32_t level;
+  uint32_t channel[4];
+  uint8_t brightness_changed, color_space, pad[2];
+  double color[3], illuminance, color_temperature;
+};
+static_assert(sizeof(HidAmbientLightEventData) == 80);
+
+void ambient_light_from_host(HidService& d, double x, double y, double z, uint64_t time_ns) {
+  struct {
+    HidEventHeader h;
+    HidAmbientLightEventData e;
+  } __attribute__((packed)) q{};
+  q.h.timestamp = mach_time_of(d.input_time, time_ns);
+  q.h.sender = g_nodes[d.node].id;
+  q.h.options = kHidOptAbsolute;
+  q.h.event_count = 1;
+  q.e.size = sizeof q.e;
+  q.e.type = 12;
+  q.e.options = kHidOptAbsolute;
+  q.e.level = y < 0 ? 0 : y > 1e6 ? 1000000u : static_cast<uint32_t>(y);
+  q.e.color_space = 1;
+  q.e.color[0] = x;
+  q.e.color[1] = y;
+  q.e.color[2] = z;
+  q.e.illuminance = y;
+  const double sum = x + y + z;
+  if (sum > 0) {
+    const double n = (x / sum - 0.3320) / (0.1858 - y / sum);
+    q.e.color_temperature = ((449 * n + 3525) * n + 6823.3) * n + 5520.33;
+  }
+  hid_enqueue(d, &q, sizeof q);
+}
 
 struct MotionSensor {
   hostlink::Sensor sensor;
@@ -3740,7 +3773,8 @@ constexpr MotionSensor kMotionSensors[] = {
     {hostlink::kGyro, kUsagePageAppleVendor, kUsageGyro, 20},
     {hostlink::kMagnetometer, kUsagePageAppleVendor, kUsageCompass, 21},
     {hostlink::kDeviceMotion, kUsagePageAppleVendorMotion, kUsageDeviceMotion, 1},
-    {hostlink::kOrientation, kUsagePageSensor, kUsageDeviceOrientation, 10}};
+    {hostlink::kOrientation, kUsagePageSensor, kUsageDeviceOrientation, 10},
+    {hostlink::kAmbientLight, kUsagePageAppleVendor, kUsageAmbientLight, 12}};
 
 const MotionSensor* motion_sensor_of(uint32_t page, uint32_t usage) {
   for (const auto& m : kMotionSensors)
@@ -4463,6 +4497,10 @@ void input_from_host(const hostlink::Input& in) {
       }
       HidService* d = hid_service_for(m.page, m.usage);
       if (!d) return;
+      if (m.sensor == hostlink::kAmbientLight) {
+        ambient_light_from_host(*d, in.x, in.y, in.z, in.time_ns);
+        return;
+      }
       const double k = m.sensor == hostlink::kGyro ? 180 / M_PI : 1;
       motion_from_host(*d, m.event_type, in.x * k, in.y * k, in.z * k, in.time_ns);
     }
@@ -5518,8 +5556,15 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             swaps_blank();
             if (identity::mac()) hostlink::cursor_pos(0, 0, 0, 0, kPanelWidth, kPanelHeight, false);
           }
+        } else if (selector == 55 && scalars.size() == 1 && scalars[0] == 9 && inband.size() == 72) {
+          float m[9];
+          for (int i = 0; i < 9; ++i) {
+            int64_t v;
+            memcpy(&v, inband.data() + 8 * i, 8);
+            m[i] = static_cast<float>(static_cast<double>(v) / 4294967296.0);
+          }
+          hostlink::color_matrix(m);
         } else if (selector == 18 && scalar_out >= 1) {
-
           oscal[0] = 1;
         } else if (selector == 25 && scalar_out >= 1) {
           oscal[0] = g_panel_on->load(std::memory_order_acquire);

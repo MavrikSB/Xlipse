@@ -30,8 +30,8 @@ import android.view.WindowManager;
 
 
 final class MotionSensors implements SensorEventListener {
-    static final int ACCELEROMETER = 1, GYRO = 2, MAGNETOMETER = 3, DEVICE_MOTION = 4, ORIENTATION = 5;
-
+    static final int ACCELEROMETER = 1, GYRO = 2, MAGNETOMETER = 3, DEVICE_MOTION = 4,
+            ORIENTATION = PanelOutbox.ORIENTATION, AMBIENT_LIGHT = PanelOutbox.AMBIENT_LIGHT;
     private static final int FASTEST_US = 5000;
     private static final float G = SensorManager.GRAVITY_EARTH;
 
@@ -40,6 +40,7 @@ final class MotionSensors implements SensorEventListener {
     private final DisplayManager displayManager;
     private final PanelLink link;
     private final Sensor[] sensors = new Sensor[4];
+    private final AmbientLight light;
     private final int[] micros = new int[6];
     private final HandlerThread thread = new HandlerThread("motion-sensors");
     private final Handler handler;
@@ -61,6 +62,7 @@ final class MotionSensors implements SensorEventListener {
         gravity = sensors[ACCELEROMETER];
         thread.start();
         handler = new Handler(thread.getLooper());
+        light = new AmbientLight(manager, link, handler);
         displayListener = new DisplayManager.DisplayListener() {
             @Override public void onDisplayAdded(int id) { cachedPortraitRotation = readPortraitSensorRotation(); }
             @Override public void onDisplayRemoved(int id) { cachedPortraitRotation = readPortraitSensorRotation(); }
@@ -77,6 +79,10 @@ final class MotionSensors implements SensorEventListener {
 
 
     synchronized void rate(int sensor, int us) {
+        if (sensor == AMBIENT_LIGHT) {
+            light.rate(us);
+            return;
+        }
         if (sensor < 1 || sensor > 5 || micros[sensor] == us) return;
         if (us != 0) refreshDisplayRotation();
         if (sensor == DEVICE_MOTION) {
@@ -126,6 +132,7 @@ final class MotionSensors implements SensorEventListener {
         manager.unregisterListener(this);
         manager.unregisterListener(motion);
         manager.unregisterListener(orientation);
+        light.off();
         handler.removeCallbacks(pulseFollowup);
         java.util.Arrays.fill(micros, 0);
         flatOrientation = 0;

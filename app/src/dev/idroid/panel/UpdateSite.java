@@ -11,7 +11,7 @@ import java.net.URISyntaxException;
 
 
 final class UpdateSite {
-    static final String REPO = "tiann/iDroid";
+    static final String REPO = "MavrikSB/Xlipse";
     static final String BETA_TAG = "beta";
     private static final String SITE = "https://github.com/" + REPO;
 
@@ -37,7 +37,7 @@ final class UpdateSite {
 
 
     static String asset(String tag) {
-        return SITE + "/releases/download/" + tag + "/iDroid-" + tag.replace('/', '-') + ".apk";
+        return SITE + "/releases/download/" + tag + "/Xlipse-" + tag.replace('/', '-') + ".apk";
     }
 
 

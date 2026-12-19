@@ -4,6 +4,7 @@ package dev.idroid.panel;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -484,7 +485,7 @@ public final class SetupActivity extends Activity {
 
 
     private void chooseCpu() {
-        Dialogs.Modal dialog = Dialogs.builder(this)
+        AlertDialog dialog = Dialogs.builder(this)
                 .setTitle(R.string.gpu_cpu_title)
                 .setMessage(words(getText(R.string.gpu_cpu_detail)))
                 .setNegativeButton(android.R.string.cancel, null)

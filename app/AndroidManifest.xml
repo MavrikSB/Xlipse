@@ -44,7 +44,7 @@
 
     <application
         android:name=".IdroidApp"
-        android:label="iDroid"
+        android:label="Xlipse"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
@@ -79,6 +79,14 @@
             android:exported="false"
             android:theme="@style/Theme.Idroid"
             android:screenOrientation="portrait" />
+        <activity
+            android:name=".BootMenuActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Idroid" />
+        <activity
+            android:name=".UnsupportedActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
             android:name=".LogProvider"

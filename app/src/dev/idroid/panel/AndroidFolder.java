@@ -2,6 +2,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -50,7 +51,7 @@ final class AndroidFolder {
 
     static void choose(Activity a, Device device) {
         String saved = prefs(a).getString(device.name(), null);
-        Dialogs.Builder dialog = Dialogs.builder(a)
+        AlertDialog.Builder dialog = Dialogs.builder(a)
                 .setTitle(R.string.folder_title)
                 .setMessage(saved == null ? R.string.folder_detail : R.string.folder_title)
                 .setPositiveButton(R.string.folder_choose, (d, i) -> {
@@ -63,7 +64,7 @@ final class AndroidFolder {
                     }
                 }).setNegativeButton(android.R.string.cancel, null);
         if (saved != null) dialog.setNeutralButton(R.string.folder_stop, (d, i) -> set(a, device, null));
-        Dialogs.Modal shown = dialog.show();
+        AlertDialog shown = dialog.show();
         if (saved != null) new Thread(() -> {
             Uri tree = Uri.parse(saved);
             Uri root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));

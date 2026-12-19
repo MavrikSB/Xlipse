@@ -313,6 +313,7 @@ public final class MainActivity extends Activity {
             finish();
             return;
         }
+        if (BootMenuActivity.show(this, savedInstanceState)) return;
         displayManager = getSystemService(DisplayManager.class);
         powerManager = getSystemService(android.os.PowerManager.class);
         BatteryLink.start(this);

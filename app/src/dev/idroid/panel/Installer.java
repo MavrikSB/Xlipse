@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
@@ -217,7 +218,7 @@ final class Installer {
                         : (installed ? R.string.helper_remove_confirm : R.string.helper_install_confirm);
                 activity.runOnUiThread(() -> {
                     if (activity.isDestroyed() || activity.isFinishing() || Device.current(activity) != device) return;
-                    Dialogs.Builder dialog = Dialogs.builder(activity)
+                    AlertDialog.Builder dialog = Dialogs.builder(activity)
                             .setTitle(R.string.share_install)
                             .setMessage(message)
                             .setNegativeButton(android.R.string.cancel, null);
@@ -228,7 +229,7 @@ final class Installer {
                         });
                         if (newer) dialog.setNeutralButton(R.string.helper_update, (d, i) -> installHelper(activity, device));
                     } else dialog.setPositiveButton(R.string.helper_install, (d, i) -> installHelper(activity, device));
-                    Dialogs.Modal shown = dialog.show();
+                    AlertDialog shown = dialog.show();
 
                     if (installed) Dialogs.danger(shown);
                 });

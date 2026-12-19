@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.os.SystemClock;
@@ -16,7 +17,7 @@ final class BootHelp {
     private final Activity activity;
     private final Button button;
     private BootStats shown;
-    private Dialogs.Modal dialog;
+    private AlertDialog dialog;
     private boolean confirming;
 
     BootHelp(Activity a) {

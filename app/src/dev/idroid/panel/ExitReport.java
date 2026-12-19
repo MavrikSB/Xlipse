@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -73,7 +74,7 @@ final class ExitReport {
             id = p.getString(KEY, null);
             text = id == null ? null : format(a, p);
         }
-        Dialogs.Builder dialog = Dialogs.builder(a).setTitle(R.string.exit_title)
+        AlertDialog.Builder dialog = Dialogs.builder(a).setTitle(R.string.exit_title)
                 .setNegativeButton(android.R.string.cancel, null);
         if (text == null) dialog.setMessage(R.string.exit_empty);
         else dialog.setMessage(text)
@@ -83,7 +84,7 @@ final class ExitReport {
                         if (id.equals(prefs(a).getString(KEY, null))) prefs(a).edit().clear().apply();
                     }
                 });
-        Dialogs.Modal shown = dialog.show();
+        AlertDialog shown = dialog.show();
 
         Dialogs.tint(shown, android.content.DialogInterface.BUTTON_NEUTRAL, R.color.error);
     }

@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -205,7 +206,7 @@ final class UpdateCheck {
 
 
     private static Release release(String version, String notes, String tag, boolean beta, String current) {
-        return new Release(version, "iDroid " + version, notes, UpdateSite.asset(tag), UpdateSite.page(tag), beta);
+        return new Release(version, "Xlipse " + version, notes, UpdateSite.asset(tag), UpdateSite.page(tag), beta);
     }
 
 
@@ -370,7 +371,7 @@ final class UpdateCheck {
         notes.setTextIsSelectable(true);
         int pad = (int) (24 * a.getResources().getDisplayMetrics().density);
         notes.setPadding(pad, pad / 3, pad, 0);
-        Dialogs.Builder b = Dialogs.builder(a)
+        AlertDialog.Builder b = Dialogs.builder(a)
                 .setTitle(a.getString(r.beta ? R.string.update_title_beta : R.string.update_title, r.version, currentVersion(a)))
                 .setView(notes);
         if (atLaunch) {

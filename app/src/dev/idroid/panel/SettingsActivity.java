@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -79,7 +80,7 @@ public final class SettingsActivity extends Activity {
     private ScrollView scroll;
     private TextView updateDetail, logsDetail, desktopDetail, macTouchDetail;
     private final BootDiagnostics diagnostics = new BootDiagnostics();
-    private Dialogs.Modal crashes;
+    private AlertDialog crashes;
     private static final int REQUEST_LAN = 37;
     private static final String LAN = android.Manifest.permission.ACCESS_LOCAL_NETWORK;
     private TextView lanDetail, locationDetail;
@@ -1340,7 +1341,7 @@ public final class SettingsActivity extends Activity {
 
     private void downloadSileo(java.io.File home, android.content.SharedPreferences prefs, String key) {
         java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        Dialogs.Modal progress = Dialogs.builder(this)
+        AlertDialog progress = Dialogs.builder(this)
                 .setTitle(R.string.settings_sileo)
                 .setMessage(getString(R.string.settings_sileo_downloading, 0))
                 .setCancelable(false)
@@ -1737,6 +1738,10 @@ public final class SettingsActivity extends Activity {
         int selected = 1;
         for (int i = 0; i < modes.length; i++) {
             labels[i] = privilegeModeLabel(modes[i]);
+            if (modes[i] == HostPrivilege.Mode.SHIZUKU && !HostPrivilege.isShizukuRunning())
+                labels[i] += " (" + getString(R.string.settings_priv_shizuku_off) + ")";
+            if (modes[i] == HostPrivilege.Mode.ROOT && !HostPrivilege.isDirectRootAlive())
+                labels[i] += " (" + getString(R.string.settings_priv_root_off) + ")";
             if (modes[i] == cur) selected = i;
         }
         ui.choose(getString(R.string.settings_privilege), labels, selected, which -> {
@@ -1995,7 +2000,7 @@ public final class SettingsActivity extends Activity {
         ilp.topMargin = dp(16);
         content.addView(inputRow, ilp);
 
-        Dialogs.Modal dialog = Dialogs.builder(this)
+        AlertDialog dialog = Dialogs.builder(this)
                 .setTitle(R.string.settings_serial)
                 .setView(content)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -3076,7 +3081,7 @@ public final class SettingsActivity extends Activity {
     private void showCrashes() {
         Device device = Device.current(this);
         if (!device.ios() || crashes != null) return;
-        Dialogs.Modal dialog = Dialogs.builder(this).setTitle(R.string.crashes_title)
+        AlertDialog dialog = Dialogs.builder(this).setTitle(R.string.crashes_title)
                 .setMessage(R.string.crashes_reading).setPositiveButton(android.R.string.ok, null).show();
         crashes = dialog;
         dialog.setOnDismissListener(d -> crashes = null);

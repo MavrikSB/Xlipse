@@ -2,6 +2,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
@@ -65,7 +66,7 @@ final class MacApps {
                     message(a, R.string.files_mac_downloads, a.getString(R.string.mac_downloads_help));
                     return;
                 }
-                Dialogs.Builder picker = Dialogs.builder(a).setTitle(R.string.mac_dmg)
+                AlertDialog.Builder picker = Dialogs.builder(a).setTitle(R.string.mac_dmg)
                         .setNegativeButton(android.R.string.cancel, null);
                 if (names.length == 0) {
                     picker.setMessage(R.string.mac_dmg_none)
@@ -89,7 +90,7 @@ final class MacApps {
             Toast.makeText(a, R.string.mac_dmg_busy, Toast.LENGTH_SHORT).show();
             return;
         }
-        Dialogs.Modal progress = Dialogs.builder(a).setTitle(R.string.mac_dmg)
+        AlertDialog progress = Dialogs.builder(a).setTitle(R.string.mac_dmg)
                 .setMessage(a.getString(R.string.mac_dmg_working, name)).show();
         File tool = new File(a.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
         File home = Device.MAC.home(a);

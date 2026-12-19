@@ -51,6 +51,15 @@ final class SileoBootstrap {
         return new File(root.getParentFile(), ".sileo-installing");
     }
 
+    private static void deleteTree(File f) {
+        if (f == null) return;
+        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
+            File[] children = f.listFiles();
+            if (children != null) for (File child : children) deleteTree(child);
+        }
+        f.delete();
+    }
+
     static boolean isInstalled(File root) {
         File jb = new File(root, "private/var/jb");
         if (Files.exists(pending(root).toPath(), LinkOption.NOFOLLOW_LINKS)) return false;
@@ -70,8 +79,14 @@ final class SileoBootstrap {
 
     static void installOrRefresh(Archive archive, File root, boolean enabled, ModeSetter modes)
             throws IOException {
-        if (!enabled) return;
         File jb = new File(root, "private/var/jb");
+        if (!enabled) {
+            if (jb.isDirectory()) {
+                deleteTree(jb);
+                android.util.Log.i("iDroid", "sileo: removed /var/jb (disabled)");
+            }
+            return;
+        }
         boolean initialized = isInstalled(root);
 
         if (!initialized) {

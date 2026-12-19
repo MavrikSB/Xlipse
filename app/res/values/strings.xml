@@ -408,6 +408,8 @@
     <string name="settings_priv_status_shizuku_root">Active (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Active (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Tap to connect or change mode</string>
+    <string name="settings_priv_shizuku_off">Shizuku not running</string>
+    <string name="settings_priv_root_off">no root access</string>
 <string name="boot_lag_note">iOS may lag a little when it first appears. It turns smooth about 5 to 15 seconds after the Home Screen.</string>
 <string name="settings_about">About</string>
 <string name="device_chip">Chip</string>

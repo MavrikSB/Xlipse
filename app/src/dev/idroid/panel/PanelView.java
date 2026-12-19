@@ -200,6 +200,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private long downSince = SystemClock.uptimeMillis();
     private long splashStart;
     private long splashFade;
+    private final Runnable bootChime = () -> BootChime.play(getContext());
     private boolean orientationSynced;
     private static volatile BootStats orientationSyncedBoot;
     private boolean orientationResyncPosted;
@@ -285,6 +286,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (macTouchPrefs != null) macTouchPrefs.unregisterOnSharedPreferenceChangeListener(macTouchChanged);
         if (padZoomPrefs != null) padZoomPrefs.unregisterOnSharedPreferenceChangeListener(padZoomChanged);
         getContext().getContentResolver().unregisterContentObserver(saverObserver);
+        removeCallbacks(bootChime);
         super.onDetachedFromWindow();
     }
 
@@ -1120,11 +1122,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private float iosShown(long now) {
         if (!up(now)) {
             splashFade = 0;
-            if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) splashStart = now;
+            if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
+                splashStart = now;
+                postDelayed(bootChime, 2000);
+            }
         } else if (splashStart != 0) {
             if (splashFade == 0 && homeShown(now) && now - splashStart >= (long) (BootAnimation.INTRO * 1000))
                 splashFade = now;
-            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) splashStart = splashFade = 0;
+            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) {
+                splashStart = splashFade = 0;
+                removeCallbacks(bootChime);
+            }
         }
         return shown(now);
     }

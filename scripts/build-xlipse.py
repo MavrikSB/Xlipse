@@ -247,6 +247,9 @@ def main():
             if not os.path.isfile(src):
                 sys.exit("build-xlipse: no " + path + " (scripts/build-installer.sh, scripts/build-sileo.sh)")
             z.write(src, name, how)
+        chime = os.path.join(ROOT, "build", "boot_chime.mp3")
+        if os.path.isfile(chime):
+            z.write(chime, "assets/boot_chime.mp3", zipfile.ZIP_STORED)
         for i in up.infolist():
             if os.path.basename(i.filename) in NOT_CARRIED or i.filename in GUEST_BUILT \
                     or i.filename.startswith(PHONE_GPU_ASSET):

@@ -59,6 +59,7 @@ def gpu_libraries(llvm, lib):
     cargo = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo" + EXE)
     wrapper = lambda n: os.path.join(llvm, n + (".cmd" if os.name == "nt" else ""))
     env = dict(os.environ,
+               CARGO_TARGET_DIR=os.environ.get("CARGO_TARGET_DIR") or os.path.join(RVG, "target"),
                CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=wrapper("aarch64-linux-android33-clang"),
                CC_aarch64_linux_android=wrapper("aarch64-linux-android33-clang"),
                CXX_aarch64_linux_android=wrapper("aarch64-linux-android33-clang++"),
@@ -69,7 +70,7 @@ def gpu_libraries(llvm, lib):
          "--no-default-features", "--features", "vulkan", "--", "-C", "link-arg=-Wl,-soname,libreims_vgpu.so"], cwd=RVG, env=env)
     run([cargo, "build", "--release", "--target", RUST_TARGET, "-p", "reims-vgpu-c", "-p", "reims-vgpu-vulkan",
          "--no-default-features", "--features", "reims-vgpu-c/vulkan", "--bin", "reims-vgpu-compile"], cwd=RVG, env=env)
-    built = os.path.join(RVG, "target", RUST_TARGET, "release")
+    built = os.path.join(env["CARGO_TARGET_DIR"], RUST_TARGET, "release")
     strip = os.path.join(llvm, "llvm-strip" + EXE)
     run([strip, "-o", os.path.join(lib, "libreims_vgpu.so"), os.path.join(built, "libreims_vgpu_c.so")])
     run([strip, "-o", os.path.join(lib, "libreims_vgpu_compile.so"), os.path.join(built, "reims-vgpu-compile")])

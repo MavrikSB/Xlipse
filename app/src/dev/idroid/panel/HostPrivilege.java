@@ -247,7 +247,8 @@ final class HostPrivilege {
     }
 
     static boolean hasSuBinary() {
-        String[] paths = {"/system/bin/su", "/system/xbin/su", "/sbin/su", "/debug_ramdisk/su"};
+        String[] paths = {"/system/bin/su", "/system/xbin/su", "/system_ext/bin/su", "/sbin/su",
+                "/debug_ramdisk/su", "/data/adb/ksu/bin/su", "/data/adb/ap/bin/su"};
         for (String p : paths) {
             try {
                 if (new File(p).exists()) return true;

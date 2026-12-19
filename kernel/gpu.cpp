@@ -10,6 +10,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -868,6 +869,14 @@ void event_port_gone(uint64_t name) {
   if (!g_gone) return;
   shm::Hold hold(g_gone->lock);
   if (g_gone->count < sizeof g_gone->names / sizeof g_gone->names[0]) g_gone->names[g_gone->count++] = name;
+}
+
+void frame_thread(bool compositor) {
+  if (g_host.empty()) return;
+  const int fd = dial();
+  if (fd < 0) return;
+  plain_call(fd, gpulink::kFrameThread, {static_cast<uint64_t>(syscall(SYS_gettid)), compositor ? 1ull : 0ull});
+  ::close(fd);
 }
 
 namespace {

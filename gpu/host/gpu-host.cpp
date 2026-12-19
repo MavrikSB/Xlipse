@@ -57,6 +57,7 @@
 
 #include "gpu_link.h"
 
+#include "control_wait.hpp"
 #include "display_out.hpp"
 #include "frame_hint.hpp"
 #include "gpu_perf.hpp"
@@ -616,6 +617,10 @@ class Host {
         case gpulink::kSurfaceGone:
           rp.result = surface_gone(fd, static_cast<uint32_t>(rq.in[0]));
           break;
+        case gpulink::kFrameThread:
+          rp.result = frame_thread(fd, rq.scalars_in ? static_cast<int32_t>(rq.in[0]) : 0,
+                                   rq.scalars_in > 1 && rq.in[1] == 1);
+          break;
         case gpulink::kEventExport:
         case gpulink::kEventImport:
         case gpulink::kMethod:
@@ -1124,7 +1129,8 @@ class Host {
 
   template <typename Gone>
   int32_t post(ControlMessage message, uint32_t reply_type, std::vector<uint8_t>* reply,
-               uint64_t* out_seqno, Gone gone, bool is_seed = false, uint32_t seed_order = 0) {
+               uint64_t* out_seqno, Gone gone, bool is_seed = false, uint32_t seed_order = 0,
+               const std::atomic<bool>* closed = nullptr) {
     uint64_t seqno;
     {
       std::lock_guard<std::mutex> posting(post_lock_);
@@ -1140,24 +1146,12 @@ class Host {
     if (out_seqno) *out_seqno = seqno;
     if (reply_type == 0) return kIOReturnSuccess;
     std::unique_lock<std::mutex> hold(lock_);
-    int32_t r = kIOReturnSuccess;
-
     auto it = waiters_.find(seqno);
     Waiter& waiter = it->second;
-    while (!waiter.done) {
-      waiter.changed.wait_for(hold, std::chrono::milliseconds(200));
-      if (waiter.done) break;
-      hold.unlock();
-      const bool is_gone = gone();
-      hold.lock();
-      if (is_gone && !waiter.done) {
-        r = kIOReturnAborted;
-        break;
-      }
-    }
-    if (r == kIOReturnSuccess && reply) *reply = std::move(waiter.reply);
+    const bool answered = wait_for_control_reply(hold, waiter.changed, waiter.done, closed, gone);
+    if (answered && reply) *reply = std::move(waiter.reply);
     waiters_.erase(it);
-    return r;
+    return answered ? kIOReturnSuccess : kIOReturnAborted;
   }
   int32_t post(ControlMessage message, uint32_t reply_type = 0, std::vector<uint8_t>* reply = nullptr) {
     return post(message, reply_type, reply, nullptr, [] { return false; });
@@ -1914,7 +1908,7 @@ class Host {
           }
         }
         if (!deferred && r == kIOReturnSuccess) {
-          r = post({struct_in, size}, reply_type, &reply, &seqno, gone);
+          r = post({struct_in, size}, reply_type, &reply, &seqno, gone, false, 0, &c.closed);
           if (r == kIOReturnSuccess && pipeline && shared_pipelines_) {
             std::lock_guard<std::mutex> hold(lock_);
             shared_pipelines_->learn(reply.data(), static_cast<uint32_t>(reply.size()));
@@ -3267,6 +3261,17 @@ class Host {
         if (is_gone) return kIOReturnAborted;
       }
     }
+    return kIOReturnSuccess;
+  }
+
+  int32_t frame_thread(int fd, int32_t tid, bool compositor) {
+    ucred cred = {};
+    socklen_t len = sizeof cred;
+    char task[64];
+    if (tid <= 0 || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) return kIOReturnBadArgument;
+    snprintf(task, sizeof task, "/proc/%d/task/%d", cred.pid, tid);
+    if (access(task, F_OK) != 0) return kIOReturnBadArgument;
+    if (g_frame_hint) frame_hint_.add_guest(tid, compositor);
     return kIOReturnSuccess;
   }
 

@@ -34,6 +34,7 @@ PREBUILT_TESTS="
 
 HOST_TESTS="
   machotest
+  loaderheadertest
   pathtest
   credtest
   fdtest
@@ -43,6 +44,7 @@ HOST_TESTS="
   stattest
   xattrtest
   bundletest
+  audiolinktest
   torchtest
   wifitest
   fileporttest
@@ -54,6 +56,7 @@ HOST_TESTS="
   signtest
   semtest
   codesigntest
+  knownfiletest
   sysctltest
   framehinttest
   gpulocktest
@@ -163,16 +166,19 @@ if [ -x "$CXX" ]; then
   link_test xattrtest      tests/host/xattrtest.cpp "$OBJ/darwin.o" "$OBJ/path.o"
   link_test bundletest     tests/host/bundletest.cpp "$OBJ/darwin.o" "$OBJ/path.o" "$OBJ/log.o"
   link_test fileporttest   -Wl,-z,separate-code tests/host/fileporttest.cpp "$OBJ/fileport.o" "$OBJ/ipc.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/log.o"
+  link_test audiolinktest  tests/host/audiolinktest.cpp "$OBJ/hostlink.o"
   link_test torchtest      -Wl,-z,separate-code tests/host/torchtest.cpp "$OBJ/torch.o" "$OBJ/hostlink.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test wifitest       -Wl,-z,separate-code tests/host/wifitest.cpp "$OBJ/wifi.o" "$OBJ/hostlink.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test sensorstest    tests/host/sensorstest.cpp "$OBJ/sensors.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test machotest      tests/host/machotest.cpp
+  link_test loaderheadertest tests/host/loaderheadertest.cpp
   link_test msgtest        tests/host/msgtest.cpp "$OBJ/ipc.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test memobjtest     tests/host/memobjtest.cpp "$OBJ/memobj.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test iokittest      tests/host/iokittest.cpp "$OBJ/iokit.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/log.o"
   link_test scalertest     tests/host/scalertest.cpp "$OBJ/scaler.o" "$OBJ/log.o"
   link_test signtest       tests/host/signtest.cpp
   link_test codesigntest   tests/host/codesigntest.cpp
+  link_test knownfiletest tests/host/knownfiletest.cpp
   link_test sysctltest     tests/host/sysctltest.cpp
   link_test framehinttest  tests/host/framehinttest.cpp -ldl
   link_test gpulocktest    tests/host/gpulocktest.cpp kernel/gpu.cpp
@@ -230,6 +236,11 @@ if [ "$TARGET" = local ] && [ ! -x build/host/fileporttest ]; then
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/host/fileporttest.cpp kernel/fileport.cpp kernel/ipc.cpp kernel/shm.cpp kernel/counter.cpp kernel/log.cpp -o build/host/fileporttest
 fi
+if [ "$TARGET" = local ] && [ ! -x build/host/loaderheadertest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/host/loaderheadertest.cpp -o build/host/loaderheadertest
+fi
 if [ "$TARGET" = local ] && [ ! -x build/host/machotest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
     tests/host/machotest.cpp -o build/host/machotest
@@ -263,8 +274,14 @@ if [ "$TARGET" = local ] && [ ! -x build/host/codesigntest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
     tests/host/codesigntest.cpp -o build/host/codesigntest
 fi
+if [ "$TARGET" = local ] && [ ! -x build/host/knownfiletest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/host/knownfiletest.cpp -o build/host/knownfiletest
+fi
 if [ "$TARGET" = local ] && [ ! -x build/host/sysctltest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/host/sysctltest.cpp -o build/host/sysctltest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/framehinttest ]; then
@@ -313,6 +330,11 @@ fi
 if [ "$TARGET" = local ] && [ ! -x build/host/regiontest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
     tests/host/regiontest.cpp -o build/host/regiontest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/audiolinktest ]; then
+    "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+      -ffunction-sections -fdata-sections -Wl,--gc-sections \
+      tests/host/audiolinktest.cpp kernel/hostlink.cpp -o build/host/audiolinktest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/wifitest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \

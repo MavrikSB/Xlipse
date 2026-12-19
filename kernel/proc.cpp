@@ -729,6 +729,9 @@ void note_tweak_culprit(const char* dylib_name, bool from_backtrace) {
 }
 
 static std::atomic<int> g_ending{0};
+static uint32_t g_proc_type = 0;
+
+bool spawned_as_app() { return g_proc_type == 0x100 || g_proc_type == 0x200; }
 
 void stay_if_ending() {
   const int by = g_ending.load(std::memory_order_acquire);
@@ -1096,6 +1099,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   uint32_t sigdefault = 0;
   uint32_t sigmask = 0;
   int32_t spawn_pgroup = 0;
+  uint32_t spawn_proc_type = 0;
   uint32_t persona[4] = {};
   bool have_persona = false;
   uint64_t spawn_coal[2] = {};
@@ -1155,6 +1159,10 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       memcpy(&sigdefault, reinterpret_cast<uint8_t*>(attr) + 4, 4);
       memcpy(&sigmask, reinterpret_cast<uint8_t*>(attr) + 8, 4);
       memcpy(&spawn_pgroup, reinterpret_cast<uint8_t*>(attr) + 12, 4);
+      if (desc[0] >= 40 && vm::range_in_guest(attr, 40)) {
+        memcpy(&spawn_proc_type, reinterpret_cast<uint8_t*>(attr) + 36, 4);
+        spawn_proc_type &= 0x0f00;
+      }
     }
   }
   bool setexec = flags & 0x40;
@@ -1431,6 +1439,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   if (flags & 0x08) {
     guest_signals_set_mask(current_thread(), sigmask);
   }
+  if (spawn_proc_type) g_proc_type = spawn_proc_type;
   if (setexec) note_exec();
   trap::necp_reset(trap::NecpReset::Exec);
   exec_image(gpath, argv, envp);

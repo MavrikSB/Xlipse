@@ -146,13 +146,19 @@ static Received roundtrip(uint32_t port, uint32_t copy, uint32_t payload_size) {
   check(r == ipc::MACH_MSG_SUCCESS, "send");
 
   uint8_t rcv[512 + 68] = {};
+  constexpr uint64_t large_audit = 2 | 4 | (3ull << 24);
+  uint32_t required = 0;
+  r = ipc::receive_into(port, large_audit, reinterpret_cast<uint64_t>(rcv), size + 52 - 1, &required);
+  check(r == ipc::MACH_RCV_TOO_LARGE && required == size + 52, "complex receive needs audit trailer");
+
   ipc::MsgArgs b{};
-  b.options = 2;
+  b.options = 2 | 0x100;
   b.buf = reinterpret_cast<uint64_t>(rcv);
-  b.rcv_size = sizeof rcv;
+  b.rcv_size = size + 8;
   b.rcv_name = port;
   r = ipc::mach_msg(ctx, b);
   check(r == ipc::MACH_MSG_SUCCESS, "receive");
+  if (r) return {};
 
   Received got{};
   uint32_t rbits, rsize, rndesc;

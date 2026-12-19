@@ -981,11 +981,7 @@ void after_fork(bool child) {
 }
 
 void reset_after_fork() {
-
-
-
   new (&g_local_lock) std::mutex();
-  collect_fork_orphans_locked();
   g_fails_logged = 0;
   g_fallbacks_logged = 0;
 }

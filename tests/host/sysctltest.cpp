@@ -1,14 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
-#include "../../kernel/sysctl_reply.h"
+#include "../../kernel/bsd_sysctl.cpp"
+
+namespace idroid::proc {
+static Cred caller{};
+static Info target{};
+static char executable[path::kMax];
+static bool have_path = true;
+Cred& cred() { return caller; }
+bool info_of_pid(int32_t pid, Info* out) {
+  if (pid != 42) return false;
+  *out = target;
+  return true;
+}
+bool path_of(int32_t, char* out, size_t cap) {
+  if (!have_path) return false;
+  snprintf(out, cap, "%s", executable);
+  return true;
+}
+}
+
+bool idroid::memobj::prepare_write(uint64_t, uint64_t) { return false; }
 
 namespace {
 
@@ -37,7 +54,67 @@ struct GuestMem {
 constexpr uint64_t kOidAddr = 0x10000;
 constexpr uint64_t kLenAddr = 0x20000;
 
-}  
+void check_procargs() {
+  using namespace idroid;
+  using trap::kern_procargs2;
+  const uint64_t old_hi = vm::g_guest_hi;
+  vm::g_guest_hi = UINT64_MAX;
+  char expected[4 + path::kMax * 2 + 1], out[sizeof expected + 16];
+  auto query = [&](int pid, uint64_t cap) {
+    return kern_procargs2(pid, reinterpret_cast<uint64_t>(out), reinterpret_cast<uint64_t>(&cap), 0);
+  };
+  for (size_t length : {size_t{0}, size_t{1}, size_t{63}, size_t{511}, path::kMax - 1}) {
+    memset(proc::executable, 'x', length);
+    proc::executable[length] = 0;
+    memset(expected, 0, sizeof expected);
+    const int32_t argc = 1;
+    memcpy(expected, &argc, sizeof argc);
+    const size_t len = length + 1, need = 4 + 2 * len + 1;
+    memcpy(expected + 4, proc::executable, len);
+    memcpy(expected + 4 + len, proc::executable, len);
+    uint64_t size = 0;
+    auto r = kern_procargs2(42, 0, reinterpret_cast<uint64_t>(&size), 0);
+    check(!r.err && size == need, "procargs exact size probe");
+    for (size_t cap : {size_t{5}, need - 1, need, need + 16}) {
+      memset(out, 0xa5, sizeof out);
+      size = cap;
+      r = kern_procargs2(42, reinterpret_cast<uint64_t>(out), reinterpret_cast<uint64_t>(&size), 0);
+      size_t copied = cap < need ? cap : need;
+      bool tail_unchanged = true;
+      for (size_t i = copied; i < sizeof out; ++i)
+        if (static_cast<unsigned char>(out[i]) != 0xa5) tail_unchanged = false;
+      check(!r.err && size == copied && !memcmp(out, expected, copied) && tail_unchanged,
+            "procargs exact bytes, truncation and untouched tail");
+    }
+  }
+  for (uint64_t cap : {uint64_t{0}, uint64_t{4}, uint64_t{1048581}})
+    check(query(42, cap).err == d::EINVAL_, "procargs invalid capacity");
+  for (int pid : {-1, 0, 43})
+    check(query(pid, sizeof out).err == d::EINVAL_, "procargs missing process");
+  proc::target.exited = true;
+  check(query(42, sizeof out).err == d::EINVAL_, "procargs exited process");
+  proc::target.exited = false;
+  proc::have_path = false;
+  check(query(42, sizeof out).err == d::EINVAL_, "procargs path lookup race");
+  proc::have_path = true;
+  proc::caller.euid = 501;
+  check(query(42, sizeof out).err == d::EINVAL_, "procargs foreign uid");
+  proc::target.cred.euid = 501;
+  check(!query(42, sizeof out).err, "procargs same uid");
+  proc::caller.euid = 0;
+  check(!query(42, sizeof out).err, "procargs root caller");
+  uint64_t size = sizeof out, dest = reinterpret_cast<uint64_t>(out), len = reinterpret_cast<uint64_t>(&size);
+  check(kern_procargs2(42, dest, len, 1).err == d::EPERM_, "procargs read only");
+  check(!kern_procargs2(42, 0, 0, 0).err, "procargs null reply");
+  check(kern_procargs2(42, dest, 0, 0).err == d::EFAULT_, "procargs missing length");
+  check(kern_procargs2(42, dest, 1, 0).err == d::EFAULT_, "procargs invalid length read");
+  check(kern_procargs2(42, 0, 1, 0).err == d::EFAULT_, "procargs invalid length write");
+  check(kern_procargs2(42, 1, len, 0).err == d::EFAULT_ && size == sizeof out,
+        "procargs invalid data preserves length");
+  vm::g_guest_hi = old_hi;
+}
+
+}
 
 int main() {
   auto make_copy_in = [](GuestMem* m) {
@@ -131,6 +208,7 @@ int main() {
     check(memcmp(m.oid_buf, oid, sizeof oid) == 0, "valid 5-word OID bytes match");
   }
 
+  check_procargs();
   if (failures) return 1;
   printf("all sysctltest checks passed\n");
   return 0;

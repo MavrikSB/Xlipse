@@ -39,6 +39,7 @@ EXPECTED_HOST_ORDER = [
     "semtest",
     "codesigntest",
     "knownfiletest",
+    "methodreplytest",
     "sysctltest",
     "framehinttest",
     "peerwatchtest",

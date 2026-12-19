@@ -57,6 +57,7 @@ HOST_TESTS="
   semtest
   codesigntest
   knownfiletest
+  methodreplytest
   sysctltest
   framehinttest
   gpulocktest
@@ -273,6 +274,10 @@ fi
 if [ "$TARGET" = local ] && [ ! -x build/host/codesigntest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
     tests/host/codesigntest.cpp -o build/host/codesigntest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/methodreplytest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    tests/host/methodreplytest.cpp -o build/host/methodreplytest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/knownfiletest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \

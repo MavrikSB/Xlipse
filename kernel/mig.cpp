@@ -64,10 +64,14 @@ class Reply {
  public:
   Reply(const Request& rq, uint8_t* out, uint32_t cap) : rq_(rq), out_(out), cap_(cap) {}
 
+  MethodReply method_buffer() const {
+    constexpr uint32_t prefix = 24 + 8 + 4;
+    if (cap_ < prefix) return {};
+    return {out_ + prefix, cap_ - prefix};
+  }
+
   uint32_t simple(int32_t ret, const void* data = nullptr, uint32_t len = 0) {
-    header(false);
-    put_ndr();
-    put(&ret, 4);
+    begin_simple(ret);
     if (len) put(data, len);
     return finish();
   }
@@ -93,6 +97,11 @@ class Reply {
 
   uint32_t spec(const ReplySpec& sp) {
     bool complex = sp.ret == 0 && (!sp.ports.empty() || sp.has_ool);
+    if (!complex && sp.ret == 0 && sp.method.written) {
+      begin_simple(sp.ret);
+      size_ += sp.method.written;
+      return finish();
+    }
     if (!complex) return simple(sp.ret, sp.payload.data(), static_cast<uint32_t>(sp.payload.size()));
     header(true);
     uint32_t count = static_cast<uint32_t>(sp.ports.size()) + (sp.has_ool ? 1 : 0);
@@ -138,6 +147,11 @@ class Reply {
   }
 
  private:
+  void begin_simple(int32_t ret) {
+    header(false);
+    put_ndr();
+    put(&ret, 4);
+  }
   void header(bool complex) {
     size_ = 24;
     complex_ = complex;
@@ -986,6 +1000,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
   }
   if (rq.id >= 2800 && rq.id < 2900) {
     ReplySpec sp;
+    if (rq.id == 2865 || rq.id == 2866) sp.method = r.method_buffer();
     if (iokit::serve(kind, rq, sp)) {
       *reply_notifier = sp.reply_notifier;
       n = r.spec(sp);

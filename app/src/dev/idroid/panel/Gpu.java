@@ -235,6 +235,15 @@ final class Gpu {
                 // the driver's, so that they can change them. Production boots omit -v.
                 List<String> cmd = a.command(libs, host, policy.turnip);
                 cmd.addAll(hostFlags(home));
+                if (device.ios() && fastPathsThisBoot(c)) {
+                    Collections.addAll(cmd, "--env", "XLIPSE_GPU_FAST=1");
+                    File maskFile = new File(home, "gpu-fast-mask");
+                    if (maskFile.exists()) {
+                        List<String> maskLines = Kernel.lines(maskFile);
+                        if (!maskLines.isEmpty())
+                            Collections.addAll(cmd, "--env", "XLIPSE_GPU_FAST_MASK=" + maskLines.get(0).trim());
+                    }
+                }
                 PhoneDisplay drawn = a.probe.cpuRendering() ? lighter : display;
                 // The pictures are the guest's panel (--mode): the app lays the panel out by
                 // them, and the identity says what the guest was told to draw. A watch's stay the
@@ -502,6 +511,66 @@ final class Gpu {
         return false;
     }
 
+    private static final String FAST = "ios-gpu-fast", FAST_TRIAL = "ios-gpu-fast-trial",
+            FAST_UNDONE = "ios-gpu-fast-undone";
+
+    static boolean feedbackPaths(Context c) {
+        return new File(c.getFilesDir(), "ios-gpu-feedback").exists();
+    }
+
+    static void setFeedbackPaths(Context c, boolean on) {
+        keep(new File(c.getFilesDir(), "ios-gpu-feedback"), on);
+    }
+
+    static boolean feedbackRefused(Context c) {
+        if (!feedbackPaths(c)) return false;
+        int refused = 0;
+        for (String line : Kernel.lines(new File(Kernel.home(c), "gpu-host.log")))
+            if (line.contains("pipeline refused: client") && line.contains(" backboardd,")) refused++;
+        return refused >= 2;
+    }
+
+    static boolean fastPaths(Context c) {
+        return new File(c.getFilesDir(), FAST).exists();
+    }
+
+    static void setFastPaths(Context c, boolean on) {
+        keep(new File(c.getFilesDir(), FAST), on);
+        keep(new File(c.getFilesDir(), FAST_TRIAL), false);
+        if (on) keep(new File(c.getFilesDir(), FAST_UNDONE), false);
+    }
+
+    static boolean fastPathsUndone(Context c) {
+        return new File(c.getFilesDir(), FAST_UNDONE).exists();
+    }
+
+    private static boolean fastPathsThisBoot(Context c) {
+        if (!fastPaths(c)) return false;
+        File trial = new File(c.getFilesDir(), FAST_TRIAL);
+        if (trial.exists()) {
+            Log.w(TAG, "the last boot with the newest GPU paths never reached the Home Screen: they are off again");
+            keep(new File(c.getFilesDir(), FAST), false);
+            keep(trial, false);
+            keep(new File(c.getFilesDir(), FAST_UNDONE), true);
+            return false;
+        }
+        keep(trial, true);
+        return true;
+    }
+
+    static void fastBooted(Context c) {
+        File trial = new File(c.getFilesDir(), FAST_TRIAL);
+        if (trial.exists()) keep(trial, false);
+    }
+
+    private static void keep(File f, boolean on) {
+        try {
+            if (on) f.createNewFile(); else f.delete();
+        } catch (IOException e) {
+            Log.w(TAG, "cannot keep the setting " + f.getName(), e);
+        }
+    }
+
     /**
      * The drivers to try, in order. On a first boot or after the package or system changes,
      * Auto tries the device's own driver first, so a usable system driver is not passed over
@@ -719,18 +788,19 @@ final class Gpu {
     }
 
     /** The rendering options shared with scripts/boot-gpu.sh. */
-    static void addRenderingEnvironment(List<String> o, Device device, Attempt a) {
+    static void addRenderingEnvironment(List<String> o, Context c, Device device, Attempt a) {
+        final boolean feedback = device == Device.PHONE && feedbackPaths(c);
         if (device != Device.MAC) {
-            Collections.addAll(o, "--system-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
-                    "--system-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
+            if (!feedback) Collections.addAll(o, "--system-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1");
+            Collections.addAll(o, "--system-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
         }
         // Clamp vibrancy before blending into the 8-bit framebuffer (GuestFiles).
         // Otherwise the press highlight turns a light button and its glyph white together.
         if (device.ios() && (a.probe == Probe.YES || a.probe == Probe.EXPERIMENTAL))
             Collections.addAll(o, "--system-env", "CA_VIBRANT_CLAMP_LIMIT=1");
         String rbDisable = supportsRenderBoxGpu(a) ? "RB_DISABLE_GPU=0" : "RB_DISABLE_GPU=1";
-        Collections.addAll(o, "--system-env", rbDisable,
-                "--system-env", "CA_DISABLE_COMPUTE_BLUR=1",
+        if (!feedback) Collections.addAll(o, "--system-env", rbDisable);
+        Collections.addAll(o, "--system-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--system-env", "CA_DISABLE_BACKDROP_COMPUTE=1",
                 "--system-env", "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1",
                 "--system-env", "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1");
@@ -738,7 +808,7 @@ final class Gpu {
 
     private static List<String> options(Context c, File home, Device device, Attempt a, boolean enableCamera) {
         List<String> o = serviceOptions(home, false, enableCamera);
-        addRenderingEnvironment(o, device, a);
+        addRenderingEnvironment(o, c, device, a);
         // iOS draws as often as this screen refreshes, up to the rate the system allows.
         // The fastest advertised mode can be above that (a 165 Hz mode on a panel capped
         // at 120 Hz): asking for it makes SurfaceFlinger repeat and drop frames unevenly.

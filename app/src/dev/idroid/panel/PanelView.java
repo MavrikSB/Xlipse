@@ -281,6 +281,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private long splashStart;
     private long splashFade;
     private final Runnable bootChime = () -> BootChime.play(getContext());
+    private boolean chimeScheduled;
     private boolean orientationSynced;
     private static volatile BootStats orientationSyncedBoot;
     private boolean orientationResyncPosted;
@@ -1286,15 +1287,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private float iosShown(long now) {
         if (!up(now)) {
             splashFade = 0;
-            if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
-                splashStart = now;
-                postDelayed(bootChime, (long) ((BootAnimation.APPLE_IN + 2f) * 1000));
-            }
+            if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) splashStart = now;
         } else if (splashStart != 0) {
             if (splashFade == 0 && homeShown(now) && now - splashStart >= (long) (BootAnimation.INTRO * 1000))
                 splashFade = now;
             if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) {
                 splashStart = splashFade = 0;
+                chimeScheduled = false;
                 removeCallbacks(bootChime);
             }
         }
@@ -1334,6 +1333,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         float unit = scale * SPLASH_WIDTH / BootAnimation.WIDTH;
         float cy = screen.centerY() - (BootAnimation.TOP + BootAnimation.BOTTOM) / 2 * unit;
         animation.draw(c, screen.centerX(), cy, unit, t);
+        if (t >= BootAnimation.SHOW && !chimeScheduled) {
+            chimeScheduled = true;
+            postDelayed(bootChime, 2000);
+        }
         float told = Math.max(0, Math.min(1, (t - BootAnimation.INTRO + 0.6f) / 0.6f));
         if (told > 0) {
             float y = cy + BootAnimation.BOTTOM * unit + scale * 0.14f;
@@ -1357,6 +1360,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             c.save();
             c.translate(screen.centerX() - room / 2, y + scale * 0.07f - line.getTextSize());
             detail.draw(c);
+            c.restore();
+            android.text.TextPaint notePaint = new android.text.TextPaint(textPaint);
+            notePaint.setTextAlign(Paint.Align.LEFT);
+            notePaint.setAlpha((int) (170 * told));
+            notePaint.setTextSize(scale * 0.032f);
+            String note = getContext().getString(R.string.boot_lag_note);
+            android.text.StaticLayout noteLayout = android.text.StaticLayout.Builder
+                    .obtain(note, 0, note.length(), notePaint, (int) room)
+                    .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
+                    .setMaxLines(2)
+                    .setEllipsize(android.text.TextUtils.TruncateAt.END)
+                    .build();
+            c.save();
+            c.translate(screen.centerX() - room / 2,
+                    y + scale * 0.07f + detail.getHeight() + scale * 0.03f);
+            noteLayout.draw(c);
             c.restore();
         }
         c.restoreToCount(saved);

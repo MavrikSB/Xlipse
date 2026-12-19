@@ -710,8 +710,8 @@ public final class SettingsActivity extends Activity {
 
     private int targetRes(String title) {
         int[] candidates = {
-                R.string.settings_theme, R.string.settings_refresh, R.string.settings_gpu_driver,
-                R.string.settings_turnip_mode, R.string.settings_dynamic_island,
+                R.string.settings_theme, R.string.settings_refresh,
+                R.string.settings_dynamic_island,
                 R.string.settings_language_app, R.string.settings_language_guest
         };
         for (int res : candidates) {
@@ -968,45 +968,6 @@ public final class SettingsActivity extends Activity {
         indexSetting(R.string.settings_performance,
                 "performance overlay fps frame rate 性能 浮层 帧率", Page.DISPLAY,
                 R.drawable.ic_ui_home_display, indigo);
-        if (Gpu.carriesBundledDriver(this)) {
-            List<Gpu.DriverMode> modes = Gpu.driverModes(this);
-            boolean panvk = modes.contains(Gpu.DriverMode.PANVK);
-            StringBuilder words = new StringBuilder("gpu driver vulkan 显卡 驱动 系统 自动");
-            if (modes.contains(Gpu.DriverMode.TURNIP))
-                words.append(" turnip adreno mesa 骁龙 ").append(searchTranslations(R.string.settings_gpu_driver_turnip));
-            if (panvk)
-                words.append(" panvk mali mesa ").append(searchTranslations(R.string.settings_gpu_driver_panvk));
-            words.append(' ').append(searchTranslations(R.string.settings_gpu_driver_auto,
-                    R.string.settings_gpu_driver_system));
-            indexSetting(R.string.settings_gpu_driver, words.toString(),
-                    Page.DISPLAY, R.drawable.ic_ui_home_display, indigo);
-            String driverTitle = getString(R.string.settings_gpu_driver);
-            for (Gpu.DriverMode mode : modes) {
-                String wordsForMode = "gpu driver vulkan "
-                        + (mode == Gpu.DriverMode.TURNIP ? "turnip adreno mesa 骁龙 "
-                                : mode == Gpu.DriverMode.PANVK ? "panvk mali mesa " : "")
-                        + searchTranslations(mode.label);
-                indexOption(getString(mode.label), Page.DISPLAY, driverTitle,
-                        wordsForMode, R.drawable.ic_ui_home_display, indigo);
-            }
-            if (Gpu.carriesTurnip(this)) {
-                indexSetting(R.string.settings_turnip_mode,
-                        "turnip vulkan gpu renderer ubwc sysmem 显卡 渲染 安全模式 "
-                                + searchTranslations(R.string.settings_turnip_safe,
-                                        R.string.settings_turnip_ubwc_hint, R.string.settings_turnip_ubwc,
-                                        R.string.settings_turnip_sysmem),
-                        Page.DISPLAY, R.drawable.ic_ui_home_display, indigo);
-                String turnipTitle = getString(R.string.settings_turnip_mode);
-                for (Gpu.TurnipMode mode : Gpu.TurnipMode.values()) {
-                    indexOption(getString(mode.label), Page.DISPLAY, turnipTitle,
-                            "turnip gpu renderer ubwc sysmem " + searchTranslations(mode.label),
-                            R.drawable.ic_ui_home_display, indigo);
-                }
-            }
-            indexSetting(R.string.settings_advanced_graphics,
-                    "advanced graphics gpu vulkan 高级 图形 显卡 渲染", Page.DISPLAY,
-                    R.drawable.ic_ui_home_display, indigo);
-        }
 
 
         if (available(Page.CONTROLS)) {
@@ -1491,19 +1452,23 @@ public final class SettingsActivity extends Activity {
         ui.switchRow(g, getString(R.string.settings_performance),
                 getString(R.string.settings_performance_detail), PerformanceOverlay.enabled(this),
                 (button, checked) -> PerformanceOverlay.setEnabled(this, checked));
-        if (Gpu.carriesBundledDriver(this)) {
-            List<Gpu.DriverMode> modes = Gpu.driverModes(this);
-            Gpu.DriverMode driver = Gpu.DriverMode.current(this);
-            if (!modes.contains(driver)) driver = Gpu.DriverMode.AUTO;
-            Gpu.TurnipMode mode = Gpu.TurnipMode.current(this);
+        if (Device.current(this).ios()) {
             LinearLayout gpu = group(getString(R.string.settings_advanced_graphics));
-            final Gpu.DriverMode shown = driver;
-            row(gpu, getString(R.string.settings_gpu_driver), getString(shown.label),
-                    v -> chooseDriverMode(shown));
-            if (Gpu.carriesTurnip(this))
-                ui.row(gpu, getString(R.string.settings_turnip_mode),
-                        getString(R.string.settings_turnip_detail, getString(mode.label)),
-                        R.string.settings_turnip_help, v -> chooseTurnipMode(mode));
+            boolean feedback = Gpu.feedbackPaths(this);
+            ui.switchRow(gpu, getString(R.string.settings_gpu_paths),
+                    getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off),
+                    feedback, (button, checked) -> {
+                        Gpu.setFeedbackPaths(this, checked);
+                        button.post(this::render);
+                    });
+            boolean fast = Gpu.fastPaths(this);
+            ui.switchRow(gpu, getString(R.string.settings_gpu_fast),
+                    getString(fast ? R.string.settings_gpu_fast_on : R.string.settings_gpu_fast_off),
+                    fast, (button, checked) -> {
+                        Gpu.setFastPaths(this, checked);
+                        button.post(this::render);
+                    });
+            if (Gpu.fastPathsUndone(this)) ui.footer(gpu, getString(R.string.settings_gpu_fast_undone));
             ui.footer(gpu, Device.current(this).words(getString(R.string.display_next_boot)));
         }
     }
@@ -1895,26 +1860,7 @@ public final class SettingsActivity extends Activity {
         });
     }
 
-    private void chooseDriverMode(Gpu.DriverMode current) {
-        List<Gpu.DriverMode> modes = Gpu.driverModes(this);
-        String[] labels = new String[modes.size()];
-        for (int i = 0; i < modes.size(); i++) labels[i] = getString(modes.get(i).label);
-        int selected = Math.max(0, modes.indexOf(current));
-        ui.choose(getString(R.string.settings_gpu_driver), labels, selected, which -> {
-            modes.get(which).save(this);
-            render();
-        });
-    }
 
-    private void chooseTurnipMode(Gpu.TurnipMode current) {
-        Gpu.TurnipMode[] modes = Gpu.TurnipMode.values();
-        String[] labels = new String[modes.length];
-        for (int i = 0; i < modes.length; i++) labels[i] = getString(modes[i].label);
-        ui.choose(getString(R.string.settings_turnip_mode), labels, current.ordinal(), which -> {
-            modes[which].save(this);
-            render();
-        });
-    }
 
 
     private void editSerial() {

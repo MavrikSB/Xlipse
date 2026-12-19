@@ -507,7 +507,11 @@ final class Ui {
 
         LinearLayout sheet = new LinearLayout(a);
         sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackground(sheet(dp(26)));
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(a.getColor(R.color.card));
+        sheetBg.setCornerRadius(dp(26));
+        sheetBg.setStroke(Math.max(1, dp(0.5f)), a.getColor(R.color.line));
+        sheet.setBackground(sheetBg);
         sheet.setClipToOutline(true);
         sheet.setPadding(dp(6), dp(8), dp(6), dp(8));
 
@@ -633,24 +637,9 @@ final class Ui {
             lp.gravity = Gravity.BOTTOM;
             lp.dimAmount = 0.28f;
             lp.flags |= android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND;
-
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                lp.flags |= android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-                w.setBackgroundBlurRadius(dp(22));
-            }
             w.setAttributes(lp);
         }
 
-
-        final View backdrop = a.getWindow() != null ? a.getWindow().getDecorView() : null;
-        if (android.os.Build.VERSION.SDK_INT >= 31 && backdrop != null) {
-            Dialogs.blurBackdrop(backdrop, dp(10));
-        }
-        dialog.setOnDismissListener(d -> {
-            if (android.os.Build.VERSION.SDK_INT >= 31 && backdrop != null) {
-                Dialogs.unblurBackdrop(backdrop);
-            }
-        });
         dialog.show();
         return dialog;
     }

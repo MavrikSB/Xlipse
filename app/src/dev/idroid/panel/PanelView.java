@@ -1124,7 +1124,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             splashFade = 0;
             if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
                 splashStart = now;
-                postDelayed(bootChime, (long) ((BootAnimation.SHOW + 2f) * 1000));
+                postDelayed(bootChime, (long) ((BootAnimation.APPLE_IN + 2f) * 1000));
             }
         } else if (splashStart != 0) {
             if (splashFade == 0 && homeShown(now) && now - splashStart >= (long) (BootAnimation.INTRO * 1000))

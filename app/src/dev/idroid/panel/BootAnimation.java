@@ -20,7 +20,7 @@ final class BootAnimation {
     private static final float WIND = 1.72f, FLICK = 1.87f;
     private static final float HOP = 1.95f, SWALLOWED = 2.5f;
     private static final float SHUT = 2.5f, SHUT_END = 2.7f;
-    private static final float SHOW = 3.1f, SHOWN = 3.7f;
+    static final float SHOW = 3.1f, SHOWN = 3.7f;
     private static final float[] BLINKS = {1.3f, 3.95f};
     private static final float BLINK_EVERY = 4.2f, BREATH = 2.8f;
 

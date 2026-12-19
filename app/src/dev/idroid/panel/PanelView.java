@@ -1289,13 +1289,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             splashFade = 0;
             if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) splashStart = now;
         } else if (splashStart != 0) {
-            if (splashFade == 0 && homeShown(now) && now - splashStart >= (long) (BootAnimation.INTRO * 1000))
+            if (splashFade == 0 && homeShown(now)) {
                 splashFade = now;
-            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) {
-                splashStart = splashFade = 0;
-                chimeScheduled = false;
-                removeCallbacks(bootChime);
+                if (!chimeScheduled) {
+                    chimeScheduled = true;
+                    postDelayed(bootChime, 2000);
+                }
             }
+            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) splashStart = splashFade = 0;
         }
         return shown(now);
     }
@@ -1316,6 +1317,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private boolean up(long now) {
         if (mac) return connected && (DisplayLink.frames() + linkFrames > 0 || now - connectedAt >= readyAtLatest);
+        if (connected && linkFrames > 0) return true;
         return connected && (ready || now - connectedAt >= readyAtLatest);
     }
 
@@ -1333,10 +1335,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         float unit = scale * SPLASH_WIDTH / BootAnimation.WIDTH;
         float cy = screen.centerY() - (BootAnimation.TOP + BootAnimation.BOTTOM) / 2 * unit;
         animation.draw(c, screen.centerX(), cy, unit, t);
-        if (t >= BootAnimation.SHOW && !chimeScheduled) {
-            chimeScheduled = true;
-            postDelayed(bootChime, 2000);
-        }
         float told = Math.max(0, Math.min(1, (t - BootAnimation.INTRO + 0.6f) / 0.6f));
         if (told > 0) {
             float y = cy + BootAnimation.BOTTOM * unit + scale * 0.14f;

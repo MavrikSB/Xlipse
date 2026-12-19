@@ -449,4 +449,6 @@
 <string name="settings_gpu_fast_off">Off: the render paths Xlipse has tested on the Xclipse. Applies at iOS\'s next start</string>
 <string name="settings_gpu_fast_on">On: Xlipse\'s newest render pass paths (later pass starts, narrower render areas, fewer clears and stores). Not yet tested on an Xclipse. If iOS does not reach the Home Screen, Xlipse turns this off for the next start. Applies at iOS\'s next start</string>
 <string name="settings_gpu_fast_undone">Off: iOS did not reach the Home Screen with these paths, so Xlipse turned them off</string>
+<string name="setup_gpu_paths_title">GPU paths</string>
+<string name="setup_gpu_paths_later">You can change both later in Settings, under Advanced graphics.</string>
 </resources>

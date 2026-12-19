@@ -806,7 +806,7 @@ public final class SettingsActivity extends Activity {
                     || SileoDownload.ready(SileoDownload.dir(home));
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             boolean sileoOn = sileoThere
-                    && prefs.getBoolean(SileoBootstrap.ENABLED + current.model, false);
+                    && prefs.getBoolean(SileoBootstrap.ENABLED + current.model, true);
             if (sileoOn) {
                 indexSetting(R.string.settings_tweaks,
                         "tweaks injection substrate 插件 注入 越狱", Page.DEVICE,
@@ -1245,7 +1245,7 @@ public final class SettingsActivity extends Activity {
 
             boolean sileoThere = SileoBootstrap.isInstalled(new java.io.File(home, "root"))
                     || SileoDownload.ready(SileoDownload.dir(home));
-            boolean sileoOn = sileoThere && prefs.getBoolean(key, false);
+            boolean sileoOn = sileoThere && prefs.getBoolean(key, true);
             String tweaksKey = SileoBootstrap.TWEAKS_ENABLED + Device.current(this).model;
             boolean tweaksOn = sileoOn && prefs.getBoolean(tweaksKey, false);
             LinearLayout jbGroup = group(null);

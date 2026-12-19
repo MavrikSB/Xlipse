@@ -1039,6 +1039,33 @@ needs intermediate iokit/input rework our tree lacks), #3139 shader
 pre-compilation and #3005/#3006 (need device-verified grafts onto
 the proven pins). Version 0.7-xlipse43 (550).
 
+## 0.11-xlipse44
+
+Upstream v0.11.0 merged: the 22 commits after `acd4dec5` (to
+`4dd8a9ad`), none Qualcomm-only, so all are in (SpringBoard managed
+preferences, rotation refit, camera LED, ultrawide zoom, CPU refresh,
+Liquid Glass clock, mic echo cancellation, auto-PiP, GPU texture and
+depth-stencil fixes, QoS nice mapping, Mach watch identity,
+`m_port_peek`, Night Shift/True Tone, camera presets, SIGILL and
+IOSurface diagnostics, shared anon remap export). Resolved
+Xclipse-first: no comments in our trees, display text renamed to
+Xlipse, driver choices limited to the system Vulkan driver, our
+`cpu_topo` kept with upstream's cluster helpers ported in, and the
+proven GPU series kept (December pin rebase stays a phone-measured
+step).
+
+The app gets back what earlier merges had dropped: the boot menu, the
+simple dialogs over the Idroid card style, the update center at
+`MavrikSB/Xlipse`, the top-pull and bottom-rim hold touch zones, and
+the Xclipse/Faster GPU paths switches (opt-in, off by default, with
+the boot trial and backboardd-refusal fallbacks), now also offered in
+setup. The splash hands off at iOS's first drawn frame and the boot
+chime plays 2 s later. Sileo is on by default, and turning it off
+removes `/var/jb` at the next boot. The privilege row says what is
+missing (Shizuku not running, permission not granted, no root) and
+Root is tried as soon as it is chosen. Version 0.11-xlipse44 (560):
+the base is now iDroid v0.11.0.
+
 ## Build
 
 ```

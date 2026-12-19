@@ -607,6 +607,36 @@ public final class SetupActivity extends Activity {
             offerCpu();
             next.setEnabled(false);
         }
+        if (!blocked && Device.current(this).ios()) gpuPaths();
+    }
+
+    private void gpuPaths() {
+        text(body, getString(R.string.setup_gpu_paths_title), 16, WHITE);
+        gpuSwitch(R.string.settings_gpu_paths, R.string.settings_gpu_paths_on,
+                R.string.settings_gpu_paths_off, Gpu.feedbackPaths(this), Gpu::setFeedbackPaths);
+        gpuSwitch(R.string.settings_gpu_fast, R.string.settings_gpu_fast_on,
+                R.string.settings_gpu_fast_off, Gpu.fastPaths(this), Gpu::setFastPaths);
+        text(body, getString(R.string.setup_gpu_paths_later), 13, GREY);
+    }
+
+    private void gpuSwitch(int title, int onText, int offText, boolean checked, GpuSwitch save) {
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setText(title);
+        sw.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        sw.setTextColor(WHITE);
+        sw.setChecked(checked);
+        sw.setPadding(0, dp(8), 0, 0);
+        sw.setOnCheckedChangeListener((button, on) -> {
+            save.set(this, on);
+            button.post(this::render);
+        });
+        body.addView(sw, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        text(body, getString(checked ? onText : offText), 13, GREY);
+    }
+
+    interface GpuSwitch {
+        void set(android.content.Context c, boolean on);
     }
 
     private void background() {

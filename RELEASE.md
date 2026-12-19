@@ -14,6 +14,27 @@ Everything from 42 and earlier is included.
 
 ---
 
+# Xlipse 0.11-xlipse44
+
+Upstream iDroid v0.11.0 is merged, and the app gets back its Xlipse layer: the boot menu, its own dialogs, the Xlipse update center, edge touch zones and the GPU path switches.
+
+Still only for Exynos phones with an Xclipse GPU.
+
+## New in 44
+
+- **Newer iDroid base.** All of v0.11.0's kernel, app and firmware-preparation fixes are in (none of them are Qualcomm-only), with Xlipse's Xclipse gating and layout kept.
+- **The boot menu is back:** opening the app offers iOS or Settings.
+- **GPU paths and Faster GPU paths switches are back** (Settings → Advanced graphics, and setup): each explains what it does and its side effects. Both are off by default, so iOS keeps its current feel; turn them on to compare. A boot that never reaches the Home Screen turns the fast paths off again, and refused pipelines turn the GPU paths off with a restart.
+- **Sileo is on by default.** Turning it off now really removes it from iOS at the next boot.
+- **The splash hands off at iOS's first frame** and the boot chime plays 2 seconds later.
+- **The update center checks MavrikSB/Xlipse** again.
+- **The privilege row says what it finds:** Shizuku not running, permission not granted, or no root; Root is tried as soon as you choose it.
+- **Dialogs are the plain card style again**, without the blurred glass.
+
+Everything from 43 and earlier is included.
+
+---
+
 # Xlipse 0.7-xlipse42
 
 The app now says its own name: Xlipse, not iDroid.
@@ -384,6 +405,27 @@ If something looks wrong, share your logs from Settings → Share logs.
 - **小修复：** AirPlay 音频到 HomePod、Wi-Fi 接口列出 IPv6 地址、DNS 更新更稳定、听写语音服务可用，以及一批来自上游的内核正确性修复。
 
 42 以及之前的所有内容都包含在内。
+
+---
+
+# Xlipse 0.11-xlipse44
+
+合并了上游 iDroid v0.11.0，并把 Xlipse 自己的界面层找回来：启动菜单、自有对话框、Xlipse 更新中心、边缘触控区和 GPU 路径开关。
+
+仍然只支持搭载 Xclipse GPU 的 Exynos 手机。
+
+## 44 新增
+
+- **更新的 iDroid 基础。** v0.11.0 的内核、应用和固件准备修复全部包含（没有一个是骁龙专属），同时保留 Xlipse 的 Xclipse 门控和布局。
+- **启动菜单回来了：** 打开应用可以选择进入 iOS 或设置。
+- **GPU 路径和更快的 GPU 路径开关回来了**（设置 → 高级图形，以及初始设置）：每个开关都说明作用和副作用。两者默认关闭，iOS 保持当前手感；想对比时再打开。一次启动如果没到主屏幕，快速路径会自动关闭；backboardd 的管线被拒绝时，GPU 路径会关闭并重启 iOS。
+- **Sileo 默认开启。** 关闭后会在下次启动时真正从 iOS 删除。
+- **启动画面在 iOS 第一帧时交接**，启动音效在 2 秒后播放。
+- **更新中心重新检查 MavrikSB/Xlipse。**
+- **权限一栏会说明检测到什么：** Shizuku 未运行、未授权，或没有 root；选择 Root 后会立即尝试。
+- **对话框恢复简洁卡片样式**，不再有模糊玻璃背景。
+
+43 以及之前的所有内容都包含在内。
 
 ---
 

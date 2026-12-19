@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
@@ -29,24 +29,6 @@ func wifiCmd(args []string) error {
 	return syncWifiService(*root, !*remove)
 }
 
-
-
-func allZero(b []byte) bool {
-	if len(b) == 0 {
-		return false
-	}
-	for _, c := range b {
-		if c != 0 {
-			return false
-		}
-	}
-	return true
-}
-
-
-
-
-
 func syncWifiService(root string, enable bool) error {
 	path := filepath.Join(root, scPrefsRelPath)
 	raw, err := os.ReadFile(path)
@@ -58,10 +40,7 @@ func syncWifiService(root string, enable bool) error {
 	}
 	doc := map[string]any{}
 	if _, err := plist.Unmarshal(raw, &doc); err != nil {
-		if allZero(raw) {
-
-
-
+		if len(raw) > 0 && allZero(raw) {
 			if renameErr := os.Rename(path, path+".corrupt"); renameErr != nil {
 				return fmt.Errorf("read %s: %w", scPrefsRelPath, err)
 			}
@@ -151,6 +130,11 @@ func syncWifiService(root string, enable bool) error {
 			changed = true
 		}
 		curOrder, _ := ipv4["ServiceOrder"].([]any)
+		if proxies, found := primaryServiceProxies(services, curOrder); found &&
+			!reflect.DeepEqual(svc["Proxies"], proxies) {
+			svc["Proxies"] = clonePlistValue(proxies)
+			changed = true
+		}
 		newOrder := make([]any, 0, len(curOrder)+1)
 		newOrder = append(newOrder, wifiServiceID)
 		for _, item := range curOrder {
@@ -209,4 +193,43 @@ func syncWifiService(root string, enable bool) error {
 		return err
 	}
 	return writeFileAtomicMode(path, out, st.Mode().Perm())
+}
+
+func primaryServiceProxies(services map[string]any, order []any) (map[string]any, bool) {
+	for _, item := range order {
+		id, ok := item.(string)
+		if !ok || id == wifiServiceID {
+			continue
+		}
+		svc, _ := services[id].(map[string]any)
+		if svc == nil {
+			continue
+		}
+		iface, _ := svc["Interface"].(map[string]any)
+		if iface == nil || iface["DeviceName"] != "en0" {
+			continue
+		}
+		proxies, ok := svc["Proxies"].(map[string]any)
+		return proxies, ok
+	}
+	return nil, false
+}
+
+func clonePlistValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = clonePlistValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = clonePlistValue(item)
+		}
+		return out
+	default:
+		return value
+	}
 }

@@ -15,6 +15,12 @@ public final class IdroidApp extends Application {
     private volatile Context localized;
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        HostPrivilege.init(this);
+    }
+
+    @Override
     public Resources getResources() {
         String tag = AppLanguage.saved(this);
         if (tag.isEmpty()) return super.getResources();

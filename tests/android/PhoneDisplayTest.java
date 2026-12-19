@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 public final class PhoneDisplayTest {
@@ -27,11 +27,70 @@ public final class PhoneDisplayTest {
             throw new AssertionError("manual 3x in saver");
         if (!tall.effective(java.util.Arrays.asList("--phone-display", tall.spec())).spec().equals(tall.spec()))
             throw new AssertionError("tall override");
+
+        if (!tall.effective(java.util.Arrays.asList("--only", "--panel")).spec().equals(tall.spec()))
+            throw new AssertionError("value --panel");
+        if (!tall.effective(java.util.Arrays.asList("--only", "--phone-display", "/bin/example")).spec().equals(tall.spec()))
+            throw new AssertionError("value --phone-display");
+        if (!tall.effective(java.util.Arrays.asList("/bin/example", "--phone-display", "780x1688@2")).spec().equals(tall.spec()))
+            throw new AssertionError("program argument");
         if (!new PhoneDisplay(390, 3, false, 1600, 2400).standard()) throw new AssertionError("tablet fallback");
         if (!new PhoneDisplay(406, 3).spec().equals("1218x2634@3")) throw new AssertionError();
         if (!new PhoneDisplay(406, 2).spec().equals("812x1756@2")) throw new AssertionError();
         if (!new PhoneDisplay(406, 3, false, 1220, 2712).spec().equals("1218x2706@3"))
             throw new AssertionError("406 pt on a tall phone");
+
+        PhoneDisplay a56 = new PhoneDisplay(360, 3, false, 1080, 2340);
+        if (!a56.spec().equals("1080x2340@3") || !a56.nativeFit()) throw new AssertionError(a56.spec());
+        PhoneDisplay a56Auto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2340);
+        if (a56Auto.requestedWidth != PhoneDisplay.AUTO || !a56Auto.spec().equals("1080x2340@3")
+                || !a56Auto.nativeFit() || a56Auto.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(a56Auto.spec());
+        PhoneDisplay fhd20x9Auto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2400);
+        if (!fhd20x9Auto.spec().equals("1080x2400@3") || !fhd20x9Auto.nativeFit()
+                || fhd20x9Auto.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(fhd20x9Auto.spec());
+        PhoneDisplay qhdAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1440, 3120);
+        if (!qhdAuto.spec().equals("1170x2538@3") || qhdAuto.autoFit() != PhoneDisplay.AutoFit.FITS)
+            throw new AssertionError(qhdAuto.spec());
+        PhoneDisplay hdAuto2x = new PhoneDisplay(PhoneDisplay.AUTO, 2, false, 720, 1600);
+        if (!hdAuto2x.spec().equals("720x1600@2") || !hdAuto2x.nativeFit()
+                || hdAuto2x.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(hdAuto2x.spec());
+
+        PhoneDisplay hdAuto3x = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 720, 1600);
+        if (hdAuto3x.points != 320 || hdAuto3x.scale != 3 || !hdAuto3x.spec().equals("960x2136@3")
+                || hdAuto3x.nativeFit() || hdAuto3x.autoFit() != PhoneDisplay.AutoFit.MIN_WIDTH)
+            throw new AssertionError(hdAuto3x.spec());
+
+        PhoneDisplay autoBothNormal = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, false, 1080, 2340);
+        if (autoBothNormal.quality != PhoneDisplay.AUTO || !autoBothNormal.spec().equals("1080x2340@3")
+                || autoBothNormal.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(autoBothNormal.spec());
+        PhoneDisplay autoBothSaver = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, true, 1080, 2340);
+        if (autoBothSaver.quality != PhoneDisplay.AUTO || !autoBothSaver.spec().equals("780x1692@2")
+                || autoBothSaver.autoFit() != PhoneDisplay.AutoFit.FITS)
+            throw new AssertionError(autoBothSaver.spec());
+
+        PhoneDisplay shortAspectAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2280);
+        if (shortAspectAuto.points != 390 || !shortAspectAuto.standard()
+                || shortAspectAuto.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
+            throw new AssertionError(shortAspectAuto.spec() + " " + shortAspectAuto.autoFit());
+
+        PhoneDisplay tabletAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1600, 2400);
+        if (!tabletAuto.standard() || tabletAuto.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
+            throw new AssertionError(tabletAuto.spec() + " " + tabletAuto.autoFit());
+
+        PhoneDisplay unknownAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 0, 0);
+        if (!unknownAuto.standard() || unknownAuto.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
+            throw new AssertionError(unknownAuto.spec() + " " + unknownAuto.autoFit());
+        PhoneDisplay a56Stock = new PhoneDisplay(390, 3, false, 1080, 2340);
+        if (!a56Stock.spec().equals("1170x2538@3") || a56Stock.nativeFit()) throw new AssertionError(a56Stock.spec());
+        if (new PhoneDisplay(360, 3).nativeFit()) throw new AssertionError("no panel, no native fit");
+
+
+        if (!java.util.Arrays.equals(PhoneDisplay.WIDTHS, new int[] {320, 346, 360, 390, 406, 460, 520}))
+            throw new AssertionError("PhoneDisplay.WIDTHS changed: change kernel/identity.cpp too");
         checkNativeRim();
         PhoneDisplay stock = new PhoneDisplay(390, 3);
         if (stock.effective(java.util.Collections.emptyList()) != null) throw new AssertionError();
@@ -75,7 +134,7 @@ public final class PhoneDisplayTest {
 
     private static void checkNativeRim() {
         float band = 5f / 25.4f * 500;
-        
+
         if (PhoneDisplay.snapToHostRim(806, 3120, 716, 2404, band) != 806
                 || PhoneDisplay.snapToHostRim(2314, 3120, 716, 2404, band) != 2314)
             throw new AssertionError("taps inside the frame keep their positions");

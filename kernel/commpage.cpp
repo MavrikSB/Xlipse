@@ -1,5 +1,7 @@
 
 
+
+
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -12,6 +14,7 @@
 #include <initializer_list>
 
 #include "commpage.h"
+#include "cpu_topo.h"
 #include "log.h"
 #include "signals.h"
 #include "quiescent.h"
@@ -39,7 +42,20 @@ uint64_t cntvct() {
 const uint64_t host_rate = host_frequency();
 const uint64_t boot_counter = cntvct();
 
+
+
+
+
+
+
+
+
+
+
 constexpr uint32_t kQuiescentCounter = 0x180;
+
+
+
 
 struct Shared {
   uint8_t page[vm::kPage];
@@ -47,12 +63,15 @@ struct Shared {
 };
 constexpr size_t kSharedSize = 2 * vm::kPage;
 static_assert(sizeof(Shared) <= kSharedSize);
+
+
 Shared* g_shared = nullptr;
+
 
 uint64_t capabilities(int ncpu) {
   unsigned long hw = getauxval(AT_HWCAP), hw2 = getauxval(AT_HWCAP2);
-  uint64_t c = 0x100 | 0x400 | 0x1000 | 0x2000 |
-               0x20 | 0x80 | 0x800 ;
+  uint64_t c = 0x100  | 0x400  | 0x1000  | 0x2000  |
+               0x20  | 0x80  | 0x800 ;
   c |= static_cast<uint64_t>(ncpu & 0xFF) << 16;
   if (ncpu == 1) c |= 0x8000;
   if (hw & HWCAP_FPHP) c |= 0x8;
@@ -78,6 +97,7 @@ uint64_t capabilities(int ncpu) {
   if (hw2 & HWCAP2_DCPODP) c |= 0x20000000000000ull;
   if (hw & HWCAP_USCAT) c |= 0x40000000000000ull;
   if (hw & HWCAP_DIT) c |= 0x200000000000000ull;
+
   return c;
 }
 
@@ -133,6 +153,7 @@ void install() {
   struct sysinfo si;
   sysinfo(&si);
   uint64_t mem = static_cast<uint64_t>(si.totalram) * si.mem_unit;
+  const cpu_topo::Info& topo = cpu_topo::info();
 
   for (uint8_t* p : {rw, ro}) {
     memcpy(p + 0x000, "commpage 64-bit\0", 16);
@@ -143,7 +164,7 @@ void install() {
     put<uint8_t>(p, 0x024, 14);
     put<uint8_t>(p, 0x025, 14);
     put<uint16_t>(p, 0x026, 64);
-    put<uint8_t>(p, 0x02F, 1);
+    put<uint8_t>(p, 0x02F, cpu_topo::cluster_count(topo));
     put<uint8_t>(p, 0x034, static_cast<uint8_t>(ncpu));
     put<uint8_t>(p, 0x035, static_cast<uint8_t>(ncpu));
     put<uint8_t>(p, 0x036, static_cast<uint8_t>(ncpu));
@@ -151,7 +172,10 @@ void install() {
     put<uint64_t>(p, 0x038, mem);
     put<uint32_t>(p, 0x080, 0xda33d83d);
     put<uint32_t>(p, 0x084, 0);
+    cpu_topo::fill_cpu_to_cluster(topo, p + 0x200, 256);
   }
+
+
   const bool direct = host_rate == kFrequency;
   put<uint64_t>(rw, 0x088, direct ? kFrequency - boot_counter : 0);
   put<uint8_t>(rw, 0x090, direct ? 1 : 0);

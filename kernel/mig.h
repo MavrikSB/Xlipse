@@ -9,7 +9,8 @@
 
 namespace idroid::mig {
 
-enum class Kobj : uint8_t { kNone, kTask, kHost, kHostPriv, kThread, kClock, kSemaphore, kIoMain, kMemEntry, kIoObject, kIoIterator, kIoConnect, kFileport, kIoSurface, kVoucher, kWorkInterval, kIoInterest, kEventlink, kTaskIdentityToken, kAuditSession, kTaskInfo, kProcessorSet, kTaskName };
+enum class Kobj : uint8_t { kNone, kTask, kHost, kHostPriv, kThread, kClock, kSemaphore, kIoMain, kMemEntry, kIoObject, kIoIterator, kIoConnect, kFileport, kIoSurface, kVoucher, kWorkInterval, kIoInterest, kEventlink, kTaskIdentityToken, kAuditSession, kTaskInfo, kProcessorSet, kTaskName, kCount };
+inline constexpr int kKobjCount = static_cast<int>(Kobj::kCount);
 
 Kobj kobject(uint32_t name);
 
@@ -40,7 +41,7 @@ struct ReplySpec {
   MethodReply method;
   void method_output(const void* bytes, uint32_t len, const uint64_t* scalars, uint32_t count, uint64_t written) {
     if (ports.empty() && !has_ool && payload.empty() && method.write(bytes, len, scalars, count, written)) return;
-    // Standalone IOKit callers and short receives still get the full payload.
+
     payload.reserve(16 + ((size_t{len} + 3) & ~size_t{3}) + 8ull * count);
     inband(bytes, len);
     u32(count);
@@ -60,7 +61,7 @@ struct ReplySpec {
 };
 
 uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_t cap,
-               uint32_t* out_size, uint64_t* reply_notifier, std::vector<uint32_t>& reply_send_refs);
+               uint32_t* out_size, uint64_t* reply_notifier);
 
 uint64_t self_limit_bytes_remaining();
 

@@ -16,24 +16,14 @@ import (
 
 const (
 	macSCPrefsRelPath = "Library/Preferences/SystemConfiguration/preferences.plist"
-	
-	
 	macAutoIPv4Key = "dev.idroid.auto"
-	
-	
-	
 	macAutoDNSKey = "dev.idroid.auto-dns"
 )
-
-
-
 
 type macIPv4 struct {
 	addr, mask, router net.IP
 	dns                []string
 }
-
-
 
 func defaultMacIPv4Source() net.IP {
 	c, err := net.Dial("udp4", "192.0.2.1:80")
@@ -58,8 +48,8 @@ func readMacIPv4(home string, ipv4Source func() net.IP) (*macIPv4, error) {
 	}
 	var candidates []macIPv4
 	for ; len(raw) >= 16; raw = raw[16:] {
-		if binary.BigEndian.Uint32(raw[12:16]) == 0 {
-			continue 
+		if binary.BigEndian.Uint32(raw[12:16])&1 == 0 {
+			continue
 		}
 		addr := net.IP(append([]byte(nil), raw[0:4]...))
 		if addr.Equal(net.IPv4zero.To4()) {
@@ -106,16 +96,6 @@ func readMacIPv4(home string, ipv4Source func() net.IP) (*macIPv4, error) {
 	}
 	return &chosen, nil
 }
-
-
-
-
-
-
-
-
-
-
 
 func syncMacEthernet(root string) error {
 	return syncMacEthernetWithSource(root, defaultMacIPv4Source)
@@ -184,9 +164,6 @@ func syncMacEthernetWithSource(root string, ipv4Source func() net.IP) error {
 	return writeFileAtomicMode(path, out, st.Mode().Perm())
 }
 
-
-
-
 func syncMacDNS(svc map[string]any, wantDNS []string) bool {
 	dns, _ := svc["DNS"].(map[string]any)
 	rawCur, hasCurKey := dns["ServerAddresses"]
@@ -198,8 +175,6 @@ func syncMacDNS(svc map[string]any, wantDNS []string) bool {
 	owned := hasAuto && curIsSlice && reflect.DeepEqual(curServers, autoServers)
 
 	if !unconfigured && !owned {
-		
-		
 		if hasAutoKey {
 			delete(dns, macAutoDNSKey)
 			return true

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 
 #include <cstdint>
@@ -6,10 +6,14 @@
 
 namespace idroid::mig {
 
+
+
+
 struct MethodReply {
   uint8_t* data = nullptr;
   uint32_t capacity = 0;
   uint32_t written = 0;
+
 
   bool write(const void* bytes, uint32_t len, const uint64_t* scalars, uint32_t count, uint64_t ool) {
     const uint64_t padded = (uint64_t{len} + 3) & ~uint64_t{3};

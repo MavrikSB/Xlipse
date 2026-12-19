@@ -12,6 +12,28 @@
 namespace idroid::hostlink {
 
 constexpr uint32_t kDeviceMotionMagic = 0x4d444449;
+constexpr uint32_t kKeyboardMagic = 0x424b4449;
+constexpr uint32_t kGamepadMagic = 0x50474449;
+constexpr uint32_t kGamepadDeviceMagic = 0x44474449;
+constexpr uint32_t kMouseDeviceMagic = 0x444d4449;
+constexpr uint32_t kMouseMagic = 0x524d4449;
+constexpr uint32_t kPadTouchMagic = 0x54474449;
+
+constexpr size_t kDeviceRecordSize = 20 + 40 + 128;
+
+
+constexpr size_t record_size(uint32_t magic) {
+  switch (magic) {
+    case kDeviceMotionMagic: return 48;
+    case kMouseMagic:
+    case kGamepadMagic: return 32;
+    case kPadTouchMagic: return 24;
+    case kKeyboardMagic:
+    case kMouseDeviceMagic:
+    case kGamepadDeviceMagic: return kDeviceRecordSize;
+    default: return 20;
+  }
+}
 
 
 
@@ -24,7 +46,7 @@ class PanelReader {
         const uint8_t* packet = data_ + start_;
         uint32_t magic;
         memcpy(&magic, packet, sizeof magic);
-        const size_t size = magic == kDeviceMotionMagic ? 48 : 20;
+        const size_t size = record_size(magic);
         if (end_ - start_ >= size) {
           start_ += size;
           return packet;

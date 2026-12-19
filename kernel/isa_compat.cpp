@@ -29,6 +29,7 @@ namespace {
 bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_sha3;
 std::atomic<bool> g_cntpct{false};
 bool g_pacga_stubs = true;
+bool g_soft_pacga = false;
 std::array<uint64_t, 2> g_generic_key;
 
 fpsimd_context* fp_context(mcontext_t& m) {
@@ -44,6 +45,8 @@ fpsimd_context* fp_context(mcontext_t& m) {
   }
   return nullptr;
 }
+
+
 
 bool jscvt(mcontext_t& m, uint32_t insn) {
   auto* fp = fp_context(m);
@@ -86,15 +89,27 @@ bool jscvt(mcontext_t& m, uint32_t insn) {
   return true;
 }
 
+
+
+
 uint64_t generic_code(uint64_t pointer, uint64_t modifier) {
   return pacga::code(g_generic_key.data(), pointer, modifier);
 }
+
 
 bool generic_pac(mcontext_t& m, unsigned rm, unsigned rn, unsigned rd) {
   if (rd != 31) m.regs[rd] = generic_code(rn == 31 ? 0 : m.regs[rn], rm == 31 ? m.sp : m.regs[rm]);
   m.pc += 4;
   return true;
 }
+
+
+
+
+
+
+
+
 
 plain_forms::CodeRanges g_ranges;
 Lock g_ranges_lock;
@@ -103,6 +118,7 @@ plain_forms::Lacks lacks() {
   return {g_address_pac, g_rcpc, g_cntpct.load(std::memory_order_relaxed)};
 }
 
+
 bool rewrite_page(uint64_t pc) {
   static uint32_t words[vm::kPage / 4];
   const auto l = lacks();
@@ -110,6 +126,7 @@ bool rewrite_page(uint64_t pc) {
   Hold hold(g_ranges_lock);
   if (!g_ranges.contains(pc)) return false;
   const uint64_t page = vm::round_down(pc), page_end = page + vm::kPage;
+
   bool done = false;
   for (int i = 0; i < g_ranges.count; ++i) {
     const auto& r = g_ranges.ranges[i];
@@ -128,12 +145,19 @@ bool rewrite_page(uint64_t pc) {
   return done;
 }
 
+
 bool rewritten_meanwhile(uint64_t pc) {
   const auto l = lacks();
   if (!l.address_pac && !l.rcpc && !l.cntpct) return false;
   Hold hold(g_ranges_lock);
   return g_ranges.contains(pc) && plain_forms::is_plain(*reinterpret_cast<const uint32_t*>(pc));
 }
+
+
+
+
+
+
 
 bool address_pac(mcontext_t& m, uint32_t insn) {
   const uint32_t op = insn & 0xffffe000u;
@@ -170,6 +194,7 @@ bool address_pac(mcontext_t& m, uint32_t insn) {
   if (!vm::range_in_guest(addr, sizeof value)) return false;
   iovec local{&value, sizeof value};
   iovec remote{reinterpret_cast<void*>(addr), sizeof value};
+
   const int saved_errno = errno;
   const auto bytes = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
   errno = saved_errno;
@@ -183,11 +208,16 @@ bool address_pac(mcontext_t& m, uint32_t insn) {
   return true;
 }
 
+
+
+
 bool ldapr(mcontext_t& m, uint32_t insn) {
   const unsigned size = 1u << (insn >> 30);
   const unsigned rn = (insn >> 5) & 31;
   const unsigned rt = insn & 31;
   const uint64_t addr = rn == 31 ? m.sp : m.regs[rn];
+
+
   if ((addr & (size - 1)) || !vm::range_in_guest(addr, size)) return false;
   uint64_t probe;
   iovec local{&probe, size};
@@ -207,6 +237,9 @@ bool ldapr(mcontext_t& m, uint32_t insn) {
   m.pc += 4;
   return true;
 }
+
+
+
 
 bool sha3(mcontext_t& m, uint32_t insn) {
   auto* fp = fp_context(m);
@@ -248,7 +281,8 @@ bool emulates_address_pac() { return g_address_pac; }
 bool emulates_generic_pac() { return g_generic_pac; }
 const uint64_t* generic_key() { return g_generic_key.data(); }
 void set_pacga_stubs(bool on) { g_pacga_stubs = on; }
-bool pacga_stubs() { return g_generic_pac && g_pacga_stubs; }
+void set_soft_pacga(bool on) { g_soft_pacga = on; }
+bool pacga_stubs() { return (g_generic_pac || g_soft_pacga) && g_pacga_stubs; }
 
 void init() {
   const unsigned long hwcap = getauxval(AT_HWCAP);
@@ -257,6 +291,7 @@ void init() {
   g_generic_pac = !(hwcap & HWCAP_PACG);
   g_rcpc = !(hwcap & HWCAP_LRCPC);
   g_sha3 = !(hwcap & HWCAP_SHA3);
+
   if (getrandom(g_generic_key.data(), sizeof g_generic_key, 0) != sizeof g_generic_key)
     fatal("cannot initialize software PACGA key");
   if (g_jscvt || g_address_pac || g_generic_pac || g_rcpc || g_sha3)
@@ -264,6 +299,10 @@ void init() {
          g_address_pac ? " address PAuth" : "", g_generic_pac ? " PACGA" : "",
          g_rcpc ? " RCpc" : "", g_sha3 ? " SHA3" : "");
 }
+
+
+
+
 
 static uint64_t host_counter() {
   uint64_t v;
@@ -304,6 +343,7 @@ bool emulate(ucontext_t* uc) {
   auto& m = uc->uc_mcontext;
   uint32_t insn;
   memcpy(&insn, reinterpret_cast<void*>(m.pc), sizeof insn);
+
   const uint32_t op = insn & 0xffffffe0u;
   if (op == 0xd53be020u) {
     g_cntpct.store(true, std::memory_order_relaxed);
@@ -317,8 +357,16 @@ bool emulate(ucontext_t* uc) {
     m.pc += 4;
     return true;
   }
-  if ((insn & 0xffff8000u) == 0x8000u && m.pc >= vm::kSharedRegionBase && m.pc < vm::kAllocHint)
-    return generic_pac(m, (insn >> 10) & 31, (insn >> 5) & 31, insn & 31);
+
+
+  if (pacga::is_soft_pacga(insn) && m.pc >= vm::kSharedRegionBase && m.pc < vm::kAllocHint) {
+    const uint64_t site = m.pc;
+    generic_pac(m, (insn >> 10) & 31, (insn >> 5) & 31, insn & 31);
+    if (pacga_stubs()) loader::patch_pacga(site, insn);
+    return true;
+  }
+
+  if (pacga_stubs() && loader::is_pacga_branch(m.pc, insn)) return true;
   if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc && !g_sha3) return false;
   if (plain_forms::plain_form(insn, lacks()) && rewrite_page(m.pc)) return true;
   if (g_jscvt && (insn & 0xfffffc00u) == 0x1e7e0000u)
@@ -331,15 +379,13 @@ bool emulate(ucontext_t* uc) {
     const unsigned rm = (insn >> 16) & 31;
     if (rd != 31) m.regs[rd] = generic_code(rn == 31 ? 0 : m.regs[rn], rm == 31 ? m.sp : m.regs[rm]);
 
-    if (g_pacga_stubs) loader::patch_pacga(m.pc, insn);
+    if (pacga_stubs()) loader::patch_pacga(m.pc, insn);
     m.pc += 4;
     return true;
   }
   if (g_rcpc && (insn & 0x3ffffc00u) == 0x38bfc000u)
     return ldapr(m, insn);
   if (g_address_pac && address_pac(m, insn)) return true;
-
-  if (g_generic_pac && g_pacga_stubs && loader::is_pacga_branch(m.pc, insn)) return true;
   return rewritten_meanwhile(m.pc);
 }
 

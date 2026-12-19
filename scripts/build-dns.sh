@@ -1,16 +1,20 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 set -eu
 cd "$(dirname "$0")/.."
 O=build/guest-dns
 mkdir -p "$O"
+T=$(mktemp -d "$O/.build.XXXXXX")
+trap 'rm -rf "$T"' EXIT
 xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fblocks \
   -framework CoreFoundation -framework SystemConfiguration \
-  guest/dns/idroid-dns.c -o "$O/idroid-dns"
-codesign -f -s - --entitlements guest/dns/idroid-dns.entitlements "$O/idroid-dns"
+  guest/dns/idroid-dns.c -o "$T/idroid-dns"
+codesign -f -s - --entitlements guest/dns/idroid-dns.entitlements "$T/idroid-dns"
 
 xcrun -sdk macosx clang -arch arm64e -mmacosx-version-min=27.0 -O1 -Wall -fblocks \
   -framework CoreFoundation -framework SystemConfiguration \
-  guest/dns/idroid-dns.c -o "$O/idroid-dns-mac"
-codesign -f -s - --entitlements guest/dns/idroid-dns.entitlements "$O/idroid-dns-mac"
+  guest/dns/idroid-dns.c -o "$T/idroid-dns-mac"
+codesign -f -s - --entitlements guest/dns/idroid-dns.entitlements "$T/idroid-dns-mac"
+
+mv -f "$T/idroid-dns" "$O/idroid-dns"
+mv -f "$T/idroid-dns-mac" "$O/idroid-dns-mac"

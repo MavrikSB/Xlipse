@@ -1,5 +1,9 @@
 
 
+
+
+
+
 #include "bsd_lock.h"
 
 #include <fcntl.h>
@@ -10,6 +14,7 @@
 
 #include "darwin.h"
 #include "proc.h"
+#include "threads.h"
 #include "vm.h"
 
 namespace idroid::trap {
@@ -24,11 +29,21 @@ T* gp(uint64_t addr) { return reinterpret_cast<T*>(addr); }
 }
 
 Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
+
   struct DFlock { int64_t start, len; int32_t pid; int16_t type, whence; } df;
   if (!vm::range_in_guest(arg, sizeof df)) return Sys::fail(d::EFAULT_);
   memcpy(&df, gp<uint8_t>(arg), sizeof df);
   struct flock64 lf {};
-  lf.l_type = df.type == 1 ? F_RDLCK : df.type == 3 ? F_WRLCK : F_UNLCK;
+
+
+  switch (df.type) {
+    case 1: lf.l_type = F_RDLCK; break;
+    case 2: lf.l_type = (cmd == 7 || cmd == 92) ? F_RDLCK : F_UNLCK; break;
+    case 3: lf.l_type = F_WRLCK; break;
+    default:
+      if (fcntl(fd, F_GETFD) < 0) return Sys::fail(d::err(errno));
+      return Sys::fail(d::EINVAL_);
+  }
   lf.l_whence = df.whence;
   lf.l_start = df.start;
   lf.l_len = df.len;
@@ -56,15 +71,25 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
       if (left <= 0) return Sys::fail(d::ETIMEDOUT_);
       constexpr long kPollNs = 5000000;
       const timespec delay{0, left < kPollNs ? static_cast<long>(left) : kPollNs};
-      if (nanosleep(&delay, nullptr) < 0 && errno != EINTR) return Sys::fail(d::err(errno));
+      int nr;
+      {
+        threads::BlockingGuard bg;
+        nr = nanosleep(&delay, nullptr);
+      }
+      if (nr < 0 && errno != EINTR) return Sys::fail(d::err(errno));
     }
   }
-  if (fcntl(fd, lcmd, &lf) != 0) return Sys::fail(d::err(errno));
+  {
+    threads::BlockingGuard bg(lcmd == F_SETLKW64 || lcmd == F_OFD_SETLKW);
+    if (fcntl(fd, lcmd, &lf) != 0) return Sys::fail(d::err(errno));
+  }
   if (cmd == 7 || cmd == 92) {
     df.type = lf.l_type == F_RDLCK ? 1 : lf.l_type == F_WRLCK ? 3 : 2;
     df.whence = lf.l_whence;
     df.start = lf.l_start;
     df.len = lf.l_len;
+
+
     df.pid = lf.l_pid > 0 ? proc::guest_pid_of(lf.l_pid) : lf.l_pid;
     memcpy(gp<uint8_t>(arg), &df, sizeof df);
   }

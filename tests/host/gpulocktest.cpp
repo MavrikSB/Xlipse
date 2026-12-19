@@ -54,7 +54,7 @@ const char* root() { return ""; }
 const char* shm_dir() { return "/tmp"; }
 }
 namespace vm {
-uint64_t allocate(uint64_t len, uint64_t, uint64_t) {
+uint64_t allocate(uint64_t len, uint64_t, uint64_t, bool) {
   void* p = mmap(nullptr, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   return p == MAP_FAILED ? 0 : reinterpret_cast<uint64_t>(p);
 }
@@ -138,6 +138,7 @@ struct MockHost {
   std::atomic<bool> open_seen{false};
   std::atomic<bool> stop{false};
   std::thread thread;
+  std::vector<std::thread> workers;
 
   void serve() {
     while (!stop.load()) {
@@ -145,7 +146,7 @@ struct MockHost {
       if (poll(&ready, 1, 50) <= 0) continue;
       int fd = accept4(listen_fd, nullptr, nullptr, SOCK_CLOEXEC);
       if (fd < 0) continue;
-      std::thread([this, fd] { connection(fd); }).detach();
+      workers.emplace_back([this, fd] { connection(fd); });
     }
   }
 
@@ -220,11 +221,12 @@ int main() {
   check(gpu::open(gpu::kBundleClient) == 0, "open of the accelerator client");
 
   int32_t call_result = 0;
-  int64_t call_done = 0;
+  std::atomic<int64_t> call_done{0};
   std::thread call([&] {
     std::vector<uint64_t> out;
     std::vector<uint8_t> struct_out;
-    call_result = gpu::method(gpu::kBundleClient, 0x102  , {0}, "", 0, out, struct_out);
+    const uint64_t in[] = {0};
+    call_result = gpu::method(gpu::kBundleClient, 0x102 , in, "", 0, out, struct_out);
     call_done = now_ms();
   });
 
@@ -246,16 +248,17 @@ int main() {
 
   while (!call_done && now_ms() - before_close < 1500) usleep(1000);
   check(call_done != 0 && call_done - before_close < 1200, "the call ends with the client's close");
-  check(call_result == static_cast<int32_t>(0xE00002D8)   ||
-            call_result == static_cast<int32_t>(0xE00002CD)  ,
-        "the call reports the closed client");
 
   done.store(true, std::memory_order_release);
   host.release_open.store(true, std::memory_order_release);
   watchdog.join();
   call.join();
+  check(call_result == static_cast<int32_t>(0xE00002D8)  ||
+            call_result == static_cast<int32_t>(0xE00002CD) ,
+        "the call reports the closed client");
   host.stop.store(true, std::memory_order_release);
   host.thread.join();
+  for (auto& worker : host.workers) worker.join();
   close(host.listen_fd);
   close(host.region_fd);
   printf("gpulocktest: %s\n", failures ? "FAILED" : "all ok");

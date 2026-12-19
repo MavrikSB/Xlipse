@@ -1,11 +1,12 @@
 
 package dev.idroid.panel;
 
-import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -15,6 +16,8 @@ final class FirmwareRange {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern UNSATISFIED = Pattern.compile("bytes +\\*/([0-9]+)",
             Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern STRONG_ETAG = Pattern.compile("\"[!#-~\\x80-\\xff]*\"");
 
 
 
@@ -32,15 +35,29 @@ final class FirmwareRange {
     }
 
 
-
-    static String singleContentRange(Map<String, List<String>> headers) {
+    private static String singleHeader(Map<String, List<String>> headers, String name) {
         String value = null;
         for (Map.Entry<String, List<String>> field : headers.entrySet()) {
-            if (!"Content-Range".equalsIgnoreCase(field.getKey())) continue;
+            if (!name.equalsIgnoreCase(field.getKey())) continue;
             if (value != null || field.getValue().size() != 1) return null;
             value = field.getValue().get(0);
         }
         return value;
+    }
+
+
+
+    static String singleContentRange(Map<String, List<String>> headers) {
+        return singleHeader(headers, "Content-Range");
+    }
+
+
+
+    static String strongETag(Map<String, List<String>> headers) {
+        String tag = singleHeader(headers, "ETag");
+        if (tag == null) return null;
+        tag = tag.trim();
+        return STRONG_ETAG.matcher(tag).matches() ? tag : null;
     }
 
 
@@ -72,9 +89,36 @@ final class FirmwareRange {
 
 
 
+    static int remainingTimeoutMs(int maxMs, long deadlineNanos, long nowNanos) throws IOException {
+        if (deadlineNanos == 0) return maxMs;
+        long remainingNanos = deadlineNanos - nowNanos;
+        if (remainingNanos <= 0) throw new IOException("firmware download timed out");
+        long remainingMs = (remainingNanos + 999_999L) / 1_000_000L;
+        return (int) Math.min(maxMs, Math.max(1L, remainingMs));
+    }
+
+
+
     static byte[] metadata(InputStream in, int count) throws IOException {
+        return metadata(in, count, 0L, System::nanoTime);
+    }
+
+    static byte[] metadata(InputStream in, int count, long deadlineNanos) throws IOException {
+        return metadata(in, count, deadlineNanos, System::nanoTime);
+    }
+
+    static byte[] metadata(InputStream in, int count, long deadlineNanos, LongSupplier clock) throws IOException {
         byte[] data = new byte[count];
-        new DataInputStream(in).readFully(data);
+        int offset = 0;
+        while (offset < count) {
+            if (deadlineNanos != 0 && deadlineNanos - clock.getAsLong() <= 0)
+                throw new IOException("firmware download timed out");
+            int n = in.read(data, offset, count - offset);
+            if (n < 0) throw new EOFException();
+            offset += n;
+        }
+        if (deadlineNanos != 0 && deadlineNanos - clock.getAsLong() <= 0)
+            throw new IOException("firmware download timed out");
         return data;
     }
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,10 +20,14 @@ import (
 
 func prepareData(root, ikernel string, lockscreen bool) error {
 	v := filepath.Join(root, "private/var")
+	devID, err := ensureDeviceIdentity(root)
+	if err != nil {
+		return fmt.Errorf("device identity: %w", err)
+	}
 	if err := os.MkdirAll(filepath.Join(root, "private/xarts"), 0o755); err != nil {
 		return err
 	}
-	if err := touch(filepath.Join(root, "private/xarts/6B0E3C9A-1D27-4F2A-9C11-D27A00000001.gl")); err != nil {
+	if err := touch(filepath.Join(root, "private/xarts", devID.UUID+".gl")); err != nil {
 		return err
 	}
 	for _, d := range []string{"tmp", "vm", "boot", "containers/Shared/SystemGroup", "containers/Data/System",
@@ -72,8 +77,6 @@ func prepareData(root, ikernel string, lockscreen bool) error {
 	if err := os.MkdirAll(managed, 0o755); err != nil {
 		return err
 	}
-	
-	
 	prefs := map[string]any{"SBDisallowGlassTime": true}
 	if !lockscreen {
 		prefs["SBDontLockEver"] = true
@@ -85,7 +88,10 @@ func prepareData(root, ikernel string, lockscreen bool) error {
 		return err
 	}
 	if err := stageSystemApps(root); err != nil {
-		return err
+		if !errors.Is(err, errLaunchIndex) {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "fwprep: LaunchServices index unavailable, deferring legacy app migration")
 	}
 	if err := markMigrated(root, v); err != nil {
 		return err
@@ -187,11 +193,7 @@ func hasAppBundle(dir string) bool {
 	return false
 }
 
-func stageIntoBundleContainer(src, bundlesDir string, existing map[string]string, replace bool) error {
-	bundleID, err := appBundleID(src)
-	if err != nil {
-		return fmt.Errorf("read %s Info.plist: %w", filepath.Base(src), err)
-	}
+func stageIntoBundleContainer(src, bundlesDir, bundleID string, existing map[string]string, replace bool) error {
 	name := filepath.Base(src)
 	if dir, ok := existing[bundleID]; ok {
 		if !replace && hasAppBundle(dir) {
@@ -246,17 +248,46 @@ func stageIntoBundleContainer(src, bundlesDir string, existing map[string]string
 	return nil
 }
 
-func clearLaunchServicesCaches(root string) {
-	patterns := []string{
-		filepath.Join(root, "private/var/mobile/Containers/Data/InternalDaemon/*/Library/Caches/*.csstore"),
-		filepath.Join(root, "private/var/containers/Data/System/*/Library/Caches/*.csstore"),
+var errLaunchIndex = errors.New("invalidate LaunchServices caches")
+
+func clearLaunchServicesCaches(root string) error {
+	guest, err := os.OpenRoot(root)
+	if err != nil {
+		return err
 	}
-	for _, pat := range patterns {
-		matches, _ := filepath.Glob(pat)
-		for _, m := range matches {
-			_ = os.Remove(m)
+	defer guest.Close()
+	tree := guest.FS()
+	for _, parent := range []string{
+		"private/var/mobile/Containers/Data/InternalDaemon",
+		"private/var/containers/Data/InternalDaemon",
+		"private/var/containers/Data/System",
+	} {
+		dirs, err := fs.ReadDir(tree, parent)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		for _, dir := range dirs {
+			if !dir.IsDir() {
+				continue
+			}
+			cache := parent + "/" + dir.Name() + "/Library/Caches"
+			files, err := fs.ReadDir(tree, cache)
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			for _, file := range files {
+				name := strings.TrimPrefix(file.Name(), "SystemDataOnly-")
+				if !file.Type().IsRegular() || !strings.HasPrefix(name, "com.apple.LaunchServices-") ||
+					!strings.HasSuffix(name, ".csstore") {
+					continue
+				}
+				if err := guest.Remove(cache + "/" + file.Name()); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			}
 		}
 	}
+	return nil
 }
 
 func stageSystemApps(root string) error {
@@ -267,11 +298,26 @@ func stageSystemApps(root string) error {
 	placeholders := filepath.Join(root, "System/Library/AppPlaceholders")
 
 	var existing map[string]string
-	loadExisting := func() map[string]string {
+	var indexErr error
+	indexChecked := false
+	stage := func(src string, replace bool) error {
+		bundleID, err := appBundleID(src)
+		if err != nil {
+			return fmt.Errorf("read %s Info.plist: %w", filepath.Base(src), err)
+		}
+		if !replace && !indexChecked {
+			if err := clearLaunchServicesCaches(root); err != nil {
+				indexErr = fmt.Errorf("%w: %w", errLaunchIndex, err)
+			}
+			indexChecked = true
+		}
+		if indexErr != nil {
+			return nil
+		}
 		if existing == nil {
 			existing = existingBundleContainers(bundles)
 		}
-		return existing
+		return stageIntoBundleContainer(src, bundles, bundleID, existing, replace)
 	}
 
 	if entries, err := os.ReadDir(staged); err == nil {
@@ -286,7 +332,7 @@ func stageSystemApps(root string) error {
 				}
 				continue
 			}
-			if err := stageIntoBundleContainer(src, bundles, loadExisting(), true); err != nil {
+			if err := stage(src, true); err != nil {
 				return err
 			}
 		}
@@ -303,12 +349,6 @@ func stageSystemApps(root string) error {
 		}
 	}
 
-	migratedFromApps := false
-	defer func() {
-		if migratedFromApps {
-			clearLaunchServicesCaches(root)
-		}
-	}()
 	if entries, err := os.ReadDir(placeholders); err == nil {
 		for _, e := range entries {
 			name := e.Name()
@@ -319,15 +359,14 @@ func stageSystemApps(root string) error {
 			if fi, err := os.Lstat(src); err != nil || !fi.IsDir() {
 				continue
 			}
-			if err := stageIntoBundleContainer(src, bundles, loadExisting(), false); err != nil {
+			if err := stage(src, false); err != nil {
 				return err
 			}
-			migratedFromApps = true
 		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return nil
+	return indexErr
 }
 
 func markMigrated(root, v string) error {
@@ -404,7 +443,9 @@ func makeDisk(root, ikernel string) error {
 	return nil
 }
 
-func disableDaemons(dir string, watch bool) error {
+func disableDaemons(dir string, watch bool) error { return disableDaemonsBut(dir, watch, nil) }
+
+func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -423,6 +464,10 @@ func disableDaemons(dir string, watch bool) error {
 		delete(disabled, label)
 	}
 	for _, label := range disabledLabels(watch) {
+		if restored[label] {
+			delete(disabled, label)
+			continue
+		}
 		disabled[label] = true
 	}
 	b, err := plist.MarshalIndent(disabled, plist.XMLFormat, "\t")

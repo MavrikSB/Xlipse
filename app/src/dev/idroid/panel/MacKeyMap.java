@@ -57,6 +57,43 @@ final class MacKeyMap {
         return usage >= HID_LCTRL && usage <= HID_RGUI;
     }
 
+
+
+    private static boolean canType(int c) {
+        return c == '\r' || c == '\n' || c == '\t' ||
+                (Character.isBmpCodePoint(c) && !Character.isSurrogate((char) c) && !Character.isISOControl(c));
+    }
+
+
+
+    static boolean canTypeShortcut(CharSequence text) {
+        return text.length() == 1 && text.charAt(0) < 128 && charKey(text.charAt(0)) != 0;
+    }
+
+    static boolean canTypeText(CharSequence text) {
+        for (int i = 0; i < text.length(); i++)
+            if (!canType(text.charAt(i))) return false;
+        return true;
+    }
+
+
+
+    static int[] textKeys(int c) {
+        if (!canType(c)) return null;
+        if (c == '\n' || c == '\r') return new int[]{HID_RETURN, -HID_RETURN};
+        if (c == '\t') return new int[]{HID_TAB, -HID_TAB};
+        int[] keys = new int[10];
+        int i = 0;
+        keys[i++] = HID_LALT;
+        for (int shift = 12; shift >= 0; shift -= 4) {
+            int usage = charKey(Character.forDigit((c >>> shift) & 15, 16));
+            keys[i++] = usage;
+            keys[i++] = -usage;
+        }
+        keys[i] = -HID_LALT;
+        return keys;
+    }
+
     static int swapAltCmdUsage(int usage) {
         switch (usage) {
             case HID_LALT: return HID_LGUI;

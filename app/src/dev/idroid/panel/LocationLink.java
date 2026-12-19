@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -17,16 +17,32 @@ import android.util.Log;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
+
+
+
+
+
+
+
+
+
+
 final class LocationLink {
     private static final String TAG = "iDroid";
     static final int MAGIC = 0x434c4449;
     static final int REQUEST = 41;
     private static final long INTERVAL_MS = 1000;
     private static final String ASKED = "location-asked";
+    private static final String WIFI_ASKED = "wifi-location-asked";
 
     private static LocationListener listener;
 
     private LocationLink() {}
+
+
+
+
+
 
     static void ask(Activity a) {
         if (granted(a)) return;
@@ -37,10 +53,26 @@ final class LocationLink {
                 Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST);
     }
 
+
+
+
+
+
+    static void askWifi(Activity a) {
+        if (a.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            return;
+        android.content.SharedPreferences prefs = a.getSharedPreferences("panel", Context.MODE_PRIVATE);
+        if (prefs.getBoolean(WIFI_ASKED, false)) return;
+        prefs.edit().putBoolean(WIFI_ASKED, true).apply();
+        a.requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST);
+    }
+
     static boolean granted(Context c) {
         return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 || c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
+
 
     static synchronized void start(Context c) {
         if (listener != null || !granted(c)) return;
@@ -53,6 +85,7 @@ final class LocationLink {
                 send(app, loc);
             }
 
+
             @Override
             public void onStatusChanged(String provider, int status, Bundle extras) {}
 
@@ -64,6 +97,7 @@ final class LocationLink {
         };
         boolean any = false;
         try {
+
             String[] providers = Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER)
                     ? new String[] {LocationManager.FUSED_PROVIDER}
                     : new String[] {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
@@ -73,6 +107,8 @@ final class LocationLink {
                 lm.requestLocationUpdates(p, INTERVAL_MS, 0f, l, Looper.getMainLooper());
                 any = true;
                 Location known = lm.getLastKnownLocation(p);
+
+
                 if (known != null && (best == null || known.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos()))
                     best = known;
             }
@@ -101,6 +137,8 @@ final class LocationLink {
         b.putFloat(Build.VERSION.SDK_INT >= 26 && loc.hasVerticalAccuracy() ? loc.getVerticalAccuracyMeters() : -1f);
         b.putFloat(loc.hasSpeed() ? loc.getSpeed() : -1f);
         b.putFloat(loc.hasBearing() ? loc.getBearing() : -1f);
+
+
         b.putLong(loc.getElapsedRealtimeNanos());
         BatteryLink.post(app, b.array());
     }

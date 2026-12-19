@@ -1,11 +1,17 @@
 
 
+
+
+
+
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +23,7 @@
 #include "../../kernel/bsd_lock.h"
 #include "../../kernel/commpage.h"
 #include "../../kernel/darwin.h"
+#include "../../kernel/lock.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/vm.h"
@@ -56,6 +63,7 @@ static double now() {
   return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
+
 struct DFlock {
   int64_t start, len;
   int32_t pid;
@@ -66,6 +74,7 @@ enum : int { kGetlk = 7, kSetlk = 8, kSetlkwTimeout = 10,
              kOfdSetlk = 90, kOfdGetlk = 92, kOfdSetlkwTimeout = 93 };
 
 static DFlock* g_lock_buf;
+
 
 static trap::Sys guest_lock(int fd, int cmd, DFlock& df) {
   memcpy(g_lock_buf, &df, sizeof df);
@@ -97,6 +106,9 @@ struct Found {
   int64_t start, len;
 };
 
+
+
+
 static void check_query(const char* what, const char* path, int fd, int cmd, DFlock df,
                         Found want, int& failures) {
   fflush(stdout);
@@ -117,10 +129,219 @@ static void check_query(const char* what, const char* path, int fd, int cmd, DFl
   if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) failures++;
 }
 
+static std::atomic<int> g_lock_sigusr1_seen{0};
+static_assert(std::atomic<int>::is_always_lock_free);
+
+static void on_lock_sigusr1(int) {
+  g_lock_sigusr1_seen.fetch_add(1, std::memory_order_release);
+}
+
+static bool thread_is_sleeping(int tid) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return false;
+  char buf[512];
+  ssize_t n = read(fd, buf, sizeof(buf) - 1);
+  close(fd);
+  if (n <= 0) return false;
+  buf[n] = '\0';
+  const char* rparen = strrchr(buf, ')');
+  return rparen && rparen[1] == ' ' && rparen[2] == 'S';
+}
+
+static bool wait_thread_sleeping(int tid, double timeout_s) {
+  const double deadline = now() + timeout_s;
+  while (now() < deadline) {
+    if (thread_is_sleeping(tid)) return true;
+    struct timespec ts{0, 200 * 1000};
+    nanosleep(&ts, nullptr);
+  }
+  return false;
+}
+
+static int wait_atomic_nonzero(const std::atomic<int>& v, double timeout_s) {
+  const double deadline = now() + timeout_s;
+  for (;;) {
+    int cur = v.load(std::memory_order_acquire);
+    if (cur != 0) return cur;
+    if (now() >= deadline) return 0;
+    struct timespec ts{0, 100 * 1000};
+    nanosleep(&ts, nullptr);
+  }
+}
+
+struct LockErrnoState {
+  idroid::Lock lock;
+  std::atomic<int> w1_tid{0};
+  std::atomic<int> w1_acquired{0};
+  std::atomic<int> w1_release_go{0};
+  std::atomic<int> w2_tid{0};
+  int w1_errno_after_lock = 0;
+  int w1_errno_after_unlock = 0;
+  int w2_errno_after_lock = 0;
+  int w2_errno_after_unlock = 0;
+};
+
+static constexpr int kErrnoUncontendedLock = ENOENT;
+static constexpr int kErrnoUncontendedHold = EAGAIN;
+static constexpr int kErrnoMainUnlock = EPIPE;
+static constexpr int kErrnoW1Acquire = ENOENT;
+static constexpr int kErrnoW1Unlock = EACCES;
+static constexpr int kErrnoW2 = ESRCH;
+
+static void* lock_errno_worker1(void* arg) {
+  auto* st = static_cast<LockErrnoState*>(arg);
+  const int tid = static_cast<int>(gettid());
+  errno = kErrnoW1Acquire;
+  st->w1_tid.store(tid, std::memory_order_release);
+  st->lock.lock();
+  st->w1_errno_after_lock = errno;
+  st->w1_acquired.store(1, std::memory_order_release);
+  while (st->w1_release_go.load(std::memory_order_acquire) == 0) {
+    futex_call(&st->w1_release_go, FUTEX_WAIT_PRIVATE, 0);
+  }
+  errno = kErrnoW1Unlock;
+  st->lock.unlock();
+  st->w1_errno_after_unlock = errno;
+  return nullptr;
+}
+
+static void* lock_errno_worker2(void* arg) {
+  auto* st = static_cast<LockErrnoState*>(arg);
+  const int tid = static_cast<int>(gettid());
+  errno = kErrnoW2;
+  st->w2_tid.store(tid, std::memory_order_release);
+  st->lock.lock();
+  st->w2_errno_after_lock = errno;
+  st->lock.unlock();
+  st->w2_errno_after_unlock = errno;
+  return nullptr;
+}
+
+static void test_kernel_lock_errno(int& failures) {
+  bool ok = true;
+
+
+  {
+    idroid::Lock lock;
+    errno = kErrnoUncontendedLock;
+    lock.lock();
+    if (errno != kErrnoUncontendedLock) ok = false;
+    lock.unlock();
+    if (errno != kErrnoUncontendedLock) ok = false;
+
+    errno = kErrnoUncontendedHold;
+    {
+      idroid::Hold h(lock);
+      if (errno != kErrnoUncontendedHold) ok = false;
+    }
+    if (errno != kErrnoUncontendedHold) ok = false;
+  }
+
+
+  g_lock_sigusr1_seen.store(0, std::memory_order_relaxed);
+  struct sigaction sa {};
+  struct sigaction old_sa {};
+  sa.sa_handler = on_lock_sigusr1;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0;
+  sigset_t sigusr1_set;
+  sigset_t old_mask;
+  sigemptyset(&sigusr1_set);
+  sigaddset(&sigusr1_set, SIGUSR1);
+  const bool mask_changed = pthread_sigmask(SIG_UNBLOCK, &sigusr1_set, &old_mask) == 0;
+  const bool sa_installed = sigaction(SIGUSR1, &sa, &old_sa) == 0;
+  if (!mask_changed || !sa_installed) ok = false;
+
+  LockErrnoState st;
+  st.lock.lock();
+
+  pthread_t th1{};
+  pthread_t th2{};
+  bool th1_started = false;
+  bool th2_started = false;
+
+  if (ok) {
+    th1_started = pthread_create(&th1, nullptr, lock_errno_worker1, &st) == 0;
+    if (!th1_started) ok = false;
+  }
+
+  if (th1_started) {
+    const int tid1 = wait_atomic_nonzero(st.w1_tid, 2.0);
+    if (tid1 == 0 || !wait_thread_sleeping(tid1, 2.0)) {
+      ok = false;
+    } else if (pthread_kill(th1, SIGUSR1) != 0) {
+      ok = false;
+    } else if (wait_atomic_nonzero(g_lock_sigusr1_seen, 2.0) == 0) {
+      ok = false;
+    } else if (!wait_thread_sleeping(tid1, 2.0)) {
+      ok = false;
+    } else if (st.w1_acquired.load(std::memory_order_acquire) != 0) {
+      ok = false;
+    }
+  }
+
+
+  errno = kErrnoMainUnlock;
+  st.lock.unlock();
+  const int main_errno_after_unlock = errno;
+  if (main_errno_after_unlock != kErrnoMainUnlock) ok = false;
+
+  if (th1_started) {
+    if (wait_atomic_nonzero(st.w1_acquired, 2.0) == 0) {
+      ok = false;
+    } else {
+
+
+      th2_started = pthread_create(&th2, nullptr, lock_errno_worker2, &st) == 0;
+      if (!th2_started) {
+        ok = false;
+      } else {
+        const int tid2 = wait_atomic_nonzero(st.w2_tid, 2.0);
+        if (tid2 == 0 || !wait_thread_sleeping(tid2, 2.0)) ok = false;
+      }
+    }
+    st.w1_release_go.store(1, std::memory_order_release);
+    futex_call(&st.w1_release_go, FUTEX_WAKE_PRIVATE, 1);
+    pthread_join(th1, nullptr);
+  }
+  if (th2_started) pthread_join(th2, nullptr);
+
+  if (sa_installed) sigaction(SIGUSR1, &old_sa, nullptr);
+  if (mask_changed) pthread_sigmask(SIG_SETMASK, &old_mask, nullptr);
+
+  if (th1_started) {
+    if (st.w1_errno_after_lock != kErrnoW1Acquire || st.w1_errno_after_unlock != kErrnoW1Unlock) {
+      ok = false;
+    }
+  }
+  if (th2_started) {
+    if (st.w2_errno_after_lock != kErrnoW2 || st.w2_errno_after_unlock != kErrnoW2) {
+      ok = false;
+    }
+  }
+
+
+  {
+    errno = kErrnoUncontendedLock;
+    idroid::Hold h(st.lock);
+    if (errno != kErrnoUncontendedLock) ok = false;
+  }
+  if (errno != kErrnoUncontendedLock) ok = false;
+
+  printf("kernel lock errno: %s (sigusr1=%d, main=%d, w1=%d/%d, w2=%d/%d)\n", ok ? "ok" : "FAILED",
+         g_lock_sigusr1_seen.load(std::memory_order_relaxed), main_errno_after_unlock,
+         st.w1_errno_after_lock, st.w1_errno_after_unlock, st.w2_errno_after_lock,
+         st.w2_errno_after_unlock);
+  if (!ok) failures++;
+}
+
 int main() {
   shm::init();
   Shared* s = shm::make<Shared>();
   int failures = 0;
+
 
   timespec before, after;
   clock_gettime(CLOCK_MONOTONIC_RAW, &before);
@@ -135,6 +356,7 @@ int main() {
          (unsigned long long)commpage::host_frequency(), guest, wall);
   if (guest < wall * 0.98 || guest > wall * 1.02) failures++;
 
+
   constexpr int kProcs = 8, kRounds = 200000;
   for (int p = 0; p < kProcs; ++p)
     if (fork() == 0) {
@@ -147,6 +369,7 @@ int main() {
   while (wait(nullptr) > 0) {}
   printf("exclusion: counter %llu of %d\n", (unsigned long long)s->counter, kProcs * kRounds);
   failures += s->counter != static_cast<uint64_t>(kProcs) * kRounds;
+
 
   pid_t owner = fork();
   if (owner == 0) {
@@ -179,6 +402,8 @@ int main() {
   failures += s->counter != 3;
   waitpid(owner, nullptr, 0);
 
+
+
   proc::init_first(1);
   void* buf = mmap(reinterpret_cast<void*>(vm::kGuestLo), vm::kPage, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -200,6 +425,7 @@ int main() {
     } else {
       check_query("F_GETLK: a held lock's type, range and owner's guest pid", nullptr, fd,
                   kGetlk, DFlock{0, 0, 0, kRead, SEEK_SET}, {kWrite, 1, 10, 20}, failures);
+
       DFlock unlocked{0, 0, 0, kUnlock, SEEK_SET};
       guest_lock(fd, kSetlk, unlocked);
       int ofd = open(name, O_RDWR);
@@ -224,6 +450,8 @@ int main() {
     }
   }
 
+
+
   bool refill_ok = true;
   for (int trial = 0; trial < 8; ++trial) {
     fflush(stdout);
@@ -234,6 +462,7 @@ int main() {
           mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0));
       if (go == MAP_FAILED) _exit(2);
       go->store(0, std::memory_order_relaxed);
+
       void* pad = shm::alloc((8ull << 30) - 8192 - 16);
       if (!pad) _exit(2);
       pid_t racers[4];
@@ -263,8 +492,23 @@ int main() {
   if (!refill_ok) failures++;
   printf("near-capacity concurrent refill: %s\n", refill_ok ? "ok" : "FAILED");
 
+
   s->lock.lock();
   s->lock.unlock();
+
+
+
+  const proc::MemoryPressure prior{80, false};
+  if (!prior.sample(0, 0).incomplete || !prior.sample(100, -1).incomplete ||
+      !prior.sample(100, 101).incomplete || prior.sample(10000, 0).level != 0 ||
+      prior.sample(10000, 599).level != 5 || prior.sample(10000, 600).level != 6 ||
+      prior.sample(10000, 1199).level != 11 || prior.sample(10000, 1200).level != 12 ||
+      prior.sample(10000, 2500).level != 25 || prior.sample(10000, 3499).level != 34 ||
+      prior.sample(10000, 10000).level != 100) {
+    printf("host memory samples: FAILED\n");
+    failures++;
+  }
+
 
   const char* must_protect[] = {
       "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer",
@@ -319,27 +563,30 @@ int main() {
     failures++;
   }
 
-  if (proc::should_shed_tier0(0, 0, 0, 0, 100)) {
-    printf("should_shed_tier0(total_kb=0): FAILED (expected false)\n");
-    failures++;
-  }
-  if (!proc::should_shed_tier0(16000000, 1600000, 0, 0, 0)) {
-    printf("should_shed_tier0(pct=10%%): FAILED (expected true)\n");
-    failures++;
-  }
 
-  if (proc::should_shed_tier0(16000000, 3520000, 16000000, 12000001, 17)) {
-    printf("should_shed_tier0(swap_used=3999999 < 25%% + 17 appex at 22%% avail): FAILED (expected false)\n");
-    failures++;
-  }
-  if (!proc::should_shed_tier0(16000000, 3520000, 16000000, 12000000, 17)) {
-    printf("should_shed_tier0(swap_used=4000000 == 25%% + 17 appex at 22%% avail): FAILED (expected true)\n");
-    failures++;
-  }
-  if (proc::should_shed_tier0(15447572, 3423420, 16777212, 4600000, 16)) {
-    printf("should_shed_tier0(ZRAM 78%% but <=16 appex): FAILED (expected false)\n");
-    failures++;
-  }
+  auto check_budget = [&](long total, long available, long swap, long free_swap, int live, int want) {
+    const int got = proc::shed_budget(total, available, swap, free_swap, live);
+    if (got != want) {
+      printf("shed_budget(%ld, %ld, %ld, %ld, %d): FAILED (got %d, expected %d)\n",
+             total, available, swap, free_swap, live, got, want);
+      failures++;
+    }
+  };
+  check_budget(0, 0, 0, 0, 100, 0);
+  check_budget(16000000, 1600000, 0, 0, 0, 8);
+  check_budget(16000000, 960000, 0, 0, 0, 8);
+  check_budget(16000000, 959999, 0, 0, 0, 16);
+  check_budget(7594836, 1139225, 0, 0, 0, 8);
+  check_budget(15447572, 2317135, 0, 0, 0, 0);
+  check_budget(16000000, 3520000, 16000000, 12000001, 17, 0);
+  check_budget(16000000, 3520000, 16000000, 12000000, 17, 1);
+  check_budget(15447572, 3423420, 16777212, 4600000, 16, 0);
+  check_budget(16000000, 3520000, 16000000, 12000000, 20, 4);
+  check_budget(16000000, 3520000, 16000000, 12000000, 33, 8);
+  check_budget(16000000, 3520000, 0, 0, 32, 0);
+  check_budget(16000000, 3520000, 0, 0, 33, 1);
+  check_budget(16000000, 3520000, 0, 0, 48, 8);
+  check_budget(16000000, 5600000, 16000000, 8000000, 48, 0);
 
   {
     const proc::ShedLevels big = proc::shed_levels(15447572);
@@ -369,6 +616,8 @@ int main() {
     const char* folder = "/Applications/Files.app/PlugIns/Folder.appex/Folder";
     const char* webkit = "/System/Library/ExtensionKit/Extensions/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent";
     const char* daemon = "/usr/libexec/duetexpertd";
+    const char* image = "/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension";
+    const char* aerial = "/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension";
     const char* app = "/Applications/MobileSafari.app/MobileSafari";
     struct {
       const char* path;
@@ -376,6 +625,7 @@ int main() {
       int want;
     } cases[] = {
         {widget, 15, 0}, {share, 15, -1}, {folder, 15, -1}, {webkit, 15, -1}, {daemon, 15, -1},
+        {image, 33, -1}, {aerial, 33, -1}, {image, 11, 0}, {aerial, 11, 0},
         {share, 11, 0},  {folder, 11, 0}, {webkit, 11, -1}, {daemon, 11, -1},
         {webkit, 8, 1},  {daemon, 8, 1},  {app, 8, -1},     {widget, 8, 0},
     };
@@ -391,28 +641,6 @@ int main() {
       printf("shed_tier(16 GB, WebKit at 8%% and 5%%): FAILED\n");
       failures++;
     }
-  }
-
-  if (!proc::should_shed_tier0(7594836, 1139225, 0, 0, 0)) {
-    printf("should_shed_tier0(8 GB, 15%%): FAILED (expected true)\n");
-    failures++;
-  }
-
-  if (proc::should_shed_tier0(15447572, 2317135, 0, 0, 0)) {
-    printf("should_shed_tier0(16 GB, 15%%): FAILED (expected false)\n");
-    failures++;
-  }
-  if (!proc::should_shed_tier0(16000000, 3520000, 0, 0, 33)) {
-    printf("should_shed_tier0(no swap + 33 appex at 22%% avail): FAILED (expected true)\n");
-    failures++;
-  }
-  if (proc::should_shed_tier0(16000000, 3520000, 0, 0, 32)) {
-    printf("should_shed_tier0(no swap + 32 appex at 22%% avail): FAILED (expected false)\n");
-    failures++;
-  }
-  if (proc::should_shed_tier0(16000000, 5600000, 16000000, 8000000, 48)) {
-    printf("should_shed_tier0(35%% avail): FAILED (expected false)\n");
-    failures++;
   }
 
 
@@ -637,6 +865,9 @@ int main() {
              g_recoveries.load(std::memory_order_relaxed) == reset_rec_before;
   printf("reset_after_fork: %s\n", reset_ok ? "ok" : "FAILED");
   if (!reset_ok) failures++;
+
+
+  test_kernel_lock_errno(failures);
 
   printf(failures ? "FAILED\n" : "done\n");
   return failures != 0;

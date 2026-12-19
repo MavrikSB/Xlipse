@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,6 +36,10 @@ func macVolumeUUID(bsd string) string {
 }
 
 func buildMacRegistry(dt *dtNode) *regNode {
+	return buildMacRegistryWithIdentity(dt, nil)
+}
+
+func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 	const displayUUID = "00000000-0000-0000-0000-000000000001"
 	id := &ids{0x100000100}
 
@@ -66,9 +71,12 @@ func buildMacRegistry(dt *dtNode) *regNode {
 		"mac-address-ethernet0":   {0x02, 0xda, 0x7c, 0x00, 0x00, 0x03},
 		"local-mac-address":       {0x02, 0xda, 0x7c, 0x00, 0x00, 0x01},
 	}
+	if devID != nil {
+		macFills = applyIdentityFills(macFills, devID)
+	}
 
 	macAdded := map[string][]kv{
-		"sep":    {{"sepfw-loaded", vData(u32(1))}},
+		"sep": {{"sepfw-loaded", vData(u32(1))}},
 		"arm-io": {{"soc-generation", vData("H10\x00")}},
 		"chosen": {
 			{"display-scale", vData(u32(2))},
@@ -334,6 +342,13 @@ func buildMacRegistry(dt *dtNode) *regNode {
 				}},
 				{"IOMFBRGBMultiPlaneSupportKey", vBool(true)},
 				{"IOMFBRGBSupportsCursorOnSCLregionKey", vBool(true)},
+				{"IOMFBMaxSrcPixels", vDict{
+					{"MaxSrcBufferWidth", vU32(16384)},
+					{"MaxSrcBufferHeight", vU32(16384)},
+					{"MaxSrcRectWidth", vU32(5120)},
+					{"MaxSrcRectTotal", vU32(5120 * 4096)},
+					{"IOMFBMaxCompressedSizeInBytes", vU32(0)},
+				}},
 				{"IOFBTransform", vU32(0)},
 				{"IOMFBUUID", vStr(displayUUID)},
 				{"DisplayContainerID", vStr(displayUUID)},
@@ -399,6 +414,12 @@ func buildMacRegistry(dt *dtNode) *regNode {
 		})
 	}
 
+	platformSerial := "C02MAC00IDRD"
+	platformUUID := "6B0E3C9A-DAC0-4F2A-9C11-DAC000000001"
+	if devID != nil {
+		platformSerial = devID.Serial
+		platformUUID = devID.UUID
+	}
 	platform := &regNode{
 		name:   platName,
 		class:  "AppleARMPE",
@@ -406,8 +427,8 @@ func buildMacRegistry(dt *dtNode) *regNode {
 		planes: 1,
 		id:     id.take(),
 		props: vDict{
-			{"IOPlatformSerialNumber", vStr("C02MAC00IDRD")},
-			{"IOPlatformUUID", vStr("6B0E3C9A-DAC0-4F2A-9C11-DAC000000001")},
+			{"IOPlatformSerialNumber", vStr(platformSerial)},
+			{"IOPlatformUUID", vStr(platformUUID)},
 			{"model", vData(modelStr + "\x00")},
 			{"compatible", vData(compatBytes)},
 			{"IOPolledInterface", vStr("")},
@@ -539,15 +560,8 @@ var macCoreDaemons = map[string]bool{
 	"com.apple.lsd":                            true,
 	"com.apple.iconservices.iconservicesagent": true,
 	"com.apple.iconservices.iconservicesd":     true,
+	"com.apple.airportd": true,
 }
-
-
-
-
-
-
-
-
 
 var macDisabledDaemons = map[string]bool{
 	"com.apple.DumpPanic":                        true,
@@ -559,7 +573,6 @@ var macDisabledDaemons = map[string]bool{
 	"com.apple.osanalytics.osanalyticshelper":    true,
 	"com.apple.systemstats.daily":                true,
 	"com.apple.systemstats.analysis":             true,
-	"com.apple.softwareupdated":                  true,
 	"com.apple.mobileassetd":                     true,
 	"com.apple.wifid":                            true,
 	"com.apple.wifiFirmwareLoader":               true,
@@ -602,8 +615,6 @@ var macDisabledDaemons = map[string]bool{
 	"com.apple.postfix.master":                   true,
 	"com.apple.postfix.newaliases":               true,
 	"com.apple.findmymacd":                       true,
-	"com.apple.airportd":                         true,
-	"com.apple.biometrickitd":                    true,
 	"com.apple.fairplaydeviceidentityd":          true,
 	"com.apple.usbmuxd":                          true,
 	"com.apple.AirPlayXPCHelper":                 true,
@@ -632,41 +643,45 @@ var macDisabledDaemons = map[string]bool{
 }
 
 var macCoreAgents = map[string]bool{
-	"com.apple.Dock":                                       true,
-	"com.apple.Dock.agent":                                 true,
-	"com.apple.Finder":                                     true,
-	"com.apple.WindowManager":                              true,
-	"com.apple.WindowManager.agent":                        true,
-	"com.apple.SystemUIServer":                             true,
-	"com.apple.SystemUIServer.agent":                       true,
+	"com.apple.Dock":                 true,
+	"com.apple.Dock.agent":           true,
+	"com.apple.Finder":               true,
+	"com.apple.WindowManager":        true,
+	"com.apple.WindowManager.agent":  true,
+	"com.apple.SystemUIServer":       true,
+	"com.apple.SystemUIServer.agent": true,
+	"com.apple.MenuBarAgent":                               true,
 	"com.apple.controlcenter":                              true,
 	"com.apple.controlcenter.PreloginSystemBannerRenderer": true,
-	"com.apple.notificationcenterui":                       true,
-	"com.apple.notificationcenterui.agent":                 true,
-	"com.apple.UserEventAgent-Aqua":                        true,
-	"com.apple.UserEventAgent-LoginWindow":                 true,
-	"com.apple.cfprefsd.xpc.agent":                         true,
-	"com.apple.distnoted.xpc.agent":                        true,
-	"com.apple.pboard":                                     true,
-	"com.apple.fontd":                                      true,
-	"com.apple.fontd.useragent":                            true,
-	"com.apple.iconservices.iconservicesagent":             true,
-	"com.apple.imklaunchagent":                             true,
-	"com.apple.TextInputMenuAgent":                         true,
-	"com.apple.TextInputSwitcher":                          true,
-	"com.apple.talagent":                                   true,
-	"com.apple.coreservices.uiagent":                       true,
-	"com.apple.coreservices.sharedfilelistd":               true,
-	"com.apple.lsd":                                        true,
-	"com.apple.tccd":                                       true,
-	"com.apple.trustd.agent":                               true,
-	"com.apple.secinitd":                                   true,
-	"com.apple.CoreAuthentication.agent":                   true,
-	"com.apple.wallpaper":                                  true,
-	"com.apple.wallpaper.agent":                            true,
+	"com.apple.wifi.WiFiAgent":                 true,
+	"com.apple.notificationcenterui":           true,
+	"com.apple.notificationcenterui.agent":     true,
+	"com.apple.UserEventAgent-Aqua":            true,
+	"com.apple.UserEventAgent-LoginWindow":     true,
+	"com.apple.cfprefsd.xpc.agent":             true,
+	"com.apple.distnoted.xpc.agent":            true,
+	"com.apple.pboard":                         true,
+	"com.apple.fontd":                          true,
+	"com.apple.fontd.useragent":                true,
+	"com.apple.iconservices.iconservicesagent": true,
+	"com.apple.imklaunchagent":                 true,
+	"com.apple.TextInputMenuAgent":             true,
+	"com.apple.TextInputSwitcher":              true,
+	"com.apple.talagent":                       true,
+	"com.apple.coreservices.uiagent":           true,
+	"com.apple.coreservices.sharedfilelistd":   true,
+	"com.apple.lsd":                            true,
+	"com.apple.tccd":                           true,
+	"com.apple.trustd.agent":                   true,
+	"com.apple.secinitd":                       true,
+	"com.apple.CoreAuthentication.agent":       true,
+	"com.apple.wallpaper":                      true,
+	"com.apple.wallpaper.agent":                true,
+	"com.apple.chronod": true,
 }
 
 var macDisabledAgents = map[string]bool{
+	"com.apple.siriactionsd":                                 true,
 	"dev.idroid.macos.desktop":                               true,
 	"com.apple.Siri":                                         true,
 	"com.apple.Siri.agent":                                   true,
@@ -698,7 +713,6 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.AppSSOAgent":                                  true,
 	"com.apple.CoreLocationAgent":                            true,
 	"com.apple.AirPlayUIAgent":                               true,
-	"com.apple.chronod":                                      true,
 	"com.apple.rapportd":                                     true,
 	"com.apple.audioaccessoryd":                              true,
 	"com.apple.routined":                                     true,
@@ -765,12 +779,25 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-6\n"
+const macLaunchdPruneVersion = "mac-13\n"
+
+func enableMacMenuBarHost(root string) error {
+	dir := filepath.Join(root, "Library/Preferences/FeatureFlags/Domain")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return writeXMLPlist(filepath.Join(dir, "MenuBar.plist"), map[string]any{
+		"MenuBarQFA": map[string]any{"Enabled": true},
+	})
+}
 
 func applyMacLaunchdPruning(root string) error {
 	oldMask := syscall.Umask(0)
 	defer syscall.Umask(oldMask)
 
+	if err := enableMacMenuBarHost(root); err != nil {
+		return err
+	}
 	if err := pruneMacLaunchd(root); err != nil {
 		return err
 	}
@@ -790,17 +817,12 @@ func applyMacLaunchdPruning(root string) error {
 	return os.Chmod(stampPath, 0o444)
 }
 
-
-
-
 var macConsolidatedXPCs = map[string]bool{
 	"com.apple.SetStoreUpdateService":    true,
 	"com.apple.audio.SandboxHelper":      true,
 	"com.apple.audio.ComponentTagHelper": true,
 	"com.apple.audio.InfoHelper":         true,
 }
-
-
 
 var macDroppedX86XPCs = map[string]bool{
 	"com.apple.audio.CarbonComponentScanner.x86-64":                true,
@@ -809,8 +831,6 @@ var macDroppedX86XPCs = map[string]bool{
 	"com.apple.systempreferences.legacyLoader.x86_64":              true,
 	"com.apple.appkit.xpc.LegacyExternalColorPickerService.x86_64": true,
 }
-
-
 
 func consolidateMacXPCInfoPlists(root string) error {
 	relPaths := []string{
@@ -851,8 +871,6 @@ func consolidateMacXPCInfoPlists(root string) error {
 	}
 	return nil
 }
-
-
 
 func pruneMacSystemLibraryTreeState(doc map[string]any) {
 	tree, ok := doc["SystemLibraryTreeState"].(map[string]any)
@@ -895,9 +913,6 @@ func pruneMacSystemLibraryTreeState(doc map[string]any) {
 	}
 }
 
-
-
-
 func disableMacBluetoothAudioPlugin(root string) error {
 	src := filepath.Join(root, "System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
 	if _, err := os.Stat(src); err != nil {
@@ -932,7 +947,39 @@ func refreshMacLaunchd(root string) error {
 	return applyMacLaunchdPruning(root)
 }
 
-func ensureMacDNSJob(root string) error {
+const macInputJobKey = "/System/Library/LaunchAgents/dev.idroid.mac-input.plist"
+const macInputProgram = "/usr/libexec/idroid-mac-input"
+
+func syncMacInputJob(path string, jobs map[string]any, installed bool) (bool, error) {
+	if !installed {
+		_, changed := jobs[macInputJobKey]
+		delete(jobs, macInputJobKey)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return false, err
+		}
+		return changed, nil
+	}
+	job := map[string]any{
+		"Label":                  "dev.idroid.mac-input",
+		"ProgramArguments":       []any{macInputProgram},
+		"LimitLoadToSessionType": "Aqua",
+		"RunAtLoad":              true,
+	}
+	b, err := plist.Marshal(job, plist.XMLFormat)
+	if err != nil {
+		return false, err
+	}
+	if prev, err := os.ReadFile(path); err != nil || !bytes.Equal(prev, b) {
+		if err := writeFileAtomicMode(path, b, 0o444); err != nil {
+			return false, err
+		}
+	}
+	changed := !reflect.DeepEqual(jobs[macInputJobKey], job)
+	jobs[macInputJobKey] = job
+	return changed, nil
+}
+
+func ensureMacGuestJobs(root string) error {
 	oldMask := syscall.Umask(0)
 	defer syscall.Umask(oldMask)
 
@@ -948,6 +995,15 @@ func ensureMacDNSJob(root string) error {
 	if plistErr != nil && !os.IsNotExist(plistErr) {
 		return plistErr
 	}
+	inputPath := filepath.Join(root, macInputJobKey)
+	input, inputErr := os.Lstat(filepath.Join(root, macInputProgram))
+	if inputErr != nil && !os.IsNotExist(inputErr) {
+		return inputErr
+	}
+	_, agentErr := os.Lstat(inputPath)
+	if agentErr != nil && !os.IsNotExist(agentErr) {
+		return agentErr
+	}
 	cachePath := filepath.Join(root, "System/Library/xpc/launchd.plist")
 	raw, err := os.ReadFile(cachePath)
 	if err != nil {
@@ -956,7 +1012,8 @@ func ensureMacDNSJob(root string) error {
 		}
 		return err
 	}
-	if os.IsNotExist(binErr) && os.IsNotExist(plistErr) && !bytes.Contains(raw, []byte(dnsJobKey)) {
+	hasInput := inputErr == nil || agentErr == nil || bytes.Contains(raw, []byte(macInputJobKey))
+	if !hasInput && os.IsNotExist(binErr) && os.IsNotExist(plistErr) && !bytes.Contains(raw, []byte(dnsJobKey)) {
 		return nil
 	}
 	var doc map[string]any
@@ -967,15 +1024,19 @@ func ensureMacDNSJob(root string) error {
 	if lds == nil {
 		return nil
 	}
-	mdns, _ := lds[mdnsJobKey].(map[string]any)
-	services, _ := mdns["MachServices"].(map[string]any)
-	if services == nil {
-		return nil
+	inputChanged := false
+	if hasInput {
+		inputChanged, err = syncMacInputJob(inputPath, lds, inputErr == nil && input.Mode().IsRegular())
+		if err != nil {
+			return err
+		}
 	}
 
+	mdns, _ := lds[mdnsJobKey].(map[string]any)
+	services, _ := mdns["MachServices"].(map[string]any)
 	changed := false
 	installed := false
-	if binErr == nil {
+	if services != nil && binErr == nil {
 		installed = true
 		job := map[string]any{
 			"Label":            "dev.idroid.dns",
@@ -990,14 +1051,14 @@ func ensureMacDNSJob(root string) error {
 			lds[dnsJobKey] = job
 			changed = true
 		}
-	} else {
+	} else if services != nil {
 		if lds[dnsJobKey] != nil || services[service] == nil || plistErr == nil {
 			delete(lds, dnsJobKey)
 			services[service] = true
 			changed = true
 		}
 	}
-	if !changed {
+	if !changed && !inputChanged {
 		return nil
 	}
 	pruneMacSystemLibraryTreeState(doc)
@@ -1009,6 +1070,9 @@ func ensureMacDNSJob(root string) error {
 		return err
 	}
 	_ = os.Chmod(cachePath, 0o444)
+	if !changed {
+		return nil
+	}
 
 	ldDir := filepath.Join(root, "System/Library/LaunchDaemons")
 	if info, err := os.Stat(ldDir); err == nil && info.IsDir() {
@@ -1352,11 +1416,6 @@ func plistStringSlice(v any) []string {
 	return nil
 }
 
-
-
-
-
-
 func ensureMacAdminGroup(root string) error {
 	stampPath := filepath.Join(root, macAdminGroupStamp)
 	if b, err := os.ReadFile(stampPath); err == nil && string(b) == macAdminGroupVersion {
@@ -1415,9 +1474,6 @@ func ensureMacAdminGroup(root string) error {
 	return writeFileAtomic(stampPath, []byte(macAdminGroupVersion))
 }
 
-
-
-
 func ensureMacSetuidModes(root string) error {
 	stampPath := filepath.Join(root, macSetuidStamp)
 	if b, err := os.ReadFile(stampPath); err == nil && string(b) == macSetuidVersion {
@@ -1454,8 +1510,6 @@ func refreshMacSetuidModes(root string) error {
 	}
 	return ensureMacSetuidModes(root)
 }
-
-
 
 func macUserMatchesPassword(userRec map[string]any, password string) bool {
 	var blobs [][]byte
@@ -1736,6 +1790,36 @@ func refreshMacDefaultWallpaper(root string) error {
 	return applyMacDefaultWallpaper(root)
 }
 
+func enableMacApps(root string) error {
+	path := filepath.Join(root, "Library/Preferences/FeatureFlags/Domain/IntelligenceFlow.plist")
+	flags := map[string]any{}
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		if _, err := plist.Unmarshal(raw, &flags); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	campo, _ := flags["Campo"].(map[string]any)
+	if campo == nil {
+		campo = map[string]any{}
+	}
+	if campo["Enabled"] == false {
+		return nil
+	}
+	campo["Enabled"] = false
+	flags["Campo"] = campo
+	data, err := plist.Marshal(flags, plist.XMLFormat)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
 func ensureMacFramebufferPrefs(root string) error {
 	for _, p := range []string{
 		"Library/Preferences/.GlobalPreferences.plist",
@@ -1774,6 +1858,184 @@ func ensureMacFramebufferPrefs(root string) error {
 		_ = os.Chmod(dst, 0o644)
 	}
 	return nil
+}
+
+func macIdentityPanel(root string) (w, h, ppi uint32) {
+	b, err := os.ReadFile(filepath.Join(root, "System/Library/Caches/idroid/identity"))
+	if err != nil {
+		return 0, 0, 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		kv := strings.SplitN(strings.TrimSpace(line), "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		v, _ := strconv.ParseUint(strings.TrimSpace(kv[1]), 10, 32)
+		switch kv[0] {
+		case "panel_width":
+			w = uint32(v)
+		case "panel_height":
+			h = uint32(v)
+		case "panel_ppi":
+			ppi = uint32(v)
+		}
+	}
+	return w, h, ppi
+}
+
+func macDisplayPanel(root string) (w, h, ppi uint32) {
+	const defaultPPI = 227
+	clean := filepath.Clean(root)
+	iw, ih, ip := macIdentityPanel(clean)
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(clean), "mac-panel")); err == nil {
+		var pw, ph, p uint32
+		n, _ := fmt.Sscanf(strings.TrimSpace(string(b)), "%dx%d@%d", &pw, &ph, &p)
+		if n >= 2 && pw >= 320 && ph >= 320 {
+			if n >= 3 && p >= 120 && p <= 1000 {
+				return pw, ph, p
+			}
+			if ip >= 120 && ip <= 1000 {
+				return pw, ph, ip
+			}
+			return pw, ph, defaultPPI
+		}
+	}
+	if iw >= 320 && ih >= 320 {
+		if ip < 120 || ip > 1000 {
+			ip = defaultPPI
+		}
+		return iw, ih, ip
+	}
+	return 2560, 1600, defaultPPI
+}
+
+func macTargetDefaultPPMM(ppi uint32) float64 {
+	if ppi < 120 || ppi > 1000 {
+		ppi = 227
+	}
+	ppmm := float64(ppi) / 25.4
+	if ppi < 190 {
+		ppmm *= 2
+	}
+	return math.Round(ppmm*100) / 100
+}
+
+func macScaleResolutions(w, h uint32) [][2]uint32 {
+	if w < h {
+		var out [][2]uint32
+		for _, r := range macScaleResolutions(h, w) {
+			out = append(out, [2]uint32{r[1], r[0]})
+		}
+		return out
+	}
+	sameShape := func(sw, sh uint32) bool {
+		d := int64(w)*int64(sh) - int64(h)*int64(sw)
+		if d < 0 {
+			d = -d
+		}
+		return d*1000 <= 12*int64(h)*int64(sw)
+	}
+	var candidates [][2]uint32
+	switch {
+	case sameShape(4, 3):
+		candidates = [][2]uint32{
+			{2560, 1920}, {2400, 1800}, {2304, 1728}, {2240, 1680}, {2048, 1536},
+			{1920, 1440}, {1600, 1200}, {1440, 1080}, {1280, 960},
+		}
+	case sameShape(16, 10):
+		candidates = [][2]uint32{
+			{3840, 2400}, {3200, 2000}, {2880, 1800}, {2560, 1600}, {2400, 1500}, {2240, 1400},
+			{2048, 1280}, {1920, 1200}, {1680, 1050}, {1600, 1000}, {1440, 900}, {1280, 800},
+		}
+	case sameShape(16, 9):
+		candidates = [][2]uint32{
+			{3840, 2160}, {3200, 1800}, {2880, 1620}, {2560, 1440}, {2400, 1350},
+			{2048, 1152}, {1920, 1080}, {1600, 900}, {1440, 810}, {1280, 720},
+		}
+	case sameShape(3, 2):
+		candidates = [][2]uint32{
+			{3000, 2000}, {2700, 1800}, {2400, 1600}, {2256, 1504}, {2160, 1440},
+			{1920, 1280}, {1800, 1200}, {1680, 1120}, {1536, 1024}, {1440, 960},
+		}
+	case sameShape(5, 4):
+		candidates = [][2]uint32{{2560, 2048}, {2400, 1920}, {1920, 1536}, {1600, 1280}, {1280, 1024}}
+	default:
+		evenRound := func(v, mul, div uint32) uint32 {
+			n := (uint64(v)*uint64(mul) + uint64(div)/2) / uint64(div)
+			return uint32(n) &^ 1
+		}
+		factors := [][2]uint32{{1, 1}, {15, 16}, {7, 8}, {4, 5}, {3, 4}, {5, 8}, {9, 16}, {1, 2}}
+		if w*10 >= h*19 {
+			factors = [][2]uint32{{1, 1}, {8, 9}, {4, 5}, {3, 4}, {2, 3}}
+		}
+		for _, f := range factors {
+			candidates = append(candidates, [2]uint32{evenRound(w, f[0], f[1]), evenRound(h, f[0], f[1])})
+		}
+	}
+	seen := map[[2]uint32]bool{}
+	out := make([][2]uint32, 0, len(candidates))
+	for _, r := range candidates {
+		if r[0] > w || r[1] > h || r[0] < 1280 || r[1] < 720 || r[0]%2 != 0 || r[1]%2 != 0 || seen[r] {
+			continue
+		}
+		if !sameShape(r[0], r[1]) {
+			continue
+		}
+		seen[r] = true
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i][0] != out[j][0] {
+			return out[i][0] > out[j][0]
+		}
+		return out[i][1] > out[j][1]
+	})
+	return out
+}
+
+func ensureMacDisplayOverride(root string) error {
+	oldMask := syscall.Umask(0)
+	defer syscall.Umask(oldMask)
+
+	pw, ph, ppi := macDisplayPanel(root)
+	resolutions := macScaleResolutions(pw, ph)
+	if len(resolutions) == 0 {
+		resolutions = [][2]uint32{{pw, ph}}
+	}
+	scales := make([][]byte, 0, len(resolutions))
+	for _, r := range resolutions {
+		var entry [12]byte
+		binary.BigEndian.PutUint32(entry[0:4], r[0])
+		binary.BigEndian.PutUint32(entry[4:8], r[1])
+		binary.BigEndian.PutUint32(entry[8:12], 1)
+		scales = append(scales, entry[:])
+	}
+
+	doc := map[string]any{
+		"DisplayVendorID":             uint64(0x0610),
+		"DisplayProductID":            uint64(0xA045),
+		"DisplayProductName":          "Color LCD",
+		"IOGFlags":                    uint64(4),
+		"target-default-ppmm":         macTargetDefaultPPMM(ppi),
+		"display-refresh-rate-policy": []byte{0, 0, 0, 0, 0, 0, 0, 1},
+		"scale-resolutions":           scales,
+	}
+	want, err := plist.Marshal(doc, plist.XMLFormat)
+	if err != nil {
+		return err
+	}
+
+	dst := filepath.Join(root, "Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/DisplayProductID-a045")
+	if cur, err := os.ReadFile(dst); err == nil && bytes.Equal(cur, want) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(dst, want); err != nil {
+		return err
+	}
+	return os.Chmod(dst, 0o644)
 }
 
 func sealMacSystemFiles(root string) error {
@@ -1878,6 +2140,9 @@ func prepareMacOSData(root string) error {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			return err
 		}
+	}
+	if _, err := ensureDeviceIdentity(root); err != nil {
+		return fmt.Errorf("device identity: %w", err)
 	}
 	for _, d := range []string{
 		"", ".resolve", "System", "System/Library", "System/Library/xpc",
@@ -2017,7 +2282,11 @@ func prepareMacOSData(root string) error {
 		return err
 	}
 
+	if err := enableMacApps(root); err != nil {
+		return err
+	}
 	dockApps := [][2]string{
+		{"Apps", "file:///System/Applications/Apps.app"},
 		{"Safari", "file:///Applications/Safari.app"},
 		{"Terminal", "file:///System/Applications/Utilities/Terminal.app"},
 		{"TextEdit", "file:///System/Applications/TextEdit.app"},
@@ -2053,11 +2322,6 @@ func prepareMacOSData(root string) error {
 	}
 	_ = os.Chmod(dockPlist, 0o600)
 
-
-
-
-
-
 	for name, v := range map[string]map[string]any{
 		"com.apple.universalaccess.plist": {"reduceTransparency": true},
 		"com.apple.Accessibility.plist":   {"EnhancedBackgroundContrastEnabled": 1},
@@ -2070,11 +2334,6 @@ func prepareMacOSData(root string) error {
 	}
 
 	ffDir := filepath.Join(root, "Library/Preferences/FeatureFlags/Domain")
-	if err := writeXMLPlist(filepath.Join(ffDir, "MenuBar.plist"), map[string]any{
-		"MenuBarQFA": map[string]any{"Enabled": false},
-	}); err != nil {
-		return err
-	}
 	if err := writeXMLPlist(filepath.Join(ffDir, "IconServices.plist"), map[string]any{
 		"EnhancedGlass":           map[string]any{"Enabled": false},
 		"debug_placeholder_icons": map[string]any{"Enabled": false},
@@ -2214,49 +2473,3 @@ func repairMacOSData(root string) error {
 	}
 	return nil
 }
-
-func ensureMacDisplayOverride(root string) error {
-	oldMask := syscall.Umask(0)
-	defer syscall.Umask(oldMask)
-
-	resolutions := [][2]uint32{
-		{3840, 2160}, {2880, 1620}, {2560, 1440},
-		{3840, 2400}, {2880, 1800}, {2560, 1600},
-		{3440, 1440}, {2560, 1080},
-		{2560, 1200}, {2560, 1180}, {2560, 1152}, {2400, 1080}, {2340, 1080},
-	}
-	scales := make([][]byte, 0, len(resolutions))
-	for _, r := range resolutions {
-		var entry [8]byte
-		binary.BigEndian.PutUint32(entry[0:4], r[0])
-		binary.BigEndian.PutUint32(entry[4:8], r[1])
-		scales = append(scales, entry[:])
-	}
-
-	doc := map[string]any{
-		"DisplayVendorID":             uint64(0x0610),
-		"DisplayProductID":            uint64(0xA045),
-		"DisplayProductName":          "Color LCD",
-		"IOGFlags":                    uint64(4),
-		"target-default-ppmm":         float64(10.0),
-		"display-refresh-rate-policy": []byte{0, 0, 0, 0, 0, 0, 0, 1},
-		"scale-resolutions":           scales,
-	}
-	want, err := plist.Marshal(doc, plist.XMLFormat)
-	if err != nil {
-		return err
-	}
-
-	dst := filepath.Join(root, "Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/DisplayProductID-a045")
-	if cur, err := os.ReadFile(dst); err == nil && bytes.Equal(cur, want) {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	if err := writeFileAtomic(dst, want); err != nil {
-		return err
-	}
-	return os.Chmod(dst, 0o644)
-}
-

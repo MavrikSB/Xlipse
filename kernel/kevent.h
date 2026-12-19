@@ -10,6 +10,8 @@
 
 namespace idroid::kevent {
 
+constexpr int kMaxKqs = 4096;
+
 trap::Sys kqueue_create();
 bool is_kqueue(int fd);
 bool is_internal_fd(int fd);
@@ -30,12 +32,27 @@ void fd_duplicated(int from, int to);
 void fd_gone(int fd);
 void socket_connecting(int fd);
 
+class FdReplacement {
+ public:
+  explicit FdReplacement(int fd);
+  ~FdReplacement();
+  FdReplacement(const FdReplacement&) = delete;
+  FdReplacement& operator=(const FdReplacement&) = delete;
+ private:
+  int fd_;
+};
+
 int fd_closed(int fd);
 
 void fd_replaced(int fd);
 trap::Sys workloop_ctl(const uint64_t* a);
 
+void before_fork();
+void after_fork(bool child);
+
 void reset_after_fork();
+
+void reset_after_exec();
 trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a);
 
 

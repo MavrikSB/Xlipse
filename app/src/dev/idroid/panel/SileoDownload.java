@@ -1,0 +1,219 @@
+
+
+package dev.idroid.panel;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+
+
+
+
+
+
+
+
+final class SileoDownload {
+    static final class Item {
+        final String name, sha256, url;
+        final long size;
+
+        Item(String name, long size, String sha256, String url) {
+            this.name = name;
+            this.size = size;
+            this.sha256 = sha256;
+            this.url = url;
+        }
+    }
+
+    interface Progress {
+        void at(long done, long total);
+    }
+
+    interface Fetcher {
+
+        InputStream open(String url) throws IOException;
+    }
+
+    private SileoDownload() { }
+
+    static File dir(File home) {
+        return new File(home, "sileo-download");
+    }
+
+
+    static boolean ready(File dir) {
+        return new File(dir, "ready").isFile();
+    }
+
+
+
+
+
+
+
+    static void reject(File dir) {
+        new File(dir, "ready").delete();
+    }
+
+    static void clear(File dir) {
+        File[] files = dir.listFiles();
+        if (files != null) for (File f : files) f.delete();
+        dir.delete();
+    }
+
+
+    static List<Item> parse(String listing) throws IOException {
+        List<Item> items = new ArrayList<>();
+        for (String line : listing.split("\n")) {
+            if (line.isEmpty()) continue;
+            String[] f = line.split("\t");
+            try {
+                if (f.length != 4 || f[0].contains("/") || f[0].startsWith(".")
+                        || f[2].length() != 64 || !f[3].startsWith("https://")) {
+                    throw new IOException("unexpected line from fwprep: " + line);
+                }
+                items.add(new Item(f[0], Long.parseLong(f[1]), f[2], f[3]));
+            } catch (NumberFormatException e) {
+                throw new IOException("unexpected line from fwprep: " + line);
+            }
+        }
+        if (items.isEmpty()) throw new IOException("fwprep names no files");
+        return items;
+    }
+
+    static List<Item> items(File fwprep) throws IOException {
+        Process p = new ProcessBuilder(fwprep.getPath(), "sileo", "list").start();
+        try (InputStream in = p.getInputStream()) {
+            java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            for (int n; (n = in.read(buf)) > 0; ) all.write(buf, 0, n);
+            return parse(new String(all.toByteArray(), StandardCharsets.UTF_8));
+        } finally {
+            p.destroy();
+        }
+    }
+
+    static Fetcher https(String userAgent) {
+        return url -> {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", userAgent);
+            int code = c.getResponseCode();
+
+            if (code != 200) {
+                c.disconnect();
+                throw new IOException(new URL(url).getHost() + " answered " + code);
+            }
+            return new FilterInputStream(c.getInputStream()) {
+                @Override public void close() throws IOException {
+                    try {
+                        super.close();
+                    } finally {
+                        c.disconnect();
+                    }
+                }
+            };
+        };
+    }
+
+
+
+
+
+    static void fetch(List<Item> items, File dir, Fetcher fetcher, Progress progress, AtomicBoolean cancelled)
+            throws IOException {
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
+        File ready = new File(dir, "ready");
+        Files.deleteIfExists(ready.toPath());
+        long total = 0, done = 0;
+        for (Item item : items) total += item.size;
+        byte[] buf = new byte[65536];
+        for (Item item : items) {
+            File file = new File(dir, item.name);
+            if (file.isFile() && file.length() == item.size) {
+                try (InputStream in = Files.newInputStream(file.toPath())) {
+                    if (item.sha256.equals(sha256(in, null, item.size, buf, cancelled, null, 0, 0))) {
+                        done += item.size;
+                        progress.at(done, total);
+                        continue;
+                    }
+                }
+            }
+            File part = new File(dir, item.name + ".part");
+            try (InputStream in = fetcher.open(item.url); OutputStream out = new FileOutputStream(part)) {
+                String got = sha256(in, out, item.size, buf, cancelled, progress, done, total);
+                if (!item.sha256.equals(got)) {
+                    throw new IOException(item.name + " is not the expected file (SHA-256 differs)");
+                }
+            } catch (IOException e) {
+                part.delete();
+                throw e;
+            }
+            Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            done += item.size;
+        }
+        if (!ready.createNewFile()) throw new IOException("cannot create " + ready);
+    }
+
+
+    private static String sha256(InputStream in, OutputStream out, long size, byte[] buf,
+            AtomicBoolean cancelled, Progress progress, long before, long total) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
+        long got = 0;
+        for (int n; (n = in.read(buf)) != -1; ) {
+            if (cancelled.get()) throw new InterruptedIOException("cancelled");
+            got += n;
+            if (got > size) throw new IOException("more data than expected");
+            digest.update(buf, 0, n);
+            if (out != null) out.write(buf, 0, n);
+            if (progress != null) progress.at(before + got, total);
+        }
+        if (got != size) throw new IOException("less data than expected");
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : digest.digest()) hex.append(String.format("%02x", b & 0xff));
+        return hex.toString();
+    }
+
+
+    static SileoBootstrap.Archive archive(File fwprep, File dir) {
+        if (!ready(dir)) return null;
+        return () -> {
+            Process p = new ProcessBuilder(fwprep.getPath(), "sileo", "tar", dir.getPath())
+                    .redirectError(new File(dir, "fwprep.log")).start();
+            return new FilterInputStream(p.getInputStream()) {
+                @Override public void close() throws IOException {
+                    super.close();
+                    try {
+                        if (p.waitFor() != 0) throw new IOException("fwprep sileo tar failed (" + dir + "/fwprep.log)");
+                    } catch (InterruptedException e) {
+                        p.destroyForcibly();
+                        Thread.currentThread().interrupt();
+                        throw new InterruptedIOException();
+                    }
+                }
+            };
+        };
+    }
+}

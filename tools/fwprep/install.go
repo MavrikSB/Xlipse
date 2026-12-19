@@ -28,6 +28,11 @@ const (
 	deviceTreeSize = 51568
 )
 
+const (
+	appCryptexImage = "141-08824-252.dmg"
+	appCryptexSize  = 16777216
+)
+
 type firmwareSet struct {
 	ipswSize        int64
 	systemImage     string
@@ -46,10 +51,10 @@ const (
 )
 
 var firmwares = map[string]firmwareSet{
-	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, "", 0, deviceTree, deviceTreeSize},
+	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, appCryptexImage, appCryptexSize, deviceTree, deviceTreeSize},
 	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "", 0, "DeviceTree.n207sap.im4p", 39613},
 	macDevice: {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "141-12233-179.dmg", 54525952, "DeviceTree.j313ap.im4p", 43208},
-	"iPad14,1": {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, "", 0, "DeviceTree.j310ap.im4p", 40079},
+	"iPad14,1": {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, appCryptexImage, appCryptexSize, "DeviceTree.j310ap.im4p", 40079},
 }
 
 func (f firmwareSet) members() []ipswMember {
@@ -230,8 +235,11 @@ func install(args []string) error {
 			if err != nil {
 				return err
 			}
-			appCryptexRoot := filepath.Join(*root, "System/Volumes/Preboot/Cryptexes/App")
-			err = extract(im, "", appCryptexRoot, extractOptions{}, progressBytes)
+			appCryptexRoot := filepath.Join(*root, "private/preboot/Cryptexes/App")
+			if *device == macDevice {
+				appCryptexRoot = filepath.Join(*root, "System/Volumes/Preboot/Cryptexes/App")
+			}
+			err = extract(im, "", appCryptexRoot, extractOptions{}, nil)
 			im.Close()
 			if err != nil {
 				return fmt.Errorf("App cryptex: %w", err)
@@ -257,6 +265,9 @@ func install(args []string) error {
 	}
 
 	step("registry")
+	if _, err := ensureDeviceIdentity(*root); err != nil {
+		return fmt.Errorf("device identity: %w", err)
+	}
 	treePath := img(fw.deviceTree)
 	if *local {
 		treePath += ".local"

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <algorithm>
@@ -9,8 +9,10 @@
 
 namespace idroid::memobj {
 
+
+
 template <size_t N, typename Read>
-bool mark_mapped_entries(bool (&mapped)[N], Read read) {
+bool exclude_mapped_entries(bool (&cand)[N], size_t& remaining, Read read) {
   constexpr char prefix[] = "/.ikernel-shm/mem-";
   constexpr size_t overlap = sizeof prefix - 1 + 10;
   constexpr size_t block = 64 << 10;
@@ -30,10 +32,14 @@ bool mark_mapped_entries(bool (&mapped)[N], Read read) {
       unsigned id;
       const auto result = std::from_chars(p, chunk + n, id);
       if (result.ptr == chunk + n && got) break;
-      if (result.ec == std::errc{} && id > 0 && id < N) mapped[id] = true;
+      if (result.ec == std::errc{} && id > 0 && id < N && cand[id]) {
+        cand[id] = false;
+        if (--remaining == 0) return true;
+      }
       p = result.ptr;
     }
     if (!got) return true;
+
     kept = std::min(n, overlap);
     memmove(chunk, chunk + n - kept, kept);
   }

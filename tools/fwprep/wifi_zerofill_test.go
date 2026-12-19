@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 )
-
-
 
 func TestSyncWifiServiceZeroFilledPreferences(t *testing.T) {
 	root := t.TempDir()
@@ -39,8 +37,6 @@ func TestSyncWifiServiceZeroFilledPreferences(t *testing.T) {
 		}
 	}
 }
-
-
 
 func TestSyncWifiServiceTruncatedPreferencesKept(t *testing.T) {
 	root := t.TempDir()

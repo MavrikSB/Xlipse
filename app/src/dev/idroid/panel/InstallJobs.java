@@ -45,6 +45,7 @@ final class InstallJobs {
         return key.substring("install-".length(), REQUEST_LENGTH);
     }
 
+
     void discardPreviews() {
         File[] files = shares.listFiles();
         if (files != null) for (File file : files)
@@ -55,6 +56,8 @@ final class InstallJobs {
         String lower = name.toLowerCase(Locale.ROOT);
         return lower.endsWith(".ipa") || lower.endsWith(".tipa");
     }
+
+
 
     File claimShare(String key) throws IOException {
         if (!key.matches(SHARE_KEY)) return null;
@@ -117,6 +120,7 @@ final class InstallJobs {
     }
 
     static synchronized String newId(UUID uuid) {
+
         lastId = Math.max(System.currentTimeMillis(), lastId + 1);
         return new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date(lastId))
                 + "-" + uuid;
@@ -138,10 +142,12 @@ final class InstallJobs {
         Files.move(tmp.toPath(), new File(jobs, job.id).toPath(), StandardCopyOption.ATOMIC_MOVE);
     }
 
+
     void fail(Job job, File staging, String reason) throws IOException {
         if (staging != null) deletePart(staging);
         save(job, "unpack_failed", reason);
     }
+
 
     static File clipboardCache(File apps, File selected) throws IOException {
         String[] fields = read(selected).split("\n", -1);
@@ -166,6 +172,7 @@ final class InstallJobs {
         }
         return true;
     }
+
 
     static final class Payload {
         private boolean metadata;
@@ -209,6 +216,7 @@ final class InstallJobs {
         return new String(buf, 0, n, StandardCharsets.UTF_8);
     }
 
+
     private boolean published(String id) {
         return new File(inbox, id).isDirectory() || new File(transactions, id).isDirectory();
     }
@@ -251,6 +259,7 @@ final class InstallJobs {
                         j.stage = receipt[0];
                         j.detail = clean(receipt[1]);
                     }
+
                     if (!pending && !j.finished()) j.stage = "unknown";
                 }
                 all.add(j);
@@ -258,6 +267,7 @@ final class InstallJobs {
         }
         return all;
     }
+
 
     void recover() throws IOException {
 

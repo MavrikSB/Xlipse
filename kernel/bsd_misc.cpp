@@ -1,5 +1,9 @@
 
 
+
+
+
+
 #include <unistd.h>
 #include <cerrno>
 #include <cstdio>
@@ -12,6 +16,7 @@
 
 #include "commpage.h"
 #include "darwin.h"
+#include "device_id.h"
 #include "fileport.h"
 #include "identity.h"
 #include "ipc.h"
@@ -42,6 +47,8 @@ T* gp(uint64_t addr) { return reinterpret_cast<T*>(addr); }
 
 std::atomic<uint64_t> g_next_coalition{100};
 
+
+
 struct PersonaTable {
   shm::Lock lock;
   uint32_t next_id;
@@ -50,6 +57,9 @@ struct PersonaTable {
 };
 PersonaTable* g_personas;
 using proc::kSystemPersona;
+
+
+
 
 struct AuditSession {
   bool used;
@@ -60,26 +70,31 @@ struct AuditSession {
   uint64_t flags;
 };
 struct AuditTable {
+  static constexpr int kCapacity = 128;
+  shm::Lock changes;
   shm::Lock lock;
   int32_t next_asid;
-  AuditSession sessions[128];
+  AuditSession sessions[kCapacity];
 };
-AuditTable* g_audit;
+static_assert(sizeof(AuditTable) <= 16 * 1024);
+std::atomic<AuditTable*> g_audit;
 
 AuditTable* audit_table() {
-  if (!g_audit) {
-    g_audit = static_cast<AuditTable*>(proc::shared_slot("audit", sizeof(AuditTable)));
-    shm::Hold h(g_audit->lock);
-    if (g_audit->next_asid == 0) {
-      g_audit->next_asid = 100001;
-      auto& s = g_audit->sessions[0];
+  if (auto* t = g_audit.load(std::memory_order_acquire)) return t;
+  auto* t = static_cast<AuditTable*>(proc::shared_slot("audit", sizeof(AuditTable)));
+  {
+    shm::Hold h(t->lock);
+    if (t->next_asid == 0) {
+      t->next_asid = 100001;
+      auto& s = t->sessions[0];
       s.used = true;
       s.asid = 100000;
       s.auid = -1;
       s.flags = 0x1;
     }
   }
-  return g_audit;
+  g_audit.store(t, std::memory_order_release);
+  return t;
 }
 
 AuditSession* audit_find_locked(AuditTable* t, int32_t asid) {
@@ -100,6 +115,26 @@ AuditSession* audit_alloc_locked(AuditTable* t, int32_t asid) {
     }
   }
   return nullptr;
+}
+
+
+
+void audit_make_room(AuditTable* t, int32_t requested) {
+  int32_t ids[AuditTable::kCapacity];
+  int n = 0;
+  {
+    shm::Hold h(t->lock);
+    for (const auto& s : t->sessions) {
+      if (!s.used || s.asid == requested) return;
+      if (s.asid != 100000) ids[n++] = s.asid;
+    }
+  }
+  for (int i = 0; i < n; ++i) {
+    if (proc::audit_session_in_use(ids[i])) continue;
+    shm::Hold h(t->lock);
+    if (auto* s = audit_find_locked(t, ids[i])) s->used = false;
+    return;
+  }
 }
 
 void audit_write_addr(const AuditSession& s, uint8_t* dst, size_t len) {
@@ -129,6 +164,8 @@ void persona_fill(uint8_t* info, uint32_t id, int32_t type, uint32_t uid, const 
 PersonaTable* personas() {
   if (!g_personas) {
     g_personas = static_cast<PersonaTable*>(proc::shared_slot("personas", sizeof(PersonaTable)));
+
+
     shm::Hold h(g_personas->lock);
     if (g_personas->n == 0) {
 
@@ -138,6 +175,9 @@ PersonaTable* personas() {
       persona_fill(g_personas->info[1], 1001, 6 , 0, "systemproxy");
       g_personas->n = 2;
       g_personas->next_id = 2;
+
+
+
       if (identity::watch()) {
         persona_fill(g_personas->info[2], kSystemPersona, 4 , 0, "system");
         g_personas->n = 3;
@@ -147,6 +187,7 @@ PersonaTable* personas() {
   return g_personas;
 }
 
+
 Sys fileport_makeport(int fd, uint64_t name_out) {
   if (torch::is_writable_fd(fd)) return Sys::fail(d::EPERM_);
   if (!vm::range_in_guest(name_out, sizeof(uint32_t))) return Sys::fail(d::EFAULT_);
@@ -155,6 +196,7 @@ Sys fileport_makeport(int fd, uint64_t name_out) {
   uint64_t key = fileport::keep(fd);
   if (!key) {
     int error = errno;
+
     static std::atomic<pid_t> warned{0};
     pid_t pid = getpid();
     if (error != EBADF && warned.exchange(pid) != pid)
@@ -183,9 +225,11 @@ Sys fileport_makefd(uint32_t name) {
 }
 
 Sys persona_call(const uint64_t* a) {
+
   uint32_t op = static_cast<uint32_t>(a[0]);
   PersonaTable* t = personas();
   if (!t) return Sys::fail(d::ENOMEM_);
+
   int32_t about = proc::self_pid();
   if (op == 6 && a[3]) memcpy(&about, gp<uint8_t>(a[3]), 4);
   if (op == 10 && a[3]) memcpy(&about, gp<uint8_t>(a[3]) + 20, 4);
@@ -262,11 +306,25 @@ int32_t audit_auid_of(int32_t asid) {
   return s ? s->auid : -1;
 }
 
+AuditIdentity audit_identity_of_pid(int32_t pid) {
+  shm::Hold change(audit_table()->changes);
+  int32_t asid = proc::asid_of_pid(pid);
+  return {asid, audit_auid_of(asid)};
+}
+
+
+
 constexpr int kRebootHaltStatus = 'H', kRebootRestartStatus = 'R';
 
 bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
   switch (n) {
     case B_reboot: {
+
+
+
+
+
+
       const uint32_t howto = static_cast<uint32_t>(a[0]);
       const bool halt = howto & 0x8;
       const int32_t pid = proc::self_pid();
@@ -275,6 +333,8 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(d::EPERM_);
         return true;
       }
+
+
       char marker[path::kMax + 32];
       snprintf(marker, sizeof marker, "%s/../ikernel.reboot", path::root());
       const char* word = halt ? "halt\n" : "restart\n";
@@ -290,6 +350,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       _exit(status);
     }
     case B_memorystatus_control: {
+
       uint32_t cmd = static_cast<uint32_t>(a[0]);
       switch (cmd) {
         case 1:
@@ -304,7 +365,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       }
     }
     case B_memorystatus_get_level:
-      if (a[0]) { int32_t lvl = 80; memcpy(gp<uint8_t>(a[0]), &lvl, 4); }
+      if (a[0]) { int32_t lvl = proc::memorystatus_level(); memcpy(gp<uint8_t>(a[0]), &lvl, 4); }
       *out = Sys::ok();
       return true;
     case B_memorystatus_available_memory:
@@ -358,6 +419,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::ok(0);
       return true;
     case B_auditon: {
+
       const int32_t cmd = static_cast<int32_t>(a[0]);
       const uint32_t len = static_cast<uint32_t>(a[2]);
       if (cmd == 32 ) {
@@ -387,6 +449,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         uint64_t fl = 0;
         memcpy(&fl, gp<uint8_t>(a[1]), 8);
         auto* t = audit_table();
+        shm::Hold change(t->changes);
         shm::Hold h(t->lock);
         auto* s = audit_alloc_locked(t, proc::asid());
         if (s) s->flags = fl;
@@ -397,8 +460,9 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         if (!a[1] || len < 44) { *out = Sys::fail(d::EINVAL_); return true; }
         int32_t pid = 0;
         memcpy(&pid, gp<uint8_t>(a[1]), 4);
-        int32_t id = proc::asid_of_pid(pid);
         auto* t = audit_table();
+        shm::Hold change(t->changes);
+        int32_t id = proc::asid_of_pid(pid);
         shm::Hold h(t->lock);
         auto* s = audit_find_locked(t, id);
         if (!s) { *out = Sys::fail(d::EINVAL_); return true; }
@@ -417,10 +481,15 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       memcpy(&asid, addr + 36, 4);
       const bool assign = asid == -1  || asid == 0 ;
       auto* t = audit_table();
+      shm::Hold change(t->changes);
+      audit_make_room(t, asid);
       {
         shm::Hold h(t->lock);
         if (assign) {
-          do { asid = t->next_asid++; } while (audit_find_locked(t, asid));
+          do {
+            asid = t->next_asid;
+            t->next_asid = asid == INT32_MAX ? 100001 : asid + 1;
+          } while (audit_find_locked(t, asid));
         }
         auto* s = audit_alloc_locked(t, asid);
         if (!s) { *out = Sys::fail(d::ENOMEM_); return true; }
@@ -441,6 +510,8 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_identitysvc:
+
+
       if (a[0] == 2) {
         uint32_t never = 0;
         syscall(SYS_futex, &never, 128 , 0, nullptr);
@@ -450,6 +521,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       }
       return true;
     case B_audit_session_join: {
+      shm::Hold change(audit_table()->changes);
       uint64_t asid = 0;
       if (ipc::kobject_of(static_cast<uint32_t>(a[0]), &asid) == mig::Kobj::kAuditSession && asid) {
         proc::set_asid(static_cast<int32_t>(asid));
@@ -460,6 +532,10 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_work_interval_ctl: {
+
+
+
+
       const uint32_t op = static_cast<uint32_t>(a[0]);
       struct CreateParams { uint64_t id; uint32_t port, flags; };
       switch (op) {
@@ -493,6 +569,9 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       }
     }
     case B_iopolicysys: {
+
+
+
       static std::atomic<int32_t> g_iopol[3][32]{};
       thread_local int32_t t_iopol[32]{};
       if (!a[1]) { *out = Sys::fail(d::EFAULT_); return true; }
@@ -514,6 +593,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_coalition: {
+
       if (a[0] == 1 && a[1]) {
         uint64_t id = g_next_coalition.fetch_add(1);
         memcpy(gp<uint8_t>(a[1]), &id, 8);
@@ -617,7 +697,9 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = fileport_makefd(static_cast<uint32_t>(a[0]));
       return true;
     case B_csrctl:
-      if (a[0] == 1 && a[1] && a[2] >= 4) {
+
+
+      if (a[0] == 1  && a[1] && a[2] >= 4) {
         uint32_t cfg = 0;
         memcpy(gp<uint8_t>(a[1]), &cfg, 4);
         *out = Sys::ok(0);
@@ -625,11 +707,14 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(d::EPERM_);
       }
       return true;
-    case B_audit_session_self:
+    case B_audit_session_self: {
+      shm::Hold change(audit_table()->changes);
       *out = Sys::ok(ipc::kobject_port(mig::Kobj::kAuditSession, static_cast<uint64_t>(proc::asid())));
       return true;
+    }
     case B_audit_session_port: {
       if (!a[1]) { *out = Sys::fail(d::EFAULT_); return true; }
+      shm::Hold change(audit_table()->changes);
       int32_t req = static_cast<int32_t>(a[0]);
       uint64_t asid = (req > 0) ? static_cast<uint64_t>(req) : static_cast<uint64_t>(proc::asid());
       uint32_t port = ipc::kobject_port(mig::Kobj::kAuditSession, asid);
@@ -638,7 +723,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_getauid: {
-      int32_t auid = audit_auid_of(proc::asid());
+      int32_t auid = audit_identity_of_pid(proc::self_pid()).auid;
       if (!a[0] || !copy_out(a[0], &auid, 4)) { *out = Sys::fail(d::EFAULT_); return true; }
       *out = Sys::ok(0);
       return true;
@@ -648,6 +733,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       int32_t auid = -1;
       if (!a[0] || !copy_in(&auid, a[0], 4)) { *out = Sys::fail(d::EFAULT_); return true; }
       auto* t = audit_table();
+      shm::Hold change(t->changes);
       shm::Hold h(t->lock);
       auto* s = audit_alloc_locked(t, proc::asid());
       if (!s) { *out = Sys::fail(d::ENOMEM_); return true; }
@@ -706,16 +792,25 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::ok();
       return true;
     case B_gethostuuid: {
-      static const uint8_t kUuid[16] = {0x6B, 0x0E, 0x3C, 0x9A, 0x1D, 0x27, 0x4F, 0x2A,
-                                        0x9C, 0x11, 0xD2, 0x7A, 0x00, 0x00, 0x00, 0x01};
-      memcpy(gp<uint8_t>(a[0]), kUuid, 16);
+
+      memcpy(gp<uint8_t>(a[0]), device_id::uuid_bytes(identity::mac()), 16);
       *out = Sys::ok();
       return true;
     }
-    case B_getrusage:
-      if (a[1]) memset(gp<uint8_t>(a[1]), 0, 144);
+    case B_getrusage: {
+
+
+
+
+      const int who = static_cast<int>(a[0]);
+      if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN) { *out = Sys::fail(d::EINVAL_); return true; }
+      struct rusage ru;
+      if (who == RUSAGE_CHILDREN) proc::children_usage(&ru);
+      else if (getrusage(who, &ru) != 0) { *out = Sys::fail(d::err(errno)); return true; }
+      if (a[1]) d::rusage_from_linux(ru, gp<uint8_t>(a[1]));
       *out = Sys::ok();
       return true;
+    }
     case B_setrlimit:
       *out = Sys::ok();
       return true;
@@ -724,6 +819,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::ok();
       return true;
     case B_task_read_for_pid: {
+
       auto fail = [&](int err) {
         uint32_t zero = 0;
         copy_out(a[2], &zero, sizeof zero);

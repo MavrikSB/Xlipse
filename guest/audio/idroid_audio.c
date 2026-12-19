@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -52,7 +52,7 @@ enum {
   kObjPlugIn = kAudioObjectPlugInObject, kObjDevice = 2, kObjStream = 3, kObjActuator, kObjActuatorStream,
   kObjMic, kObjInput, kObjSource
 };
-enum { kSpeaker, kActuator, kInput, kDeviceCount };  
+enum { kSpeaker, kActuator, kInput, kDeviceCount };
 #endif
 
 #define kDeviceUID CFSTR("Speaker")
@@ -78,26 +78,24 @@ static os_log_t gLog;
 static AudioServerPlugInHostRef gHost;
 static pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
 static UInt32 gRefCount;
-static UInt32 gIOClients[kDeviceCount];       
-static UInt64 gAnchorHostTime[kDeviceCount];  
-static UInt64 gPeriods[kDeviceCount];         
+static UInt32 gIOClients[kDeviceCount];
+static UInt64 gAnchorHostTime[kDeviceCount];
+static UInt64 gPeriods[kDeviceCount];
 static Float64 gHostTicksPerFrame;
-static int gSpeaker = -1;          
+static int gSpeaker = -1;
 #if !IDROID_AUDIO_MAC
-static int gMic = -1, gDemand = -1;  
-static int gHaptic = -1;           
-static atomic_bool gHapticGone = true;  
+static int gMic = -1, gDemand = -1;
+static int gHaptic = -1;
+static atomic_bool gHapticGone = true;
 #endif
-static int gVolumeDev = -1;        
+static int gVolumeDev = -1;
 #if IDROID_AUDIO_MAC
-static float gVolume = 0.75f;      
+static float gVolume = 0.75f;
 static atomic_bool gMuted = false;
-static UInt32 gBufferFrames = kDefaultBufferFrames;  
+static UInt32 gBufferFrames = kDefaultBufferFrames;
 #else
-static float gVolume = -1;         
+static float gVolume = -1;
 #endif
-
-#if IDROID_AUDIO_MAC
 
 
 static const AudioStreamBasicDescription kFormat = {
@@ -110,7 +108,7 @@ static const AudioStreamBasicDescription kFormat = {
     .mChannelsPerFrame = kChannels,
     .mBitsPerChannel = 32,
 };
-#else
+#if !IDROID_AUDIO_MAC
 
 
 
@@ -131,11 +129,12 @@ static AudioStreamBasicDescription gSpeakerFormat;
 static pthread_once_t gSpeakerFormatOnce = PTHREAD_ONCE_INIT;
 
 static void init_speaker_format(void) {
-  gSpeakerFormat = kStereoFormat;
+  gSpeakerFormat = kFormat;
   char machine[64] = {0};
   size_t len = sizeof machine - 1;
   if (sysctlbyname("hw.machine", machine, &len, NULL, 0) == 0 && strncmp(machine, "iPad", 4) == 0) {
     gSpeakerChannels = 4;
+    gSpeakerFormat = kStereoFormat;
     gSpeakerFormat.mChannelsPerFrame = 4;
     gSpeakerFormat.mBytesPerFrame = 4 * 2;
     gSpeakerFormat.mBytesPerPacket = 4 * 2;
@@ -178,7 +177,7 @@ static const char* fourcc(UInt32 v, char out[5]) {
 
 
 
-#define kVolumeMagic 0x4C564449  
+#define kVolumeMagic 0x4C564449
 
 static void volume_report(float v) {
   if (gVolumeDev < 0) return;
@@ -186,7 +185,7 @@ static void volume_report(float v) {
   uint32_t magic = kVolumeMagic;
   memcpy(r, &magic, sizeof magic);
   memcpy(r + 4, &v, sizeof v);
-  write(gVolumeDev, r, sizeof r);  
+  write(gVolumeDev, r, sizeof r);
 }
 
 #if IDROID_AUDIO_MAC
@@ -272,7 +271,7 @@ static float system_volume(void) {
       CFTypeRef value = CFDictionaryGetValue(device, kVolumeValueKey);
       if (value && CFGetTypeID(value) == CFNumberGetTypeID()) {
         double d = -1;
-        if (CFNumberGetValue(value, kCFNumberFloat64Type, &d)) out = (float)d;  
+        if (CFNumberGetValue(value, kCFNumberFloat64Type, &d)) out = (float)d;
       }
     }
   }
@@ -302,7 +301,7 @@ static void system_volume_set(float v) {
 
 
 
-static void haptic_open(void) {  
+static void haptic_open(void) {
   if (gHaptic >= 0) close(gHaptic);
   gHaptic = open("/dev/idroid-haptic", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
   atomic_store(&gHapticGone, gHaptic < 0);
@@ -322,7 +321,7 @@ static void* volume_reader(void* arg) {
     haptic_retry();
     if (gVolumeDev >= 0) {
       struct pollfd p = {gVolumeDev, POLLIN, 0};
-      int ready = poll(&p, 1, 500);  
+      int ready = poll(&p, 1, 500);
       if (ready < 0) {
         if (errno == EINTR) continue;
         break;
@@ -339,7 +338,7 @@ static void* volume_reader(void* arg) {
             float d = v > gVolume ? v - gVolume : gVolume - v;
             if (gVolume < 0 || d > 0.002f) {
               gVolume = v;
-              system_volume_set(v);  
+              system_volume_set(v);
             }
           }
         }
@@ -353,7 +352,7 @@ static void* volume_reader(void* arg) {
     float d = v > gVolume ? v - gVolume : gVolume - v;
     if (gVolume < 0 || d > 0.002f) {
       gVolume = v;
-      volume_report(v);  
+      volume_report(v);
     }
   }
   return NULL;
@@ -486,7 +485,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
         }
         case kAudioDevicePropertyDeviceCanBeDefaultDevice:
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
-          PUT(UInt32, present && (input || index == kSpeaker));  
+          PUT(UInt32, present && (input || index == kSpeaker));
         case kAudioDevicePropertyLatency:
         case kAudioDevicePropertySafetyOffset: PUT(UInt32, 0);
 #if IDROID_AUDIO_MAC
@@ -513,7 +512,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
             static const AudioObjectID children[] = {kObjMic, kObjSource};
             return put_array(children, present ? 2 : 0, sizeof(AudioObjectID), inSize, outSize, out);
           }
-          
+
         case kAudioDevicePropertyStreams: return put_array(stream, present, sizeof(AudioObjectID), inSize, outSize, out);
         case kAudioObjectPropertyControlList: {
           static const AudioObjectID source = kObjSource;
@@ -774,7 +773,7 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef driver, AudioObjectID
       return kAudioHardwareNoError;
     }
 #endif
-    default: {  
+    default: {
       if (inDataSize != sizeof(AudioStreamBasicDescription)) return kAudioHardwareBadPropertySizeError;
       const AudioStreamBasicDescription* f = inData;
 #if IDROID_AUDIO_MAC
@@ -828,17 +827,23 @@ static OSStatus Initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
   gHostTicksPerFrame = (1e9 / kSampleRate) * tb.denom / tb.numer;
   signal(SIGPIPE, SIG_IGN);
   gSpeaker = open("/dev/idroid-audio", O_WRONLY | O_CLOEXEC);
-  const UInt32 format[4] = {0x55414449 , (UInt32)kSampleRate, kChannels, 16};
+
+#if IDROID_AUDIO_MAC
+  const UInt32 bits = 16;
+#else
+  const UInt32 bits = gSpeakerFormat.mBitsPerChannel;
+#endif
+  const UInt32 format[4] = {0x55414449 , (UInt32)kSampleRate, kChannels, bits};
   if (gSpeaker >= 0) write(gSpeaker, format, sizeof format);
   gVolumeDev = open("/dev/idroid-volume", O_RDWR | O_CLOEXEC);
   if (gVolumeDev >= 0) {
     int one = 1;
-    setsockopt(gVolumeDev, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);  
+    setsockopt(gVolumeDev, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
   }
   if (gVolumeDev >= 0) {
 #if !IDROID_AUDIO_MAC
     gVolume = system_volume();
-    if (gVolume >= 0) volume_report(gVolume);  
+    if (gVolume >= 0) volume_report(gVolume);
 #endif
     pthread_t t;
     if (pthread_create(&t, NULL, volume_reader, NULL) == 0) pthread_detach(t);
@@ -847,8 +852,8 @@ static OSStatus Initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
   os_log(gLog, "device '%{public}@', %.0f Hz, %d channels, 16-bit: %{public}s", kDeviceUID, kSampleRate, kChannels,
          gSpeaker >= 0 ? "ready" : "no /dev/idroid-audio, the sound goes nowhere");
 #else
-  os_log(gLog, "device '%{public}@', %.0f Hz, %u channels (-> %d ch out), 16-bit: %{public}s", kDeviceUID, kSampleRate,
-         gSpeakerChannels, kChannels, gSpeaker >= 0 ? "ready" : "no /dev/idroid-audio, the sound goes nowhere");
+  os_log(gLog, "device '%{public}@', %.0f Hz, %u channels (-> %d ch out), %u-bit: %{public}s", kDeviceUID, kSampleRate,
+         gSpeakerChannels, kChannels, bits, gSpeaker >= 0 ? "ready" : "no /dev/idroid-audio, the sound goes nowhere");
 #endif
   return kAudioHardwareNoError;
 }
@@ -895,11 +900,11 @@ static OSStatus StartIO(AudioServerPlugInDriverRef driver, AudioObjectID device,
     gAnchorHostTime[i] = mach_absolute_time();
 #if !IDROID_AUDIO_MAC
     if (i == kInput) {
-      
+
       char stale[4096];
       for (int j = 0; j < 16 && read(gMic, stale, sizeof stale) > 0; ++j) {}
     }
-    if (i == kActuator) haptic_open();  
+    if (i == kActuator) haptic_open();
 #endif
   }
   UInt32 n = gIOClients[i];
@@ -927,9 +932,9 @@ static OSStatus GetZeroTimeStamp(AudioServerPlugInDriverRef driver, AudioObjectI
   const Float64 ticks_per_period = gHostTicksPerFrame * kPeriodFrames;
   pthread_mutex_lock(&gLock);
   UInt64 now = mach_absolute_time();
-  
-  
-  
+
+
+
   if (gAnchorHostTime[i] && ticks_per_period > 0 && now > gAnchorHostTime[i]) {
     UInt64 periods = (UInt64)((now - gAnchorHostTime[i]) / ticks_per_period);
     if (periods > gPeriods[i]) gPeriods[i] = periods;
@@ -970,7 +975,7 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef driver, AudioObjectID d
 #if !IDROID_AUDIO_MAC
   if (operation == kAudioServerPlugInIOOperationReadInput && device == kObjInput && stream == kObjMic) {
     if (!mainBuffer || frames == 0) return kAudioHardwareNoError;
-    
+
     size_t size = (size_t)frames * kStereoFormat.mBytesPerFrame;
     memset(mainBuffer, 0, size);
     if (mic_available()) {
@@ -983,7 +988,7 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef driver, AudioObjectID d
   if (operation != kAudioServerPlugInIOOperationWriteMix) return kAudioHardwareNoError;
 #if !IDROID_AUDIO_MAC
   if (stream == kObjActuatorStream) {
-    
+
     if (!atomic_load(&gHapticGone) &&
         write(gHaptic, mainBuffer, (size_t)frames * kActuatorFormat.mBytesPerFrame) < 0 && errno != EAGAIN)
       atomic_store(&gHapticGone, true);
@@ -1014,14 +1019,14 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef driver, AudioObjectID d
 #else
   if (!mainBuffer || frames == 0) return kAudioHardwareNoError;
   if (gSpeakerChannels == kChannels) {
-    
-    
-    write(gSpeaker, mainBuffer, (size_t)frames * kBytesPerFrame);
+
+
+    write(gSpeaker, mainBuffer, (size_t)frames * gSpeakerFormat.mBytesPerFrame);
   } else {
-    
-    
-    
-    
+
+
+
+
     const int16_t* src = (const int16_t*)mainBuffer;
     int16_t stereo[512 * kChannels];
     UInt32 done = 0;

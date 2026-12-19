@@ -5,6 +5,7 @@
 
 #include <dirent.h>
 #include <pthread.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -27,6 +28,8 @@
 
 namespace idroid {
 
+bool thread_ending() { return false; }
+
 ThreadHost* current_thread() { return nullptr; }
 
 int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)(void*), void* arg) {
@@ -43,10 +46,18 @@ void clear_ready_hook(uint32_t, uint64_t) {}
 
 namespace proc {
 static std::atomic<uint32_t> g_proc_events{0};
-static std::atomic<uint32_t> g_child_scans{0}, g_execs{0};
+static std::atomic<uint32_t> g_event_lookups{0}, g_execs{0};
 int32_t self_pid() { return 100; }
-std::atomic<uint32_t>* events_word() { return &g_proc_events; }
-bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status) {
+std::atomic<uint32_t>* events_word() {
+  ++g_event_lookups;
+  return &g_proc_events;
+}
+void post_signal(int32_t, int) {}
+uint32_t signal_posts(int32_t, int) { return 0; }
+void set_signal_watched(bool) {}
+uint32_t watch_signal(int32_t) { return 0; }
+void unwatch_exit(ExitWatch*) {}
+bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status, ExitWatch**) {
   if (pid != 101) return false;
   *execs = g_execs.load();
   *forks = 0;
@@ -54,9 +65,19 @@ bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, in
   *status = 0;
   return true;
 }
-bool poll_children() {
-  ++g_child_scans;
-  return false;
+
+
+bool watch_proc(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status, ExitWatch** watch) {
+  return event_state(pid, execs, forks, exited, status, watch);
+}
+void unwatch_proc(int32_t) {}
+void event_states(EventState* st, int n) {
+  for (int i = 0; i < n; ++i)
+    st[i].found = event_state(st[i].pid, &st[i].execs, &st[i].forks, &st[i].exited, &st[i].status, &st[i].watch);
+}
+void signal_posts_all(int32_t pid, uint32_t (&out)[32]) {
+  out[0] = 0;
+  for (int s = 1; s < 32; ++s) out[s] = signal_posts(pid, s);
 }
 }
 
@@ -194,7 +215,7 @@ int main() {
   ch.flags = 0x49;
   ch.data = 5;
   auto added_timer = kevent::kevent(ctx, 369, args);
-  check(!added_timer.err && added_timer.v0 == 1 && out.flags == 0x4000 && !out.data, "disabled timer added");
+  check(!added_timer.err && added_timer.v0 == 1 && out.flags == (ch.flags | 0x4000) && !out.data, "disabled timer added");
   sleep_ms(100);
   const uint64_t parked = total_other_thread_vcs();
   sleep_ms(200);
@@ -208,7 +229,7 @@ int main() {
   args[2] = 1;
   ch.flags = 0x42;
   auto deleted_timer = kevent::kevent(ctx, 369, args);
-  check(!deleted_timer.err && deleted_timer.v0 == 1 && out.flags == 0x4000 && !out.data, "timer deleted");
+  check(!deleted_timer.err && deleted_timer.v0 == 1 && out.flags == (ch.flags | 0x4000) && !out.data, "timer deleted");
 
 
   KeventQos wl{};
@@ -255,7 +276,7 @@ int main() {
 
   shm::wake_all(&proc::g_proc_events);
   sleep_ms(50);
-  check(proc::g_child_scans.load() == 0, "foreign process event does not wake an unused process watcher");
+  check(proc::g_event_lookups.load() == 0, "unused process watcher stays off the shared event word");
   Kevent64 watch{}, event{};
   watch.ident = 101;
   watch.filter = -5;
@@ -264,7 +285,7 @@ int main() {
   uint64_t proc_args[8] = {kq, reinterpret_cast<uint64_t>(&watch), 1, reinterpret_cast<uint64_t>(&event), 1, 0,
                            reinterpret_cast<uint64_t>(&to), 0};
   auto added = kevent::kevent(ctx, 369, proc_args);
-  check(!added.err && added.v0 == 1 && event.flags == 0x4000 && !event.data, "EVFILT_PROC registered");
+  check(!added.err && added.v0 == 1 && (event.flags & 0x4000) && !event.data, "EVFILT_PROC registered");
 
   ++proc::g_execs;
   shm::wake_all(&proc::g_proc_events);
@@ -273,6 +294,72 @@ int main() {
   check(!note.err && note.v0 == 1 && event.ident == watch.ident && event.fflags == watch.fflags &&
             !(event.flags & 0x4000),
         "first EVFILT_PROC delivers NOTE_EXEC");
+  check(proc::g_event_lookups.load() > 0, "active process watcher uses the shared event word");
+
+
+
+
+  for (bool sock : {false, true}) {
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) {
+      check(false, "create socket pair");
+      continue;
+    }
+    Kevent64 changes[2]{};
+    for (auto& c : changes) {
+      c.ident = pair[0];
+      c.flags = 0x81;
+    }
+    changes[0].filter = sock ? -13 : -1;
+    changes[0].fflags = sock ? 2 : 0;
+    changes[1].filter = -2;
+    uint64_t fd_args[8] = {kq, reinterpret_cast<uint64_t>(changes), 2, reinterpret_cast<uint64_t>(&event), 1,
+                           0, reinterpret_cast<uint64_t>(&to), 0};
+    auto writable = kevent::kevent(ctx, 369, fd_args);
+    check(!writable.err && writable.v0 == 1 && event.ident == changes[1].ident &&
+              event.filter == -2 && !(event.flags & 0x4000), "WRITE fires first");
+    check(sock ? shutdown(pair[1], SHUT_WR) == 0 : write(pair[1], "x", 1) == 1, "signal peer");
+    fd_args[1] = fd_args[2] = 0;
+    auto next = kevent::kevent(ctx, 369, fd_args);
+    check(!next.err && next.v0 == 1 && event.ident == changes[0].ident && event.filter == changes[0].filter &&
+              !(event.flags & 0x4000) && (sock ? event.fflags == 2 : event.data == 1),
+          sock ? "SOCK still reports peer FIN after WRITE" : "READ still reports data after WRITE");
+    kevent::fd_closed(pair[0]);
+    close(pair[0]);
+    close(pair[1]);
+  }
+
+  int endpoints[2];
+  if (pipe(endpoints)) return 1;
+  {
+    kevent::FdReplacement replacing(endpoints[0]);
+    KeventQos read_watch{};
+    read_watch.ident = endpoints[0];
+    read_watch.filter = -1;
+    read_watch.flags = 1;
+    uint64_t workq[8] = {0, reinterpret_cast<uint64_t>(&read_watch), 1, 0, 0, 0, 0, 0x20};
+    auto add = kevent::kevent(ctx, 374, workq);
+    check(add.err == 9, "workqueue registration reports EBADF during replacement");
+  }
+  close(endpoints[0]);
+  close(endpoints[1]);
+
+
+  {
+    KeventQos changes[2]{}, results[1]{};
+    for (int i = 0; i < 2; ++i) {
+      changes[i].ident = 84 + i;
+      changes[i].filter = -7;
+      changes[i].flags = 1;
+      changes[i].fflags = 3;
+    }
+    uint64_t exhausted[8] = {0x5031, reinterpret_cast<uint64_t>(changes), 2,
+                             reinterpret_cast<uint64_t>(results), 1};
+    auto rejected = kevent::kevent(ctx, 375, exhausted);
+    check(rejected.err == darwin::EINVAL_ && results[0].ident == 84 &&
+              results[0].data == darwin::EINVAL_,
+          "kevent_id reports an error after the output list fills");
+  }
 
   return failures ? 1 : 0;
 }

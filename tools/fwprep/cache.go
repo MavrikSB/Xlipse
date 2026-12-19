@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"syscall"
 )
 
+
 const (
 	pageAttrNoRebase = 0xFFFF
 	mrsTpidrroMask   = 0xFFFFFFE0
@@ -34,6 +36,7 @@ type codePatch struct {
 	padCPU      bool
 	cpuSubcache string
 	cpuApp      bool
+	always      bool
 	phone       bool
 	alsoPad     bool
 	addr        uint64
@@ -48,49 +51,13 @@ func cbz64(from uint64, n uint32, to uint64) uint32 {
 	return 0xB4000000 | uint32(((to-from)>>2)&0x7FFFF)<<5 | n&0x1F
 }
 
-var screenPatchDigests = map[uint64][]string{
-	0x19746F2F4: {"33db5cbb09656988e94e956aa7677cd178c424e4f66dbeb2a53a9a4178711273"},
-	0x19746F450: {"f22963d27f3e5e24710c0ae930d390993707501b391e6a83fa4a9d31ee9ede98"},
-	0x197471A64: {"1a6e5ebe682449e2071f7baf5ac72959294721cc1bea3d92ad799a25bcf6e7d8"},
-	0x197471A70: {
-		"54f8929917a71f4cd88a335dfb8239a0c69b2cd639640c37e6a65875d7f0dd18",
-		"3a3107c79b5a315a449376f25c0081f774c45cbb28e6c66ea8b1bb63d7e0993a",
-	},
-	screenAdapterAddress: {
-		"ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7",
-		"2a269742ab5b16c7506ed147cdcbffc688b2b79531097d93beee4f619ed158a9",
-		"0b15a7d47caf6371b6aa88dec2d0cecdd4bf01bbd24cf653b4f642a123932c74",
-	},
-}
-
-const screenAdapterAddress = 0x1980F5000
-
-func screenAdapterWords() []uint32 {
-	words := make([]uint32, 4096/4)
-	if len(screenAdapter) == 0 || len(screenAdapter) > len(words) {
-		panic("invalid screen adapter length")
-	}
-	copy(words, screenAdapter)
-	return words
+func adrpAdd(pc uint64, r uint32, addr uint64) (uint32, uint32) {
+	d := uint32((addr >> 12) - (pc >> 12))
+	return 0x90000000 | (d&3)<<29 | ((d>>2)&0x7ffff)<<5 | r,
+		0x91000000 | uint32(addr&4095)<<10 | r<<5 | r
 }
 
 var codePatches = []codePatch{
-	{addr: 0x19746F2F4, words: []uint32{
-		0x528ECC68, 0x72ACCE88, 0x6B08007F,
-		0x528C6628, 0x72AC2EC8, 0x1A830103, 0xB9013A63,
-	}},
-	{addr: 0x19746F450, words: []uint32{
-		0xF024AD28, 0xF944C501,
-		0xB0246928, 0xF9406502,
-		0x80000000 | branch(0x19746F460, 0x19810E210),
-	}},
-	{addr: screenAdapterAddress, words: screenAdapterWords()},
-	{addr: 0x197471A64, words: []uint32{
-		0xAA1303E6, 0x80000000 | branch(0x197471A68, screenAdapterAddress),
-	}},
-	{addr: 0x197471A70, words: []uint32{
-		0x35000440, branch(0x197471A74, 0x197471AFC), insnNop, insnNop, insnNop,
-	}},
 	{addr: 0x184301BB4, expect: []uint32{0xD503237F}, words: []uint32{branch(0x184301BB4, 0x1846713D8)}},
 	{addr: 0x1843D6800, sum: "8b3b581f56412ca9ec38b6012a149fedef4e60d9e607670a29d4c888a4babdca", words: []uint32{0x8B000E75}},
 	{addr: 0x1846BA540, words: []uint32{0xD2800000, 0xD65F03C0}},
@@ -105,76 +72,68 @@ var codePatches = []codePatch{
 		words: []uint32{0xD503201F}},
 	{addr: 0x1843DA054, sum: "8714623e3f17da9f3d6fa1091a8f07e2f3e8afef6ea551aee478ea6ac0fe2ecb",
 		words: []uint32{0xF9415909, 0xB27D0129, 0xF9114E89, 0xD503201F}},
-
-
-
-
-
 	{addr: 0x1A0687AC4, cpuSubcache: ".09", padCPU: true, sum: "3d086ff82ea1aca123d2ffba7a39a3b1fc80e502cc87552cc678999a2c44e7ec",
 		words: []uint32{0x52800020}},
-
-
+	{addr: 0x1843BA9B8, cpuSubcache: ".01", sum: "2c8870d72f1e0a0cf3d194f6fa218f26f0f9a0ae77a8a335efc7aa752e52c153",
+		words: []uint32{0x52800005}},
+	{addr: 0x1843BA9D4, cpuSubcache: ".01", sum: "147a04645f5a40bf4d5a84eebf022aa160ae1c5b325c7a1ef69493c6a130983a",
+		words: []uint32{0x52800005}},
+	{addr: 0x1846BCAD0, cpuSubcache: ".01", sum: "13aceca952f6f4e04032aff97fae374cadec753577c92bdbefabfd9faf545c24",
+		words: []uint32{0x52800014}},
+	{addr: 0x1846BCAEC, cpuSubcache: ".01", sum: "5a7693a0a597a8865b91806a3d6315e532018f70d18673d358bd13284013856f",
+		words: []uint32{0x52800014}},
+	{addr: 0x1843BB1F0, cpuSubcache: ".01", sum: "9aced62970cf0b22c407ffc3d7d3d7cae3dc9a7f33e212cb786b86f782c2fc29",
+		words: []uint32{0x52800028, 0x52800029}},
+	{addr: 0x1843BB2DC, cpuSubcache: ".01", sum: "48b2df7daa105fb300e957e3fc7ad60dd28e690cc64f62c7eac85f95f36a4ab5",
+		words: []uint32{0x52800029}},
+	{addr: 0x1843BB2F0, cpuSubcache: ".01", sum: "c310696d87da492876d669b9837d4c6e29cdea31cd83fae21050e7500549db2c",
+		words: []uint32{0x52800028, 0x52800069}},
+	{addr: 0x1843B5CA4, cpuSubcache: ".01", sum: "df7b8a9d1e3939df8e4d3d042a6c0b55b2066f213c11dff5a87192d24b538a10",
+		words: []uint32{0xD293E5E8, 0xF2AFFFA8}},
+	{addr: 0x18446CD48, cpuSubcache: ".01", sum: "9c0bf977d029fcc97581d7f19e0fcce16ec55d24d4bb4905dacc55224adcb7cd",
+		words: []uint32{0x1A88C120}},
+	{addr: 0x184407E84, cpuSubcache: ".01", sum: "c77d194655edf3b9173ac47e74a520696b69bb54a0dc9f54d435d1a3eefa5983",
+		words: []uint32{0x14000014}},
 	{addr: posterPC, cpuSubcache: ".36", sum: "b0231dcf2ed0a506533eed70b809c2644cbfa6f3719e1a3270c6dd7bf5f69915",
 		words: posterSnapshot()},
-
-
-
-
-
 	{addr: 0x1A88B49DC, phone: true, alsoPad: true, sum: "1e30ca8f9b771c2ac76d416391fe1abe6face628dbea9e76339411707d7e1252",
 		words: []uint32{0x52800002}},
 	{addr: 0x1B409055C, cpuSubcache: ".13", sum: "bcd421e838a0c4da10dfe6fbc5722e0402ce81a3eac35dee0ded37210d008096",
 		words: []uint32{branch(0x1B409055C, 0x1B40E8F5C)}},
-	{addr: 0x1C60B3DC0, cpuSubcache: ".17", sum: "4eef8fc7e52ca4aff89ea1862559cc88a4908aee046a2c448b11deb7391ecec6",
+	{addr: 0x1C60B3DC0, cpuSubcache: ".17", always: true, padCPU: true, sum: "4eef8fc7e52ca4aff89ea1862559cc88a4908aee046a2c448b11deb7391ecec6",
 		words: []uint32{0xB00D5948, 0x91338108}},
-
-
-
-
+	{addr: 0x1B41A920C, cpuSubcache: ".13", always: true, padCPU: true, sum: "39e9f2c633039210f1a9ed75fe9b8232433a482b26be3fbf11b42dedd3c7b2a8",
+		words: []uint32{0xF0165188, 0x91338108}},
+	{addr: 0x1B41B2820, cpuSubcache: ".13", always: true, padCPU: true, sum: "1239d82441fbff8dac609ced4f401f6f5aba694f4442a062fb46c0ca8a689db0",
+		words: []uint32{0x911E8108}},
+	{addr: 0x1B41B2640, cpuSubcache: ".13", always: true, padCPU: true, sum: "1239d82441fbff8dac609ced4f401f6f5aba694f4442a062fb46c0ca8a689db0",
+		words: []uint32{0x911E8108}},
+	{addr: 0x2460E7C48, cpuSubcache: ".44", always: true, sum: "9b8402508b5fcaa482a2300aacc7bbe77762bd698de8c86b7de0ea0d67b7511c",
+		words: []uint32{0x34000068}},
 	{addr: 0x204EF2CE0, cpuSubcache: ".28", cpuApp: true, sum: "c693e1a59039b59acf290d351674b8d49d6a2a0bd8383f90ef41b2c1e19295e6",
 		words: []uint32{branch(0x204EF2CE0, 0x204EF2CF8)}},
 	{addr: 0x204EB8A9C, cpuSubcache: ".28", cpuApp: true, sum: "6d2dac4a3f443bf3f00716095fc9b3f727c4d05a7c23a3dc9fb19eed7c73f78e",
 		words: []uint32{branch(0x204EB8A9C, 0x204EB9110)}},
-
-
-
-
-
-
 	{addr: 0x2051E8F9C, cpuSubcache: ".28", cpuApp: true, sum: "b5b2271f7ac63bb3e8bda7bd86321f8f47e1f11565615786cc0eff39933d40fb",
 		words: []uint32{branch(0x2051E8F9C, 0x2051EC290)}},
 	{addr: 0x2051E9018, cpuSubcache: ".28", cpuApp: true, sum: "a20231b72d9e2596f8afb88225d3536fefd9c5d03073462ebd9d91c488213c55",
 		words: []uint32{cbz64(0x2051E9018, 21, 0x2051E9050), 0xAA1303F4, 0xD63F02A0, branch(0x2051E9024, 0x2051E9050)}},
-
-
-
 	{addr: 0x18BFF7CAC, phone: true, sum: "149d00acb1a8ab810e3dc36ee798d2d806179a6107fb48c3524cada2f352decd",
 		words: []uint32{branch(0x18BFF7CAC, 0x18BFF7D00)}},
 	{addr: 0x18C07A738, phone: true, sum: "081d2d7226185a2c2cae462a82d5197c19ab6977f7db695a0c81d46897c05a09",
 		words: []uint32{branch(0x18C07A738, 0x18C07A774)}},
-
-
-
-
-
-
-
-
-
 	{addr: 0x227045778, phone: true, sum: "10c5a6548d1cbed0baaabd082601433c29beefa4e181d83cc31d2b08ef050d87",
 		words: []uint32{0xA925ABA8, 0xA928DBA9, 0xF02087EB, 0xF945E16C,
 			0xF946156D, 0xF940018C, 0xF94001AD, 0xA926B7AC}},
-
-
 	{addr: 0x2270457B8, phone: true, sum: "e26ea49c68fc940479701a30b6461dce4be53b016e1445afb0df5e47c2106f55",
 		words: []uint32{0xB5000099, branch(0x2270457BC, 0x22813F3C0) | 0x80000000,
 			0xAA1F03F7, branch(0x2270457C4, 0x227045888)}},
-
-
-
-
 	{addr: 0x1C5B15168, phone: true, sum: "b0c79a243ffeb5d6ee97e482931b92dfe3b5e0f526decef9d8d7066d70e32da5",
 		words: []uint32{0xD00DE828, 0xF9468500}},
+	{addr: layeredIconPC, phone: true, sum: "cbd3a71db7e0779fa7444a14bd29b2471c807d579adf0220b5f9013ff69ca85d",
+		words: layeredIconCache()},
+	{addr: 0x1B0929CE8, phone: true, sum: "0c5825e6a2d28ff5a0950f788d54e955d6352bf5541c68fdc7a337a6100639c0",
+		words: []uint32{0xD503201F}},
 	{addr: 0x229366CC8, phone: true, sum: "317b8e10c436d1fbeeac46a1cafd61454a2065094bf7358c18f8dcdd6e0f1fcc",
 		words: []uint32{branch(0x229366CC8, 0x2300DDD40) | 0x80000000, branch(0x229366CCC, 0x2300DD6D0) | 0x80000000,
 			0xF9000A80, 0x52800000, 0xD503201F, 0xD503201F}},
@@ -192,10 +151,7 @@ func posterSnapshot() []uint32 {
 	var w []uint32
 	pc := func() uint64 { return posterPC + 4*uint64(len(w)) }
 	emit := func(words ...uint32) { w = append(w, words...) }
-	addr := func(r uint32, a uint64) {
-		d := uint32((a >> 12) - (pc() >> 12))
-		emit(0x90000000|(d&3)<<29|((d>>2)&0x7ffff)<<5|r, 0x91000000|uint32(a&4095)<<10|r<<5|r)
-	}
+	addr := func(r uint32, a uint64) { emit(adrpAdd(pc(), r, a)) }
 	call := func(a uint64) {
 		if delta := int64(a - pc()); delta >= -1<<27 && delta < 1<<27 {
 			emit(branch(pc(), a) | 0x80000000)
@@ -218,6 +174,36 @@ func posterSnapshot() []uint32 {
 	call(0x1849505FC)
 	call(0x22813F3D0)
 	emit(branch(pc(), 0x222D566B4))
+	return w
+}
+
+const layeredIconPC = 0x1C2059ED8
+
+func layeredIconCache() []uint32 {
+	var w []uint32
+	pc := func() uint64 { return layeredIconPC + 4*uint64(len(w)) }
+	emit := func(words ...uint32) { w = append(w, words...) }
+	call := func(a uint64) { emit(branch(pc(), a) | 0x80000000) }
+
+	emit(0xAA1303E0)
+	call(0x1C81195B0)
+	emit(adrpAdd(pc(), 8, 0x1EE7F8470))
+	emit(0xEB08001F)
+	emit(0x54000001 | uint32((0x1C2059F38-pc())/4)<<5)
+	emit(0xAA1303E0)
+	emit(adrpAdd(pc(), 1, 0x1F62AE070))
+	call(0x1C8000800)
+	call(0x1C81194C0)
+	emit(0xAA0003F4)
+	emit(cbz64(pc(), 20, 0x1C2059F40))
+	emit(adrpAdd(pc(), 2, 0x1E6F8A180))
+	call(0x1C80023B0)
+	emit(cbz64(pc(), 0, 0x1C2059F2C))
+	emit(0xAA1403E0)
+	emit(adrpAdd(pc(), 2, 0x1E8640E68))
+	call(0x1C80023B0)
+	emit(0xF100001F, 0x1A9F07F5)
+	emit(branch(pc(), 0x1C2059F44))
 	return w
 }
 
@@ -551,8 +537,12 @@ var watchCodePatches = []codePatch{
 	{addr: 0x1C3C03CFC, expect: []uint32{0xD503237F}, words: []uint32{0xD65F03C0}},
 }
 
+const macNativeGlyphAddr = 0x18F2F57EC
+
 var macCodePatches = []codePatch{
 	{addr: 0x181E8C00C, expect: []uint32{0x39556108}, words: []uint32{0x52800008}},
+
+	{addr: macNativeGlyphAddr, sum: "e10ae31aa3d6786c60df39869a99d9d07b89b7a79a6041fd6940598a83edd1a0", words: []uint32{0x5280001A}},
 }
 
 var patchesByCache = map[string][]codePatch{
@@ -702,6 +692,8 @@ const padCacheUUID = "a9b5c49dec3a39079f126fb734da05a1"
 const cpuFile = "idroid-cpu"
 const cpuAppsFile = "idroid-cpu-apps"
 
+const alwaysFile = "idroid-always"
+
 func saveCPUOverlay(dir string) error {
 	main := filepath.Join(dir, "dyld_shared_cache_arm64e")
 	f, err := os.Open(main)
@@ -719,9 +711,20 @@ func saveCPUOverlay(dir string) error {
 		return nil
 	}
 	if id == phoneCacheUUID {
-		return errors.Join(saveCPUFile(main, dir, id, cpuFile), saveCPUFile(main, dir, id, cpuAppsFile))
+		return errors.Join(saveCPUFile(main, dir, id, cpuFile), saveCPUFile(main, dir, id, cpuAppsFile),
+			saveCPUFile(main, dir, id, alwaysFile))
 	}
-	return saveCPUFile(main, dir, id, cpuFile)
+	return errors.Join(saveCPUFile(main, dir, id, cpuFile), saveCPUFile(main, dir, id, alwaysFile))
+}
+
+func overlayFile(p codePatch) string {
+	switch {
+	case p.always:
+		return alwaysFile
+	case p.cpuApp:
+		return cpuAppsFile
+	}
+	return cpuFile
 }
 
 func saveCPUFile(main, dir, id, name string) error {
@@ -729,11 +732,10 @@ func saveCPUFile(main, dir, id, name string) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "uuid %s\n", id)
 	for _, p := range codePatches {
-		if p.cpuSubcache == "" || (id == padCacheUUID && !p.padCPU) || p.cpuApp != (name == cpuAppsFile) {
+		if p.cpuSubcache == "" || (id == padCacheUUID && !p.padCPU) || overlayFile(p) != name {
 			continue
 		}
 		if err := checkCPUCode(main+p.cpuSubcache, p); err != nil {
-
 			if e := os.Remove(path); e != nil && !os.IsNotExist(e) {
 				return e
 			}
@@ -805,7 +807,7 @@ func applyCodePatches(b []byte) (int, error) {
 				continue
 			}
 			off := m.foff + p.addr - m.addr
-			if off > uint64(len(b)) || uint64(len(b))-off < uint64(max(len(p.words), len(p.expect)))*4 {
+			if uint64(len(b))-off < uint64(max(len(p.words), len(p.expect)))*4 {
 				return 0, fmt.Errorf("patch at %#x is out of range", p.addr)
 			}
 			same := true
@@ -813,20 +815,13 @@ func applyCodePatches(b []byte) (int, error) {
 				same = same && le.Uint32(b[off+uint64(i)*4:]) == w
 			}
 			if !same {
-				if want, screen := screenPatchDigests[p.addr]; screen || p.sum != "" {
-					have := sha256.Sum256(b[off : off+uint64(len(p.words))*4])
-					digest := hex.EncodeToString(have[:])
-					if screen && !slices.Contains(want, digest) {
-						return 0, fmt.Errorf("screen encoder at %#x does not match 24B156", p.addr)
-					}
-					if p.sum != "" && digest != p.sum {
-						return 0, fmt.Errorf("patch at %#x: not the code it was made for", p.addr)
-					}
-				}
 				for i, w := range p.expect {
 					if have := le.Uint32(b[off+uint64(i)*4:]); have != w {
 						return 0, fmt.Errorf("patch at %#x: found %#x, not %#x", p.addr, have, w)
 					}
+				}
+				if have := sha256.Sum256(b[off : off+uint64(len(p.words))*4]); p.sum != "" && hex.EncodeToString(have[:]) != p.sum {
+					return 0, fmt.Errorf("patch at %#x: not the code it was made for", p.addr)
 				}
 				todo = append(todo, located{p, off})
 			}
@@ -1083,20 +1078,26 @@ var pacgaImages = []string{
 	"/usr/lib/libobjc.A.dylib",
 	"/usr/lib/system/libsystem_trace.dylib",
 	"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+	"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
 	"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+	"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
 	"/System/Library/Frameworks/Foundation.framework/Foundation",
+	"/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
 	"/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore",
+	"/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore",
 }
+
+var pacgaProbe = pacgaByCore
 
 const softPacgaVersion = "1\n"
 
 func refreshSoftPacga(root string, cores func() []coreCode) error {
-	if isMac(root) {
-		return nil
-	}
 	dir := ""
-	for _, rel := range []string{"private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
-		"System/Library/Caches/com.apple.dyld"} {
+	for _, rel := range []string{
+		"System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld",
+		"private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
+		"System/Library/Caches/com.apple.dyld",
+	} {
 		d := filepath.Join(root, rel)
 		if _, err := os.Stat(filepath.Join(d, "dyld_shared_cache_arm64e")); err == nil {
 			dir = d
@@ -1181,7 +1182,28 @@ func imageAddresses(main string, names []string) ([]uint64, error) {
 	return at, err
 }
 
-const macCachePatchVersion = "mac-4\n"
+const macCachePatchVersion = "mac-5\n"
+
+func clearMacIconIndexes(root string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	indexes, err := fs.Glob(r.FS(), "private/var/folders/??/*/C/com.apple.iconservices/store.index")
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, p := range indexes {
+		if st, err := r.Lstat(p); err == nil && st.Mode().IsRegular() {
+			if err := r.Remove(p); err != nil && !os.IsNotExist(err) {
+				failures = append(failures, err)
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
 
 func refreshMacCachePatches(root string) error {
 	if !isMac(root) {
@@ -1202,14 +1224,25 @@ func refreshMacCachePatches(root string) error {
 		return nil
 	}
 	stamp := filepath.Join(root, "System/Library/Caches/idroid/cache-patches.version")
-	if b, err := os.ReadFile(stamp); err == nil && string(b) == macCachePatchVersion {
+	previous, err := os.ReadFile(stamp)
+	if err == nil && string(previous) == macCachePatchVersion {
 		return nil
 	}
 	if err := patchCache(dir); err != nil {
 		return err
 	}
-	if err := repairMacOSData(root); err != nil {
-		return err
+	if string(previous) != "mac-4\n" {
+		if err := repairMacOSData(root); err != nil {
+			return err
+		}
+	}
+	switch string(previous) {
+	case "", "mac-1\n", "mac-2\n", "mac-3\n", "mac-4\n":
+		if slices.ContainsFunc(activePatches, func(p codePatch) bool { return p.addr == macNativeGlyphAddr }) {
+			if err := clearMacIconIndexes(root); err != nil {
+				fmt.Fprintf(os.Stderr, "fwprep: cannot refresh macOS icon indexes: %v\n", err)
+			}
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
 		return err

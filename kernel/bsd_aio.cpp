@@ -1,5 +1,14 @@
 
 
+
+
+
+
+
+
+
+
+
 #include "bsd_aio.h"
 
 #include <fcntl.h>
@@ -101,6 +110,8 @@ int validate_fd(int fd, Kind kind, const Ops& ops, FdMeta* meta_out) {
 }
 
 int validate_request(const DarwinAiocb& cb, Kind kind, const Ops& ops, FdMeta* meta_out) {
+
+
   if (kind == Kind::kRead || kind == Kind::kWrite) {
     if (cb.offset < 0 || cb.nbytes > static_cast<uint64_t>(INT32_MAX) || cb.buf == 0) {
       return d::EINVAL_;
@@ -109,6 +120,7 @@ int validate_request(const DarwinAiocb& cb, Kind kind, const Ops& ops, FdMeta* m
   if (int e = validate_sigevent(cb.sigevent)) return e;
   return validate_fd(cb.fildes, kind, ops, meta_out);
 }
+
 
 int reserve_slot(uint64_t uaiocbp, int fd, const FdMeta& meta, uint64_t* gen_out) {
   shm::Hold h(g_lock);
@@ -144,6 +156,8 @@ void complete_slot(int slot, uint64_t gen, int err, int64_t ret) {
   shm::futex_wake_all(&g_seq);
 }
 
+
+
 void wait_prior_ops(int fd, const FdMeta& meta, uint64_t my_gen) {
   while (true) {
     uint32_t seq;
@@ -165,6 +179,9 @@ void wait_prior_ops(int fd, const FdMeta& meta, uint64_t my_gen) {
   }
 }
 
+
+
+
 int execute_validated(uint64_t uaiocbp, const DarwinAiocb& cb, Kind kind, const FdMeta& meta,
                       bool notify, const Ops& ops, int* io_err_out = nullptr) {
   uint64_t gen = 0;
@@ -176,6 +193,8 @@ int execute_validated(uint64_t uaiocbp, const DarwinAiocb& cb, Kind kind, const 
   const size_t nbytes = static_cast<size_t>(cb.nbytes);
   if ((kind == Kind::kRead || kind == Kind::kWrite) && nbytes > 0 &&
       !ops.range_in_guest(cb.buf, nbytes)) {
+
+
     r = -1;
     errno = EFAULT;
   } else if (kind == Kind::kRead) {
@@ -332,6 +351,7 @@ Sys do_aio_suspend(uint64_t list_addr, int nent, uint64_t timeout_addr, const Op
       left = deadline - now_ns();
       if (left <= 0) return Sys::fail(d::EAGAIN_);
     } else if (!any_pending) {
+
       return Sys::fail(d::EINVAL_);
     }
 
@@ -339,6 +359,7 @@ Sys do_aio_suspend(uint64_t list_addr, int nent, uint64_t timeout_addr, const Op
     bool woke = shm::wait(&g_seq, seq, left, &interrupted);
     if (interrupted) return Sys::fail(d::EINTR_);
     if (!woke && has_timeout) {
+
       shm::Hold h(g_lock);
       for (int i = 0; i < nent; ++i) {
         uint64_t p = ptrs[i];
@@ -368,6 +389,8 @@ Sys do_lio_listio(int mode, uint64_t list_addr, int nent, uint64_t sig_addr, con
     return Sys::fail(d::EFAULT_);
   }
 
+
+
   struct Prepared {
     uint64_t uaiocbp;
     DarwinAiocb cb;
@@ -395,6 +418,9 @@ Sys do_lio_listio(int mode, uint64_t list_addr, int nent, uint64_t sig_addr, con
     if (int e = validate_request(cb, kind, ops, &meta)) return Sys::fail(e);
     items[count++] = {p, cb, kind, meta};
   }
+
+
+
 
   bool had_error = false;
   bool had_again = false;

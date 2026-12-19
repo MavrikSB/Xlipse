@@ -8,12 +8,19 @@
 #include <pthread.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#ifndef MADV_WIPEONFORK
+#define MADV_WIPEONFORK 18
+#endif
+
 #include <atomic>
 #include <cerrno>
+#include <cstdlib>
 #include <new>
 #include <climits>
 #include <cstring>
@@ -55,6 +62,7 @@ constexpr int32_t kManagerQos = 0x02000000;
 bool is_manager(int32_t qos) { return qos & kManagerQos; }
 constexpr uint32_t MACH_RCV_MSG = 0x2;
 
+
 struct Kev {
   uint64_t ident;
   int16_t filter;
@@ -74,6 +82,8 @@ struct Knote {
   Kev kev;
   bool enabled;
   bool active;
+  bool in_active;
+  uint16_t active_prev, active_next;
   int64_t fired;
   uint64_t deadline;
   uint64_t interval;
@@ -82,15 +92,19 @@ struct Knote {
   uint64_t edge_token;
   uint32_t sock_state;
   bool wl_woken;
+  proc::ExitWatch* exit_watch;
   uint32_t p_execs, p_forks;
   uint32_t p_pending;
   int32_t p_status;
+  uint32_t sig_total;
   bool busy;
   bool dying;
   bool defer_delete;
+  bool pw_listed;
   uint32_t wait_token;
   uint32_t delivered;
   uint32_t activations;
+  uint16_t pw_prev, pw_next;
   uint64_t hook_cookie;
   uint16_t kq_prev, kq_next;
   int16_t timer_pos = -1;
@@ -104,32 +118,100 @@ struct Kq {
   std::atomic<uint32_t> waiters;
   uint32_t active_refs;
   uint16_t knote_head;
+  uint16_t active_head;
   uint64_t wl_id;
   bool servicing;
   uint32_t servicer;
   bool requested;
   int32_t wl_qos;
   uint32_t owner;
+
   bool held;
 };
 
 constexpr int kMaxKnotes = 16384;
-constexpr int kMaxKqs = 4096;
 constexpr int kWlHash = 8192;
 constexpr uint32_t NOTE_WL_THREAD_REQUEST = 0x1, NOTE_WL_SYNC_WAIT = 0x4, NOTE_WL_SYNC_WAKE = 0x8,
                    NOTE_WL_END_OWNERSHIP = 0x20, NOTE_WL_DISCOVER_OWNER = 0x80,
                    NOTE_WL_IGNORE_ESTALE = 0x100, NOTE_WL_DISCOVER_INTERMEDIATE = 0x200;
-std::atomic<uint32_t> g_wl_seq[kMaxKnotes];
-uint32_t g_wl_waiters[kMaxKnotes];
-Knote g_knotes[kMaxKnotes];
+
+
+
+struct WaitingSocket { int fd; uint64_t serial; };
+
+
+
+
+
+
+struct Tables {
+  std::atomic<uint32_t> wl_seq[kMaxKnotes];
+  uint32_t wl_waiters[kMaxKnotes];
+  Knote knotes[kMaxKnotes];
+  Kq kqs[kMaxKqs];
+  int32_t wl_hash[kWlHash];
+  WaitingSocket waiting[kMaxKnotes];
+  int16_t timer_knotes[kMaxKnotes];
+};
+
+bool g_tables_wipe_on_fork = false;
+pid_t g_tables_pid = 0;
+
+Tables* alloc_tables() {
+  const size_t bytes = (sizeof(Tables) + 4095u) & ~size_t{4095};
+  void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED) abort();
+  g_tables_wipe_on_fork = (madvise(p, bytes, MADV_WIPEONFORK) == 0);
+  g_tables_pid = getpid();
+  return static_cast<Tables*>(p);
+}
+
+Tables* const g_t = alloc_tables();
+
+
+auto& g_wl_seq = g_t->wl_seq;
+auto& g_wl_waiters = g_t->wl_waiters;
+auto& g_knotes = g_t->knotes;
+std::vector<int> g_replacing;
+
+
+
+Lock g_edge_lock;
+int g_edge_fds[kMaxKnotes];
+int g_edge_fd_count = 0;
+
+void track_edge_fd_locked(int fd) {
+  if (g_edge_fd_count < kMaxKnotes) g_edge_fds[g_edge_fd_count++] = fd;
+}
+
+void untrack_edge_fd_locked(int fd) {
+  for (int i = 0; i < g_edge_fd_count; ++i) {
+    if (g_edge_fds[i] == fd) {
+      g_edge_fds[i] = g_edge_fds[--g_edge_fd_count];
+      return;
+    }
+  }
+}
+
+
+
 int g_knote_end;
 int g_free_knote_hint;
-Kq g_kqs[kMaxKqs];
+
+
+
+
+uint16_t g_pw_head, g_pw_tail;
+int g_pw_signals;
+auto& g_kqs = g_t->kqs;
 int g_kq_end;
-int32_t g_wl_hash[kWlHash];
+
+auto& g_wl_hash = g_t->wl_hash;
 int g_wl_tombstones;
 Lock g_lock;
 int g_workq_kq = -1;
+
+
 
 struct KevWakeBatch {
   static constexpr int kMax = 32;
@@ -234,11 +316,10 @@ int g_epoll = -1;
 pthread_t g_epoll_thread;
 constexpr int kSockBits = 65536;
 uint64_t g_sock_connecting[kSockBits / 64];
-struct WaitingSocket { int fd; uint64_t serial; };
-WaitingSocket g_waiting[kMaxKnotes];
+auto& g_waiting = g_t->waiting;
 int g_nwaiting;
 uint64_t g_next_socket;
-int16_t g_timer_knotes[kMaxKnotes];
+auto& g_timer_knotes = g_t->timer_knotes;
 int g_ntimer_knotes = 0;
 uint64_t g_timer_next_deadline = UINT64_MAX;
 uint64_t g_timer_wake_mono_ns = UINT64_MAX;
@@ -310,12 +391,60 @@ inline void arm_wl_watchdog() {
   }
 }
 
+
+
+
+
+void active_list_add(int i) {
+  Knote& k = g_knotes[i];
+  if (k.in_active) return;
+  uint16_t id = static_cast<uint16_t>(i + 1);
+  uint16_t head = g_kqs[k.kq].active_head;
+  if (!head) {
+    k.active_prev = id;
+    k.active_next = id;
+    g_kqs[k.kq].active_head = id;
+  } else {
+    uint16_t tail = g_knotes[head - 1].active_prev;
+    k.active_prev = tail;
+    k.active_next = head;
+    g_knotes[tail - 1].active_next = id;
+    g_knotes[head - 1].active_prev = id;
+  }
+  k.in_active = true;
+}
+
+void active_list_remove(int i) {
+  Knote& k = g_knotes[i];
+  if (!k.in_active) return;
+  uint16_t id = static_cast<uint16_t>(i + 1);
+  uint16_t prev = k.active_prev, next = k.active_next;
+  if (next == id) {
+    g_kqs[k.kq].active_head = 0;
+  } else {
+    g_knotes[prev - 1].active_next = next;
+    g_knotes[next - 1].active_prev = prev;
+    if (g_kqs[k.kq].active_head == id) g_kqs[k.kq].active_head = next;
+  }
+  k.active_prev = 0;
+  k.active_next = 0;
+  k.in_active = false;
+}
+
+inline void sync_active(int i) {
+  Knote& k = g_knotes[i];
+  if (k.used && !k.dying && k.enabled && k.active) active_list_add(i);
+  else active_list_remove(i);
+}
+
+
 void activate(int i) {
   Knote& k = g_knotes[i];
-  if (!k.used) return;
+  if (!k.used || k.dying) return;
   k.active = true;
   k.activations++;
   if (!k.enabled) return;
+  active_list_add(i);
   Kq& q = g_kqs[k.kq];
   if (q.wl_id) {
     arm_wl_watchdog();
@@ -363,11 +492,13 @@ void port_ready_locked(uint64_t cookie) {
 }
 
 void port_ready(uint64_t cookie) {
+
   KevHold h;
   port_ready_locked(cookie);
 }
 
 void ports_ready(const uint64_t* cookies, int n) {
+
   KevHold h;
   for (int idx = 0; idx < n; ++idx) port_ready_locked(cookies[idx]);
 }
@@ -401,6 +532,7 @@ bool connect_started(int fd) {
 bool is_sock_connecting(int fd) {
   if (fd < 0) return false;
   if (connect_started(fd)) return true;
+
   if (waiting_socket(fd)) return false;
 
 
@@ -420,6 +552,7 @@ bool is_sock_connecting(int fd) {
   return getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &len) == 0;
 }
 
+
 constexpr uint32_t kReadClosed = 0x2, kWriteClosed = 0x4, kConnected = 0x800, kDisconnected = 0x1000;
 
 
@@ -433,30 +566,40 @@ uint32_t epoll_events(const Knote& k) {
   if (k.kev.filter == EVFILT_WRITE) return EPOLLOUT;
   if (k.kev.filter == EVFILT_SOCK) {
     if (k.sock_state & kDisconnected) return 0;
-    uint32_t events = (k.sock_state & kConnected) ? 0 : EPOLLOUT;
+    uint32_t events = (k.sock_state & kConnected) ? 0u : static_cast<uint32_t>(EPOLLOUT);
     if (k.kev.fflags & ~k.sock_state & kReadClosed) events |= EPOLLRDHUP;
     if (events) return events;
-    return (k.kev.fflags & (kDisconnected | kWriteClosed)) ? EPOLLHUP : 0;
+
+    return (k.kev.fflags & (kDisconnected | kWriteClosed)) ? static_cast<uint32_t>(EPOLLHUP) : 0u;
   }
   return 0;
 }
 
-void update_epoll(int fd) {
-  if (g_epoll < 0) return;
-  epoll_event ev{};
-  ev.data.fd = fd;
-  for (int i = 0; i < g_knote_end; ++i) {
-    auto& k = g_knotes[i];
-    if (!k.used || k.dying || !k.in_epoll || k.kev.ident != uint64_t(fd)) continue;
-    ev.events |= epoll_events(k);
-  }
-  if (!ev.events) {
+void set_epoll_events(int fd, uint32_t events) {
+  if (!events) {
     epoll_ctl(g_epoll, EPOLL_CTL_DEL, fd, nullptr);
     return;
   }
-  ev.events |= EPOLLONESHOT;
+  epoll_event ev{};
+  ev.data.fd = fd;
+  ev.events = events | EPOLLONESHOT;
   if (epoll_ctl(g_epoll, EPOLL_CTL_MOD, fd, &ev) != 0) epoll_ctl(g_epoll, EPOLL_CTL_ADD, fd, &ev);
 }
+
+
+
+void update_epoll(int fd) {
+  if (g_epoll < 0) return;
+  uint32_t events = 0;
+  for (int i = 0; i < g_knote_end; ++i) {
+    auto& k = g_knotes[i];
+    if (!k.used || k.dying || !k.in_epoll || k.kev.ident != uint64_t(fd)) continue;
+    events |= epoll_events(k);
+  }
+  set_epoll_events(fd, events);
+}
+
+
 
 bool persistent_edge(uint16_t flags) {
   return (flags & (EV_CLEAR | EV_ONESHOT | EV_DISPATCH)) == EV_CLEAR;
@@ -464,38 +607,58 @@ bool persistent_edge(uint16_t flags) {
 
 constexpr int kEdgeFdMin = 900;
 uint64_t edge_generation;
-int register_edge(int i, int fd) {
+int arm_edge(int i, int fd, int op) {
   Knote& k = g_knotes[i];
-  mark_tracked_fd(fd);
-  mark_tracked_fd(static_cast<int>(k.kev.ident));
-  if (waiting_socket(static_cast<int>(k.kev.ident))) {
-    k.edge_fd = fd;
-    k.edge_token = 0;
-    return 0;
-  }
   epoll_event ev{};
   ev.events = epoll_events(k) | EPOLLET;
   ev.data.u64 = (1ull << 63) | (++edge_generation << 16) | i;
-  if (epoll_ctl(g_epoll, EPOLL_CTL_ADD, fd, &ev) < 0) return d::err(errno);
+  if (epoll_ctl(g_epoll, op, fd, &ev) < 0) return d::err(errno);
   k.edge_fd = fd;
   k.edge_token = ev.data.u64;
   return 0;
 }
 
-int watch_edge(int i) {
+int register_edge(int i, int fd) {
+  Knote& k = g_knotes[i];
+  mark_tracked_fd(fd);
+  mark_tracked_fd(static_cast<int>(k.kev.ident));
+
+
+  if (waiting_socket(static_cast<int>(k.kev.ident))) {
+    k.edge_fd = fd;
+    k.edge_token = 0;
+    return 0;
+  }
+  return arm_edge(i, fd, EPOLL_CTL_ADD);
+}
+
+int watch_edge(int i, int replace_fd = -1) {
+  Hold eh(g_edge_lock);
   int fd = fcntl(static_cast<int>(g_knotes[i].kev.ident), F_DUPFD_CLOEXEC, kEdgeFdMin);
   if (fd < 0) return d::err(errno);
   int err = register_edge(i, fd);
-  if (err) close(fd);
-  return err;
+  if (err) {
+    close(fd);
+    return err;
+  }
+  track_edge_fd_locked(fd);
+  if (replace_fd >= 0) {
+    epoll_ctl(g_epoll, EPOLL_CTL_DEL, replace_fd, nullptr);
+    untrack_edge_fd_locked(replace_fd);
+  }
+  return 0;
 }
 
 void unwatch_edge(Knote& k) {
-  epoll_ctl(g_epoll, EPOLL_CTL_DEL, k.edge_fd, nullptr);
-  close(k.edge_fd);
+  Hold eh(g_edge_lock);
+  const int fd = k.edge_fd;
+  epoll_ctl(g_epoll, EPOLL_CTL_DEL, fd, nullptr);
+  close(fd);
+  untrack_edge_fd_locked(fd);
   k.edge_fd = -1;
   k.edge_token = 0;
 }
+
 
 constexpr uint64_t kNetworkEvent = 1ull << 62;
 
@@ -507,6 +670,7 @@ void* epoll_main(void*) {
     KevHold h;
     for (int i = 0; i < n; ++i) {
       if (evs[i].data.u64 == kNetworkEvent) {
+
         temp_unlock();
         trap::necp_route_event();
         g_lock.lock();
@@ -522,21 +686,33 @@ void* epoll_main(void*) {
         activate(j);
         continue;
       }
+
+
+      uint32_t remaining = 0;
       for (int j = 0; j < g_knote_end; ++j) {
         auto& k = g_knotes[j];
         if (!k.used || k.dying || !k.in_epoll || k.kev.ident != uint64_t(fd)) continue;
         uint32_t ready = epoll_events(k);
-        if (!(events & (ready | EPOLLERR | EPOLLHUP))) continue;
+        if (!(events & (ready | EPOLLERR | EPOLLHUP))) {
+          remaining |= ready;
+          continue;
+        }
         k.in_epoll = false;
         if (k.kev.filter == EVFILT_SOCK) {
+
+
+
           uint32_t previous = k.sock_state;
           if (events & (EPOLLERR | EPOLLHUP)) k.sock_state = kDisconnected | kReadClosed | kWriteClosed;
           else {
             k.sock_state |= kConnected;
             if (events & EPOLLRDHUP) k.sock_state |= kReadClosed;
           }
+
           if (!(k.sock_state & ~previous & k.kev.fflags)) {
-            k.in_epoll = epoll_events(k) != 0;
+            uint32_t next = epoll_events(k);
+            k.in_epoll = next != 0;
+            remaining |= next;
             continue;
           }
         } else if (k.kev.filter == EVFILT_READ ? (events & (EPOLLHUP | EPOLLRDHUP)) : (events & EPOLLHUP)) {
@@ -544,11 +720,12 @@ void* epoll_main(void*) {
         }
         activate(j);
       }
-      update_epoll(fd);
+      set_epoll_events(fd, remaining);
     }
   }
   return nullptr;
 }
+
 
 int free_knote() {
   for (int j = g_free_knote_hint; j < kMaxKnotes; ++j)
@@ -576,9 +753,51 @@ void attach_knote(int i, int kq) {
   g_kqs[kq].knote_head = static_cast<uint16_t>(i + 1);
 }
 
+
+void pw_add(int i) {
+  Knote& k = g_knotes[i];
+  if (k.pw_listed) return;
+  k.pw_listed = true;
+  k.pw_next = 0;
+  k.pw_prev = g_pw_tail;
+  if (g_pw_tail) g_knotes[g_pw_tail - 1].pw_next = static_cast<uint16_t>(i + 1);
+  else g_pw_head = static_cast<uint16_t>(i + 1);
+  g_pw_tail = static_cast<uint16_t>(i + 1);
+  if (k.kev.filter == EVFILT_SIGNAL) ++g_pw_signals;
+}
+
+void pw_remove(int i) {
+  Knote& k = g_knotes[i];
+  if (!k.pw_listed) return;
+  uint16_t prev = k.pw_prev, next = k.pw_next;
+  if (prev) g_knotes[prev - 1].pw_next = next;
+  else g_pw_head = next;
+  if (next) g_knotes[next - 1].pw_prev = prev;
+  else g_pw_tail = prev;
+  k.pw_prev = k.pw_next = 0;
+  k.pw_listed = false;
+  if (k.kev.filter == EVFILT_SIGNAL) {
+    --g_pw_signals;
+    return;
+  }
+
+
+
+
+  const int32_t pid = static_cast<int32_t>(k.kev.ident);
+  for (uint16_t cur = g_pw_head; cur; cur = g_knotes[cur - 1].pw_next) {
+    const Knote& o = g_knotes[cur - 1];
+    if (o.kev.filter == EVFILT_PROC && static_cast<int32_t>(o.kev.ident) == pid) return;
+  }
+  proc::unwatch_proc(pid);
+}
+
 void detach_knote(int i) {
   Knote& k = g_knotes[i];
   if (!k.used) return;
+  pw_remove(i);
+  if (k.exit_watch) proc::unwatch_exit(k.exit_watch);
+  active_list_remove(i);
   timer_list_remove(i);
   uint16_t prev = k.kq_prev, next = k.kq_next;
   if (prev) g_knotes[prev - 1].kq_next = next;
@@ -589,6 +808,8 @@ void detach_knote(int i) {
   k.used = false;
   if (i < g_free_knote_hint) g_free_knote_hint = i;
 }
+
+
 
 uint32_t wl_lock_owner(int kq) {
   for (uint16_t cur = g_kqs[kq].knote_head; cur; cur = g_knotes[cur - 1].kq_next) {
@@ -609,25 +830,30 @@ uint32_t wl_lock_owner(int kq) {
 
 uint8_t g_wl_stall[kMaxKqs];
 bool wl_watchdog_locked() {
-
-  static int32_t ready[kMaxKqs];
-  for (int q = 0; q < g_kq_end; ++q) ready[q] = -1;
-  for (int i = 0; i < g_knote_end; ++i) {
-    Knote& n = g_knotes[i];
-    if (n.used && n.enabled && n.active && !n.busy && n.kq >= 0 && n.kq < g_kq_end && ready[n.kq] < 0) ready[n.kq] = i;
-  }
   bool any_active = false;
   for (int q = 0; q < g_kq_end; ++q) {
     Kq& k = g_kqs[q];
     if (!k.used || !k.wl_id) { g_wl_stall[q] = 0; continue; }
-    if (ready[q] >= 0 || k.requested || k.servicing || k.owner || g_wl_stall[q] > 0) any_active = true;
-    bool stalled = ready[q] >= 0 && !k.requested && !k.servicing && !k.owner && !wl_lock_owner(q);
+    int ready = -1;
+    if (uint16_t head = k.active_head) {
+      uint16_t cur = head;
+      do {
+        int i = cur - 1;
+        if (g_knotes[i].enabled && g_knotes[i].active && !g_knotes[i].busy) {
+          ready = i;
+          break;
+        }
+        cur = g_knotes[i].active_next;
+      } while (cur != head);
+    }
+    if (ready >= 0 || k.requested || k.servicing || k.owner || g_wl_stall[q] > 0) any_active = true;
+    bool stalled = ready >= 0 && !k.requested && !k.servicing && !k.owner && !wl_lock_owner(q);
     if (!stalled) { g_wl_stall[q] = 0; continue; }
     if (++g_wl_stall[q] < 2) continue;
     g_wl_stall[q] = 0;
-    Knote& n = g_knotes[ready[q]];
+    Knote& n = g_knotes[ready];
     logf("ikernel: workloop %#llx stalled (pid %d): knote %d ident %#llx filter %d, owner %#x: thread requested",
-         (unsigned long long)k.wl_id, proc::self_pid(), ready[q], (unsigned long long)n.kev.ident, n.kev.filter, k.owner);
+         (unsigned long long)k.wl_id, proc::self_pid(), ready, (unsigned long long)n.kev.ident, n.kev.filter, k.owner);
     k.requested = true;
     threads::workloop_request(k.wl_id, k.wl_qos);
   }
@@ -732,24 +958,76 @@ void* timer_main(void*) {
 constexpr uint32_t NOTE_EXIT = 0x80000000u, NOTE_FORK = 0x40000000u, NOTE_EXEC = 0x20000000u,
                    NOTE_EXITSTATUS = 0x04000000u;
 
-void proc_check(int i) {
+
+bool signal_watch_left() { return g_pw_signals > 0; }
+
+
+
+void proc_apply(int i, const proc::EventState& st) {
   Knote& k = g_knotes[i];
-  uint32_t execs, forks;
-  bool exited;
-  int32_t status;
+  k.exit_watch = st.watch;
+  bool exited = st.exited;
   uint32_t notes = 0;
-  if (proc::event_state(static_cast<int32_t>(k.kev.ident), &execs, &forks, &exited, &status)) {
-    if (execs != k.p_execs) { notes |= NOTE_EXEC; k.p_execs = execs; }
-    if (forks != k.p_forks) { notes |= NOTE_FORK; k.p_forks = forks; }
+  if (st.found) {
+    if (st.execs != k.p_execs) { notes |= NOTE_EXEC; k.p_execs = st.execs; }
+    if (st.forks != k.p_forks) { notes |= NOTE_FORK; k.p_forks = st.forks; }
   } else {
     exited = true;
-    status = k.p_status;
   }
-  if (exited && !(k.p_pending & NOTE_EXIT) && !(k.kev.flags & EV_EOF)) { notes |= NOTE_EXIT; k.p_status = status; }
+  if (exited && !(k.p_pending & NOTE_EXIT) && !(k.kev.flags & EV_EOF)) { notes |= NOTE_EXIT; k.p_status = st.status; }
   notes &= (k.kev.fflags | NOTE_EXIT);
   if (!notes) return;
   k.p_pending |= notes;
   activate(i);
+}
+
+
+
+void sig_apply(int i, const uint32_t (&posts)[32]) {
+  Knote& k = g_knotes[i];
+  int32_t sig = static_cast<int32_t>(k.kev.ident);
+  uint32_t total = sig >= 1 && sig < 32 ? posts[sig] : 0;
+  if (total == k.sig_total) return;
+  activate(i);
+}
+
+
+
+
+
+void proc_scan() {
+  if (!g_pw_head) return;
+  constexpr int kBatch = 64;
+  int idx[kBatch];
+  proc::EventState st[kBatch];
+  int n = 0;
+  auto flush = [&] {
+    proc::event_states(st, n);
+    for (int j = 0; j < n; ++j) proc_apply(idx[j], st[j]);
+    n = 0;
+  };
+  uint32_t posts[32];
+  bool have_posts = false;
+  for (uint16_t cur = g_pw_head; cur; cur = g_knotes[cur - 1].pw_next) {
+    const int i = cur - 1;
+    const Knote& k = g_knotes[i];
+    if (!k.used) continue;
+    if (k.kev.filter == EVFILT_PROC) {
+      idx[n] = i;
+      st[n] = {};
+      st[n].pid = static_cast<int32_t>(k.kev.ident);
+      st[n].watch = k.exit_watch;
+      st[n].status = k.p_status;
+      if (++n == kBatch) flush();
+    } else if (k.kev.filter == EVFILT_SIGNAL) {
+      if (!have_posts) {
+        proc::signal_posts_all(proc::self_pid(), posts);
+        have_posts = true;
+      }
+      sig_apply(i, posts);
+    }
+  }
+  if (n) flush();
 }
 
 pthread_t g_proc_thread;
@@ -758,8 +1036,6 @@ pthread_t g_proc_thread;
 std::atomic<int32_t> g_proc_watch_pid{0};
 
 void* proc_main(void*) {
-  std::atomic<uint32_t>* w = proc::events_word();
-  if (!w) return nullptr;
 
 
   const int32_t pid = proc::self_pid();
@@ -768,15 +1044,17 @@ void* proc_main(void*) {
     while ((seen = g_proc_watch_pid.load(std::memory_order_acquire)) != pid)
       futex_call(&g_proc_watch_pid, FUTEX_WAIT_PRIVATE, seen);
   }
+  std::atomic<uint32_t>* w = proc::events_word();
+  if (!w) return nullptr;
   while (true) {
     uint32_t seq = w->load();
-    bool children = proc::poll_children();
+
+
     {
       KevHold h;
-      for (int i = 0; i < g_knote_end; ++i)
-        if (g_knotes[i].used && g_knotes[i].kev.filter == EVFILT_PROC) proc_check(i);
+      proc_scan();
     }
-    shm::wait(w, seq, children ? 1000000000ll : -1);
+    shm::wait(w, seq, -1);
   }
   return nullptr;
 }
@@ -798,15 +1076,25 @@ void kick_timers() {
 void epoll_arm(int i) {
   Knote& k = g_knotes[i];
   if (k.edge_fd >= 0 || k.in_epoll || !epoll_events(k)) return;
+
+
+
+
+
   if ((k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE) && waiting_socket(static_cast<int>(k.kev.ident)))
     return;
   k.in_epoll = true;
   update_epoll(static_cast<int>(k.kev.ident));
 }
 
-void timer_set(Knote& k) {
+void timer_set(int i) {
+  Knote& k = g_knotes[i];
   uint32_t f = k.kev.fflags;
-  int64_t v = k.kev.data;
+
+
+  int64_t v = k.kev.data > 0 ? k.kev.data : 0;
+  k.kev.flags |= EV_CLEAR;
+  if (f & 0x8) k.kev.flags |= EV_ONESHOT;
   uint64_t ticks;
   if (f & 0x100) ticks = static_cast<uint64_t>(v);
   else if (f & 0x4) ticks = ns_to_abs(static_cast<uint64_t>(v));
@@ -816,6 +1104,7 @@ void timer_set(Knote& k) {
   if (f & 0x8) {
     if (f & 0x100) k.deadline = ticks ? ticks : 1;
     else {
+
       struct timespec ts;
       clock_gettime(CLOCK_REALTIME, &ts);
       uint64_t now_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
@@ -828,6 +1117,8 @@ void timer_set(Knote& k) {
     k.interval = (k.kev.flags & EV_ONESHOT) ? 0 : ticks;
   }
   k.fired = 0;
+  k.active = false;
+  active_list_remove(i);
   if (k.deadline) {
     const uint64_t now_abs = commpage::absolute_time();
     const uint64_t now_mono = mono_now_ns();
@@ -858,9 +1149,11 @@ int find(int kq, uint64_t ident, int16_t filter, uint64_t udata, bool udata_spec
 void drop(int i) {
   Knote& k = g_knotes[i];
   if (k.edge_fd >= 0) unwatch_edge(k);
+
   k.enabled = false;
   k.active = false;
   k.dying = true;
+  active_list_remove(i);
   if (k.kev.filter == EVFILT_MACHPORT) {
     uint32_t port = static_cast<uint32_t>(k.kev.ident);
     uint64_t cookie = k.hook_cookie;
@@ -873,7 +1166,10 @@ void drop(int i) {
     update_epoll(static_cast<int>(k.kev.ident));
   }
   detach_knote(i);
+
+  if (k.kev.filter == EVFILT_SIGNAL && !signal_watch_left()) proc::set_signal_watched(false);
 }
+
 
 struct Rec { char what; int kq; uint64_t ident; int16_t filter; uint16_t flags; uint32_t fflags; uint64_t udata; int err; };
 constexpr int kRecs = 160;
@@ -886,27 +1182,49 @@ void record(char what, int kq, const Kev& k, int err = 0) {
   g_recs[i] = {what, kq, k.ident, k.filter, k.flags, k.fflags, k.udata, err};
 }
 
+
 int apply(int kq, const Kev& c) {
   ILOG(kTrap, "  kev change kq %d ident %#llx filter %d flags %#x fflags %#x qos %#x data %lld ext %#llx/%#llx",
        kq, (unsigned long long)c.ident, c.filter, c.flags, c.fflags, c.qos, (long long)c.data,
        (unsigned long long)c.ext[0], (unsigned long long)c.ext[1]);
+
+
+  if ((c.flags & EV_ADD) &&
+      (c.filter == EVFILT_READ || c.filter == EVFILT_WRITE || c.filter == EVFILT_SOCK)) {
+    for (int fd : g_replacing)
+      if (c.ident == static_cast<uint64_t>(fd)) return d::EBADF_;
+  }
   bool udata_specific = c.flags & EV_UDATA_SPECIFIC;
   int i = find(kq, c.ident, c.filter, c.udata, udata_specific);
   record((c.flags & EV_DELETE) ? (i < 0 ? 'd' : 'D') : 'C', kq, c, i < 0 && (c.flags & EV_DELETE) ? 2 : 0);
   if (c.flags & EV_DELETE) {
     if (i < 0) return d::ENOENT_;
+
     if (g_knotes[i].busy) {
+      const uint64_t cookie = g_knotes[i].hook_cookie;
       ++g_busy_waiters;
       while (i >= 0 && g_knotes[i].busy) {
         uint32_t seq = g_busy_seq.load(std::memory_order_acquire);
         temp_unlock();
-        futex_call(&g_busy_seq, FUTEX_WAIT_PRIVATE, static_cast<int>(seq));
+        {
+          threads::BlockingGuard bg;
+          futex_call(&g_busy_seq, FUTEX_WAIT_PRIVATE, static_cast<int>(seq));
+        }
         g_lock.lock();
-        i = find(kq, c.ident, c.filter, c.udata, udata_specific);
+        if (c.filter == EVFILT_MACHPORT) {
+
+          const Knote& k = g_knotes[i];
+          if (!k.used || k.dying || k.hook_cookie != cookie ||
+              (udata_specific && k.kev.udata != c.udata)) i = -1;
+        } else {
+          i = find(kq, c.ident, c.filter, c.udata, udata_specific);
+        }
       }
       --g_busy_waiters;
     }
     if (i < 0) return 0;
+
+
     constexpr uint16_t kDispatch2 = EV_DISPATCH | EV_UDATA_SPECIFIC;
     if ((c.flags & kDispatch2) == kDispatch2 && !(c.flags & EV_ENABLE) && !g_knotes[i].enabled &&
         c.filter != EVFILT_WORKLOOP) {
@@ -915,6 +1233,12 @@ int apply(int kq, const Kev& c) {
     }
     drop(i);
     return 0;
+  }
+  if (c.filter == EVFILT_TIMER && (c.flags & EV_ADD)) {
+
+
+    uint32_t units = c.fflags & (0x1 | 0x2 | 0x4 | 0x100);
+    if (units & (units - 1)) return d::EINVAL_;
   }
   if (i < 0) {
     if (!(c.flags & EV_ADD)) return d::ENOENT_;
@@ -949,7 +1273,7 @@ int apply(int kq, const Kev& c) {
       }
       case EVFILT_TIMER:
         timer_list_add(i);
-        timer_set(k);
+        timer_set(i);
         break;
       case EVFILT_READ:
       case EVFILT_WRITE:
@@ -967,6 +1291,19 @@ int apply(int kq, const Kev& c) {
         if (fcntl(static_cast<int>(c.ident), F_GETFD) < 0) { detach_knote(i); return d::EBADF_; }
         if (is_sock_connecting(static_cast<int>(c.ident))) epoll_arm(i);
         break;
+      case EVFILT_SIGNAL:
+
+
+
+        k.kev.flags |= EV_CLEAR;
+        k.kev.data = 0;
+
+
+
+        k.sig_total = proc::watch_signal(static_cast<int32_t>(c.ident));
+        pw_add(i);
+        watch_processes();
+        break;
       case EVFILT_USER:
         if (c.fflags & NOTE_TRIGGER) activate(i);
         break;
@@ -974,13 +1311,15 @@ int apply(int kq, const Kev& c) {
         uint32_t execs, forks;
         bool exited;
         int32_t status;
-        if (!proc::event_state(static_cast<int32_t>(c.ident), &execs, &forks, &exited, &status)) {
+
+        if (!proc::watch_proc(static_cast<int32_t>(c.ident), &execs, &forks, &exited, &status, &k.exit_watch)) {
           detach_knote(i);
           return d::ESRCH_;
         }
         k.p_execs = execs;
         k.p_forks = forks;
         k.p_status = status;
+        pw_add(i);
         watch_processes();
         if (exited) {
           k.p_pending = NOTE_EXIT;
@@ -995,7 +1334,16 @@ int apply(int kq, const Kev& c) {
     }
     return 0;
   }
+
   Knote& k = g_knotes[i];
+
+
+
+  bool recheck = (c.flags & EV_ENABLE) || (k.enabled && (c.flags & EV_ADD));
+  if (recheck && !(c.flags & EV_DISABLE) && k.edge_token && !k.active &&
+      (!(c.flags & EV_ADD) || persistent_edge(c.flags))) {
+    if (int err = arm_edge(i, k.edge_fd, EPOLL_CTL_MOD)) return err;
+  }
   if (c.flags & EV_ADD) {
     if ((c.filter == EVFILT_READ || c.filter == EVFILT_WRITE) &&
         persistent_edge(c.flags) != persistent_edge(k.kev.flags)) {
@@ -1013,10 +1361,13 @@ int apply(int kq, const Kev& c) {
     uint16_t keep = c.filter == EVFILT_USER ? EV_CLEAR : 0;
     k.kev.flags = static_cast<uint16_t>((k.kev.flags & (EV_EOF | keep)) | (c.flags & ~keep));
     if (c.filter == EVFILT_SOCK && k.kev.fflags != c.fflags) {
+
+
       uint32_t added = c.fflags & ~k.kev.fflags;
       k.kev.fflags = c.fflags;
       if (!(k.sock_state & c.fflags)) k.active = false;
       if (added & k.sock_state) k.active = true;
+      sync_active(i);
       if (k.in_epoll) {
         k.in_epoll = !k.active && epoll_events(k) != 0;
         update_epoll(static_cast<int>(c.ident));
@@ -1030,7 +1381,7 @@ int apply(int kq, const Kev& c) {
     if (c.filter == EVFILT_TIMER) {
       k.kev.fflags = c.fflags;
       k.kev.data = c.data;
-      timer_set(k);
+      timer_set(i);
     }
 
 
@@ -1045,7 +1396,10 @@ int apply(int kq, const Kev& c) {
     else if (ctrl == 0xc0000000u) k.kev.fflags = ff;
     if (c.fflags & NOTE_TRIGGER) activate(i);
   }
-  if (c.flags & EV_DISABLE) k.enabled = false;
+  if (c.flags & EV_DISABLE) {
+    k.enabled = false;
+    active_list_remove(i);
+  }
   if ((c.flags & EV_ENABLE) || (c.filter == EVFILT_SOCK && (c.flags & (EV_ADD | EV_DISABLE)) == EV_ADD)) {
     if (!k.enabled && c.filter == EVFILT_TIMER && k.interval && k.fired && k.deadline) {
 
@@ -1055,6 +1409,7 @@ int apply(int kq, const Kev& c) {
       kick_timers();
     }
     k.enabled = true;
+    sync_active(i);
     if (k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE ||
         (k.kev.filter == EVFILT_SOCK && !k.active && sock_can_arm(k)))
       epoll_arm(i);
@@ -1068,12 +1423,17 @@ int apply(int kq, const Kev& c) {
       if (!g_knotes[i].used || g_knotes[i].dying || g_knotes[i].hook_cookie != cookie ||
           g_kqs[kq].fd == -2)
         return g_kqs[kq].fd == -2 ? d::EBADF_ : 0;
-      if (ready) g_knotes[i].active = true;
+      if (ready) {
+        g_knotes[i].active = true;
+        sync_active(i);
+      }
     }
     if (g_knotes[i].active) activate(i);
   }
   return 0;
 }
+
+
 
 bool wl_stale(const Kev& c) {
   uint64_t addr = c.ext[1];
@@ -1112,6 +1472,7 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
       break;
     case EVFILT_SOCK:
       out->fflags = k.sock_state & k.kev.fflags;
+
       out->data = (k.sock_state & kDisconnected) ? 2 : 1;
       k.active = false;
       break;
@@ -1121,6 +1482,22 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
     case EVFILT_READ:
     case EVFILT_WRITE: {
       int fd = static_cast<int>(k.kev.ident);
+
+
+
+
+      struct pollfd pf{fd, static_cast<short>(k.kev.filter == EVFILT_READ ? (POLLIN | POLLRDHUP) : POLLOUT), 0};
+      int polled;
+      do polled = poll(&pf, 1, 0);
+      while (polled < 0 && errno == EINTR);
+
+
+      if (polled == 0) {
+        k.active = false;
+        active_list_remove(i);
+        epoll_arm(i);
+        return false;
+      }
       int avail = 0;
       if (k.kev.filter == EVFILT_READ) {
         if (ioctl(fd, FIONREAD, &avail) != 0) {
@@ -1141,6 +1518,9 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
     case EVFILT_MACHPORT: {
       uint32_t name = static_cast<uint32_t>(k.kev.ident);
       uint32_t size = 0, member = name;
+
+
+
       uint32_t seen = k.activations;
       if (k.kev.fflags & MACH_RCV_MSG) {
         uint64_t buf = k.kev.ext[0];
@@ -1157,6 +1537,7 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
         if (r == 0x10004003 || r == 0x10004002 || r == 0x10004009) {
           g_lock.lock();
           k.active = (r == 0x10004003) && (k.activations != seen);
+          sync_active(i);
           return false;
         }
         if (r == 0 && stack_data && !k.kev.ext[1] && data_top) {
@@ -1180,8 +1561,11 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
         if (!ready) {
           g_lock.lock();
           k.active = k.activations != seen;
+          sync_active(i);
           return false;
         }
+
+
         out->data = member;
         out->fflags = 0;
         g_lock.lock();
@@ -1189,11 +1573,28 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
       }
       break;
     }
+    case EVFILT_SIGNAL: {
+
+
+      uint32_t total = proc::signal_posts(proc::self_pid(), static_cast<int32_t>(k.kev.ident));
+      uint32_t pending = total - k.sig_total;
+      k.sig_total = total;
+      k.active = false;
+      if (!pending) {
+        active_list_remove(i);
+        return false;
+      }
+      out->data = pending;
+      break;
+    }
     case EVFILT_PROC: {
       uint32_t notes = k.p_pending;
       k.p_pending = 0;
       k.active = false;
-      if (!notes) return false;
+      if (!notes) {
+        active_list_remove(i);
+        return false;
+      }
       out->fflags = notes;
       if (notes & NOTE_EXIT) {
         if (k.kev.fflags & NOTE_EXITSTATUS) out->data = k.p_status;
@@ -1204,11 +1605,17 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
     }
     case EVFILT_WORKLOOP:
       k.active = false;
+
+
+
       if ((k.kev.fflags & NOTE_WL_THREAD_REQUEST) && k.kev.ext[1] && wl_stale(k.kev)) {
+        active_list_remove(i);
         ILOG(kTrap, "  wl thread request %#llx stale at delivery: parked", (unsigned long long)k.kev.ident);
         return false;
       }
       if ((k.kev.fflags & NOTE_WL_THREAD_REQUEST) && k.kev.ext[1]) {
+
+
         uint64_t cur;
         memcpy(&cur, reinterpret_cast<void*>(k.kev.ext[1]), 8);
         uint32_t lock_owner = static_cast<uint32_t>(cur) & ~3u;
@@ -1216,6 +1623,7 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
 
         if (lock_owner && (lock_owner | 3u) != g_kqs[k.kq].servicer) {
           k.active = true;
+          sync_active(i);
           ILOG(kTrap, "  wl thread request %#llx held: queue owned by %#x", (unsigned long long)k.kev.ident,
                lock_owner | 3u);
           return false;
@@ -1226,15 +1634,30 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
       k.active = false;
       break;
   }
-  if (k.kev.filter == EVFILT_WORKLOOP) return true;
+  if (k.kev.filter == EVFILT_WORKLOOP) {
+    sync_active(i);
+    return true;
+  }
   constexpr uint16_t kDispatch2 = EV_DISPATCH | EV_UDATA_SPECIFIC;
   if ((k.kev.flags & EV_ONESHOT) && (k.kev.flags & kDispatch2) != kDispatch2) {
     drop(i);
   } else if (k.kev.flags & (EV_DISPATCH | EV_ONESHOT)) {
+
     k.enabled = false;
-  } else if (k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE ||
-             (k.kev.filter == EVFILT_SOCK && sock_can_arm(k))) {
-    epoll_arm(i);
+    active_list_remove(i);
+  } else {
+    if (k.used && !k.dying && k.enabled && k.active) {
+
+
+      active_list_remove(i);
+      active_list_add(i);
+    } else {
+      active_list_remove(i);
+    }
+    if (k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE ||
+        (k.kev.filter == EVFILT_SOCK && sock_can_arm(k))) {
+      epoll_arm(i);
+    }
   }
   return true;
 }
@@ -1248,35 +1671,61 @@ void try_reclaim_closed_kq(int kq) {
 }
 
 int collect(int kq, Kev* out, int max, uint64_t* data_top, uint64_t data_bottom, bool stack_data,
-            int manager = -1) {
+            int manager = -1, bool skip_wl = false) {
+  if (max <= 0) return 0;
   int cands[128];
   int nc = 0;
-  for (uint16_t cur = g_kqs[kq].knote_head; cur && nc < 128; cur = g_knotes[cur - 1].kq_next) {
-    int i = cur - 1;
-    Knote& k = g_knotes[i];
-    if (!k.enabled || !k.active || k.busy) continue;
-    if (manager >= 0 && is_manager(k.kev.qos) != (manager == 1)) continue;
-    cands[nc++] = i;
-  }
   int n = 0;
-  for (int ci = 0; ci < nc && n < max; ++ci) {
-    int i = cands[ci];
-    Knote& k = g_knotes[i];
-    if (!k.used || k.kq != kq || !k.enabled || !k.active || k.busy) continue;
-    if (manager >= 0 && is_manager(k.kev.qos) != (manager == 1)) continue;
-    k.busy = true;
-    bool got = produce(i, &out[n], data_top, data_bottom, stack_data);
-    g_knotes[i].busy = false;
-    if (got) { g_knotes[i].delivered++; record('E', kq, out[n]); ++n; }
-    if (g_knotes[i].used && g_knotes[i].dying) {
-      drop(i);
-      try_reclaim_closed_kq(kq);
+
+
+
+
+
+
+
+
+
+  bool again;
+  do {
+    nc = 0;
+    if (uint16_t head = g_kqs[kq].active_head) {
+      uint16_t cur = head;
+      do {
+        int i = cur - 1;
+        Knote& k = g_knotes[i];
+        cur = k.active_next;
+        if (!k.enabled || !k.active || k.busy) continue;
+        if (skip_wl && k.kev.filter == EVFILT_WORKLOOP) continue;
+        if (manager >= 0 && is_manager(k.kev.qos) != (manager == 1)) continue;
+        cands[nc++] = i;
+      } while (cur != head && nc < 128);
     }
-    if (g_busy_waiters > 0) {
-      g_busy_seq.fetch_add(1, std::memory_order_release);
-      queue_wake(&g_busy_seq, true);
+    int progress = 0;
+    for (int ci = 0; ci < nc && n < max; ++ci) {
+      int i = cands[ci];
+      Knote& k = g_knotes[i];
+      if (!k.used || k.kq != kq || !k.enabled || !k.active || k.busy) continue;
+      if (skip_wl && k.kev.filter == EVFILT_WORKLOOP) continue;
+      if (manager >= 0 && is_manager(k.kev.qos) != (manager == 1)) continue;
+
+
+      k.busy = true;
+      bool got = produce(i, &out[n], data_top, data_bottom, stack_data);
+      g_knotes[i].busy = false;
+      if (got) { g_knotes[i].delivered++; record('E', kq, out[n]); ++n; }
+      else if (!g_knotes[i].used || g_knotes[i].dying || !g_knotes[i].enabled || !g_knotes[i].active)
+        ++progress;
+      if (g_knotes[i].used && g_knotes[i].dying) {
+        drop(i);
+        try_reclaim_closed_kq(kq);
+      }
+      if (g_busy_waiters > 0) {
+        g_busy_seq.fetch_add(1, std::memory_order_release);
+        queue_wake(&g_busy_seq, true);
+      }
     }
-  }
+    again = n == 0 && nc == 128 && progress > 0;
+  } while (again);
   return n;
 }
 
@@ -1318,6 +1767,7 @@ void release_queue_fd(int fd) {
           k.enabled = false;
           k.active = false;
           k.dying = true;
+          active_list_remove(i);
           if (k.edge_fd >= 0) unwatch_edge(k);
           if (k.in_epoll) {
             k.in_epoll = false;
@@ -1346,6 +1796,7 @@ int workq_kq() {
         g_kqs[i].workq = true;
         g_kqs[i].fd = -1;
         g_kqs[i].knote_head = 0;
+        g_kqs[i].active_head = 0;
         g_kqs[i].active_refs = 0;
         g_kqs[i].waiters.store(0, std::memory_order_relaxed);
         g_workq_kq = i;
@@ -1355,6 +1806,7 @@ int workq_kq() {
   }
   return g_workq_kq;
 }
+
 
 Kev load(uint64_t addr, int which) {
   Kev k{};
@@ -1446,6 +1898,7 @@ int find_workloop(uint64_t id, bool create) {
       q.workq = false;
       q.fd = -1;
       q.knote_head = 0;
+      q.active_head = 0;
       q.active_refs = 0;
       q.waiters.store(0, std::memory_order_relaxed);
       q.wl_id = id;
@@ -1465,6 +1918,7 @@ int find_workloop(uint64_t id, bool create) {
 }
 
 
+
 int apply_workloop(int kq, const Kev& c) {
   Kq& q = g_kqs[kq];
   if (log_on(Log::kTrap)) {
@@ -1478,6 +1932,12 @@ int apply_workloop(int kq, const Kev& c) {
   bool stale = wl_stale(c);
   record(stale ? 'S' : 'W', kq, c, static_cast<int>(q.owner));
   if (c.fflags & NOTE_WL_DISCOVER_INTERMEDIATE) {
+
+
+
+
+
+
     return 0;
   }
   if (!stale && (c.fflags & NOTE_WL_DISCOVER_OWNER) && c.ext[1]) {
@@ -1486,28 +1946,26 @@ int apply_workloop(int kq, const Kev& c) {
     uint32_t name = static_cast<uint32_t>(cur) & ~3u;
     if (name) {
       uint32_t owner = name | 3u;
+
       q.owner = (q.servicing && q.servicer == owner) ? 0 : owner;
       if (q.owner) arm_wl_watchdog();
     }
   }
   if (c.fflags & NOTE_WL_END_OWNERSHIP) {
+
     ThreadHost* th = current_thread();
     if (th && q.owner == th->thread_port) {
       q.owner = 0;
       arm_wl_watchdog();
     }
   }
-  if (!q.owner && !q.servicing && !q.requested && !wl_lock_owner(kq)) {
-    for (uint16_t cur = q.knote_head; cur; cur = g_knotes[cur - 1].kq_next) {
-      Knote& k = g_knotes[cur - 1];
-      if (k.enabled && k.active) {
-        q.requested = true;
-        threads::workloop_request(q.wl_id, q.wl_qos);
-        break;
-      }
-    }
+  if (q.active_head && !q.owner && !q.servicing && !q.requested && !wl_lock_owner(kq)) {
+
+    q.requested = true;
+    threads::workloop_request(q.wl_id, q.wl_qos);
   }
   if (stale) {
+
     if (c.fflags & NOTE_WL_IGNORE_ESTALE) return 0;
     uint64_t cur;
     memcpy(&cur, reinterpret_cast<void*>(c.ext[1]), 8);
@@ -1535,7 +1993,10 @@ int apply_workloop(int kq, const Kev& c) {
       q.wl_qos = c.qos;
       activate(i);
     } else {
+
+
       g_knotes[i].active = false;
+      active_list_remove(i);
       ILOG(kTrap, "  wl %#llx thread request parked (qos 0)", (unsigned long long)q.wl_id);
     }
     return 0;
@@ -1570,6 +2031,8 @@ int apply_workloop(int kq, const Kev& c) {
       attach_knote(i, kq);
       g_knotes[i].kev = c;
     }
+
+
     static uint32_t next_token = 0;
     uint32_t token = ++next_token ? next_token : ++next_token;
     g_knotes[i].wait_token = token;
@@ -1579,7 +2042,10 @@ int apply_workloop(int kq, const Kev& c) {
       while (mine() && !g_knotes[i].wl_woken) {
         uint32_t seq = g_wl_seq[i].load(std::memory_order_acquire);
         temp_unlock();
-        futex_call(&g_wl_seq[i], FUTEX_WAIT_PRIVATE, static_cast<int>(seq));
+        {
+          threads::BlockingGuard bg;
+          futex_call(&g_wl_seq[i], FUTEX_WAIT_PRIVATE, static_cast<int>(seq));
+        }
         g_lock.lock();
       }
       --g_wl_waiters[i];
@@ -1602,6 +2068,8 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
 
 
   if (!returning) g_kqs[kq].requested = false;
+
+
   Kev errs[16];
   int nerr = 0;
   for (int i = 0; i < nchanges; ++i) {
@@ -1615,6 +2083,8 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
     }
   }
   Kq& q = g_kqs[kq];
+
+
   (void)returning;
   uint64_t top = data_buf + data_size;
   Kev evs[16];
@@ -1628,33 +2098,21 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
     *data_left = data_size;
     return nerr;
   }
+
+
   q.servicing = true;
   q.servicer = thread;
-  int held[64], nheld = 0;
-  if (q.owner && q.owner != thread) {
-    for (uint16_t cur = q.knote_head; cur && nheld < 64; cur = g_knotes[cur - 1].kq_next) {
-      int j = cur - 1;
-      Knote& k = g_knotes[j];
-      if (k.enabled && k.kev.filter == EVFILT_WORKLOOP) {
-        k.enabled = false;
-        held[nheld++] = j;
-      }
-    }
-  }
-  int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, data_buf, true);
-  for (int j = 0; j < nheld; ++j) g_knotes[held[j]].enabled = true;
+
+
+  const bool skip_wl = q.owner && q.owner != thread;
+  int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, data_buf, true, -1, skip_wl);
   q.servicing = n > 0;
   q.servicer = n > 0 ? thread : 0;
   if (q.servicing) arm_wl_watchdog();
-  if (n == 0 && !q.requested && !q.owner && !wl_lock_owner(kq)) {
-    for (uint16_t cur = q.knote_head; cur; cur = g_knotes[cur - 1].kq_next) {
-      Knote& k = g_knotes[cur - 1];
-      if (k.enabled && k.active) {
-        q.requested = true;
-        threads::workloop_request(q.wl_id, q.wl_qos);
-        break;
-      }
-    }
+  if (n == 0 && q.active_head && !q.requested && !q.owner && !wl_lock_owner(kq)) {
+
+    q.requested = true;
+    threads::workloop_request(q.wl_id, q.wl_qos);
   }
   memcpy(reinterpret_cast<void*>(list), evs, static_cast<size_t>(n) * 72);
   memcpy(reinterpret_cast<void*>(list - 8), &id, 8);
@@ -1717,6 +2175,8 @@ void fd_duplicated(int from, int to) {
   }
 }
 
+
+
 static bool arm_waiting(int fd, bool connecting) {
   uint64_t serial = waiting_socket(fd);
   if (!serial) return false;
@@ -1772,6 +2232,8 @@ void fd_replaced(int fd) {
   KevHold h;
   forget_socket(fd);
   update_epoll(fd);
+
+
   for (int i = 0; i < g_knote_end; ++i) {
     auto& k = g_knotes[i];
     if (!k.used || k.edge_fd != fd) continue;
@@ -1782,16 +2244,36 @@ void fd_replaced(int fd) {
   }
 }
 
+
+
+FdReplacement::FdReplacement(int fd) : fd_(fd) {
+  if (fd < 0) return;
+  KevHold h;
+  g_replacing.push_back(fd);
+}
+
+FdReplacement::~FdReplacement() {
+  if (fd_ < 0) return;
+  KevHold h;
+  for (int& fd : g_replacing) {
+    if (fd != fd_) continue;
+    fd = g_replacing.back();
+    g_replacing.pop_back();
+    break;
+  }
+}
+
 int fd_closed(int fd) {
   if (fd < 0) return 0;
   if (fd < kEdgeFdMin && fd < kSockBits && !ever_tracked_fd(fd)) return 0;
   KevHold h;
+
+
   if (fd >= kEdgeFdMin) {
     for (int i = 0; i < g_knote_end; ++i) {
       auto& k = g_knotes[i];
       if (!k.used || k.edge_fd != fd) continue;
-      if (int err = watch_edge(i)) return err;
-      epoll_ctl(g_epoll, EPOLL_CTL_DEL, fd, nullptr);
+      if (int err = watch_edge(i, fd)) return err;
       break;
     }
   }
@@ -1806,6 +2288,7 @@ int fd_closed(int fd) {
       k.enabled = false;
       k.active = false;
       k.dying = true;
+      active_list_remove(i);
       if (k.in_epoll) {
         k.in_epoll = false;
         update_epoll(fd);
@@ -1817,10 +2300,14 @@ int fd_closed(int fd) {
   return 0;
 }
 
-void reset_after_fork() {
-  new (&g_lock) Lock();
-  g_kev_wakes = nullptr;
-  g_busy_waiters = 0;
+void before_fork() { g_edge_lock.lock(); }
+
+void after_fork(bool child) {
+  if (child) new (&g_edge_lock) Lock();
+  else g_edge_lock.unlock();
+}
+
+static void reset_queues(bool exec) {
   for (auto& w : g_sock_connecting)
     if (w) w = 0;
 
@@ -1833,45 +2320,97 @@ void reset_after_fork() {
     if (w.load(std::memory_order_relaxed)) w.store(0, std::memory_order_relaxed);
 
 
-  for (int i = 0; i < g_knote_end; ++i) {
-    if (g_knotes[i].used) {
-      if (g_knotes[i].edge_fd >= 0) close(g_knotes[i].edge_fd);
-      g_knotes[i] = {};
+
+
+  if (exec) {
+    for (int i = 0; i < g_knote_end; ++i) {
+      auto& k = g_knotes[i];
+      if (!k.used) continue;
+      if (k.exit_watch) proc::unwatch_exit(k.exit_watch);
+      if (k.pw_listed && k.kev.filter == EVFILT_PROC) proc::unwatch_proc(static_cast<int32_t>(k.kev.ident));
+      if (k.in_epoll) epoll_ctl(g_epoll, EPOLL_CTL_DEL, static_cast<int>(k.kev.ident), nullptr);
+      if (k.edge_fd >= 0) unwatch_edge(k);
     }
-    if (g_wl_waiters[i]) g_wl_waiters[i] = 0;
   }
-  g_knote_end = 0;
-  g_free_knote_hint = 0;
-  for (auto entry : g_queue_fds) close(entry.fd);
-  g_queue_fds.clear();
-  for (int i = 0; i < g_kq_end; ++i) {
-    Kq& q = g_kqs[i];
-    if (!q.used) continue;
-    q.used = false;
-    q.workq = false;
-    q.fd = -1;
-    q.knote_head = 0;
-    q.active_refs = 0;
-    q.waiters.store(0, std::memory_order_relaxed);
-    q.wl_id = 0;
-    q.servicing = false;
-    q.servicer = 0;
-    q.requested = false;
-    q.wl_qos = 0;
-    q.owner = 0;
-    q.held = false;
-  }
-  if (g_kq_end > 0) {
-    for (auto& v : g_wl_hash)
-      if (v) v = 0;
+  for (int i = 0; i < g_edge_fd_count; ++i) close(g_edge_fds[i]);
+  g_edge_fd_count = 0;
+  g_pw_head = g_pw_tail = 0;
+  g_pw_signals = 0;
+  const pid_t pid = getpid();
+  const bool forked = (pid != g_tables_pid);
+  g_tables_pid = pid;
+  if (forked && g_tables_wipe_on_fork) {
+
+
+    g_knote_end = 0;
+    g_free_knote_hint = 0;
     g_wl_tombstones = 0;
     g_kq_end = 0;
+  } else {
+    const size_t bytes = (sizeof(Tables) + 4095u) & ~size_t{4095};
+    if (madvise(g_t, bytes, MADV_DONTNEED) == 0) {
+      g_knote_end = 0;
+      g_free_knote_hint = 0;
+      g_wl_tombstones = 0;
+      g_kq_end = 0;
+    } else {
+
+      for (int i = 0; i < g_knote_end; ++i) {
+        if (g_knotes[i].used) g_knotes[i] = {};
+        if (g_wl_waiters[i]) g_wl_waiters[i] = 0;
+      }
+      g_knote_end = 0;
+      g_free_knote_hint = 0;
+      for (int i = 0; i < g_kq_end; ++i) {
+        Kq& q = g_kqs[i];
+        if (!q.used) continue;
+        q.used = false;
+        q.workq = false;
+        q.fd = -1;
+        q.knote_head = 0;
+        q.active_head = 0;
+        q.active_refs = 0;
+        q.waiters.store(0, std::memory_order_relaxed);
+        q.wl_id = 0;
+        q.servicing = false;
+        q.servicer = 0;
+        q.requested = false;
+        q.wl_qos = 0;
+        q.owner = 0;
+        q.held = false;
+      }
+      if (g_kq_end > 0) {
+        for (auto& v : g_wl_hash)
+          if (v) v = 0;
+        g_wl_tombstones = 0;
+        g_kq_end = 0;
+      }
+    }
   }
+  for (auto entry : g_queue_fds) close(entry.fd);
+  g_queue_fds.clear();
+  g_replacing.clear();
   g_workq_kq = -1;
+  g_wl_watch_armed = false;
+}
+
+void reset_after_fork() {
+  new (&g_lock) Lock();
+  new (&g_edge_lock) Lock();
+  g_kev_wakes = nullptr;
+  g_busy_waiters = 0;
+  reset_queues(false);
   if (g_epoll >= 0) close(g_epoll);
   g_epoll = -1;
   g_threads_started = false;
-  g_wl_watch_armed = false;
+}
+
+void reset_after_exec() {
+
+
+  KevHold hold;
+  reset_queues(true);
+  kick_timers();
 }
 
 void wake_timers() { kick_timers(); }
@@ -1912,6 +2451,7 @@ trap::Sys kqueue_create() {
       g_kqs[i].fd = fd;
       g_queue_fds.push_back({fd, i});
       g_kqs[i].knote_head = 0;
+      g_kqs[i].active_head = 0;
       g_kqs[i].active_refs = 0;
       g_kqs[i].waiters.store(0, std::memory_order_relaxed);
       if (i >= g_kq_end) g_kq_end = i + 1;
@@ -1941,6 +2481,7 @@ bool is_internal_fd(int fd) {
 
 
 trap::Sys workloop_ctl(const uint64_t* a) {
+
   if (a[3] < 16 || !a[2]) return trap::Sys::fail(d::EINVAL_);
   uint64_t id;
   memcpy(&id, reinterpret_cast<void*>(a[2] + 8), 8);
@@ -1952,6 +2493,7 @@ trap::Sys workloop_ctl(const uint64_t* a) {
       else g_kqs[q].held = true;
       return trap::Sys::ok(0);
     case 2:
+
       if (int q = find_workloop(id, false); q < 0) return trap::Sys::fail(d::ENOENT_);
       else g_kqs[q].held = false;
       return trap::Sys::ok(0);
@@ -1960,13 +2502,14 @@ trap::Sys workloop_ctl(const uint64_t* a) {
   }
 }
 
-trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
+trap::Sys kevent(trap::Ctx&, int which, const uint64_t* a) {
   uint32_t flags = which == 369 ? static_cast<uint32_t>(a[5]) : which == 374 ? static_cast<uint32_t>(a[7]) : 0;
   uint64_t timeout_ptr = which == 363 ? a[5] : which == 369 ? a[6] : 0;
   int nchanges = static_cast<int>(a[2]), nevents = static_cast<int>(a[4]);
   if (which == 375) flags = static_cast<uint32_t>(a[7]);
   if (which == 375) {
-    int out = 0, first_err = 0;
+
+    int out = 0;
     KevHold h;
     int wkq = find_workloop(a[0], true);
     if (wkq < 0) return trap::Sys::fail(d::ENOMEM_);
@@ -1974,6 +2517,7 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
       Kev ch = load(a[1] + static_cast<uint64_t>(i) * 72, 374);
       int err = ch.filter == EVFILT_WORKLOOP ? apply_workloop(wkq, ch) : apply(wkq, ch);
       if (err) {
+
         if (out < nevents) {
           Kev e = ch;
           e.flags |= EV_ERROR;
@@ -1982,19 +2526,16 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
             memcpy(&e.ext[3], reinterpret_cast<void*>(ch.ext[1]), 8);
           store(a[3] + static_cast<uint64_t>(out) * 72, 374, e);
           ++out;
-        } else if (!first_err) {
-          first_err = err;
+        } else {
+          return trap::Sys::fail(err);
         }
       }
-    }
-    if (first_err && !out) {
-      ILOG(kMissing, "kevent_id %#llx flags %#x: errno %d", (unsigned long long)a[0], flags, first_err);
-      return trap::Sys::fail(first_err);
     }
     return trap::Sys::ok(static_cast<uint64_t>(out));
   }
   int kq;
   int out = 0;
+  int change_error = 0;
   bool closed = false;
   bool is_workq = false;
   bool done_now = false;
@@ -2015,11 +2556,17 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
       int err = apply(kq, ch);
       if ((err || (ch.flags & EV_RECEIPT)) && out < nevents) {
         Kev e = ch;
-        e.flags = EV_ERROR;
+        e.flags |= EV_ERROR;
         e.data = err;
         store(a[3] + static_cast<uint64_t>(out) * stride(which), which, e);
         ++out;
       } else if (err) {
+
+
+        if (nevents == 0) {
+          change_error = err;
+          break;
+        }
         ILOG(kMissing, "kevent change ident %llu filter %d: errno %d", (unsigned long long)ch.ident, ch.filter, err);
       }
     }
@@ -2031,9 +2578,11 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
     }
   }
   if (done_now) {
+    if (change_error) return trap::Sys::fail(change_error);
     if (closed && !out) return trap::Sys::fail(d::EBADF_);
     return trap::Sys::ok(static_cast<uint64_t>(out));
   }
+
 
   int64_t timeout_ns = -1;
   if (flags & KEVENT_FLAG_IMMEDIATE) timeout_ns = 0;
@@ -2068,12 +2617,16 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
         is_closed = true;
       } else {
         int max = nevents < 64 ? nevents : 64;
+
+
+
+
+        seq = g_kqs[kq].seq.load(std::memory_order_relaxed);
         n = collect(kq, evs, max, data_top ? &data_top : nullptr, data_bottom, flags & KEVENT_FLAG_STACK_DATA);
         if (n == 0) {
           if (g_kqs[kq].fd == -2) {
             is_closed = true;
           } else if (timeout_ns != 0) {
-            seq = g_kqs[kq].seq.load(std::memory_order_relaxed);
             g_kqs[kq].waiters.fetch_add(1, std::memory_order_relaxed);
             will_wait = true;
           }
@@ -2109,20 +2662,34 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
       rel = {static_cast<time_t>(left / 1000000000), static_cast<long>(left % 1000000000)};
       tp = &rel;
     }
-    futex_call(&g_kqs[kq].seq, FUTEX_WAIT_PRIVATE, static_cast<int>(seq), tp);
+    {
+      threads::BlockingGuard bg;
+      futex_call(&g_kqs[kq].seq, FUTEX_WAIT_PRIVATE, static_cast<int>(seq), tp);
+    }
     g_kqs[kq].waiters.fetch_sub(1, std::memory_order_release);
+
+    if (thread_ending()) {
+      KevHold h;
+      --g_kqs[kq].active_refs;
+      try_reclaim_closed_kq(kq);
+      return trap::Sys::fail(d::EINTR_);
+    }
   }
 }
 
 static bool workq_pending_locked(bool manager) {
   if (g_workq_kq < 0) return false;
-  for (uint16_t cur = g_kqs[g_workq_kq].knote_head; cur; cur = g_knotes[cur - 1].kq_next) {
+  uint16_t head = g_kqs[g_workq_kq].active_head;
+  if (!head) return false;
+  uint16_t cur = head;
+  do {
     Knote& k = g_knotes[cur - 1];
 
 
     if (k.enabled && k.active && !k.busy && is_manager(k.kev.qos) == manager)
       return true;
-  }
+    cur = k.active_next;
+  } while (cur != head);
   return false;
 }
 
@@ -2162,6 +2729,7 @@ bool workq_pending(bool manager) {
   return workq_pending_locked(manager);
 }
 
+
 static void dump_state() {
   for (int q = 0; q < g_kq_end; ++q) {
     const Kq& k = g_kqs[q];
@@ -2177,6 +2745,10 @@ static void dump_state() {
     }
   }
 }
+
+
+
+
 
 void dump_recent() {
   dump_state();

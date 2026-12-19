@@ -1,5 +1,13 @@
 
 
+
+
+
+
+
+
+
+
 #include <arpa/inet.h>
 #include <poll.h>
 #include <pthread.h>
@@ -74,6 +82,12 @@ bool net_en0_ipv4(uint32_t* addr, uint32_t* mask) {
   if (addr) *addr = a;
   if (mask) *mask = m;
   return a != 0;
+}
+
+bool copy_in(void* dst, uint64_t src, size_t n) {
+  if (!vm::range_in_guest(src, n)) return false;
+  memcpy(dst, reinterpret_cast<const void*>(src), n);
+  return true;
 }
 }
 
@@ -169,6 +183,20 @@ trap::Sys a80211_set(uint32_t type, void* buf, uint32_t len) {
   req->req_len = len;
   req->req_data = buf ? reinterpret_cast<uint64_t>(gbuf) : 0;
   if (buf && len) memcpy(gbuf, buf, len);
+  trap::Sys res{};
+  bool handled = wifi::handle_ioctl(0, kSiocSA80211, reinterpret_cast<uint64_t>(req), &res);
+  check(handled, "SIOCSA80211 handled");
+  return res;
+}
+
+
+trap::Sys a80211_set_at(uint32_t type, uint64_t data, uint32_t len) {
+  auto* req = reinterpret_cast<A80211Req*>(g_guest_mem);
+  memset(req, 0, sizeof *req);
+  memcpy(req->ifname, "en0", 4);
+  req->req_type = type;
+  req->req_len = len;
+  req->req_data = data;
   trap::Sys res{};
   bool handled = wifi::handle_ioctl(0, kSiocSA80211, reinterpret_cast<uint64_t>(req), &res);
   check(handled, "SIOCSA80211 handled");
@@ -283,6 +311,7 @@ void test_socket_and_security() {
   check(send_framed_report(pair[1], wpa2), "send WPA2 report over socket");
   check(wifi::wait_for_report(), "wait_for_report woke up");
 
+
   wifi::Report bad = wpa2;
   bad.security = 99;
   bad.rssi = -99;
@@ -294,6 +323,7 @@ void test_socket_and_security() {
   wifi::current(&cur);
   check(cur.rssi == -42 && cur.security == wifi::kSecWpa2Psk,
         "invalid security report ignored");
+
 
   int32_t st_data[2] = {};
   int32_t st_val = 0;
@@ -315,6 +345,7 @@ void test_socket_and_security() {
             bounds[0] == 1 && bounds[1] == -100 && bounds[2] == -20 && bounds[3] == -80,
         "RSSI_BOUNDS returns {1, -100, -20, -80}");
 
+
   uint32_t auth[4] = {};
   check(!a80211_get(2, auth, sizeof auth).err && auth[1] == 1 && auth[2] == 8,
         "WPA2-PSK AUTH_TYPE upper is 8");
@@ -328,6 +359,7 @@ void test_socket_and_security() {
   check((cap & 0x0010) != 0 && has_ie(scan.data() + 0x8c, ie_len, 48, &akm) && akm == 2,
         "WPA2 scan sets Privacy bit and PSK RSN IE");
 
+
   wifi::report(make_report("CafeOpen", wifi::kSecOpen, 5240, htonl(0xc0a80132u)));
   memset(auth, 0, sizeof auth);
   check(!a80211_get(2, auth, sizeof auth).err && auth[1] == 1 && auth[2] == 0,
@@ -339,6 +371,7 @@ void test_socket_and_security() {
   memcpy(&ie_len, scan.data() + 0x8a, 2);
   check((cap & 0x0010) == 0 && !has_ie(scan.data() + 0x8c, ie_len, 48),
         "Open scan clears Privacy bit and omits RSN IE");
+
 
   wifi::report(make_report("UnknownNet", wifi::kSecUnknown, 5240, htonl(0xc0a80132u)));
   memset(auth, 0, sizeof auth);
@@ -352,6 +385,7 @@ void test_socket_and_security() {
   check((cap & 0x0010) == 0 && !has_ie(scan.data() + 0x8c, ie_len, 48),
         "Unknown security clears Privacy bit and omits RSN IE");
 
+
   wifi::report(make_report("HomeWPA3", wifi::kSecWpa3Sae, 5240, htonl(0xc0a80132u)));
   memset(auth, 0, sizeof auth);
   check(!a80211_get(2, auth, sizeof auth).err && auth[2] == 64,
@@ -364,6 +398,7 @@ void test_socket_and_security() {
   akm = 0;
   check((cap & 0x0010) != 0 && has_ie(scan.data() + 0x8c, ie_len, 48, &akm) && akm == 8,
         "WPA3 scan sets Privacy bit and SAE RSN IE");
+
 
   std::vector<uint8_t> scan_req(0x48 + 2 * sizeof(A80211Channel), 0);
   uint32_t ch_n = 2;
@@ -390,21 +425,133 @@ void test_events_and_handover() {
   int fd_dl = open_filtered_kev(1, 2);
   int fd_inet = open_filtered_kev(1, 1);
 
+
   KevMsg msg{};
   check(recv_kev(fd_80211, &msg) && msg.event_code == 4,
         "initial 802.11 LINK_CHANGED delivered on filter setup");
 
 
 
+
+  int scan_done = 0;
+  auto drain = [&](int* power_events, bool* down, bool* assoc_done) {
+    *power_events = 0;
+    *down = *assoc_done = false;
+    while (recv_kev(fd_80211, &msg, 100)) {
+      if (msg.event_code == 1) ++*power_events;
+      if (msg.event_code == 10) ++scan_done;
+      if (msg.event_code == 9) *assoc_done = true;
+      if (msg.event_code == 4) {
+        uint32_t d = 0;
+        memcpy(&d, msg.data + 16, 4);
+        if (d == 1) *down = true;
+      }
+    }
+  };
+  int guest_power = 0;
+  bool guest_down = false, guest_assoc = false;
   uint32_t power[6] = {1, 1, 1};
   check(!a80211_set(19, power, sizeof power).err, "POWER on acknowledged");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 0 && !guest_down, "POWER on while on makes no event");
+
   power[2] = 0;
   check(!a80211_set(19, power, sizeof power).err, "POWER off acknowledged");
-  check(!a80211_get(19, power, sizeof power).err && power[2] == 1,
-        "POWER still reports Android's state");
+  uint32_t seen[6] = {};
+  check(!a80211_get(19, seen, sizeof seen).err && seen[2] == 0, "POWER reads off after the guest's off");
+  check(!wifi::powered() && !wifi::associated(), "the guest sees no Wi-Fi after its off");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 1, "one POWER_CHANGED for the guest's off");
+  check(guest_down, "802.11 LINK_CHANGED down for the guest's off");
 
-  check(!a80211_set(10, nullptr, 0).err && recv_kev(fd_80211, &msg) && msg.event_code == 10,
-        "POWER writes do not echo POWER_CHANGED");
+  check(!recv_kev(fd_dl, &msg, 100), "no KEV_DL_LINK_OFF for the guest's off while en0 has an address");
+
+  check(!a80211_set(19, power, sizeof power).err, "POWER off again acknowledged");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 0 && !guest_down, "POWER off while off makes no event");
+
+
+  wifi::report(make_report("Elsewhere", wifi::kSecWpa2Psk, 2437, htonl(0xc0a80132u)));
+  check(!a80211_get(19, seen, sizeof seen).err && seen[2] == 0, "POWER stays off across Android's report");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 0 && !guest_assoc, "Android's report makes no 802.11 event while the guest is off");
+  check(a80211_set(10, nullptr, 0).err == darwin::ENXIO_, "no scan while the guest is off");
+
+  wifi::ScanEntry heard{};
+  heard.rssi = -50;
+  heard.frequency = 2437;
+  heard.security = wifi::kSecWpa2Psk;
+  heard.ssid_len = 9;
+  memcpy(heard.ssid, "Elsewhere", 9);
+  scan_done = 0;
+  wifi::report_scans(1, &heard, 1);
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(scan_done == 0, "Android's scan makes no SCAN_DONE while the guest is off");
+  wifi::report_scans(2, nullptr, 0);
+
+
+  uint32_t on_state[6] = {1, 1, 1};
+  check(a80211_set(19, on_state, 8).err == darwin::EINVAL_, "POWER with a short payload is EINVAL");
+  check(a80211_set_at(19, 0x1000, sizeof on_state).err == darwin::EFAULT_,
+        "POWER with a payload that is not the guest's is EFAULT");
+  check(!wifi::powered(), "and neither turned Wi-Fi on");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 0, "nor made an event");
+
+
+
+  const uint32_t reported_en0 = g_mock_en0_addr.load(std::memory_order_acquire);
+  const uint32_t unreported_en0 = htonl(0x0a000003u);
+  check(unreported_en0 != reported_en0, "the unreported address differs from the reported one");
+  g_mock_en0_addr.store(unreported_en0, std::memory_order_release);
+
+
+  power[2] = 1;
+  check(!a80211_set(19, power, sizeof power).err, "POWER on acknowledged after off");
+  check(!a80211_get(19, seen, sizeof seen).err && seen[2] == 1, "POWER reads on after the guest's on");
+  check(wifi::powered() && wifi::associated(), "the guest sees Android's Wi-Fi again");
+  wifi::Report back{};
+  wifi::current(&back);
+  check(back.ssid_len == 9 && !memcmp(back.ssid, "Elsewhere", 9),
+        "and the network Android reported while it was off");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 1 && guest_assoc && !guest_down,
+        "one POWER_CHANGED and an ASSOC_DONE for the guest's on");
+  check(recv_kev(fd_dl, &msg, 100) && msg.event_code == 13, "KEV_DL_LINK_ON for the guest's on");
+  check(!recv_kev(fd_inet, &msg, 100), "no address event for an address Android has not reported");
+  g_mock_en0_addr.store(reported_en0, std::memory_order_release);
+
+
+  power[2] = 0;
+  check(!a80211_set(19, power, sizeof power).err, "POWER off before Android's radio goes off");
+  wifi::Report radio_off = make_report("Elsewhere", wifi::kSecWpa2Psk, 2437, htonl(0xc0a80132u));
+  radio_off.powered = 0;
+  radio_off.associated = 0;
+  wifi::report(radio_off);
+  drain(&guest_power, &guest_down, &guest_assoc);
+  power[2] = 1;
+  check(!a80211_set(19, power, sizeof power).err, "POWER on with Android's radio off acknowledged");
+  check(!a80211_get(19, seen, sizeof seen).err && seen[2] == 0 && !wifi::powered(),
+        "POWER stays off while Android's radio is off");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 0, "and makes no POWER_CHANGED");
+  wifi::report(make_report("Elsewhere", wifi::kSecWpa2Psk, 2437, htonl(0xc0a80132u)));
+  check(wifi::powered(), "Android's radio coming back shows, the guest having asked for on");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 1, "with one POWER_CHANGED");
+  while (recv_kev(fd_dl, &msg, 100)) {
+  }
+
+
+  check(!a80211_set(19, nullptr, 0).err && !wifi::powered(), "POWER with no payload and req_val 0 is off");
+  check(!a80211_set(19, power, sizeof power).err && wifi::powered(), "and on again");
+  drain(&guest_power, &guest_down, &guest_assoc);
+  check(guest_power == 2, "a POWER_CHANGED for each of the two");
+  wifi::report(make_report("HomeWPA3", wifi::kSecWpa3Sae, 5240, htonl(0xc0a80132u)));
+  drain(&guest_power, &guest_down, &guest_assoc);
+  while (recv_kev(fd_dl, &msg, 100)) {
+  }
+  check(!recv_kev(fd_inet, &msg, 100), "the guest's POWER requests leave en0's address alone");
 
 
   const uint32_t old_eff = g_mock_en0_addr.load(std::memory_order_acquire);
@@ -431,6 +578,8 @@ void test_events_and_handover() {
   memcpy(&add_ip, add_msg.data + 24, 4);
   check(add_ip == vpn_eff, "KEV_INET_NEW_ADDR announces effective VPN IP, not raw Wi-Fi IP");
 
+
+
   const uint32_t cell_ip = htonl(0x0a6b0109u);
   g_mock_en0_addr.store(cell_ip, std::memory_order_release);
   wifi::Report wifi_off{};
@@ -453,6 +602,7 @@ void test_events_and_handover() {
   check(saw_80211_down, "802.11 LINK_CHANGED down emitted when Wi-Fi turns off");
   check(!recv_kev(fd_dl, &msg, 100),
         "no KEV_DL_LINK_OFF while cellular keeps en0 active");
+
 
   wifi::report(make_report("Rejoined", wifi::kSecWpa2Psk, 5240, htonl(0xc0a80132u)));
   power_events = 0;

@@ -1,7 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 
+
+#include <errno.h>
 #include <mach-o/dyld_images.h>
 #include <mach/mach.h>
 #include <mach/mig_errors.h>
@@ -9,7 +10,9 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -26,7 +29,7 @@ static int malformed_task_info(mach_port_t self, int payload_words, int complex)
                      (complex ? MACH_MSGH_BITS_COMPLEX : 0);
   msg.h.msgh_remote_port = self;
   msg.h.msgh_local_port = reply;
-  msg.h.msgh_id = 3405;  
+  msg.h.msgh_id = 3405;
   size_t ndr = sizeof msg.h + (complex ? sizeof(mach_msg_body_t) : 0);
   memcpy(msg.bytes + ndr, &NDR_record, sizeof NDR_record);
   uint32_t args[3] = {TASK_DYLD_INFO, TASK_DYLD_INFO_COUNT, 0};
@@ -41,6 +44,33 @@ static int malformed_task_info(mach_port_t self, int payload_words, int complex)
   return kr != KERN_SUCCESS || result != MIG_BAD_ARGUMENTS;
 }
 
+
+
+static int suspended_load_failure(const posix_spawnattr_t* attr) {
+  char path[] = "/tmp/taskdyld.XXXXXX";
+  int fd = mkstemp(path);
+  if (fd < 0) return 1;
+  int bad = write(fd, "invalid", 7) != 7 || fchmod(fd, 0700) != 0;
+  bad |= close(fd) != 0;
+  if (!bad) {
+    char* args[] = {path, NULL};
+    pid_t pid = 0;
+    int err = posix_spawn(&pid, path, NULL, attr, args, environ);
+    if (err == 0 && pid > 0) {
+      kill(pid, SIGKILL);
+      waitpid(pid, NULL, 0);
+    }
+    int status;
+    pid_t child = wait4(-1, &status, WNOHANG, NULL);
+    int wait_err = errno;
+    if (err != ENOEXEC || child != -1 || wait_err != ECHILD) {
+      printf("invalid suspended image: spawn=%d wait4=%d errno=%d\n", err, child, wait_err);
+      bad = 1;
+    }
+  }
+  return unlink(path) != 0 || bad;
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && argv[1][0] == 'c') return 0;
 
@@ -50,15 +80,15 @@ int main(int argc, char** argv) {
   bad |= malformed_task_info(self, 3, 0);
   bad |= malformed_task_info(self, 2, 1);
 
-  
+
   task_dyld_info_data_t info = {0};
   mach_msg_type_number_t cnt = 0;
   bad |= task_info(self, TASK_DYLD_INFO, (task_info_t)&info, &cnt) != KERN_INVALID_ARGUMENT;
   cnt = 3;
   bad |= task_info(self, TASK_DYLD_INFO, (task_info_t)&info, &cnt) != KERN_INVALID_ARGUMENT;
 
-  
-  
+
+
   mach_port_t tname = MACH_PORT_NULL;
   if (task_name_for_pid(self, getpid(), &tname) != KERN_SUCCESS || tname == MACH_PORT_NULL) {
     bad = 1;
@@ -76,13 +106,13 @@ int main(int argc, char** argv) {
     bad |= mach_port_deallocate(self, tname) != KERN_SUCCESS;
   }
 
-  
+
   uint32_t legacy[4] = {0};
   cnt = 4;
   bad |= task_info(self, TASK_DYLD_INFO, (task_info_t)legacy, &cnt) != KERN_SUCCESS;
   bad |= cnt != 4;
 
-  
+
   cnt = TASK_DYLD_INFO_COUNT;
   if (task_info(self, TASK_DYLD_INFO, (task_info_t)&info, &cnt) != KERN_SUCCESS ||
       cnt != TASK_DYLD_INFO_COUNT || info.all_image_info_addr == 0 ||
@@ -97,13 +127,13 @@ int main(int argc, char** argv) {
   __builtin_memcpy(&legacy_size, legacy + 2, 8);
   bad |= legacy_addr != info.all_image_info_addr || legacy_size != info.all_image_info_size;
 
-  
+
   uint32_t wide[6] = {0};
   cnt = 6;
   bad |= task_info(self, TASK_DYLD_INFO, (task_info_t)wide, &cnt) != KERN_SUCCESS;
   bad |= cnt != TASK_DYLD_INFO_COUNT;
 
-  
+
   vm_offset_t data = 0;
   mach_msg_type_number_t data_cnt = 0;
   kern_return_t kr = mach_vm_read(self, info.all_image_info_addr, sizeof(uint32_t) * 2, &data, &data_cnt);
@@ -115,7 +145,7 @@ int main(int argc, char** argv) {
     mach_vm_deallocate(self, data, data_cnt);
   }
 
-  
+
   pid_t child = fork();
   if (child < 0) {
     bad = 1;
@@ -133,8 +163,7 @@ int main(int argc, char** argv) {
     if (waitpid(child, &st, 0) != child || !WIFEXITED(st) || WEXITSTATUS(st) != 0) bad = 1;
   }
 
-  
-  
+
   if (argc > 0 && argv[0]) {
     posix_spawnattr_t attr;
     if (posix_spawnattr_init(&attr) == 0) {
@@ -146,17 +175,11 @@ int main(int argc, char** argv) {
         if (task_for_pid(self, spid, &ctask) == KERN_SUCCESS) {
           task_dyld_info_data_t sinfo = {0};
           mach_msg_type_number_t scnt = TASK_DYLD_INFO_COUNT;
-          for (int i = 0; i < 500; ++i) {
-            scnt = TASK_DYLD_INFO_COUNT;
-            kr = task_info(ctask, TASK_DYLD_INFO, (task_info_t)&sinfo, &scnt);
-            if (kr != KERN_SUCCESS || sinfo.all_image_info_addr) break;
-            usleep(10000);
-          }
-          bad |= kr != KERN_SUCCESS;
+          bad |= task_info(ctask, TASK_DYLD_INFO, (task_info_t)&sinfo, &scnt) != KERN_SUCCESS;
           bad |= scnt != TASK_DYLD_INFO_COUNT || sinfo.all_image_info_addr == 0 ||
                  sinfo.all_image_info_size == 0 ||
                  sinfo.all_image_info_format != TASK_DYLD_ALL_IMAGE_INFO_64;
-          
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
           int err = syscall(539, self, spid, &read_port);
@@ -189,6 +212,7 @@ int main(int argc, char** argv) {
       } else {
         bad = 1;
       }
+      bad |= suspended_load_failure(&attr);
       posix_spawnattr_destroy(&attr);
     } else {
       bad = 1;

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
+
 #include <CoreFoundation/CFNumber.h>
 #include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
@@ -16,6 +17,7 @@ int main(int argc, char** argv) {
   io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching("IOMobileFramebufferShim"));
   void* screen = NULL;
   if (!svc || open_panel(svc, mach_task_self(), 0, &screen) || !screen) return 3;
+
   CFTypeRef refresh = IORegistryEntryCreateCFProperty(svc, CFSTR("IOMFBDisplayRefresh"), NULL, 0);
   IOObjectRelease(svc);
   if (!refresh || CFGetTypeID(refresh) != CFDictionaryGetTypeID()) return 5;

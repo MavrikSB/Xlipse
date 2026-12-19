@@ -1,4 +1,53 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
@@ -22,16 +71,38 @@ int main(int argc, char** argv) {
     const BOOL heaped = argc > 6 && atoi(argv[6]);
     const BOOL three = argc > 7 && atoi(argv[7]);
     const BOOL over_surface = argc > 8 && atoi(argv[8]);
+
+
     const BOOL short_pass = argc > 9 && atoi(argv[9]);
+
+
     const BOOL overlap = argc > 10 && atoi(argv[10]);
+
+
     const BOOL plain = argc > 11 && atoi(argv[11]);
+
+
     const BOOL mixed = argc > 12 && atoi(argv[12]);
+
+
+
+
     const BOOL noseed = argc > 13 && atoi(argv[13]);
+
+
+
     const BOOL blended = argc > 14 && atoi(argv[14]);
+
+
     const BOOL read0 = three && argc > 15 && atoi(argv[15]);
+
     const int tiles = read0 && argc > 16 ? atoi(argv[16]) : 0;
+
     const int draws_each = three && argc > 17 ? atoi(argv[17]) : 0;
     const BOOL rounded = argc > 18 && atoi(argv[18]);
+    const BOOL small = argc > 19 && atoi(argv[19]);
+    if (small && (!noseed || !read0 || cells <= 0 || width / cells < 8 || height / cells < 8))
+      return fail("SMALL requires NOSEED, READ0 and cells at least 8x8", nil);
     if (rounded && (three || overlap || blended)) return fail("ROUNDED takes one attachment, no overlap or blend", nil);
     const BOOL half = format == MTLPixelFormatRGBA16Float;
     if (!half && format != MTLPixelFormatBGRA8Unorm) return fail("formats 115 and 80 only", nil);
@@ -56,6 +127,8 @@ int main(int argc, char** argv) {
         d.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
         if (!short_pass) d.colorAttachments[2].pixelFormat = MTLPixelFormatR32Float;
       }
+
+
       const BOOL reading = [fragment hasPrefix:@"fetch"] || [fragment hasPrefix:@"carry"];
       for (int i = 0; blended && reading && i < (three ? 2 : 1); ++i) {
         d.colorAttachments[i].blendingEnabled = YES;
@@ -75,6 +148,7 @@ int main(int argc, char** argv) {
     id<MTLRenderPipelineState> fetch =
         pipeline(three ? (short_pass ? @"carry_three_short" : read0 ? @"carry_three_read0" : @"carry_three")
                        : rounded ? @"fetch_rounded" : @"fetch_fragment");
+
     id<MTLRenderPipelineState> only0 = mixed ? pipeline(@"tri_fragment_buffer") : nil;
     if (!fill || !fetch || (mixed && !only0)) return 1;
 
@@ -107,6 +181,7 @@ int main(int argc, char** argv) {
     td.storageMode = MTLStorageModeShared;
     id<MTLTexture> copy = [device newTextureWithDescriptor:td];
     if (!target || !copy) return fail("no texture", nil);
+
     id<MTLTexture> scratch[2] = {nil, nil};
     if (three) {
       const MTLPixelFormat formats[2] = {MTLPixelFormatRGBA16Float, MTLPixelFormatR32Float};
@@ -141,11 +216,14 @@ int main(int argc, char** argv) {
            plain ? ", private scratch" : "", mixed ? ", mixed with colour-0 draws" : "",
            noseed ? ", nothing written first" : "", blended ? ", the reading draws blend" : "",
            read0 ? (tiles ? ", colour 0 read and loaded, in small tiles" : ", colour 0 read and loaded") : "");
+    if (small) puts("metalfetch: small scissor");
     int bad_total = 0;
     for (int round = 0; round < rounds; ++round) {
       id<MTLCommandBuffer> cb = [queue commandBuffer];
       MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
       rp.colorAttachments[0].texture = target;
+
+
       rp.colorAttachments[0].loadAction = read0 && round > 0 ? MTLLoadActionLoad : MTLLoadActionClear;
       rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
       rp.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -161,8 +239,10 @@ int main(int argc, char** argv) {
         [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
       }
       const NSUInteger cw = width / cells, ch = height / cells;
+      const NSUInteger sw = small ? cw / 8 : cw - cw / 4, sh = small ? ch / 8 : ch - ch / 4;
       for (int i = 0; i < cells * cells; ++i) {
-        MTLScissorRect r = {(i % cells) * cw + cw / 8, (i / cells) * ch + ch / 8, cw - cw / 4, ch - ch / 4};
+
+        MTLScissorRect r = {(i % cells) * cw + cw / 8, (i / cells) * ch + ch / 8, sw, sh};
         [re setScissorRect:r];
         if (three) {
           for (int d = 0; d < (draws_each ? draws_each : 1 + i % 3); ++d) {
@@ -208,9 +288,10 @@ int main(int argc, char** argv) {
           const NSUInteger cx = x / cw, cy = y / ch;
           if (cx >= (NSUInteger)cells || cy >= (NSUInteger)cells) continue;
           const NSUInteger ix = x - cx * cw, iy = y - cy * ch;
-          const BOOL inside = ix >= cw / 8 && ix < cw / 8 + cw - cw / 4 && iy >= ch / 8 && iy < ch / 8 + ch - ch / 4;
+          const BOOL inside = ix >= cw / 8 && ix < cw / 8 + sw && iy >= ch / 8 && iy < ch / 8 + sh;
           const int i = (int)(cy * cells + cx);
           const int draws = draws_each ? draws_each : 1 + i % 3;
+
           const float red = overlap ? 0.75f : 0.5f;
           float want[4] = {inside ? red : 0, inside ? colour[i * 4 + 1] : 0, inside ? colour[i * 4 + 2] : 0, 1};
           if (rounded && inside) {
@@ -228,6 +309,8 @@ int main(int argc, char** argv) {
             want[0] = inside ? draws * 0.125f : 0;
             want[1] = 0;
             want[2] = short_pass ? -1 : inside ? draws * 0.25f : 0;
+
+
             if (mixed) want[0] = inside ? draws * 0.125f : 0;
             if (read0) {
               const float steps = draws * (tiles ? tiles : overlap ? 2 : 1);
@@ -250,6 +333,7 @@ int main(int argc, char** argv) {
             got[0] = p[2] / 255.0f, got[1] = p[1] / 255.0f, got[2] = p[0] / 255.0f, got[3] = p[3] / 255.0f;
           }
           BOOL wrong = NO;
+
           for (int c = 0; c < 4; ++c)
             wrong |= want[c] >= 0 && !(got[c] > want[c] - 0.01f && got[c] < want[c] + 0.01f);
           if (!wrong) continue;

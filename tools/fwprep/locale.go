@@ -14,6 +14,7 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
+
 const localeStamp = "private/var/idroid/locale.json"
 
 type localeSettings struct {
@@ -24,6 +25,7 @@ type localeSettings struct {
 	TextSize     string `json:"textsize,omitempty"`
 	ReduceMotion string `json:"reducemotion,omitempty"`
 	BoldText     string `json:"boldtext,omitempty"`
+	ReduceTransparency string `json:"reducetransparency,omitempty"`
 	Keyboards []string `json:"keyboards,omitempty"`
 }
 
@@ -59,7 +61,10 @@ func (s localeSettings) valid() error {
 	if s.TextSize != "" && !textSizes[s.TextSize] {
 		return fmt.Errorf("text size %q", s.TextSize)
 	}
-	for _, v := range []string{s.Hour24, s.Dark, s.ReduceMotion, s.BoldText} {
+	if s.Dark == "auto" {
+		s.Dark = ""
+	}
+	for _, v := range []string{s.Hour24, s.Dark, s.ReduceMotion, s.BoldText, s.ReduceTransparency} {
 		if v != "" && v != "yes" && v != "no" {
 			return fmt.Errorf("%q is not yes or no", v)
 		}
@@ -135,13 +140,29 @@ func applyLocale(root string, want localeSettings) error {
 		}
 	}
 	if want.Dark != "" && want.Dark != last.Dark {
-		mode := 1
-		if want.Dark == "yes" {
+		stylePath := filepath.Join(prefs, "com.apple.uikitservices.userInterfaceStyleMode.plist")
+		var mode any
+		switch want.Dark {
+		case "no":
+			mode = 1
+		case "yes":
 			mode = 2
+		default:
+			style := map[string]any{}
+			if raw, err := os.ReadFile(stylePath); err == nil {
+				plist.Unmarshal(raw, &style)
+			}
+			if m, ok := style["UserInterfaceStyleMode"].(uint64); !ok || m == 1 || m == 2 {
+				mode = uint64(100)
+				if m, ok := style["MostRecentAutomaticMode"].(uint64); ok {
+					mode = m
+				}
+			}
 		}
-		if err := mergePlist(filepath.Join(prefs, "com.apple.uikitservices.userInterfaceStyleMode.plist"),
-			map[string]any{"UserInterfaceStyleMode": mode}); err != nil {
-			return err
+		if mode != nil {
+			if err := mergePlist(stylePath, map[string]any{"UserInterfaceStyleMode": mode}); err != nil {
+				return err
+			}
 		}
 	}
 	if want.TextSize != "" && want.TextSize != last.TextSize {
@@ -156,6 +177,10 @@ func applyLocale(root string, want localeSettings) error {
 	}
 	if want.BoldText != "" && want.BoldText != last.BoldText {
 		ax["EnhancedTextLegibilityEnabled"] = want.BoldText == "yes"
+	}
+	if want.ReduceTransparency != "" && want.ReduceTransparency != last.ReduceTransparency &&
+		(want.ReduceTransparency == "yes" || last.ReduceTransparency == "yes") {
+		ax["EnhancedBackgroundContrastEnabled"] = want.ReduceTransparency == "yes"
 	}
 	if len(ax) > 0 {
 		if err := mergePlist(filepath.Join(prefs, "com.apple.Accessibility.plist"), ax); err != nil {
@@ -201,10 +226,11 @@ func localeCmd(args []string) error {
 	fl.StringVar(&s.Locale, "locale", "", "ICU locale, e.g. en_US")
 	langs := fl.String("languages", "", "BCP 47 languages, most wanted first, comma-separated")
 	fl.StringVar(&s.Hour24, "hour24", "", "yes or no: the clock's format; empty: leave it")
-	fl.StringVar(&s.Dark, "dark", "", "yes or no: dark appearance; empty: leave it")
+	fl.StringVar(&s.Dark, "dark", "", "yes, no or auto: dark appearance, or iOS's Automatic; empty: leave it")
 	fl.StringVar(&s.TextSize, "textsize", "", "UIContentSizeCategory name, e.g. UICTContentSizeCategoryXL; empty: leave it")
 	fl.StringVar(&s.ReduceMotion, "reducemotion", "", "yes or no: Reduce Motion; empty: leave it")
 	fl.StringVar(&s.BoldText, "boldtext", "", "yes or no: Bold Text; empty: leave it")
+	fl.StringVar(&s.ReduceTransparency, "reducetransparency", "", "yes or no: Reduce Transparency; empty: leave it")
 	kbs := fl.String("keyboards", "", "input modes to add to iOS's keyboards, e.g. en_US,de_DE")
 	fl.Parse(args)
 	if *root == "" || fl.NArg() != 0 {
@@ -241,6 +267,9 @@ func stampAfter(last, want localeSettings) localeSettings {
 	}
 	if want.BoldText != "" {
 		next.BoldText = want.BoldText
+	}
+	if want.ReduceTransparency != "" {
+		next.ReduceTransparency = want.ReduceTransparency
 	}
 	if len(want.Keyboards) > 0 {
 		next.Keyboards = want.Keyboards

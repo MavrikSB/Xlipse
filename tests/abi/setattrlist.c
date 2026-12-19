@@ -1,4 +1,11 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
+
+
+
+
+
+
+
 
 #include <errno.h>
 #include <fcntl.h>
@@ -7,15 +14,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/attr.h>
+#include <sys/clonefile.h>
 #include <sys/event.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "abi.h"
 
 static int g_dir = -1;
+
 
 static void set_at(const char* key, const char* name, attrgroup_t common, void* buf, size_t size, uint32_t options) {
   struct attrlist al = {0};
@@ -25,6 +35,7 @@ static void set_at(const char* key, const char* name, attrgroup_t common, void* 
   int r = setattrlistat(g_dir, name, &al, buf, size, options);
   REC(key, "r=%d errno=%d", r, r ? errno : 0);
 }
+
 
 static void set_list(const char* key, struct attrlist* al, void* buf, size_t size) {
   errno = 0;
@@ -41,6 +52,39 @@ static void times(const char* key, const char* name, int flag) {
   REC(key, "access %lld.%09ld modification %lld.%09ld", (long long)st.st_atimespec.tv_sec, st.st_atimespec.tv_nsec,
       (long long)st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec);
 }
+
+
+static void creation(const char* key) {
+  struct stat st;
+  struct attrlist al = {0};
+  al.bitmapcount = ATTR_BIT_MAP_COUNT;
+  al.commonattr = ATTR_CMN_CRTIME;
+  struct {
+    uint32_t len;
+    struct timespec t;
+  } __attribute__((packed)) out;
+  if (fstatat(g_dir, "file", &st, 0) != 0 || getattrlistat(g_dir, "file", &al, &out, sizeof out, 0) != 0) {
+    REC(key, "errno=%d", errno);
+    return;
+  }
+  REC(key, "stat %lld.%09ld getattrlist %lld.%09ld", (long long)st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec,
+      (long long)out.t.tv_sec, out.t.tv_nsec);
+}
+
+
+static void birth(const char* key, const char* name, int flag) {
+  struct stat st;
+  if (fstatat(g_dir, name, &st, flag) != 0) REC(key, "errno=%d", errno);
+  else REC(key, "creation %lld.%09ld", (long long)st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec);
+}
+
+
+static void lock_seen(void) {
+  int f = openat(g_dir, "locked", O_RDWR);
+  struct flock l = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+  _exit(f >= 0 && fcntl(f, F_GETLK, &l) == 0 && l.l_type == F_WRLCK ? 0 : 1);
+}
+
 
 static void link_time(const char* key) {
   struct stat st;
@@ -65,6 +109,7 @@ int main(void) {
     return 1;
   close(openat(g_dir, "sub/inner", O_CREAT | O_RDWR, 0644));
 
+
   struct timespec two[2] = {{1700000100, 123456789}, {1700000200, 987654321}};
   errno = 0;
   int r = utimensat(g_dir, "file", two, 0);
@@ -84,6 +129,7 @@ int main(void) {
   set_at("the modification time, with bytes after it", "file", ATTR_CMN_MODTIME, pair, sizeof pair, 0);
   times("after the one with bytes after it", "file", 0);
 
+
   struct {
     struct timespec creation, modification, access;
     uint8_t finder[32];
@@ -93,12 +139,14 @@ int main(void) {
          ATTR_CMN_CRTIME | ATTR_CMN_MODTIME | ATTR_CMN_ACCTIME | ATTR_CMN_FNDRINFO | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS,
          &many, sizeof many, 0);
   times("times after the six", "file", 0);
+  creation("creation after the six");
   mode_flags("mode and flags after the six");
   uint32_t word = S_IFREG | 0600;
   set_at("a mode with the type's bits", "file", ATTR_CMN_ACCESSMASK, &word, 4, 0);
   word = 0;
   set_at("no flags", "file", ATTR_CMN_FLAGS, &word, 4, 0);
   mode_flags("mode and flags after that");
+
 
   struct attrlist al = {0};
   al.bitmapcount = ATTR_BIT_MAP_COUNT;
@@ -117,6 +165,7 @@ int main(void) {
   r = fsetattrlist(closed, &al, &one, sizeof one, 0);
   REC("fsetattrlist of a closed descriptor", "r=%d errno=%d", r, r ? errno : 0);
 
+
   struct timespec link_times[2] = {{1700000700, 0}, {1700000800, 0}};
   r = utimensat(g_dir, "link", link_times, AT_SYMLINK_NOFOLLOW);
   REC("utimensat of a link", "r=%d errno=%d", r, r ? errno : 0);
@@ -126,6 +175,8 @@ int main(void) {
   set_at("the modification time through a link", "link", ATTR_CMN_MODTIME, &one, sizeof one, 0);
   times("the file after that", "file", 0);
   link_time("the link after that");
+
+
 
   set_at("a missing file", "missing", ATTR_CMN_MODTIME, &one, sizeof one, 0);
   set_at("a missing file, nothing to set", "missing", 0, NULL, 0, 0);
@@ -151,6 +202,7 @@ int main(void) {
   al.forkattr = ATTR_FORK_TOTALSIZE;
   set_list("an attribute of a fork", &al, &many, sizeof many);
   times("after all that was refused", "file", 0);
+
 
   size_t page = (size_t)getpagesize();
   char* mem = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
@@ -193,6 +245,7 @@ int main(void) {
   set_at("a buffer of 8193 bytes", "file", ATTR_CMN_MODTIME, large, 8193, 0);
   set_at("a buffer of 8193 bytes, nothing to set", "file", 0, large, 8193, 0);
 
+
   utimensat(g_dir, "file", two, 0);
   struct timespec odd = {1700001000, 1000000000};
   set_at("a second of nanoseconds", "file", ATTR_CMN_MODTIME, &odd, sizeof odd, 0);
@@ -203,12 +256,15 @@ int main(void) {
   odd.tv_nsec = 0x3fffffff;
   set_at("0x3fffffff nanoseconds", "file", ATTR_CMN_MODTIME, &odd, sizeof odd, 0);
   times("after 0x3fffffff nanoseconds", "file", 0);
+
+
   odd.tv_sec = INT64_MAX;
   odd.tv_nsec = 1000000000;
   set_at("the last second and a second of nanoseconds", "file", ATTR_CMN_MODTIME, &odd, sizeof odd, 0);
   odd.tv_sec = INT64_MIN;
   odd.tv_nsec = -1;
   set_at("the first second and nanoseconds below zero", "file", ATTR_CMN_MODTIME, &odd, sizeof odd, 0);
+
 
   utimensat(g_dir, "file", two, 0);
   struct stat st;
@@ -229,6 +285,7 @@ int main(void) {
   REC("owner and group after those", "%s", after.st_uid == st.st_uid && after.st_gid == st.st_gid ? "as before" : "changed");
   word = SF_ARCHIVED;
   set_at("a flag of the superuser's", "file", ATTR_CMN_FLAGS, &word, 4, 0);
+
   int saved = g_dir;
   g_dir = AT_FDCWD;
   set_at("times of another's file", "/private/var", ATTR_CMN_MODTIME, &one, sizeof one, 0);
@@ -237,6 +294,7 @@ int main(void) {
   word = UF_HIDDEN;
   set_at("the flags of another's file", "/private/var", ATTR_CMN_FLAGS, &word, 4, 0);
   g_dir = saved;
+
 
   errno = 0;
   r = setattrlistat(fd, "../file", &al, &one, sizeof one, 0);
@@ -250,6 +308,7 @@ int main(void) {
   REC("a path from the root, with a file's descriptor", "r=%d errno=%d", r, r ? errno : 0);
   times("the file after those", "file", 0);
 
+
   one.tv_sec = 1700000950;
   set_at("a file with a slash after it", "file/", ATTR_CMN_MODTIME, &one, sizeof one, 0);
   set_at("a directory with a slash after it", "sub/", ATTR_CMN_MODTIME, &one, sizeof one, 0);
@@ -259,6 +318,11 @@ int main(void) {
   if (fstatat(g_dir, "sub", &after, 0) != 0) REC("the directory after those", "errno=%d", errno);
   else REC("the directory after those", "modification %lld.%09ld", (long long)after.st_mtimespec.tv_sec, after.st_mtimespec.tv_nsec);
   times("the file after the slashes", "file", 0);
+
+
+
+
+
 
   struct {
     struct timespec modification;
@@ -285,6 +349,7 @@ int main(void) {
   set_at("a time and an ACL without its magic", "file", ATTR_CMN_MODTIME | ATTR_CMN_EXTENDED_SECURITY, &acl, sizeof acl, 0);
   times("after a time and an ACL without its magic", "file", 0);
 
+
   int link_fd = openat(g_dir, "link", O_SYMLINK);
   one.tv_sec = 1700000990;
   errno = 0;
@@ -293,6 +358,8 @@ int main(void) {
   link_time("the link after its descriptor");
   times("the file after the link's descriptor", "file", 0);
   close(link_fd);
+
+
 
   struct {
     uint32_t magic;
@@ -309,6 +376,7 @@ int main(void) {
   set_at("an ACL before its reference", "file", ATTR_CMN_MODTIME | ATTR_CMN_FNDRINFO | ATTR_CMN_EXTENDED_SECURITY, &back,
          sizeof back, 0);
   times("after an ACL before its reference", "file", 0);
+
 
   int sock = socket(AF_INET, SOCK_DGRAM, 0);
   errno = 0;
@@ -333,11 +401,13 @@ int main(void) {
   close(ends[1]);
   close(queue);
 
+
   fchmod(fd, 04600);
   word = st.st_uid;
   set_at("the owner it has, of a set-user-id file", "file", ATTR_CMN_OWNERID, &word, 4, 0);
   mode_flags("the set-user-id file after the owner it has");
   fchmod(fd, 0600);
+
 
   errno = 0;
   r = fchflags(fd, UF_IMMUTABLE);
@@ -355,6 +425,7 @@ int main(void) {
          sizeof mutable_again, 0);
   fchflags(fd, 0);
   times("the file after a time and no flags", "file", 0);
+
 
   one.tv_sec = 1700001100;
   set_at("the link itself", "link", ATTR_CMN_MODTIME, &one, sizeof one, FSOPT_NOFOLLOW);
@@ -379,6 +450,134 @@ int main(void) {
   snprintf(up, sizeof up, "%s/file", dir);
   set_at("beneath, from the root", up, ATTR_CMN_MODTIME, &one, sizeof one, FSOPT_RESOLVE_BENEATH);
 #endif
+
+
+
+  int gone = openat(g_dir, "gone", O_CREAT | O_RDWR, 0644);
+  struct timespec born = {1500000000, 7};
+  set_at("the creation time of a file to unlink", "gone", ATTR_CMN_CRTIME, &born, sizeof born, 0);
+  unlinkat(g_dir, "gone", 0);
+  if (fstat(gone, &st) != 0) REC("fstat of the unlinked file", "errno=%d", errno);
+  else REC("fstat of the unlinked file", "creation %lld.%09ld", (long long)st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec);
+  close(gone);
+
+
+
+  mkdirat(g_dir, "born", 0755);
+  set_at("the creation time of a directory", "born", ATTR_CMN_CRTIME, &born, sizeof born, 0);
+  int born_fd = openat(g_dir, "born", O_SYMLINK);
+  struct attrlist cal = {0};
+  cal.bitmapcount = ATTR_BIT_MAP_COUNT;
+  cal.commonattr = ATTR_CMN_CRTIME;
+  struct {
+    uint32_t len;
+    struct timespec t;
+  } __attribute__((packed)) cout;
+  if (born_fd < 0 || fgetattrlist(born_fd, &cal, &cout, sizeof cout, FSOPT_NOFOLLOW) != 0 || fstat(born_fd, &st) != 0)
+    REC("a directory's O_SYMLINK descriptor, not followed", "errno=%d", errno);
+  else
+    REC("a directory's O_SYMLINK descriptor, not followed", "fgetattrlist %lld.%09ld fstat %lld.%09ld",
+        (long long)cout.t.tv_sec, cout.t.tv_nsec, (long long)st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec);
+  if (born_fd >= 0) close(born_fd);
+
+  close(openat(g_dir, "born/inner", O_CREAT | O_RDWR, 0644));
+  struct timespec inner_born = {1500000000, 9};
+  set_at("the creation time of a file to clone", "born/inner", ATTR_CMN_CRTIME, &inner_born, sizeof inner_born, 0);
+  errno = 0;
+  r = clonefileat(g_dir, "born", g_dir, "born-clone", 0);
+  REC("clonefile of a directory", "r=%d errno=%d", r, r ? errno : 0);
+  birth("the clone of a directory", "born-clone", 0);
+  birth("the clone of a file in it", "born-clone/inner", 0);
+  unlinkat(g_dir, "born-clone/inner", 0);
+  unlinkat(g_dir, "born-clone", AT_REMOVEDIR);
+  unlinkat(g_dir, "born/inner", 0);
+  unlinkat(g_dir, "born", AT_REMOVEDIR);
+
+  close(openat(g_dir, "plain", O_CREAT | O_RDWR, 0644));
+  errno = 0;
+  r = clonefileat(g_dir, "plain", g_dir, "plain-clone", 0);
+  REC("clonefile of a file never stamped", "r=%d errno=%d", r, r ? errno : 0);
+  struct stat plain_st, plain_clone_st;
+  if (fstatat(g_dir, "plain", &plain_st, 0) != 0 || fstatat(g_dir, "plain-clone", &plain_clone_st, 0) != 0)
+    REC("the clone of a file never stamped", "errno=%d", errno);
+  else
+    REC("the clone of a file never stamped", "%s",
+        plain_st.st_birthtimespec.tv_sec == plain_clone_st.st_birthtimespec.tv_sec &&
+                plain_st.st_birthtimespec.tv_nsec == plain_clone_st.st_birthtimespec.tv_nsec
+            ? "the source's creation time"
+            : "another");
+  unlinkat(g_dir, "plain-clone", 0);
+  unlinkat(g_dir, "plain", 0);
+
+
+
+
+  int early_fd = openat(g_dir, "early", O_CREAT | O_RDWR, 0644);
+  struct timespec early_cr = {1600000000, 0}, early_mod = {1500000000, 0};
+  set_at("a creation time to move back", "early", ATTR_CMN_CRTIME, &early_cr, sizeof early_cr, 0);
+  set_at("an earlier modification time", "early", ATTR_CMN_MODTIME, &early_mod, sizeof early_mod, 0);
+  birth("after an earlier modification time", "early", 0);
+  struct timespec early_both[2] = {{1650000000, 0}, {1400000000, 0}};
+  set_at("a creation time and an earlier modification time", "early", ATTR_CMN_CRTIME | ATTR_CMN_MODTIME, early_both,
+         sizeof early_both, 0);
+  birth("after both", "early", 0);
+  struct timespec early_later = {1700000000, 0};
+  set_at("a later modification time", "early", ATTR_CMN_MODTIME, &early_later, sizeof early_later, 0);
+  birth("after a later modification time", "early", 0);
+  char early_path[PATH_MAX];
+  snprintf(early_path, sizeof early_path, "%s/early", dir);
+  struct timeval early_tv[2] = {{1300000000, 0}, {1300000000, 0}};
+  errno = 0;
+  r = utimes(early_path, early_tv);
+  REC("utimes, earlier", "r=%d errno=%d", r, r ? errno : 0);
+  birth("after utimes, earlier", "early", 0);
+  early_tv[1].tv_sec = 1200000000;
+  errno = 0;
+  r = futimes(early_fd, early_tv);
+  REC("futimes, earlier", "r=%d errno=%d", r, r ? errno : 0);
+  birth("after futimes, earlier", "early", 0);
+  struct timespec early_ft[2] = {{0, UTIME_OMIT}, {1100000000, 3}};
+  errno = 0;
+  r = futimens(early_fd, early_ft);
+  REC("futimens, earlier", "r=%d errno=%d", r, r ? errno : 0);
+  birth("after futimens, earlier", "early", 0);
+  close(early_fd);
+
+  struct timespec ahead = {4000000000, 0};
+  set_at("a creation time ahead", "early", ATTR_CMN_CRTIME, &ahead, sizeof ahead, 0);
+  utimes(early_path, NULL);
+  if (fstatat(g_dir, "early", &st, 0) != 0) REC("after utimes of the current time", "errno=%d", errno);
+  else
+    REC("after utimes of the current time", "%s",
+        st.st_birthtimespec.tv_sec == st.st_mtimespec.tv_sec && st.st_birthtimespec.tv_nsec == st.st_mtimespec.tv_nsec
+            ? "the modification time"
+            : "another");
+  unlinkat(g_dir, "early", 0);
+
+  close(openat(g_dir, "fresh", O_CREAT | O_RDWR, 0644));
+  set_at("an earlier modification time of a new file", "fresh", ATTR_CMN_MODTIME, &early_mod, sizeof early_mod, 0);
+  birth("a new file after an earlier modification time", "fresh", 0);
+  unlinkat(g_dir, "fresh", 0);
+
+
+  int locked = openat(g_dir, "locked", O_CREAT | O_RDWR, 0644);
+  struct flock wr = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+  if (locked < 0 || fcntl(locked, F_SETLK, &wr) != 0) REC("a record lock", "errno=%d", errno);
+  abi_child("a record lock, seen by another process", lock_seen);
+  struct timeval locked_tv[2] = {{1300000000, 0}, {1300000000, 0}};
+  futimes(locked, locked_tv);
+  abi_child("a record lock after futimes", lock_seen);
+  struct timespec locked_ts[2] = {{0, UTIME_OMIT}, {1200000000, 0}};
+  futimens(locked, locked_ts);
+  abi_child("a record lock after futimens", lock_seen);
+  close(locked);
+  unlinkat(g_dir, "locked", 0);
+
+
+  struct timespec link_born = {1400000000, 0};
+  set_at("the creation time of a link", "link", ATTR_CMN_CRTIME, &link_born, sizeof link_born, FSOPT_NOFOLLOW);
+  if (fstatat(g_dir, "link", &st, AT_SYMLINK_NOFOLLOW) != 0) REC("a link's creation time", "errno=%d", errno);
+  else REC("a link's creation time", "%s", st.st_birthtimespec.tv_sec == 1400000000 ? "kept" : "not kept");
 
   close(fd);
   unlinkat(g_dir, "sub/inner", 0);

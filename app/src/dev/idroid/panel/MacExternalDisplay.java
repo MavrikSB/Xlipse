@@ -28,6 +28,11 @@ import android.view.WindowManager;
 
 import java.util.function.Predicate;
 
+
+
+
+
+
 final class MacExternalDisplay implements DisplayManager.DisplayListener {
     private static final long IMMERSIVE_REHIDE_DELAY_MS = 2000;
 
@@ -50,9 +55,15 @@ final class MacExternalDisplay implements DisplayManager.DisplayListener {
     private int activeDisplayId = Display.INVALID_DISPLAY;
     private static volatile int launchDisplayId = Display.DEFAULT_DISPLAY;
 
+
     static void setLaunchDisplayId(int displayId) {
         launchDisplayId = displayId;
     }
+
+
+
+
+
 
     static Display pickBootDisplay(Context c) {
         DisplayManager dm = c.getSystemService(DisplayManager.class);
@@ -79,6 +90,12 @@ final class MacExternalDisplay implements DisplayManager.DisplayListener {
     boolean hasWindowFocus() {
         return presentation != null && presentation.isShowing() && presentation.windowFocused;
     }
+
+
+    Display activeDisplay() {
+        return presentation != null && presentation.isShowing() ? presentation.getDisplay() : null;
+    }
+
 
     static Display pickDisplay(Context c) {
         return pickDisplay(c, Display.DEFAULT_DISPLAY);
@@ -191,6 +208,7 @@ final class MacExternalDisplay implements DisplayManager.DisplayListener {
             try {
                 if (p.isShowing()) p.dismiss();
             } catch (IllegalArgumentException ignored) {
+
             }
             panel.setExternalSurface(null, 0, 0);
             if (onFocusLost != null) onFocusLost.run();

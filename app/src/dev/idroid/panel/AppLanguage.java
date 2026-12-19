@@ -22,9 +22,9 @@ final class AppLanguage {
     private static final String GUEST_KEY = "guest-language";
 
 
-    static final String[] TAGS = {"", "en-US", "tr-TR", "ja-JP", "zh-CN"};
+    static final String[] TAGS = {"", "en-US", "es-ES", "id-ID", "tr-TR", "vi-VN", "ja-JP", "zh-CN"};
 
-    private static final String[] NATIVE_NAMES = {null, "English", "Türkçe", "日本語", "简体中文"};
+    private static final String[] NATIVE_NAMES = {null, "English", "Español", "Bahasa Indonesia", "Türkçe", "Tiếng Việt", "日本語", "简体中文"};
 
     private AppLanguage() { }
 

@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
@@ -132,20 +132,29 @@ func migrateRegistry(dir string) error {
 			class, _ := node.get("class")
 			name, _ := node.get("name")
 			names[name] = true
-			if class == vStr("AppleSmartBattery") {
-				entryID, _ := node.get("id")
-				id, ok := entryID.(vNum)
-				if !ok {
-					return fmt.Errorf("invalid battery registry ID")
-				}
-				services[i] = nodeValue(batteryService(&ids{uint64(id)}))
+			var replace func(*ids) *regNode
+			switch {
+			case class == vStr("AppleSmartBattery"):
+				replace = batteryService
 				battery = true
+			case name == vStr("gamepad"):
+				replace = gamepadService
+			case name == vStr("mouse"):
+				replace = mouseService
+			default:
+				continue
 			}
+			entryID, _ := node.get("id")
+			id, ok := entryID.(vNum)
+			if !ok {
+				return fmt.Errorf("invalid %v registry ID", name)
+			}
+			services[i] = nodeValue(replace(&ids{uint64(id)}))
 		}
 		if !battery {
 			services = append(services, nodeValue(batteryService(next)))
 		}
-		for _, n := range append(motionServices(&ids{}), ringerService(&ids{})) {
+		for _, n := range append(motionServices(&ids{}), ringerService(&ids{}), keyboardService(&ids{}), gamepadService(&ids{}), mouseService(&ids{})) {
 			if !names[vStr(n.name)] {
 				n.id = next.take()
 				services = append(services, nodeValue(n))
@@ -196,8 +205,6 @@ func readRegistry(path string) (value, error) {
 	}
 	return v, nil
 }
-
-
 
 func addBacklightControl(v value, next *ids) {
 	node, children, ok := registryNodes(v)

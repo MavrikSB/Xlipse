@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 import glob, hashlib, os, re, shutil, subprocess, sys, urllib.request, zipfile
 
@@ -185,7 +184,11 @@ def main():
     for root, dirs, files in os.walk(apfs_dir):
         for name in files:
             os.chmod(os.path.join(root, name), 0o644)
-    subprocess.run(["git", "-C", apfs_dir, "apply", "-p1", os.path.join(fwdir, "go-apfs-owner.patch")], check=True)
+    patch_bin = shutil.which("patch") or r"C:\Program Files\Git\usr\bin\patch.exe"
+    for patch in ("go-apfs.patch", "go-apfs-owner.patch", "go-apfs-meta.patch"):
+        patch_path = os.path.join(fwdir, patch)
+        if os.path.isfile(patch_path):
+            subprocess.run([patch_bin, "-s", "-f", "-F", "0", "-d", apfs_dir, "-p1", "-i", patch_path], check=True)
     fwsrc = os.path.join(OUT, "fwprep-src")
     if os.path.isdir(fwsrc):
         _rmtree(fwsrc)
@@ -224,14 +227,25 @@ def main():
          "--rename-manifest-package", PACKAGE, "--version-code", VERSION_CODE, "--version-name", VERSION_NAME, res])
     java = [os.path.join(dp, f) for top in (os.path.join(ROOT, "app", "src"), os.path.join(OUT, "gen"))
             for dp, _, fs in os.walk(top) for f in fs if f.endswith(".java")]
-    run(["javac", "--release", "8", "-Xlint:-options", "-nowarn", "-cp", jar, "-d", os.path.join(OUT, "classes")] + java)
+    hidden_dir = os.path.join(ROOT, "app", "hidden-api")
+    hidden_classes = os.path.join(OUT, "hidden-classes")
+    hidden = [os.path.join(dp, f) for dp, _, fs in os.walk(hidden_dir) for f in fs if f.endswith(".java")] \
+        if os.path.isdir(hidden_dir) else []
+    if hidden:
+        run(["javac", "--release", "8", "-Xlint:-options", "-nowarn", "-cp", jar, "-d", hidden_classes] + hidden)
+    runtime_jars = sorted(os.path.join(ROOT, "app", "libs", "runtime", f)
+                           for f in os.listdir(os.path.join(ROOT, "app", "libs", "runtime"))) \
+        if os.path.isdir(os.path.join(ROOT, "app", "libs", "runtime")) else []
+    cp = jar + (os.pathsep + hidden_classes if hidden else "") \
+        + ("".join(os.pathsep + j for j in runtime_jars))
+    run(["javac", "--release", "8", "-Xlint:-options", "-nowarn", "-cp", cp, "-d", os.path.join(OUT, "classes")] + java)
     cj = os.path.join(OUT, "classes.jar")
     with zipfile.ZipFile(cj, "w") as z:
         for dp, _, fs in os.walk(os.path.join(OUT, "classes")):
             for f in fs:
                 if f.endswith(".class"):
                     z.write(os.path.join(dp, f), os.path.relpath(os.path.join(dp, f), os.path.join(OUT, "classes")))
-    run([tool("d8"), "--lib", jar, "--min-api", "26", "--output", os.path.join(OUT, "dex"), cj])
+    run([tool("d8"), "--lib", jar, "--min-api", "26", "--output", os.path.join(OUT, "dex"), cj] + runtime_jars)
 
     unsigned = os.path.join(OUT, "unsigned.apk")
     taken = []

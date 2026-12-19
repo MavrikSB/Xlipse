@@ -1,5 +1,8 @@
 
 
+
+
+
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -15,6 +18,7 @@
 #include <vector>
 
 #include "../../kernel/commpage.h"
+#include "../../kernel/cpu_topo.h"
 #include "../../kernel/log.h"
 #include "../../kernel/quiescent.h"
 #include "../../kernel/vm.h"
@@ -62,8 +66,11 @@ double ms() {
   return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
+
+
 uint64_t done_token() { return counter() << 2 | 2; }
 bool for_everybody(uint64_t token) { return counter() - (token >> 2) >= 4; }
+
 
 void test_order() {
   constexpr uint64_t kHz = 1000;
@@ -71,10 +78,12 @@ void test_order() {
   quiescent::Pace pace{0};
   quiescent::Claim a, b;
   const bool first = quiescent::claim(steps, pace, 4, kHz, &a);
+
   check(first && !quiescent::claim(steps, pace, 8, kHz, &b), "nobody steps while a step is being made");
   quiescent::publish(steps, pace, a, [] { return 8; });
   check(steps == 1 && !quiescent::claim(steps, pace, 10, kHz, &b), "a late step puts off the next one");
   check(quiescent::claim(steps, pace, 12, kHz, &b), "which is due 4 ms after it could be seen");
+
   check(!quiescent::claim(steps, pace, 500, kHz, &a) && quiescent::claim(steps, pace, 1014, kHz, &a),
         "a step left behind is taken over after a second");
   quiescent::publish(steps, pace, a, [] { return 1014; });
@@ -111,6 +120,28 @@ void test_fast_time_scale() {
   check(exact_ok && mono_ok && long_ok, "fast_time scale is monotonic and exact across SoC rates");
 }
 
+bool cluster_pages_match(const cpu_topo::Info& topo) {
+  const uint8_t want_clusters = cpu_topo::cluster_count(topo);
+  const int limit = topo.total < 256 ? topo.total : 256;
+  for (uint64_t addr : {vm::kCommpage, vm::kCommpageRo}) {
+    const auto* p = reinterpret_cast<const uint8_t*>(addr);
+    if (p[0x02F] != want_clusters) return false;
+    bool seen0 = false, seen1 = false;
+    for (int c = 0; c < 256; ++c) {
+      const uint8_t cid = p[0x200 + c];
+      if (cid >= want_clusters) return false;
+      const uint8_t want = (topo.heterogeneous && c < limit && CPU_ISSET(c, &topo.p_mask)) ? 1 : 0;
+      if (cid != want) return false;
+      if (c < limit) {
+        if (cid == 0) seen0 = true;
+        if (cid == 1) seen1 = true;
+      }
+    }
+    if (topo.heterogeneous && topo.total <= 256 && (!seen0 || !seen1)) return false;
+  }
+  return true;
+}
+
 }
 
 int main() {
@@ -121,6 +152,8 @@ int main() {
   check(!memcmp(reinterpret_cast<void*>(vm::kCommpage), "commpage 64-bit", 16) &&
             !memcmp(reinterpret_cast<void*>(vm::kCommpageRo), "commpage 64-bit", 16),
         "both pages are there");
+  check(cluster_pages_match(cpu_topo::info()),
+        "commpage cluster count and CPU-to-cluster map agree");
 
   uint64_t token = done_token();
   for (int i = 0; i < 100; ++i) commpage::quiescent_tick();
@@ -179,12 +212,37 @@ int main() {
 
   child = fork();
   if (child == 0) {
+    auto make_pol = [](long khz, const char* list) {
+      cpu_topo::Policy pol{};
+      pol.max_khz = khz;
+      CPU_ZERO(&pol.mask);
+      cpu_topo::parse_cpu_list(list, &pol.mask, &pol.count);
+      return pol;
+    };
+    const cpu_topo::Policy het_pols[] = {make_pol(1800000, "0-3"), make_pol(2800000, "4-7")};
+    cpu_topo::g_initialized = true;
+    cpu_topo::g_info = cpu_topo::classify(8, het_pols, 2);
+    commpage::install();
+    const bool het_ok = cluster_pages_match(cpu_topo::g_info);
+
+    cpu_topo::g_info = cpu_topo::classify(8, nullptr, 0);
+    commpage::install();
+    const bool hom_ok = cluster_pages_match(cpu_topo::g_info);
+    _exit(het_ok && hom_ok ? 0 : 1);
+  }
+  check(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "heterogeneous and homogeneous installs keep cluster map consistent");
+
+  child = fork();
+  if (child == 0) {
     signal(SIGSEGV, SIG_DFL);
     *reinterpret_cast<volatile uint64_t*>(vm::kCommpage + 0x180) = 1;
     _exit(0);
   }
   waitpid(child, &status, 0);
   check(WIFSIGNALED(status), "the guest cannot write it");
+
+
 
   check(commpage::ticks_to_ns_saturating(0) == 0, "0 ticks are 0 ns");
   check(commpage::ticks_to_ns_saturating(3) == 125, "3 ticks are 125 ns");

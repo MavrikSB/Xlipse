@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 
 
@@ -55,14 +55,14 @@ int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*fn)(voi
 }
 namespace battery {
 void report(const Report&) {}
-}  
+}
 namespace wifi {
 void report(const Report&) {}
-}  
+}
 namespace sensors {
 void report_location(const Report&) {}
-}  
-}  
+}
+}
 
 using namespace idroid;
 
@@ -133,7 +133,7 @@ static void test_status_capability_across_disconnect() {
             st.max_strength == 0 && st.level == 0.0f,
         "initial status with disabled bridge has neither kFlagBridgeEnabled nor kFlagKnown");
 
-  
+
   torch::set_bridge_enabled();
   check(read_status(ro, &st) && st.magic == torch::kStatusMagic &&
             st.flags == torch::kFlagBridgeEnabled && st.max_strength == 0 && st.level == 0.0f,
@@ -150,7 +150,7 @@ static void test_status_capability_across_disconnect() {
   s.client = client_pair[0];
   s.self_host_pid = static_cast<int32_t>(getpid());
 
-  
+
   torch::Status flash_on{torch::kStatusMagic,
                          torch::kFlagKnown | torch::kFlagHasFlash | torch::kFlagAvailable |
                              torch::kFlagOn,
@@ -164,8 +164,8 @@ static void test_status_capability_across_disconnect() {
             st.max_strength == 21 && std::fabs(st.level - 0.5f) < 0.01f,
         "guest sees flash ON status with kFlagBridgeEnabled and kFlagKnown");
 
-  
-  
+
+
   close(client_pair[1]);
   check(s.handle_poll(0, 0, POLLHUP, 0, s.client, -1, 0), "handle_poll client disconnect");
   check(read_status(ro, &st) &&
@@ -173,7 +173,7 @@ static void test_status_capability_across_disconnect() {
             st.max_strength == 21 && st.level == 0.0f,
         "disconnect preserves flash capability while clearing availability and ON");
 
-  
+
   int pair2[2] = {-1, -1};
   check(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair2) == 0,
         "flashless test socketpair");
@@ -267,28 +267,28 @@ static void test_simultaneous_owner_exit_and_new_on() {
         "client received A ON");
   check(s.owner_pidfd >= 0 && s.watched_pid == pid_a, "watching owner A pidfd");
 
-  
+
   const int polled_client = s.client;
   const int polled_owner_pidfd = s.owner_pidfd;
   const int32_t polled_owner_pid = s.watched_pid;
 
-  
+
   kill(pid_a, SIGKILL);
   pollfd apfd = {polled_owner_pidfd, POLLIN, 0};
   check(poll(&apfd, 1, 2000) > 0 && (apfd.revents & POLLIN), "A pidfd signaled");
 
-  
+
   char go = 1;
   check(write(go_b[1], &go, 1) == 1, "signal B");
   check(wait_desired(torch::kRequestOn, pid_b, 0.8f), "B ON recorded");
   uint64_t one = 1;
   check(write(wake, &one, sizeof one) == sizeof one, "write wake");
 
-  
+
   check(s.handle_poll(0, POLLIN, 0, POLLIN, polled_client, polled_owner_pidfd, polled_owner_pid),
         "handle_poll simultaneous exit + ON");
 
-  
+
   check(recv_request(client_pair[1], &r) && r.magic == torch::kRequestMagic &&
             r.on == torch::kRequestOn && std::fabs(r.level - 0.8f) < 0.01f,
         "client received B ON");
@@ -297,7 +297,7 @@ static void test_simultaneous_owner_exit_and_new_on() {
   check(s.watched_pid == pid_b && s.owner_pidfd >= 0, "now watching owner B pidfd");
   check(wait_desired(torch::kRequestOn, pid_b, 0.8f, 50), "B remains active owner");
 
-  
+
   const int b_pidfd = s.owner_pidfd;
   const int32_t b_watched = s.watched_pid;
   kill(pid_b, SIGKILL);
@@ -360,7 +360,7 @@ static void test_owner_watch_without_pidfd() {
   check(s.sync_owner_watch(torch::kRequestOn, pid_a), "fallback keeps live owner A");
   check(wait_desired(torch::kRequestOn, pid_a, 0.45f, 50), "fallback A remains active while live");
 
-  
+
   kill(pid_a, SIGKILL);
   waitpid(pid_a, nullptr, 0);
   check(wait_desired(torch::kRequestOn, pid_a, 0.45f, 50),
@@ -400,7 +400,7 @@ static void test_inherited_descriptor_writes() {
     if (own < 0 || torch::is_inherited_writable(own)) _exit(33);
     close(own);
 
-    
+
     torch::Request on_req{torch::kRequestMagic, torch::kRequestOn, 0.7f};
     if (write(rw, &on_req, sizeof on_req) != static_cast<ssize_t>(sizeof on_req)) _exit(34);
     _exit(0);
@@ -415,7 +415,7 @@ static void test_inherited_descriptor_writes() {
   check(torch::desired(&op, nullptr, &gen, &owner) && op == torch::kRequestOff && owner == 0,
         "child direct write on inherited O_RDWR did not claim parent ownership");
 
-  
+
   torch::Request p_on{torch::kRequestMagic, torch::kRequestOn, 0.6f};
   check(write(rw, &p_on, sizeof p_on) == static_cast<ssize_t>(sizeof p_on), "parent write ON");
   check(wait_desired(torch::kRequestOn, static_cast<int32_t>(getpid()), 0.6f), "parent ON accepted");
@@ -538,7 +538,7 @@ static void test_panel_cursor_protocol() {
   hostlink::cursor_image(2, 2, c_rgba);
   hostlink::cursor_pos(10, 20, 2, 2, 1920, 1080, true);
 
-  
+
   int fd_a = connect_loopback(port);
   check(fd_a >= 0, "Client A connected to hostlink");
   if (fd_a >= 0) {
@@ -555,7 +555,7 @@ static void test_panel_cursor_protocol() {
     close(fd_a);
   }
 
-  
+
   int fd_b = connect_loopback(port);
   check(fd_b >= 0, "Client B connected to hostlink");
   if (fd_b >= 0) {
@@ -590,7 +590,7 @@ static void test_panel_cursor_protocol() {
     }
     check(saw_pw && saw_cb && saw_cp, "Client B received IDPW, IDCB, and IDCP");
 
-    
+
     hostlink::changed();
     bool got_frame = false;
     for (int i = 0; i < 4; ++i) {
@@ -621,6 +621,77 @@ static void test_panel_cursor_protocol() {
   hostlink::set_scanout(nullptr, nullptr);
 }
 
+void test_scanout_pacer() {
+
+
+  for (int cap_fps : {30, 60}) {
+    hostlink::ScanPacer pacer;
+    uint64_t now = 1000000ULL;
+    const uint64_t end = now + 10000000ULL;
+    int scans = 0;
+    while (now < end) {
+      uint64_t wait = pacer.wait_us(now, cap_fps);
+      if (wait > 0) {
+        now += wait;
+        if (now >= end) break;
+      }
+      pacer.note_scan(now, cap_fps);
+      ++scans;
+      now += 1000ULL;
+    }
+
+    check(scans >= cap_fps * 10 && scans <= cap_fps * 10 + 1,
+          "ScanPacer holds sustained faster-than-refresh rate at cap_fps");
+  }
+
+
+  {
+    hostlink::ScanPacer pacer;
+    const int64_t jitter_us[6] = {0, -1200, +1100, -1400, +900, -1000};
+    int delayed = 0;
+    for (int f = 0; f < 120; ++f) {
+      uint64_t nominal = 1000000ULL + static_cast<uint64_t>(f) * 16666ULL;
+      uint64_t now = static_cast<uint64_t>(static_cast<int64_t>(nominal) + jitter_us[f % 6]);
+      if (pacer.wait_us(now, 60) != 0) ++delayed;
+      pacer.note_scan(now, 60);
+    }
+    check(delayed == 0, "ScanPacer delivers jittered 60 Hz swaps without phase-beating");
+  }
+
+
+  {
+    hostlink::ScanPacer pacer;
+    pacer.note_scan(1000000ULL, 60);
+    const uint64_t after_idle = 2000000ULL;
+    check(pacer.wait_us(after_idle, 60) == 0, "ScanPacer scans immediately after idle");
+    pacer.note_scan(after_idle, 60);
+    check(pacer.wait_us(after_idle + 1000ULL, 60) >= 13000ULL,
+          "ScanPacer does not accumulate burst credit across an idle gap");
+  }
+
+
+
+  {
+    hostlink::ScanPacer pacer;
+    pacer.note_scan(1000000ULL, 30);
+    const uint64_t wait1 = pacer.wait_us(1001000ULL, 60);
+    check(wait1 == 15000ULL, "ScanPacer clamps 30->60 Hz deadline on first check");
+
+    const uint64_t wait2 = pacer.wait_us(1010000ULL, 60);
+    check(wait2 == 6000ULL, "ScanPacer preserves clamped deadline across repeated checks");
+    check(pacer.wait_us(1016000ULL, 60) == 0, "ScanPacer delivers at clamped 60 Hz boundary");
+    pacer.note_scan(1016000ULL, 60);
+    uint64_t now = 1016000ULL;
+    int delayed = 0;
+    for (int f = 1; f <= 10; ++f) {
+      now += 16666ULL;
+      if (pacer.wait_us(now, 60) != 0) ++delayed;
+      pacer.note_scan(now, 60);
+    }
+    check(delayed == 0, "ScanPacer stays on 60 Hz cadence after dynamic rate increase");
+  }
+}
+
 int main() {
   shm::init();
   torch::init();
@@ -630,6 +701,7 @@ int main() {
   test_inherited_descriptor_writes();
   test_wronly_packet_mode();
   test_panel_cursor_protocol();
+  test_scanout_pacer();
   if (failures != 0) {
     fprintf(stderr, "%d torchtest failure(s)\n", failures);
     return 1;

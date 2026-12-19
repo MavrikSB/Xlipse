@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 #include <cstddef>
@@ -42,6 +42,8 @@ void quiesce_others();
 
 void reset_after_fork();
 
+void clear_tid_cache();
+
 
 
 struct QuiesceGuard {
@@ -57,5 +59,9 @@ void futex_wake_one(std::atomic<uint32_t>* word);
 void futex_wake_all(std::atomic<uint32_t>* word);
 bool wait(std::atomic<uint32_t>* word, uint32_t expect, int64_t timeout_ns,
           bool* interrupted = nullptr);
+
+
+bool wait_raw(std::atomic<uint32_t>* word, uint32_t expect, int64_t timeout_ns,
+              bool* interrupted = nullptr);
 
 }

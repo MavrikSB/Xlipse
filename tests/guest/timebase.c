@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #include <mach/mach_time.h>
 #include <signal.h>
@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <sys/event.h>
 #include <sys/sysctl.h>
+#include <unistd.h>
 #include <sys/time.h>
 
 static volatile sig_atomic_t alarm_fired;
@@ -24,6 +25,7 @@ int main(void) {
   if (mach_timebase_info(&tb) || sysctlbyname("hw.tbfrequency", &hz, &size, NULL, 0)) return 1;
   printf("Mach timebase %u/%u, frequency %llu Hz\n", tb.numer, tb.denom, (unsigned long long)hz);
   if (hz != 24000000 || tb.numer * 3ull != tb.denom * 125ull) return 1;
+
 
   int64_t before = wall_us();
   uint64_t start = mach_absolute_time();
@@ -49,6 +51,23 @@ int main(void) {
     puts("continuous timer missed its delivery window");
     return 1;
   }
+
+
+
+  timer.flags = EV_ADD;
+  timer.fflags = NOTE_ABSOLUTE | NOTE_MACHTIME;
+  timer.data = 1;
+  if (kevent64(kq, &timer, 1, NULL, 0, 0, NULL)) return 1;
+  usleep(20000);
+  deadline = mach_absolute_time() + hz / 20;
+  timer.data = (int64_t)deadline;
+  if (kevent64(kq, &timer, 1, &fired, 1, 0, &limit) != 1 || fired.filter != EVFILT_TIMER ||
+      fired.ident != timer.ident || (fired.flags & EV_ERROR) || fired.data != 1 ||
+      mach_absolute_time() < deadline) {
+    puts("replacement timer fired early or was lost");
+    return 1;
+  }
+
 
   if (signal(SIGALRM, on_alarm) == SIG_ERR) return 1;
   struct itimerval once = {.it_value = {.tv_sec = 0, .tv_usec = 30000}};

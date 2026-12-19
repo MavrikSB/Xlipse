@@ -1,0 +1,121 @@
+
+
+
+
+
+
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../../kernel/identity.h"
+#include "../../kernel/path.h"
+
+namespace idroid {
+uint32_t g_log_mask = 0;
+void logf(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  va_end(ap);
+  fputc(10, stderr);
+}
+[[noreturn]] void fatal(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  va_end(ap);
+  abort();
+}
+}
+
+using namespace idroid;
+
+static int failures;
+
+
+static const int kWidths[] = {320, 346, 360, 390, 406, 460, 520};
+
+
+
+static std::string phone_display(int points, int scale, int shortSide, int longSide) {
+  float ratio = shortSide > 0 ? static_cast<float>(longSide) / shortSide : 0;
+  if (ratio < 844.0f / 390 || ratio > 21.0f / 9) ratio = 844.0f / 390;
+  int height = 2 * static_cast<int>(std::lround(points * ratio / 2)) * scale;
+  char spec[32];
+  snprintf(spec, sizeof spec, "%dx%d@%d", points * scale, height, scale);
+  return spec;
+}
+
+static void expect(const std::string& spec, bool want) {
+  bool got = identity::configure_display(spec.c_str());
+  if (got != want) {
+    fprintf(stderr, "FAIL %s: %s, want %s\n", spec.c_str(), got ? "accepted" : "refused",
+            want ? "accepted" : "refused");
+    ++failures;
+  } else {
+    printf("ok %s %s\n", spec.c_str(), got ? "accepted" : "refused");
+  }
+}
+
+int main() {
+  const char* tmp = getenv("TMPDIR");
+  if (!tmp || !*tmp) tmp = access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
+  char root[256];
+  snprintf(root, sizeof root, "%s/identitytest.XXXXXX", tmp);
+  char* dir = mkdtemp(root);
+  if (!dir) {
+    perror("mkdtemp");
+    return 1;
+  }
+  std::string caches = std::string(dir) + "/System/Library/Caches/idroid";
+  for (const char* sub : {"/System", "/System/Library", "/System/Library/Caches", "/System/Library/Caches/idroid"})
+    mkdir((std::string(dir) + sub).c_str(), 0755);
+  if (FILE* f = fopen((caches + "/identity").c_str(), "w")) {
+    fputs("machine=iPhone15,2\n", f);
+    fclose(f);
+  }
+  path::set_root(dir);
+
+
+
+  const int panels[][2] = {{0, 0}, {1080, 2340}, {1080, 2400}, {1080, 2520}};
+  for (int points : kWidths)
+    for (int scale = 2; scale <= 3; ++scale)
+      for (const auto& p : panels) expect(phone_display(points, scale, p[0], p[1]), true);
+
+
+  if (phone_display(360, 3, 1080, 2340) != "1080x2340@3") {
+    fprintf(stderr, "FAIL 360 pt on 1080 x 2340: %s\n", phone_display(360, 3, 1080, 2340).c_str());
+    ++failures;
+  }
+  if (!identity::configure_display("1080x2340@3") || identity::display_scale() != 3 ||
+      identity::get().panel_width != 1080 || identity::get().panel_height != 2340) {
+    fprintf(stderr, "FAIL 1080x2340@3 does not set the panel\n");
+    ++failures;
+  }
+
+
+  expect("1080x2340@4", false);
+  expect("1083x2340@3", false);
+  expect("1110x2406@3", false);
+  expect("1080x2342@3", false);
+  expect("1080x2334@3", false);
+  expect("1080x2526@3", false);
+  expect("1080x02340@3", false);
+
+  std::error_code error;
+  std::filesystem::remove_all(dir, error);
+  if (failures) {
+    fprintf(stderr, "identitytest: %d failures\n", failures);
+    return 1;
+  }
+  printf("identitytest: done\n");
+  return 0;
+}

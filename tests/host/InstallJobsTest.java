@@ -83,6 +83,7 @@ public final class InstallJobsTest {
         write(new File(new File(apps, clip), metadata), "dev.idroid.clip");
         write(new File(new File(apps, assistant), metadata), "dev.idroid.install");
         check(InstallJobs.clipboardCache(apps, selected) == null);
+
         write(selected, "dev.idroid.clip\n" + clip);
         check(InstallJobs.clipboardCache(apps, selected).equals(new File(apps, clip + "/Library/Caches")));
         write(selected, "dev.idroid.install\n" + assistant);
@@ -191,6 +192,7 @@ public final class InstallJobsTest {
             store.save(b, "waiting", "");
             File legacy = new File(store.inbox, "20250101-123456-888.part");
             check(legacy.mkdirs() && legacy.setLastModified(10000));
+
             File clipPart = new File(store.inbox, InstallJobs.newId() + ".part");
             File clip = new File(store.inbox, InstallJobs.newId());
             for (File dir : new File[]{clipPart, clip}) {
@@ -199,6 +201,7 @@ public final class InstallJobsTest {
             }
             File unrelated = new File(store.inbox, "other.part");
             check(unrelated.mkdirs() && unrelated.setLastModified(10000));
+
             store = new InstallJobs(home);
             store.recover();
             check(!part.exists() && !legacy.exists() && unrelated.exists() && pending.exists());
@@ -216,6 +219,7 @@ public final class InstallJobsTest {
             check(store.list().get(0).stage.equals("waiting"));
             write(phase, "installed");
             check(store.list().get(0).stage.equals("waiting"));
+
             check(claim.mkdirs() && pending.renameTo(new File(claim, "input")));
             store.recover();
             check(store.list().get(0).stage.equals("waiting"));
@@ -241,6 +245,7 @@ public final class InstallJobsTest {
             store.recover();
             check(rollback.exists() && receipt.exists() && source.exists());
             check(store.list().size() == 33);
+
             InstallJobs.deletePart(claim);
             check(store.list().get(32).stage.equals("installed"));
             store.recover();

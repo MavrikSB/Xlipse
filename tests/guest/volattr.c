@@ -1,5 +1,9 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 
+
+
+
+
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/attr.h>
@@ -14,6 +18,8 @@ static int check(const char* what, attrgroup_t vol, int nrefs_expected) {
   if (getattrlist("/private/var", &al, buf, sizeof buf, 0) != 0) { printf("%s: getattrlist failed\n", what); return 1; }
   unsigned len;
   memcpy(&len, buf, 4);
+
+
   static const unsigned char order[] = {0, 1, 2, 3, 4, 23, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
                                         18, 19, 28, 29, 30, 20, 22, 21};
   static const unsigned char size[31] = {4, 4, 8, 8, 8, 8, 8, 4, 4, 4, 4, 4, 8, 8, 4, 8, 8, 32, 16, 4, 8, 4, 4, 8,
@@ -39,8 +45,31 @@ static int check(const char* what, attrgroup_t vol, int nrefs_expected) {
   return bad || refs != (unsigned)nrefs_expected;
 }
 
+
+
+static int check_relpath(const char* path, const char* expected) {
+  struct attrlist al = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME,
+                        .forkattr = ATTR_CMNEXT_RELPATH};
+  struct {
+    unsigned len;
+    attribute_set_t got;
+    attrreference_t name, rel;
+    char strings[128];
+  } r = {0};
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return 1;
+  int err = fgetattrlist(fd, &al, &r, sizeof r, FSOPT_ATTR_CMN_EXTENDED);
+  close(fd);
+  if (err || r.got.forkattr != al.forkattr || r.len > sizeof r || r.name.attr_dataoffset != (int)(2 * sizeof r.name) ||
+      r.rel.attr_dataoffset < (int)sizeof r.rel || r.rel.attr_length != strlen(expected) + 1) return 1;
+  size_t pos = sizeof r.len + sizeof r.got + sizeof r.name + r.rel.attr_dataoffset;
+  return pos + r.rel.attr_length > r.len || memcmp((const char*)&r + pos, expected, r.rel.attr_length) != 0;
+}
+
 int main(void) {
   int bad = 0;
+  bad += check_relpath("/", "/");
+  bad += check_relpath("/System/Library", "/System/Library");
   bad += check("mi", ATTR_VOL_MOUNTPOINT | ATTR_VOL_UUID | ATTR_VOL_FSTYPENAME, 2);
   bad += check("names", ATTR_VOL_MOUNTPOINT | ATTR_VOL_NAME | ATTR_VOL_MOUNTEDDEVICE | ATTR_VOL_FSTYPENAME, 4);
   bad += check("all", ATTR_VOL_FSTYPE | ATTR_VOL_SIZE | ATTR_VOL_SPACEFREE | ATTR_VOL_MOUNTPOINT | ATTR_VOL_NAME |

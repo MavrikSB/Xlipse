@@ -2,6 +2,7 @@
 
 package dev.idroid.panel;
 
+
 final class BootStats {
     final long start;
     long launched = -1, connected = -1, ready = -1, first = -1, last = -1;
@@ -9,6 +10,8 @@ final class BootStats {
     int displayHz;
     boolean failed, gpu, serviceGpu;
     Process child;
+
+
 
     enum Waiting { PREPARATION, PANEL, FRAME, HOME }
     private long offerAt = -1;
@@ -43,27 +46,119 @@ final class BootStats {
 
     synchronized void endRestart() { restarting = false; }
 
+    static boolean decoderFlag(String option) {
+        return "--avc-decoder".equals(option) || "--hevc-decoder".equals(option)
+                || "--vp9-decoder".equals(option) || "--av1-decoder".equals(option);
+    }
+
+
 
     static int optionWidth(String arg) {
-        return ("--no-qos-nice".equals(arg)
-                || "--android-bluetooth".equals(arg)
-                || "--usb-bluetooth".equals(arg)
-                || "--ble-bridge".equals(arg)
-                || "--pacga-trap".equals(arg)
-                || "--avc-decoder".equals(arg)
-                || "--hevc-decoder".equals(arg)) ? 1 : 2;
+        if ("--keyboard".equals(arg) || "--mouse".equals(arg) || "--gamepad".equals(arg)) return 7;
+        return "--no-qos-nice".equals(arg) || "--sileo".equals(arg)
+                || "--tweaks".equals(arg) || decoderFlag(arg) || "--pacga-trap".equals(arg) ? 1 : 2;
+    }
+
+
+    static java.util.List<String> withoutPhonePackageFlags(java.util.List<String> args) {
+        java.util.List<String> result = new java.util.ArrayList<>();
+        for (int i = 0; i < args.size(); ) {
+            String option = args.get(i++);
+            if (!option.startsWith("-")) {
+                result.add(option);
+                result.addAll(args.subList(i, args.size()));
+                break;
+            }
+            if ("--sileo".equals(option) || "--tweaks".equals(option)) continue;
+            result.add(option);
+            int width = optionWidth(option);
+            for (int n = 1; n < width && i < args.size(); ++n) result.add(args.get(i++));
+        }
+        return result;
+    }
+
+    private static int[] parsePanelSpec(String spec) {
+        if (spec == null) return null;
+        int n = spec.length();
+        int i = 0;
+        while (i < n && Character.isWhitespace(spec.charAt(i))) i++;
+        long w = 0;
+        int start = i;
+        while (i < n && spec.charAt(i) >= '0' && spec.charAt(i) <= '9') {
+            w = Math.min(1_000_001, w * 10 + (spec.charAt(i++) - '0'));
+        }
+        if (i == start || i >= n || spec.charAt(i) != 'x') return null;
+        i++;
+        long h = 0;
+        start = i;
+        while (i < n && spec.charAt(i) >= '0' && spec.charAt(i) <= '9') {
+            h = Math.min(1_000_001, h * 10 + (spec.charAt(i++) - '0'));
+        }
+        if (i == start || w < 320 || w > 4096 || h < 320 || h > 4096) return null;
+        long ppi = 0;
+        if (i < n && spec.charAt(i) == '@') {
+            i++;
+            start = i;
+            while (i < n && spec.charAt(i) >= '0' && spec.charAt(i) <= '9') {
+                ppi = Math.min(1_000_001, ppi * 10 + (spec.charAt(i++) - '0'));
+            }
+            if (i == start) ppi = 0;
+        }
+        return new int[] {(int) w, (int) h, (int) ppi};
+    }
+
+
+
+
+
+
+
+
+
+
+    static String resolvePanelSpec(String defaultSpec, java.util.List<String> extra) {
+        int[] spec = parsePanelSpec(defaultSpec);
+        if (spec == null) return defaultSpec;
+        if (extra != null) {
+            for (int i = 0; i < extra.size(); ) {
+                String option = extra.get(i++);
+                if (option == null || !option.startsWith("-")) break;
+                int width = optionWidth(option);
+                if (width == 1) continue;
+                if (i + width - 1 > extra.size()) break;
+                if (width > 2) {
+                    i += width - 1;
+                    continue;
+                }
+                String value = extra.get(i++);
+                if (!"--panel".equals(option)) continue;
+                int[] next = parsePanelSpec(value);
+                if (next == null) continue;
+                spec[0] = next[0];
+                spec[1] = next[1];
+                if (next[2] >= 120 && next[2] <= 1000) spec[2] = next[2];
+            }
+        }
+        return spec[0] + "x" + spec[1] + "@" + spec[2];
+    }
+
+
+    static boolean macDesktopRestartNeeded(String runningSpec, String effectiveSpec) {
+        return runningSpec != null && !runningSpec.equals(effectiveSpec);
     }
 
 
 
     static boolean requestsGpu(java.util.List<String> command) {
         boolean gpu = false;
-        for (int i = 1; i + 1 < command.size(); ) {
+        for (int i = 1; i < command.size(); ) {
             String option = command.get(i++);
             if (!option.startsWith("-")) break;
-            if (optionWidth(option) == 1) continue;
-            String value = command.get(i++);
-            if ("--gpu".equals(option)) gpu = !value.isEmpty();
+            int width = optionWidth(option);
+            if (width == 1) continue;
+            if (i + width - 1 > command.size()) break;
+            if (width == 2 && "--gpu".equals(option)) gpu = !command.get(i).isEmpty();
+            i += width - 1;
         }
         return gpu;
     }

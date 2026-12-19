@@ -4,6 +4,7 @@ package dev.idroid.panel;
 
 import java.nio.ByteBuffer;
 
+
 final class CameraYuv {
     private static final int ROWS = 16;
     private final int width, height, rotation;
@@ -30,8 +31,6 @@ final class CameraYuv {
 
 
 
-
-
     void copyNv12Direct(byte[] dst, int start, ByteBuffer y, int yRow,
                         ByteBuffer u, int uRow, ByteBuffer v, int vRow) {
         plane(y, yRow, 1, dst, start, width, height, 1);
@@ -53,27 +52,24 @@ final class CameraYuv {
     }
 
 
+
+
     static boolean isInterleavedNv12(ByteBuffer u, int uRow, int uPixel,
                                      ByteBuffer v, int vRow, int vPixel, int width, int height) {
-        if (uPixel != 2 || vPixel != 2 || uRow != vRow || width < 4 || height < 4) return false;
-        int pu = u.position(), pv = v.position();
-        int halfH = height / 2;
-        int lastOff = (halfH - 1) * uRow + width - 2;
-        if (u.limit() < pu + lastOff + 1 || v.limit() < pv + lastOff + 1) return false;
-        int[] rows = {0, halfH / 3, (halfH * 2) / 3, halfH - 1};
-        int[] cols = {0, Math.min((width / 2) & ~1, width - 4), width - 4};
-        for (int r : rows) {
-            int rowOff = r * uRow;
-            for (int c : cols) {
-                if (u.get(pu + rowOff + c + 1) != v.get(pv + rowOff + c)
-                        || v.get(pv + rowOff + c + 1) != u.get(pu + rowOff + c + 2))
-                    return false;
-            }
-        }
-        return true;
+        if (uPixel != 2 || vPixel != 2 || uRow != vRow || uRow < width || width < 4 || height < 4)
+            return false;
+        long span = (long) (height / 2 - 1) * uRow + width - 1;
+        if (span > u.remaining() || span > v.remaining()) return false;
+        ByteBuffer fromU = u.duplicate(), fromV = v.duplicate();
+        fromU.position(u.position() + 1);
+        fromU.limit(u.position() + (int) span);
+        fromV.limit(v.position() + (int) span - 1);
+        return fromU.equals(fromV);
     }
 
     private void chroma(ByteBuffer u, int uRow, ByteBuffer v, int vRow, int pixel, byte[] dst, int at) {
+
+
         int count = (width / 2 - 1) * pixel + 1;
         int pu = u.position(), pv = v.position();
         if (rotation == 180) at += width * (height / 2 - 1);
@@ -150,6 +146,7 @@ final class CameraYuv {
             }
             return;
         }
+
         for (int top = 0; top < h; top += rows) {
             int n = Math.min(h - top, rows);
             if (row == width && count == width) {

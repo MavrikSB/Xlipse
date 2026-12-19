@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -21,7 +21,12 @@ public final class AvcProtocolTest {
     }
 
     private static AvcProtocol open(ByteBuffer data) throws IOException {
-        return new AvcProtocol(new DataInputStream(new ByteArrayInputStream(data.array(), 0, data.position())));
+        return open(data, false);
+    }
+
+    private static AvcProtocol open(ByteBuffer data, boolean aerialReady) throws IOException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(data.array(), 0, data.position()));
+        return new AvcProtocol(in, in.readInt(), aerialReady);
     }
 
     private static void sample(ByteBuffer data, int tag, byte[] unit) {
@@ -36,7 +41,7 @@ public final class AvcProtocolTest {
 
     private interface Operation { void run() throws IOException; }
 
-    
+
     private static void reject(String name, Class<? extends IOException> type, Operation operation) {
         try {
             operation.run();
@@ -50,7 +55,7 @@ public final class AvcProtocolTest {
         AvcProtocol stream = open(header().putInt(4, 32).putInt(8, 32));
         int chroma = stream.width * stream.height;
         byte[] pixels = new byte[chroma * 3 / 2];
-        
+
         for (int i = 0; i < chroma; i++) pixels[i] = (byte) i;
         for (int i = 0; i < 256; i++) {
             pixels[chroma + 2 * i] = (byte) i;
@@ -67,7 +72,7 @@ public final class AvcProtocolTest {
         }
     }
 
-    
+
     private static final String SPS8 = "42010101600000030090000003000003003ca00a480c9c926595924932bc05a02000000300200000030321";
     private static final String SPS10 = "42010102200000030090000003000003003ca00a480c9c9236595924932bc05a020000030002000003003210";
 
@@ -104,6 +109,47 @@ public final class AvcProtocolTest {
         reject("short HEVC NAL", IOException.class, () -> open(hevc(SPS8).putInt(5).putInt(1).put(IDR)).readSample());
     }
 
+    private static void hevcReplies() throws IOException {
+        byte[] idr = hex("000000012601ab");
+        ByteBuffer requests = hevc(SPS8);
+        for (int tag = 1; tag <= 14; tag++) sample(requests, tag, idr);
+        AvcProtocol stream = open(requests.putInt(0));
+
+
+
+        for (int tag = 1; tag <= 2; tag++) {
+            submit(stream, tag, idr);
+            long readyMs = tag == 1 ? 43 : 24;
+            long now = 0;
+            while (now < readyMs) {
+                long waitUs = stream.hevcWaitUs(now, now != 0);
+                if (waitUs < 1000) throw new AssertionError("premature empty HEVC reply");
+                now += waitUs / 1000;
+            }
+            if (stream.takeTag(tag * 1000L) != tag || stream.hevcWaitUs(now, false) >= 0)
+                throw new AssertionError("completed HEVC picture");
+            stream.checkReply(false, false);
+        }
+
+
+
+
+        submit(stream, 3, idr);
+        if (stream.hevcWaitUs(250, true) >= 0) throw new AssertionError("unbounded HEVC wait");
+        for (int tag = 4; tag <= 13; tag++) {
+            submit(stream, tag, idr);
+            if (stream.hevcWaitUs(0, false) != 0 || stream.hevcWaitUs(0, true) >= 0)
+                throw new AssertionError("HEVC pipeline stalled");
+        }
+        submit(stream, 14, idr);
+        if (stream.hevcWaitUs(0, false) <= 0 || stream.hevcWaitUs(18, true) >= 0)
+            throw new AssertionError("HEVC lead limit");
+        if (stream.takeTag(4000) != 4 || stream.readSample() != 0) throw new AssertionError("HEVC drain");
+        reject("missing HEVC pictures", IOException.class, () -> stream.checkReply(true, false));
+        for (int tag = 3; tag <= 14; tag++) if (tag != 4) stream.takeTag(tag * 1000L);
+        stream.checkReply(true, false);
+    }
+
     private static void p010() throws IOException {
         AvcProtocol stream = open(hevc(SPS10));
         if (!stream.hevc || !stream.tenBit) throw new AssertionError("HEVC Main 10");
@@ -115,7 +161,7 @@ public final class AvcProtocolTest {
         ByteBuffer y = source.duplicate(), u = source.duplicate(), v = source.duplicate();
         y.position(start);
         u.position(uv);
-        u.limit(source.capacity() - 2); 
+        u.limit(source.capacity() - 2);
         v.position(uv + 2);
         byte[] pixels = new byte[3 * luma];
         reject("short stride", IOException.class, () -> stream.packP010(pixels, y, 1, u, pitch, v, pitch));
@@ -157,7 +203,7 @@ public final class AvcProtocolTest {
             chroma.position(uvStart + i * uvPitch);
             chroma.put(expected, (h + i) * row, row);
         }
-        
+
         ByteBuffer y = luma.asReadOnlyBuffer(), u = chroma.asReadOnlyBuffer(), v = chroma.asReadOnlyBuffer();
         y.position(yStart);
         u.position(uvStart);
@@ -171,16 +217,148 @@ public final class AvcProtocolTest {
         if (!Arrays.equals(dst, expected)) throw new AssertionError("cropped interleaved P010");
     }
 
+    private static ByteBuffer packet(int magic, String record) {
+        return ByteBuffer.allocate(256).putInt(magic | 0x80000000).putInt(1280).putInt(720)
+                .putInt(record.length() / 2).put(hex(record));
+    }
+
+    private static void packets() throws IOException {
+        int vp9 = 0x49565039, av1 = 0x49414f31;
+        for (boolean vp : new boolean[]{true, false}) {
+            for (boolean ten : new boolean[]{false, true}) {
+                String config = vp ? (ten ? "01000000021fa20202010000" : "01000000001f820202010000")
+                        : (ten ? "81054c00" : "81050c00");
+                byte[] picture = hex(vp ? "82498342" : "12000a0160");
+                ByteBuffer data = packet(vp ? vp9 : av1, config);
+                sample(data, 1, picture);
+                AvcProtocol stream = open(data.putInt(0));
+                if (stream.vp9 != vp || stream.av1 == vp || stream.tenBit != ten || !stream.surfaces
+                        || (vp ? stream.csd0 != null : !ByteBuffer.wrap(hex(config)).equals(stream.csd0)))
+                    throw new AssertionError("Packet codec configuration");
+                submit(stream, 1, picture);
+                if (stream.takeTag(1000) != 1 || stream.readSample() != 0) throw new AssertionError("packet tag");
+                stream.checkReply(true, false);
+            }
+        }
+        reject("truncated vpcC", IOException.class, () -> open(packet(vp9, "01000000")));
+        reject("VP9 4:4:4", IOException.class, () -> open(packet(vp9, "01000000011f860202010000")));
+        reject("AV1 12-bit", IOException.class, () -> open(packet(av1, "81056c00")));
+        reject("AV1 version", IOException.class, () -> open(packet(av1, "82050c00")));
+        ByteBuffer invalid = packet(av1, "");
+        sample(invalid, 1, new byte[]{(byte) 0x80});
+        reject("invalid OBU", IOException.class, () -> open(invalid).readSample());
+    }
+
+    private static void aerial() throws IOException {
+        ByteBuffer layers = ByteBuffer.wrap(hex("0000000140010c000001420109"));
+        if (AvcProtocol.temporalLimit(layers, 240, 30) != 2
+                || AvcProtocol.temporalLimit(layers, 240, 60) != 3) throw new AssertionError("temporal limit");
+        reject("non-scalable Aerial", IOException.class,
+                () -> AvcProtocol.temporalLimit(open(hevc(SPS10)).csd0, 240, 30));
+        byte[] terminal = hex("000001460180000000012605aa");
+        ByteBuffer copy = ByteBuffer.allocateDirect(terminal.length);
+        copy.put(terminal);
+        if (AvcProtocol.pictureHeader(ByteBuffer.wrap(terminal)) != 0x2605) throw new AssertionError("IDR");
+        AvcProtocol.normalizeIdr(copy);
+        copy.flip();
+        if (!copy.equals(ByteBuffer.wrap(hex("000001460180000000012601aa"))))
+            throw new AssertionError("decoder-only reference");
+        ByteBuffer sets = hevc(SPS10);
+        ByteBuffer data = ByteBuffer.allocate(512).putInt(0x49485632).putInt(322).putInt(194)
+                .putInt(320).putInt(180).put(sets.array(), 12, sets.position() - 12);
+        sample(data, 1, terminal);
+        reject("IHV2 without admission", IOException.class, () -> open(data));
+        reject("IHV1 after Aerial admission", IOException.class, () -> open(sets, true));
+        AvcProtocol stream = open(data, true);
+        stream.readSample();
+        reject("mismatched Aerial prediction", IOException.class, () -> stream.matchSample(new byte[terminal.length]));
+        if (stream.matchSample(terminal) != 1000 || stream.takeTag(1000) != 1)
+            throw new AssertionError("matched sample");
+    }
+
+    private static byte[] concat(byte[]... parts) {
+        int total = 0;
+        for (byte[] p : parts) total += p.length;
+        byte[] out = new byte[total];
+        int off = 0;
+        for (byte[] p : parts) {
+            System.arraycopy(p, 0, out, off, p.length);
+            off += p.length;
+        }
+        return out;
+    }
+
+    private static void trailingNonVcl() throws IOException {
+        byte[] sei = {0, 0, 0, 1, 0x06, 0x05, 0x04, 0x11, 0x22, 0x33, (byte) 0x80};
+        byte[] filler = {0, 0, 0, 1, 0x0c, (byte) 0xff, (byte) 0x80};
+        byte[] aud3 = {0, 0, 1, 0x09, 0x10};
+        byte[] sps = {0, 0, 0, 1, 0x67, 0x42};
+
+
+        byte[] leadingSei = concat(sei, IDR);
+
+        byte[] trailingSei = concat(IDR, sei);
+
+        byte[] trailingMulti = concat(IDR, sei, filler);
+        byte[] trailingAud3 = concat(IDR, aud3);
+
+        byte[] midSei = concat(IDR, sei, IDR);
+
+        byte[] trailingSps = concat(IDR, sei, sps);
+
+        ByteBuffer data = header();
+        sample(data, 1, leadingSei);
+        sample(data, 2, trailingSei);
+        sample(data, 3, trailingMulti);
+        sample(data, 4, trailingAud3);
+        sample(data, 5, midSei);
+        sample(data, 6, trailingSps);
+        AvcProtocol stream = open(data);
+
+        submit(stream, 1, leadingSei);
+
+        if (stream.readSample() != IDR.length) throw new AssertionError("strip trailing SEI");
+        ByteBuffer dst = ByteBuffer.allocate(IDR.length);
+        if (stream.putSample(dst) != 2000 || !Arrays.equals(dst.array(), IDR))
+            throw new AssertionError("trailing SEI payload");
+
+        if (stream.readSample() != IDR.length) throw new AssertionError("strip trailing SEI+filler");
+        dst = ByteBuffer.allocate(IDR.length);
+        if (stream.putSample(dst) != 3000 || !Arrays.equals(dst.array(), IDR))
+            throw new AssertionError("trailing SEI+filler payload");
+
+        if (stream.readSample() != IDR.length) throw new AssertionError("strip 3-byte trailing AUD");
+        dst = ByteBuffer.allocate(IDR.length);
+        if (stream.putSample(dst) != 4000 || !Arrays.equals(dst.array(), IDR))
+            throw new AssertionError("trailing AUD payload");
+
+        submit(stream, 5, midSei);
+        submit(stream, 6, trailingSps);
+
+
+        byte[] hevcIdr = hex("000000012601ab");
+        byte[] hevcSuffixSei = hex("00000001500180");
+        byte[] hevcSample = concat(hevcIdr, hevcSuffixSei);
+        ByteBuffer hdata = hevc(SPS8);
+        sample(hdata, 1, hevcSample);
+        AvcProtocol hstream = open(hdata);
+        submit(hstream, 1, hevcSample);
+    }
+
     public static void main(String[] args) throws IOException {
-        
+
         int[] masks = {0x80, 0x81, 0x80, 0x81, 0x80, 0x81, 0x82, 0x83};
         for (int i = 0; i < masks.length; i++)
             if (AvcProtocol.admission((i & 1) != 0, (i & 2) != 0, (i & 4) != 0) != masks[i])
                 throw new AssertionError("decoder admission " + i);
         videoRange();
         hevc();
+        hevcReplies();
+        packets();
+        aerial();
         p010();
         croppedP010();
+        trailingNonVcl();
         ByteBuffer data = header();
         sample(data, 1, IDR);
         sample(data, 2, SLICE);
@@ -191,7 +369,7 @@ public final class AvcProtocolTest {
                 !stream.pps.equals(ByteBuffer.wrap(new byte[]{0, 0, 0, 1, 0x68, 1})))
             throw new AssertionError("AVC configuration");
         submit(stream, 1, IDR);
-        stream.checkReply(false, false); 
+        stream.checkReply(false, false);
         reject("decode order timeout", IOException.class, () -> stream.checkReply(false, true));
         submit(stream, 2, SLICE);
         submit(stream, 3, SLICE);

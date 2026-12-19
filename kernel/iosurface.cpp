@@ -1,12 +1,8 @@
 
 
 #include "iosurface.h"
-#include "display_scale.h"
 
 #include <mutex>
-#include <condition_variable>
-#include <signal.h>
-#include "signals.h"
 #include <new>
 
 #include <fcntl.h>
@@ -45,9 +41,13 @@ constexpr int kMaxSurfaces = 4096;
 constexpr uint64_t kStatePage = vm::kPage;
 constexpr uint64_t kState2 = 0x2000;
 
+
+
 constexpr uint64_t kStRegistryId = 0x0, kStSeed = 0xc, kStUseCount = 0x18,
                    kStAttachSeed = 0x20, kStAttachSize = 0x28, kStDisplayable = 0x2d,
                    kStBulk = 0x34;
+
+
 constexpr uint64_t kStOnGpu = kStatePage - 8;
 
 struct Surface {
@@ -55,7 +55,10 @@ struct Surface {
   uint32_t id;
   int32_t refs;
   Props p;
+
   bool in_ram;
+
+
   bool dying;
   bool on_gpu;
   uint64_t ram_at, ram_len;
@@ -81,6 +84,8 @@ struct Table {
 
 Table* g;
 
+
+
 struct Local {
   uint32_t id;
   uint64_t addr, len;
@@ -94,7 +99,6 @@ struct OrphanMapping {
 };
 std::mutex g_local_lock;
 std::vector<Local> g_local;
-std::vector<std::pair<uint32_t, int>> g_dying_retry;
 std::vector<OrphanMapping> g_fork_orphans;
 
 void collect_fork_orphans_locked() {
@@ -116,16 +120,35 @@ void kv_file_of(uint32_t id, char* out, size_t cap) {
   snprintf(out, cap, "%s/ios-%u-kv", path::shm_dir(), id);
 }
 
+constexpr size_t kMaxKvStoreBytes = 4u << 20;
+
+
+
 struct OssVal {
   uint32_t type = 0;
   uint32_t meta = 0;
+  size_t footprint = 0;
+  int height = 0;
   uint64_t num = 0;
   std::vector<uint8_t> bytes;
   std::vector<OssVal> items;
 };
 
+
+
+struct OssDecode {
+  std::vector<OssVal> objects;
+  size_t remaining = 4 * kMaxKvStoreBytes;
+
+  bool reserve(size_t bytes) {
+    if (bytes > remaining) return false;
+    remaining -= bytes;
+    return true;
+  }
+};
+
 bool oss_decode_one(const uint8_t* buf, size_t len, size_t& off, int depth,
-                    std::vector<OssVal>& objs, OssVal& out, bool* end_out) {
+                    OssDecode& state, OssVal& out, bool* end_out) {
   if (depth > 16 || off > len || len - off < 4) return false;
   uint32_t hdr = 0;
   memcpy(&hdr, buf + off, 4);
@@ -134,12 +157,16 @@ bool oss_decode_one(const uint8_t* buf, size_t len, size_t& off, int depth,
   uint32_t type = (hdr >> 24) & 0x7fu;
   uint32_t count = hdr & 0x00ffffffu;
   if (type == 12) {
-    if (count >= objs.size()) return false;
-    out = objs[count];
+    if (count >= state.objects.size()) return false;
+    const auto& prior = state.objects[count];
+
+    if (!prior.type || depth + prior.height > 16 || !state.reserve(prior.footprint)) return false;
+    out = prior;
     return true;
   }
-  const size_t my_idx = objs.size();
-  objs.emplace_back();
+  if (!state.reserve(sizeof(OssVal))) return false;
+  const size_t my_idx = state.objects.size();
+  state.objects.emplace_back();
   out = OssVal{};
   out.type = type;
   switch (type) {
@@ -149,8 +176,8 @@ bool oss_decode_one(const uint8_t* buf, size_t len, size_t& off, int depth,
         if (out.items.size() >= 4096) return false;
         OssVal k, v;
         bool ke = false;
-        if (!oss_decode_one(buf, len, off, depth + 1, objs, k, &ke)) return false;
-        if (!oss_decode_one(buf, len, off, depth + 1, objs, v, &done)) return false;
+        if (!oss_decode_one(buf, len, off, depth + 1, state, k, &ke)) return false;
+        if (!oss_decode_one(buf, len, off, depth + 1, state, v, &done)) return false;
         out.items.push_back(std::move(k));
         out.items.push_back(std::move(v));
       }
@@ -161,7 +188,7 @@ bool oss_decode_one(const uint8_t* buf, size_t len, size_t& off, int depth,
       while (!done) {
         if (out.items.size() >= 4096) return false;
         OssVal elem;
-        if (!oss_decode_one(buf, len, off, depth + 1, objs, elem, &done)) return false;
+        if (!oss_decode_one(buf, len, off, depth + 1, state, elem, &done)) return false;
         out.items.push_back(std::move(elem));
       }
       break;
@@ -174,7 +201,7 @@ bool oss_decode_one(const uint8_t* buf, size_t len, size_t& off, int depth,
       break;
     case 8: case 9: case 10: {
       size_t padded = (static_cast<size_t>(count) + 3u) & ~3ull;
-      if (padded > len - off) return false;
+      if (padded > len - off || !state.reserve(count)) return false;
       out.bytes.assign(buf + off, buf + off + count);
       off += padded;
       break;
@@ -185,7 +212,13 @@ bool oss_decode_one(const uint8_t* buf, size_t len, size_t& off, int depth,
     default:
       return false;
   }
-  objs[my_idx] = out;
+  out.footprint = sizeof(OssVal) + out.bytes.size();
+  for (const auto& item : out.items) {
+    out.footprint += item.footprint;
+    out.height = std::max(out.height, item.height + 1);
+  }
+  if (!state.reserve(out.footprint)) return false;
+  state.objects[my_idx] = out;
   return true;
 }
 
@@ -256,6 +289,10 @@ struct KvEntry {
   std::vector<uint8_t> val;
 };
 
+
+
+
+
 bool oss_parse_set_value(const uint8_t* buf, size_t len, std::vector<KvEntry>& updates) {
   updates.clear();
   if (len < 12) return false;
@@ -263,10 +300,10 @@ bool oss_parse_set_value(const uint8_t* buf, size_t len, std::vector<KvEntry>& u
   memcpy(&magic, buf, 4);
   if (magic != 0x000000d3u && magic != 0x000000d4u) return false;
   size_t off = 4;
-  std::vector<OssVal> objs;
+  OssDecode state;
   OssVal root;
   bool root_end = false;
-  if (!oss_decode_one(buf, len, off, 0, objs, root, &root_end)) return false;
+  if (!oss_decode_one(buf, len, off, 0, state, root, &root_end)) return false;
   if (root.type == 2 && root.items.size() == 2) {
     std::string key;
     if (!oss_as_key(root.items[1], key)) return false;
@@ -289,6 +326,7 @@ bool oss_parse_set_value(const uint8_t* buf, size_t len, std::vector<KvEntry>& u
   }
   return false;
 }
+
 
 void oss_build_dict(const std::vector<KvEntry>& entries, std::vector<uint8_t>& out) {
   out.clear();
@@ -315,8 +353,6 @@ void oss_build_dict(const std::vector<KvEntry>& entries, std::vector<uint8_t>& o
     out.insert(out.end(), e.val.begin() + 8, e.val.end());
   }
 }
-
-constexpr size_t kMaxKvStoreBytes = 4u << 20;
 
 bool write_all_fd(int fd, const uint8_t* data, size_t len) {
   size_t off = 0;
@@ -428,7 +464,10 @@ Surface* find(uint32_t id) {
   return nullptr;
 }
 
+
+
 bool ram_room(uint64_t len, uint64_t size, uint64_t* at) {
+
   static thread_local std::vector<std::pair<uint64_t, uint64_t>> taken;
   taken.clear();
   for (const auto& s : g->s)
@@ -444,6 +483,7 @@ bool ram_room(uint64_t len, uint64_t size, uint64_t* at) {
   return true;
 }
 
+
 bool local(uint32_t id, Local* out) {
   std::lock_guard<std::mutex> hold(g_local_lock);
   for (auto& l : g_local)
@@ -453,20 +493,25 @@ bool local(uint32_t id, Local* out) {
 
 uint64_t align(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
 
+
 constexpr uint64_t kRowAlign = 64;
+
+
+
+
 
 bool layout_rows(uint64_t width, uint64_t height, uint64_t ew, uint64_t eh, uint64_t bytes,
                  uint64_t row_align, bool bytes_known, uint64_t lead, uint64_t& stride, uint64_t& size,
-                 uint64_t& extent, bool size_floor) {
+                 uint64_t& extent) {
   const uint64_t columns = width / ew + (width % ew != 0);
   const uint64_t rows = height / eh + (height % eh != 0);
   uint64_t row_bytes;
   if (__builtin_mul_overflow(columns, bytes, &row_bytes)) return false;
-  const bool derived = !stride;
-  if (derived) {
+  if (!stride) {
     if (row_bytes > UINT64_MAX - (row_align - 1)) return false;
     stride = align(row_bytes, row_align);
   } else if (!bytes_known) {
+
     row_bytes = stride;
   } else if (rows && stride < row_bytes) {
     return false;
@@ -479,16 +524,130 @@ bool layout_rows(uint64_t width, uint64_t height, uint64_t ew, uint64_t eh, uint
   }
 
 
-
-
-
-
-
-  const uint64_t min_extent = !rows ? 0
-      : derived && size_floor ? rows * row_bytes
-      : (rows - 1) * stride + row_bytes;
+  const uint64_t min_extent = rows ? (rows - 1) * stride + row_bytes : 0;
   return lead <= size && min_extent <= size - lead;
 }
+
+
+bool biplanar_format(uint32_t format) {
+  return format == 0x34323076 || format == 0x34323066 ||
+         format == 0x78343230 || format == 0x78663230;
+}
+
+
+uint16_t plane_format_bpe(uint32_t format, uint32_t plane) {
+  if (biplanar_format(format)) {
+    bool ten = (format >> 24) == 'x';
+    if (plane == 0) return ten ? 2 : 1;
+    if (plane == 1) return ten ? 4 : 2;
+  } else if (format == 0x62336138 ) {
+    if (plane == 0) return 4;
+    if (plane == 1) return 1;
+  }
+  return 0;
+}
+
+
+
+bool layout_plane(Plane& pl, uint32_t pixel_format, uint32_t plane_index, uint64_t row_align,
+                  uint64_t at, bool first, uint64_t& plane_end, uint64_t& plane_backed) {
+  if (!pl.element_width) pl.element_width = 1;
+  if (!pl.element_height) pl.element_height = 1;
+  bool bytes_known = pl.bytes_per_element != 0;
+  if (!pl.bytes_per_element) {
+    if (uint16_t inferred = plane_format_bpe(pixel_format, plane_index)) {
+      pl.bytes_per_element = inferred;
+      bytes_known = true;
+    } else {
+      pl.bytes_per_element = 1;
+    }
+  }
+
+  if (pl.ext_left > INT32_MAX || pl.ext_right > INT32_MAX ||
+      pl.ext_top > INT32_MAX || pl.ext_bottom > INT32_MAX) return false;
+  const uint64_t ext_w = uint64_t{pl.ext_left} + pl.ext_right;
+  const uint64_t ext_h = uint64_t{pl.ext_top} + pl.ext_bottom;
+  if (ext_w > INT32_MAX || ext_h > INT32_MAX) return false;
+  if ((ext_w || ext_h) && (!pl.width || !pl.height)) return false;
+
+  uint64_t total_w, total_h;
+  if (__builtin_add_overflow(pl.width, ext_w, &total_w)) return false;
+  if (__builtin_add_overflow(pl.height, ext_h, &total_h)) return false;
+
+  const uint64_t ew = pl.element_width, eh = pl.element_height, bpe = pl.bytes_per_element;
+  const uint64_t total_cols = total_w / ew + (total_w % ew != 0);
+  const uint64_t total_rows = total_h / eh + (total_h % eh != 0);
+  uint64_t total_row_bytes;
+  if (__builtin_mul_overflow(total_cols, bpe, &total_row_bytes)) return false;
+
+  const bool stride_given = pl.bytes_per_row != 0;
+  if (!stride_given) {
+    if (total_row_bytes > UINT64_MAX - (row_align - 1)) return false;
+    pl.bytes_per_row = align(total_row_bytes, row_align);
+  } else {
+    if (total_rows && (bytes_known || ext_w) && pl.bytes_per_row < total_row_bytes) return false;
+    if (!bytes_known) total_row_bytes = pl.bytes_per_row;
+  }
+  const uint64_t stride = pl.bytes_per_row;
+
+  uint64_t total_extent;
+  if (__builtin_mul_overflow(total_rows, stride, &total_extent)) return false;
+
+  uint64_t top_bytes, left_bytes, top_lead;
+  if (__builtin_mul_overflow(pl.ext_top / eh, stride, &top_bytes)) return false;
+  if (__builtin_mul_overflow(pl.ext_left / ew, bpe, &left_bytes)) return false;
+  if (pl.ext_left && left_bytes >= stride) return false;
+  if (__builtin_add_overflow(top_bytes, left_bytes, &top_lead)) return false;
+
+  const bool offset_given = pl.has_offset || pl.offset != 0;
+  if (pl.has_base) {
+    if (!offset_given) {
+      if (__builtin_add_overflow(pl.base, top_lead, &pl.offset)) return false;
+    } else if (pl.offset < pl.base || pl.offset - pl.base < top_lead) {
+      return false;
+    }
+  } else if (offset_given) {
+    if (pl.offset < top_lead) return false;
+    pl.base = pl.offset - top_lead;
+  } else {
+    if (!first && at > UINT64_MAX - (row_align - 1)) return false;
+    pl.base = first ? 0 : align(at, row_align);
+    if (__builtin_add_overflow(pl.base, top_lead, &pl.offset)) return false;
+  }
+  const uint64_t lead = pl.offset - pl.base;
+
+  const uint64_t vis_rows = pl.height / eh + (pl.height % eh != 0);
+  uint64_t vis_extent;
+  if (__builtin_mul_overflow(vis_rows, stride, &vis_extent)) return false;
+
+  if (!pl.size) {
+    const uint64_t extra_lead = lead - top_lead;
+    if (extra_lead > UINT64_MAX - total_extent) return false;
+    pl.size = total_extent + extra_lead;
+  } else {
+    const uint64_t min_total_extent = total_rows ? (total_rows - 1) * stride + total_row_bytes : 0;
+    if (pl.size < min_total_extent) return false;
+
+    const uint64_t vis_right_w = pl.width + pl.ext_right;
+    const uint64_t vis_bottom_h = pl.height + pl.ext_bottom;
+    const uint64_t vis_right_cols = vis_right_w / ew + (vis_right_w % ew != 0);
+    const uint64_t vis_bottom_rows = vis_bottom_h / eh + (vis_bottom_h % eh != 0);
+    const uint64_t vis_right_bytes =
+        (bytes_known || !stride_given) ? vis_right_cols * bpe : stride - left_bytes;
+    const uint64_t min_from_offset = vis_bottom_rows ? (vis_bottom_rows - 1) * stride + vis_right_bytes : 0;
+    if (lead > pl.size || min_from_offset > pl.size - lead) return false;
+  }
+
+  if (pl.base > (1ull << 31) || pl.size > (1ull << 31) - pl.base) return false;
+  if (total_extent > (1ull << 31) - pl.base) return false;
+  if (pl.offset > (1ull << 31) || vis_extent > (1ull << 31) - pl.offset) return false;
+
+  plane_end = pl.base + pl.size;
+  plane_backed = std::max(pl.base + std::max(pl.size, total_extent), pl.offset + vis_extent);
+  return true;
+}
+
+
 
 bool attach(uint32_t id, uint64_t alloc_size, bool create, Local* out, bool in_ram = false, uint64_t ram_at = 0) {
   std::lock_guard<std::mutex> hold(g_local_lock);
@@ -514,7 +673,7 @@ bool attach(uint32_t id, uint64_t alloc_size, bool create, Local* out, bool in_r
       return false;
     }
   }
-  uint64_t addr = vm::allocate(len, vm::kHeapRangeLo);
+  uint64_t addr = vm::allocate(len, vm::kHeapRangeLo, vm::kPage, true);
   void* r = addr ? mmap(reinterpret_cast<void*>(addr), len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd,
                         static_cast<off_t>(in_ram ? ram_at : 0))
                  : MAP_FAILED;
@@ -539,45 +698,6 @@ bool detach(uint32_t id) {
     return true;
   }
   return false;
-}
-
-void finish_dying(uint32_t id, uint64_t ram_at, uint64_t ram_len) {
-  int fd = -1;
-  uint64_t ram_size = 0;
-  if (gpu::surface_ram(&fd, &ram_size))
-    fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(ram_at), static_cast<off_t>(ram_len));
-  shm::Hold h(g->lock);
-  for (auto& s : g->s)
-    if (s.used && s.dying && s.id == id) s.used = false;
-}
-
-void retry_dying() {
-  std::vector<std::pair<uint32_t, int>> ids;
-  {
-    shm::Hold h(g->lock);
-    ids.swap(g_dying_retry);
-  }
-  for (auto& [id, tries] : ids) {
-    uint64_t ram_at = 0, ram_len = 0;
-    bool still = false;
-    {
-      shm::Hold h(g->lock);
-      for (auto& s : g->s) {
-        if (s.used && s.dying && s.refs <= 0 && s.id == id) {
-          still = true;
-          ram_at = s.ram_at;
-          ram_len = s.ram_len;
-        }
-      }
-    }
-    if (!still) continue;
-    if (gpu::surface_gone(id)) {
-      finish_dying(id, ram_at, ram_len);
-    } else if (tries < 3) {
-      shm::Hold h(g->lock);
-      g_dying_retry.emplace_back(id, tries + 1);
-    }
-  }
 }
 
 uint64_t pin_local(uint32_t id) {
@@ -628,15 +748,24 @@ void drop_global(uint32_t id) {
     unlink(f);
     return;
   }
+
+
   if (on_gpu && !gpu::surface_gone(id)) {
     logf("ikernel: IOSurface %u is gone and the GPU's host still uses its pixels: their %llu bytes stay unused",
          id, (unsigned long long)ram_len);
-    shm::Hold h(g->lock);
-    g_dying_retry.emplace_back(id, 0);
     return;
   }
-  finish_dying(id, ram_at, ram_len);
+
+  int fd = -1;
+  uint64_t ram_size = 0;
+  if (gpu::surface_ram(&fd, &ram_size))
+    fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(ram_at), static_cast<off_t>(ram_len));
+  shm::Hold h(g->lock);
+  for (auto& s : g->s)
+    if (s.used && s.dying && s.id == id) s.used = false;
 }
+
+
 
 void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& out) {
   uint32_t n = p.plane_count ? p.plane_count : 1;
@@ -661,9 +790,15 @@ void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& ou
   b[0x63] = p.element_height;
   u32(0x64, p.cache_mode);
   u64(0x78, 0x100001000ull + id);
-  for (uint32_t i = 0; i < p.plane_count; ++i) {
+  for (uint32_t i = 0; i < n; ++i) {
     size_t o = 0x88 + i * 0x98ull;
     const Plane& pl = p.planes[i];
+
+    u32(o + 0x88, pl.ext_right);
+    u32(o + 0x8c, pl.ext_bottom);
+    u32(o + 0x90, pl.ext_left);
+    u32(o + 0x94, pl.ext_top);
+    if (!p.plane_count) break;
     u64(o + 0x00, pl.width);
     u64(o + 0x08, pl.height);
     u64(o + 0x10, pl.base);
@@ -794,6 +929,19 @@ int32_t lookup(uint32_t id, std::vector<uint8_t>& out) {
 
 namespace {
 
+
+
+
+
+
+
+
+
+
+
+
+
+
 void compress_normalize(Props& p) {
   auto clear_compressed_single = [&](uint32_t linear_fmt, uint16_t bpe) {
     if (p.plane_count) {
@@ -802,6 +950,7 @@ void compress_normalize(Props& p) {
     }
     p.pixel_format = linear_fmt;
     p.plane_count = 0;
+    p.planes[0] = {};
     p.offset = 0;
     p.bytes_per_row = 0;
     p.alloc_size = 0;
@@ -832,6 +981,8 @@ void compress_normalize(Props& p) {
           if (!pl.height) pl.height = p.height;
           pl.base = 0;
           pl.has_base = false;
+          pl.has_offset = false;
+          pl.ext_left = pl.ext_right = pl.ext_top = pl.ext_bottom = 0;
           pl.offset = 0;
           pl.bytes_per_row = 0;
           pl.size = 0;
@@ -848,12 +999,20 @@ void compress_normalize(Props& p) {
 }
 
 
-bool biplanar_format(uint32_t format) {
-  return format == 0x34323076 || format == 0x34323066 ||
-         format == 0x78343230 || format == 0x78663230;
+bool planes_overlap(const Props& p, const uint64_t (&backed_end)[4]) {
+  for (uint32_t i = 0; i < p.plane_count; ++i)
+    for (uint32_t j = i + 1; j < p.plane_count; ++j) {
+      const Plane& a = p.planes[i];
+      const Plane& b = p.planes[j];
+      if (backed_end[i] > a.base && backed_end[j] > b.base &&
+          a.base < backed_end[j] && b.base < backed_end[i])
+        return true;
+    }
+  return false;
 }
 
-bool layout_at(Props& p, uint64_t row_align, bool size_floor = false) {
+
+bool layout_at(Props& p, uint64_t row_align) {
   compress_normalize(p);
   if (!p.pixel_format && !p.bytes_per_element && !p.plane_count && !p.alloc_size) p.pixel_format = 0x42475241;
   if (!p.element_width) p.element_width = 1;
@@ -865,35 +1024,25 @@ bool layout_at(Props& p, uint64_t row_align, bool size_floor = false) {
     p.planes[1] = {(p.width + 1) / 2, (p.height + 1) / 2, 0, 0, 0, static_cast<uint16_t>(ten ? 4 : 2), 1, 1};
   }
   if (p.plane_count > 4) return false;
+
+
   uint64_t backed = 0;
   if (p.plane_count) {
     p.offset = 0;
-    uint64_t at = 0;
+    uint64_t next_at = 0, min_alloc = 0;
+    uint64_t backed_end[4]{};
     for (uint32_t i = 0; i < p.plane_count; ++i) {
-      Plane& pl = p.planes[i];
-      if (!pl.element_width) pl.element_width = 1;
-      if (!pl.element_height) pl.element_height = 1;
-      const bool bytes_known = pl.bytes_per_element != 0;
-      if (!pl.bytes_per_element) pl.bytes_per_element = 1;
-      if (pl.has_base) {
-        if (!pl.offset) pl.offset = pl.base;
-        if (pl.base > pl.offset) return false;
-      } else {
-        if (!pl.offset && i) pl.offset = align(at, row_align);
-        pl.base = pl.offset;
-      }
-      const uint64_t lead = pl.offset - pl.base;
-      uint64_t extent;
-      if (!layout_rows(pl.width, pl.height, pl.element_width, pl.element_height, pl.bytes_per_element,
-                       row_align, bytes_known, lead, pl.bytes_per_row, pl.size, extent, size_floor))
+      uint64_t plane_end, plane_backed;
+      if (!layout_plane(p.planes[i], p.pixel_format, i, row_align, next_at, i == 0, plane_end, plane_backed))
         return false;
-      if (pl.base > (1ull << 31) || pl.size > (1ull << 31) - pl.base) return false;
-      if (pl.offset > (1ull << 31) || extent > (1ull << 31) - pl.offset) return false;
-      at = std::max(at, pl.base + pl.size);
-      backed = std::max(backed, std::max(pl.base + pl.size, pl.offset + extent));
+      backed_end[i] = plane_backed;
+      min_alloc = std::max(min_alloc, plane_end);
+      next_at = std::max(next_at, plane_backed);
+      backed = std::max(backed, plane_backed);
     }
-    if (!p.alloc_size) p.alloc_size = at;
-    if (p.alloc_size < at) return false;
+    if (planes_overlap(p, backed_end)) return false;
+    if (!p.alloc_size) p.alloc_size = min_alloc;
+    if (p.alloc_size < min_alloc) return false;
     if (!p.bytes_per_row) p.bytes_per_row = p.planes[0].bytes_per_row;
     if (!p.bytes_per_element) p.bytes_per_element = p.planes[0].bytes_per_element;
   } else {
@@ -909,11 +1058,12 @@ bool layout_at(Props& p, uint64_t row_align, bool size_floor = false) {
       }
     }
     if (!layout_rows(p.width, p.height, p.element_width, p.element_height, p.bytes_per_element,
-                     row_align, bytes_known, p.offset, p.bytes_per_row, p.alloc_size, backed, size_floor))
-      return false;
+                     row_align, bytes_known, p.offset, p.bytes_per_row, p.alloc_size, backed)) return false;
     if (p.offset > (1ull << 31) || backed > (1ull << 31) - p.offset) return false;
     backed += p.offset;
   }
+
+
   if (p.alloc_size && p.alloc_size < backed) p.alloc_size = backed;
   if (!p.alloc_size) p.alloc_size = vm::kPage;
   if (p.alloc_size > (1ull << 31)) return false;
@@ -921,29 +1071,44 @@ bool layout_at(Props& p, uint64_t row_align, bool size_floor = false) {
   return true;
 }
 
-bool planes_overlap(const Props& p) {
-  for (uint32_t i = 0; i < p.plane_count; ++i)
-    for (uint32_t j = i + 1; j < p.plane_count; ++j) {
-      const Plane& a = p.planes[i];
-      const Plane& b = p.planes[j];
-      if (a.size && b.size && a.base < b.base + b.size && b.base < a.base + a.size) return true;
-    }
-  return false;
 }
 
-}
+
+
+
+
+
 
 bool layout(Props& p) {
   const Props asked = p;
   const uint64_t host = gpu::surface_row_alignment();
   if (host > kRowAlign) {
     Props wide = p;
-    if (layout_at(wide, host) && !planes_overlap(wide)) {
+    if (layout_at(wide, host)) {
       p = wide;
       return true;
     }
   }
-  return layout_at(p, kRowAlign, true) && !planes_overlap(p);
+  if (layout_at(p, kRowAlign)) return true;
+
+
+
+
+  if (!biplanar_format(asked.pixel_format) || !asked.plane_count) return false;
+
+  for (uint32_t i = 0; i < asked.plane_count && i < 4; ++i) {
+    const Plane& pl = asked.planes[i];
+    if (pl.ext_left || pl.ext_right || pl.ext_top || pl.ext_bottom) return false;
+  }
+  Props derived = asked;
+  derived.plane_count = 0;
+  derived.bytes_per_row = 0;
+  derived.bytes_per_element = 0;
+  derived.offset = 0;
+  for (Plane& pl : derived.planes) pl = {};
+  if (!layout_at(derived, kRowAlign)) return false;
+  p = derived;
+  return true;
 }
 
 void port_gone(uint32_t id) { drop_global(id); }
@@ -952,6 +1117,9 @@ void init() {
   if (!g) g = shm::make<Table>();
   g->next_id = 1;
 }
+
+
+
 
 static std::atomic<uint32_t> g_fails_logged{0};
 static std::atomic<uint32_t> g_fallbacks_logged{0};
@@ -963,9 +1131,6 @@ void reset() {
   g_fails_logged = 0;
   g_fallbacks_logged = 0;
 }
-
-struct ScaleWorker;
-static std::atomic<ScaleWorker*> g_scaler{};
 
 void before_fork() {
   g_local_lock.lock();
@@ -981,6 +1146,9 @@ void after_fork(bool child) {
 }
 
 void reset_after_fork() {
+
+
+
   new (&g_local_lock) std::mutex();
   g_fails_logged = 0;
   g_fallbacks_logged = 0;
@@ -1015,6 +1183,9 @@ void create_failed(const char* why, const Props& p, int32_t ret, bool fallback =
        n == limit ? " (no more of these from this process)" : "");
 }
 
+
+
+
 void set_bulk_attachments(uint8_t* at, const uint8_t* from, uint64_t have, uint64_t changed) {
   static constexpr struct { uint8_t offset, size; } kFields[] = {
       {0, 32},  {32, 16}, {48, 8},  {56, 1},  {57, 1},  {58, 1},  {59, 1},   {60, 1},
@@ -1027,6 +1198,7 @@ void set_bulk_attachments(uint8_t* at, const uint8_t* from, uint64_t have, uint6
     else memset(at + f.offset, 0, f.size);
   }
 }
+
 
 static int32_t change_bulk_attachments(uint32_t id, const uint8_t* from, uint64_t have, uint64_t changed) {
   if (have > kBulkAttachments) return kIOReturnBadArgument;
@@ -1043,6 +1215,13 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
     case 0: {
       if (!props) return kIOReturnBadArgument;
       Props p = *props;
+
+
+
+
+
+
+
       compress_normalize(p);
       if ((p.pixel_format >> 24) == '&') {
         create_failed("compressed format, retried linear", *props, kIOReturnUnsupported, true);
@@ -1053,11 +1232,11 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
         return kIOReturnBadArgument;
       }
       uint32_t id = 0;
+
       int ram_fd = -1;
       uint64_t ram_size = 0, ram_at = 0;
       const uint64_t ram_len = kStatePage + p.alloc_size;
       bool in_ram = gpu::surface_ram(&ram_fd, &ram_size);
-      retry_dying();
       {
         shm::Hold h(g->lock);
         in_ram = in_ram && ram_room(ram_len, ram_size, &ram_at);
@@ -1094,6 +1273,9 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       return lookup(static_cast<uint32_t>(in[0]), struct_out);
     case 13: {
       struct_out.assign(40, 0);
+
+
+
       const uint32_t mask = gpu::surface_row_alignment() - 1;
       uint32_t align_masks[2] = {mask, mask};
       memcpy(struct_out.data(), align_masks, sizeof align_masks);
@@ -1125,21 +1307,6 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       }
       if (out.empty()) out.resize(1);
       out[0] = port;
-      return 0;
-    }
-    case 33: {
-      if (in.size() != 3 || in[1] > 4) return kIOReturnBadArgument;
-      Local l;
-      if (!local(static_cast<uint32_t>(in[0]), &l)) return kIOReturnNotFound;
-      auto* times = reinterpret_cast<uint64_t*>(l.addr + kState2);
-      __atomic_store_n(times + in[1], in[2], __ATOMIC_RELEASE);
-      return 0;
-    }
-    case 58: {
-      if (in.size() != 5 || out.size() < 3) return kIOReturnBadArgument;
-      Local l;
-      if (!local(static_cast<uint32_t>(in[0]), &l)) return kIOReturnNotFound;
-      out.assign(3, 0);
       return 0;
     }
     case 9: {
@@ -1244,6 +1411,9 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       return 0;
     }
     case 27: {
+
+
+
       if (struct_in.size() < 0xa0) return kIOReturnBadArgument;
       uint64_t have, changed;
       uint32_t id;
@@ -1252,8 +1422,10 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       memcpy(&id, struct_in.data() + 0x98, 4);
       return change_bulk_attachments(id, reinterpret_cast<const uint8_t*>(struct_in.data()), have, changed);
     }
+
+
     case 5: case 12: case 17: case 18: case 19: case 20: case 21: case 22: case 24:
-    case 31: case 43: case 44: case 50: case 52: case 54:
+    case 31: case 33: case 43: case 44: case 50: case 52: case 54:
       return 0;
     default:
       ILOG(kMissing, "IOSurface: unsupported selector %u (in=%zu struct_in=%zu)", selector, in.size(), struct_in.size());
@@ -1281,12 +1453,17 @@ uint64_t trap(uint32_t index, const uint64_t* p) {
       Local l;
       if (!local(id, &l)) return static_cast<uint32_t>(kIOReturnNotFound);
       bool read_only = p[1] & 1;
+
+
       if (index == 2 && word(l, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, read_only);
       uint32_t seed = (index == 3 && !read_only) ? word(l, kStSeed)->fetch_add(1) + 1 : word(l, kStSeed)->load();
       if (p[2]) memcpy(reinterpret_cast<void*>(p[2]), &seed, 4);
       return 0;
     }
     case 4: {
+
+
+
       Local l;
       return local(id, &l) ? 0 : static_cast<uint32_t>(kIOReturnNotFound);
     }
@@ -1331,6 +1508,15 @@ void unhold(uint32_t id) {
   if (detach(id)) drop_global(id);
 }
 
+bool ram_pixels(uint32_t id, uint64_t base, uint64_t length, uint64_t* at) {
+  Local l;
+  if (!local(id, &l) || !l.in_ram || base < l.addr + kStatePage || length > l.len ||
+      base - l.addr > l.len - length)
+    return false;
+  *at = l.ram_at + (base - l.addr);
+  return true;
+}
+
 bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, uint64_t* pages_length) {
   Local l;
   if (!local(id, &l) || !l.in_ram || base != l.addr + kStatePage || length > l.len - kStatePage) return false;
@@ -1356,186 +1542,6 @@ void cpu_writes(uint32_t id) {
   if (!local(id, &l)) return;
   if (word(l, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, false);
   word(l, kStSeed)->fetch_add(1);
-}
-
-namespace {
-struct DisplayPreview {
-  std::mutex lock;
-  std::condition_variable changed;
-  std::string pending;
-  int fd = -1;
-  bool started = false;
-
-  static void* run(void* arg) {
-    auto& self = *static_cast<DisplayPreview*>(arg);
-    sigset_t blocked;
-    sigemptyset(&blocked);
-    sigaddset(&blocked, SIGPIPE);
-    pthread_sigmask(SIG_BLOCK, &blocked, nullptr);
-    std::unique_lock<std::mutex> hold(self.lock);
-    for (;;) {
-      self.changed.wait(hold, [&] { return !self.pending.empty(); });
-      std::string frame;
-      frame.swap(self.pending);
-      int pipe = self.fd;
-      hold.unlock();
-      size_t sent = 0;
-      while (sent < frame.size()) {
-        ssize_t n = write(pipe, frame.data() + sent, frame.size() - sent);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        sent += n;
-      }
-      hold.lock();
-      if (sent != frame.size()) {
-        close(self.fd);
-        self.fd = -1;
-        self.pending.clear();
-      }
-    }
-  }
-
-  void submit(const char* path, const Props& s, const uint8_t* pixels, const Props& d) {
-    std::lock_guard<std::mutex> guard(lock);
-    if (fd < 0) {
-      fd = open(path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-      if (fd < 0) return;
-      struct stat st{};
-      if (fstat(fd, &st) || !S_ISFIFO(st.st_mode) || st.st_uid != getuid() ||
-          (st.st_mode & 077) || fcntl(fd, F_SETFL, 0)) {
-        close(fd);
-        fd = -1;
-        return;
-      }
-    }
-    if (!started) {
-      pthread_t thread;
-      if (create_host_thread(&thread, nullptr, run, this)) { close(fd); fd = -1; return; }
-      pthread_detach(thread);
-      started = true;
-    }
-    uint32_t w = d.width / 2, h = d.height / 2;
-    pending = "P6\n" + std::to_string(w) + " " + std::to_string(h) + "\n255\n";
-    size_t pos = pending.size();
-    pending.resize(pos + w*h*3);
-    for (uint32_t j = 0; j < h; ++j) {
-      auto* row = pixels + ((2*j+1)*s.height / d.height) * s.bytes_per_row;
-      for (uint32_t i = 0; i < w; ++i) {
-        auto* p = row + 4 * (((4*i+1)*s.width) / (2*d.width));
-        pending[pos++] = p[2];
-        pending[pos++] = p[1];
-        pending[pos++] = p[0];
-      }
-    }
-    changed.notify_one();
-  }
-};
-}
-
-struct ScaleWorker {
-  struct Job {
-    const Props& s;
-    const uint8_t* pixels;
-    const Props& d;
-    uint8_t* out;
-    std::atomic<uint32_t> next{0};
-
-    void convert() {
-      constexpr uint32_t rows = 48;
-      for (;;) {
-        const uint32_t first = next.fetch_add(rows, std::memory_order_relaxed);
-        if (first >= d.height) return;
-        scale_rows<true>(s, pixels, d, out, first, std::min<uint32_t>(first + rows, d.height));
-      }
-    }
-  };
-
-  std::mutex lock;
-  std::condition_variable changed;
-  Job* pending = nullptr;
-  bool active = false, started = false, busy = false;
-
-  static void* run(void* arg) {
-    auto& w = *static_cast<ScaleWorker*>(arg);
-    std::unique_lock hold(w.lock);
-    for (;;) {
-      w.changed.wait(hold, [&] { return w.pending != nullptr; });
-      Job* job = w.pending;
-      w.active = true;
-      hold.unlock();
-      job->convert();
-      hold.lock();
-      w.active = false;
-      w.pending = nullptr;
-      w.changed.notify_one();
-    }
-  }
-
-  bool convert(Job& job) {
-    std::unique_lock hold(lock, std::try_to_lock);
-    if (!hold || busy) return false;
-    if (!started) {
-      pthread_t thread;
-      if (create_host_thread(&thread, nullptr, run, this)) return false;
-      pthread_detach(thread);
-      started = true;
-    }
-    busy = true;
-    pending = &job;
-    changed.notify_one();
-    hold.unlock();
-    job.convert();
-    hold.lock();
-    if (pending == &job && !active) pending = nullptr;
-    changed.wait(hold, [&] { return !pending; });
-    busy = false;
-    return true;
-  }
-};
-
-static void convert_display(const Props& s, const uint8_t* pixels, const Props& d, uint8_t* out) {
-  if (d.width == s.width && d.width * d.height >= 1280 * 720) {
-    auto* worker = g_scaler.load();
-    if (!worker) {
-      auto* candidate = new ScaleWorker;
-      if (g_scaler.compare_exchange_strong(worker, candidate)) worker = candidate;
-      else delete candidate;
-    }
-    ScaleWorker::Job job{s, pixels, d, out};
-    if (worker->convert(job)) return;
-  }
-  scale_bgra_420f(s, pixels, d, out);
-}
-
-bool scale_display(uint32_t src, uint32_t dst, bool source_synchronized) {
-  Props s{}, d{};
-  void *a, *b;
-  if (src == dst || !hold(src, &s, &a)) return false;
-  if (!hold(dst, &d, &b)) { unhold(src); return false; }
-  bool ok = can_scale(s, d);
-  if (ok) {
-    if (!source_synchronized) cpu_reads(src);
-    {
-      static std::atomic<uint64_t> previous{};
-      const uint64_t layout = (s.width << 48) | (s.height << 32) | (d.width << 16) | d.height;
-      if (previous.exchange(layout) != layout)
-        logf("screen layout %ux%u -> %ux%u", unsigned(s.width), unsigned(s.height),
-             unsigned(d.width), unsigned(d.height));
-    }
-    uint64_t args[] = {dst, 0, 0};
-    trap(2, args);
-    auto* pixels = static_cast<const uint8_t*>(a);
-    convert_display(s, pixels, d, static_cast<uint8_t*>(b));
-    trap(3, args);
-    const char* preview = getenv("IDROID_DISPLAY_PREVIEW");
-    if (preview && d.width <= 2560 && d.height <= 1440 && !strcmp(g_exe_path, "/usr/libexec/backboardd")) {
-      static auto* viewer = new DisplayPreview;
-      viewer->submit(preview, s, pixels, d);
-    }
-  }
-  unhold(dst);
-  unhold(src);
-  return ok;
 }
 
 }

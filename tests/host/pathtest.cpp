@@ -1,5 +1,10 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 
+
+
+
+
+
+#include <fcntl.h>
 #include <atomic>
 #include <cerrno>
 #include <cstdarg>
@@ -37,6 +42,7 @@ using namespace idroid;
 
 static int failures;
 
+
 static void expect(const char* path, int want, const char* host_want = nullptr, bool follow = true,
                    bool no_link_anywhere = false) {
   char host[path::kMax];
@@ -51,6 +57,8 @@ static void expect(const char* path, int want, const char* host_want = nullptr, 
     printf("ok %s\n", path);
   }
 }
+
+
 
 static bool cache_links(const char* base_guest, bool nested_records) {
   std::string cache = std::string(path::root()) + base_guest;
@@ -116,6 +124,7 @@ int main() {
     fprintf(stderr, "FAIL WebKitCache blob links\n");
     ++failures;
   }
+
   std::string unrelated_src = std::string(root) + "/dir/file";
   std::string unrelated_dst = std::string(root) + "/other/key-blob";
   if (path::link_fallback(unrelated_src.c_str(), unrelated_dst.c_str(), EACCES) != EACCES) {
@@ -130,6 +139,7 @@ int main() {
   }
   at("/WebKitCache", p); rmdir(p);
 
+
   at("/dir/file", want);
   expect("/dir/sub/../file", 0, want);
   expect("/.nofollow/dir/file", 0, want, false);
@@ -143,17 +153,22 @@ int main() {
   at("/dir", want);
   expect("/dir/../dir", 0, want);
   expect("/dir/sub/../../dir", 0, want);
+
   snprintf(want, sizeof want, "%s/", root);
   expect("/..", 0, want);
   expect("/.", 0, want);
+
+
 
   expect("/dir/file/..", darwin::ENOTDIR_);
   expect("/dir/file/.", darwin::ENOTDIR_);
   expect("/dir/file/.", darwin::ENOTDIR_, nullptr, false);
   expect("/missing/../dir", darwin::ENOENT_);
 
+
   at("/dir/file", want);
   expect("/link/../dir/file", 0, want);
+
 
   if (path::chdir("/dir")) {
     fprintf(stderr, "FAIL chdir /dir\n");
@@ -164,6 +179,10 @@ int main() {
     snprintf(want, sizeof want, "%s/", root);
     expect("..", 0, want);
   }
+
+
+
+
 
   at("/dir/file", want);
   expect("/.nofollow/dir/file", 0, want);
@@ -177,6 +196,8 @@ int main() {
   at("/dir/file", want);
   expect("/.nofollow/dir/../dir/file", 0, want);
   expect("/.nofollow/missing", 0, nullptr);
+
+
   at("/dir/file", want);
   expect("/link/file", 0, want, true, false);
   expect("/link/file", darwin::ELOOP_, nullptr, true, true);
@@ -185,10 +206,15 @@ int main() {
   expect("/link", 0, want, false, true);
   at("/dir/file", want);
   expect("/dir/sub/../file", 0, want, true, true);
+
   snprintf(want, sizeof want, "%s/.nofollow", root);
   expect("/.nofollow", 0, want);
+
   snprintf(want, sizeof want, "%s/", root);
   expect("/.nofollow/", 0, want);
+
+
+
 
   {
     auto mk = [&](const char* rel) {
@@ -219,6 +245,7 @@ int main() {
     at("/usr/local/link", p);
     symlink("a", p);
 
+
     darwin::g_macos_ssv = false;
     at("/usr/lib/a", want);
     expect("/usr/lib/link", 0, want);
@@ -227,6 +254,7 @@ int main() {
     symlink("b", p);
     at("/usr/lib/b", want);
     expect("/usr/lib/link", 0, want);
+
 
     darwin::g_macos_ssv = true;
     struct stat rst{};
@@ -239,6 +267,7 @@ int main() {
     } else {
       printf("ok resolve_stat metadata reuse\n");
     }
+
     at("/usr/local/a", want);
     expect("/usr/local/link", 0, want);
     at("/usr/local/link", p);
@@ -247,8 +276,12 @@ int main() {
     at("/usr/local/b", want);
     expect("/usr/local/link", 0, want);
 
+
+
+
     {
       char through[path::kMax];
+
       at("/usr/lib/b", want);
       if (path::resolve("/usr/lib/link", true, through) != 0 || strcmp(through, want) != 0) {
         fprintf(stderr, "FAIL /usr/lib/link before the cached-link checks\n");
@@ -286,6 +319,7 @@ int main() {
       unlink(p);
     }
 
+
     auto fnv1a_test = [](const char* s, size_t n) {
       uint64_t h = 14695981039346656037ull;
       for (size_t i = 0; i < n; ++i) {
@@ -299,6 +333,7 @@ int main() {
       std::string host;
     };
     std::vector<Entry> entries;
+
     const uint64_t target_slot = fnv1a_test("/usr/lib/c0", 11) & 1023;
     for (int i = 0; entries.size() < 8 && i < 100000; ++i) {
       std::string g = "/usr/lib/c" + std::to_string(i);
@@ -337,6 +372,7 @@ int main() {
       printf("ok concurrent path cache collision stress\n");
     }
 
+
     darwin::g_macos_ssv = false;
     for (size_t i = 0; i < entries.size(); ++i) {
       unlink((std::string(root) + entries[i].guest).c_str());
@@ -355,6 +391,47 @@ int main() {
     }
   }
 
+
+  {
+    char jb1[path::kMax], jb2[path::kMax], jbsym[path::kMax], jbsym2[path::kMax];
+    at("/private", jb1); mkdir(jb1, 0755);
+    at("/private/var", jb1); mkdir(jb1, 0755);
+    at("/private/var/jb", jb1); mkdir(jb1, 0755);
+    at("/private/var/jb/status", jb1);
+    at("/private/var/jb/status-old", jb2);
+    int sfd = open(jb1, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (sfd >= 0) {
+      (void)write(sfd, "Package: dpkg\n", 14);
+      close(sfd);
+    }
+    (void)darwin::set_guest_mode(jb1, -1, 04755);
+    (void)darwin::set_owner(jb1, -1, 501, 501);
+    int r1 = path::link_fallback(jb1, jb2, EACCES);
+    int r_dup = path::link_fallback(jb1, jb2, EACCES);
+    struct stat st2{};
+    bool ok_jb = (r1 == 0 && r_dup == EEXIST && stat(jb2, &st2) == 0);
+    if (ok_jb) {
+      darwin::apply_guest_mode(st2, jb2, -1);
+      ok_jb = ((st2.st_mode & 07777) == 04755 && st2.st_uid == 501 && st2.st_gid == 501 && st2.st_size == 14);
+    }
+    at("/private/var/jb/sym", jbsym);
+    at("/private/var/jb/sym-copy", jbsym2);
+    (void)symlink("status", jbsym);
+    int r_sym = path::link_fallback(jbsym, jbsym2, EACCES);
+    struct stat lsym{};
+    ok_jb = ok_jb && (r_sym == 0 && lstat(jbsym2, &lsym) == 0 && S_ISLNK(lsym.st_mode));
+    if (!ok_jb) {
+      fprintf(stderr, "FAIL /private/var/jb link_fallback (r1=%d r_dup=%d r_sym=%d)\n", r1, r_dup, r_sym);
+      ++failures;
+    } else {
+      printf("ok /private/var/jb link_fallback\n");
+    }
+    unlink(jbsym2); unlink(jbsym); unlink(jb2); unlink(jb1);
+    at("/private/var/jb", jb1); rmdir(jb1);
+    at("/private/var", jb1); rmdir(jb1);
+    at("/private", jb1); rmdir(jb1);
+  }
+
   {
     char stripped[path::kMax] = {};
     char sibling[path::kMax] = {};
@@ -370,6 +447,7 @@ int main() {
       printf("ok path::strip_root root-boundary check\n");
     }
   }
+
 
   at("/dir/file", p); unlink(p);
   at("/dir/sub", p); rmdir(p);

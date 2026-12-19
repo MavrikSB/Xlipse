@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 package dev.idroid.panel;
 
@@ -17,18 +17,18 @@ import java.util.concurrent.LinkedBlockingQueue;
 
 
 final class VolumeLink {
-    private static final int MAGIC = 0x4C564449;  
-    private static final int REPLAY = 0x52564449;  
+    private static final int MAGIC = 0x4C564449;
+    private static final int REPLAY = 0x52564449;
 
     interface Listener {
-        
+
 
         void onVolume(float volume, boolean replay);
     }
 
-    private final String path;  
+    private final String path;
     private final Listener listener;
-    private final Runnable onConnected;  
+    private final Runnable onConnected;
     private final LinkedBlockingQueue<Float> outgoing = new LinkedBlockingQueue<>();
     private volatile boolean running = true;
     private volatile LocalSocket socket;
@@ -45,7 +45,7 @@ final class VolumeLink {
         this.onConnected = onConnected;
     }
 
-    
+
     void set(float volume) {
         outgoing.offer(volume);
     }
@@ -68,13 +68,15 @@ final class VolumeLink {
 
     private void run() {
         byte[] record = new byte[8];
+        int attempt = 0;
         while (running) {
             LocalSocket s = new LocalSocket();
             Thread w = null;
             try {
                 s.connect(new LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM));
+                attempt = 0;
                 socket = s;
-                outgoing.clear();  
+                outgoing.clear();
                 if (onConnected != null) onConnected.run();
                 w = new Thread(() -> write(s), "volume-link-out");
                 writer = w;
@@ -89,7 +91,7 @@ final class VolumeLink {
                     else if (magic == REPLAY) listener.onVolume(volume, true);
                 }
             } catch (IOException e) {
-                
+
             } finally {
                 socket = null;
                 if (w != null) {
@@ -99,7 +101,7 @@ final class VolumeLink {
                 try { s.close(); } catch (IOException ignored) { }
             }
             try {
-                Thread.sleep(500);
+                Thread.sleep(BootWait.retryDelayMs(attempt++, 500));
             } catch (InterruptedException e) {
                 return;
             }
@@ -118,7 +120,7 @@ final class VolumeLink {
                 out.flush();
             }
         } catch (IOException | InterruptedException e) {
-            
+
         }
     }
 }

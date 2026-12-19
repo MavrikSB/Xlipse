@@ -1,15 +1,24 @@
 
 
 
+#include <pthread.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 
 #include "../../kernel/ipc.h"
 #include "../../kernel/kevent.h"
 #include "../../kernel/log.h"
+#include "../../kernel/proc.h"
+#include "../../kernel/shm.h"
+#include "../../kernel/signals.h"
 #include "../../kernel/threads.h"
+#include "../../kernel/trap.h"
 
 namespace {
 using namespace idroid;
@@ -87,8 +96,8 @@ void ownership(uint32_t owner, bool overlap, bool expected) {
   uint64_t state = owner;
 
   Event changes[] = {
-      {id, -17, 1, 0x400, 0, 1, 0, 0, {0, reinterpret_cast<uint64_t>(&state), 0, 0}},
-      {id + 100, -8, 1, 0x400, 0, 0, 0, 0, {}}};
+      {id + 100, -8, 1, 0x400, 0, 0, 0, 0, {}},
+      {id, -17, 1, 0x400, 0, 1, 0, 0, {0, reinterpret_cast<uint64_t>(&state), 0, 0}}};
   Batch result{};
   on_peek = overlap ? interleave : nullptr;
   int n = serve(id, kSelf, changes, 2, result);
@@ -137,8 +146,8 @@ void workq() {
   check(drain(false) == 0 && !on_peek, "arrival while busy");
   check(kevent::workq_pending(false), "rescan after lookup");
   message = true;
-  check(drain(false) == 2 && events[0].id == 52 && events[1].id == 51,
-        "deliver unrelated work and the pending port");
+  check(drain(false) == 2 && events[0].id == 51 && events[1].id == 52,
+        "deliver pending port and unrelated work");
   message = false;
   check(drain(false) == 0, "clear level readiness");
   check(!kevent::workq_pending(false), "queue drained");
@@ -149,17 +158,117 @@ void workq() {
   check(drain(false) == 16 && kevent::workq_pending(false), "full batch with work remaining");
   check(drain(false) == 1 && !kevent::workq_pending(false), "last worker drains remainder");
 }
+
+
+void batch() {
+  Event ports[130]{};
+  for (unsigned i = 0; i < 130; ++i) ports[i] = {300 + i, -8, 1, 0x400, 0, 0, 0, 0, {}};
+  kevent::workq_apply(reinterpret_cast<uint64_t>(ports), 130);
+  Event user{200, -10, 0x11, 0x400, 0, 0x01000000, 0, 0, {}};
+  kevent::workq_apply(reinterpret_cast<uint64_t>(&user), 1);
+  Event events[16]{};
+  uint64_t left;
+  int n = kevent::workq_collect(0, 0, reinterpret_cast<uint64_t>(events), 0, 0, &left, false, nullptr);
+  check(n == 1 && events[0].id == 200, "event behind a batch of empty ports");
+  for (auto& port : ports) port.flags = 2;
+  kevent::workq_apply(reinterpret_cast<uint64_t>(ports), 130);
+  check(!kevent::workq_pending(false), "batch drained");
+}
+
+struct Event64 {
+  uint64_t id;
+  int16_t filter;
+  uint16_t flags;
+  uint32_t fflags;
+  int64_t data;
+  uint64_t udata;
+  uint64_t ext[2];
+};
+static_assert(sizeof(Event64) == 48);
+
+
+int kevent64(uint64_t kq, Event64* change, Event64* out, int64_t seconds) {
+  int64_t timeout[2] = {seconds, 0};
+  uint64_t args[8] = {kq, reinterpret_cast<uint64_t>(change), change ? 1u : 0u,
+                      reinterpret_cast<uint64_t>(out), out ? 1u : 0u, 0,
+                      reinterpret_cast<uint64_t>(timeout), 0};
+  trap::Ctx ctx{};
+  auto r = kevent::kevent(ctx, 369, args);
+  return r.err ? -1 : static_cast<int>(r.v0);
+}
+
+int g_sv[2];
+uint64_t g_observer;
+
+
+
+
+void rearmed() {
+  auto q = kevent::kqueue_create(), observer = kevent::kqueue_create();
+  check(!q.err && !observer.err && !socketpair(AF_UNIX, SOCK_STREAM, 0, g_sv), "rearmed setup");
+  g_observer = observer.v0;
+  Event64 level{static_cast<uint64_t>(g_sv[0]), -1, 1, 0, 0, 0, {}};
+  Event64 port{400, -8, 1, 0, 0, 0, {}};
+  Event64 once{static_cast<uint64_t>(g_sv[0]), -1, 0x11, 0, 0, 0, {}};
+  Event64 out{};
+  kevent64(q.v0, &level, nullptr, 0);
+
+
+  kevent64(g_observer, &once, nullptr, 0);
+  check(write(g_sv[1], "x", 1) == 1 && kevent64(g_observer, nullptr, &out, 5) == 1, "read watch active");
+  char buf[8];
+  check(read(g_sv[0], buf, sizeof buf) == 1, "drained");
+  kevent64(q.v0, &port, nullptr, 0);
+  on_peek = [] {
+    Event64 again{static_cast<uint64_t>(g_sv[0]), -1, 0x11, 0, 0, 0, {}}, seen{};
+    kevent64(g_observer, &again, nullptr, 0);
+    check(write(g_sv[1], "y", 1) == 1 && kevent64(g_observer, nullptr, &seen, 5) == 1, "ready again during lookup");
+  };
+  timespec start, end;
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  int n = kevent64(q.v0, nullptr, &out, 3);
+  clock_gettime(CLOCK_MONOTONIC, &end);
+  check(!on_peek, "port looked up");
+  check(n == 1 && out.id == static_cast<uint64_t>(g_sv[0]) && out.filter == -1 && end.tv_sec - start.tv_sec < 2,
+        "rearmed descriptor delivered without waiting");
+  close(static_cast<int>(q.v0));
+  close(static_cast<int>(g_observer));
+  close(g_sv[0]);
+  close(g_sv[1]);
+}
 }
 
 namespace idroid {
+
+bool thread_ending() { return false; }
+int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)(void*), void* arg) {
+  return pthread_create(t, attr, main, arg);
+}
+namespace shm {
+bool wait(std::atomic<uint32_t>*, uint32_t, int64_t, bool*) { return false; }
+}
 uint32_t g_log_mask;
 void logf(const char*, ...) {}
 ThreadHost* current_thread() { return nullptr; }
 namespace commpage { uint64_t absolute_time() { return 0; } }
 namespace darwin { int err(int e) { return e; } }
 namespace proc {
+std::atomic<uint32_t>* events_word() { return nullptr; }
+bool poll_children() { return false; }
 int32_t self_pid() { return 1; }
-bool event_state(int32_t, uint32_t*, uint32_t*, bool*, int32_t*) { return false; }
+void unwatch_exit(ExitWatch*) {}
+bool event_state(int32_t, uint32_t*, uint32_t*, bool*, int32_t*, ExitWatch**) { return false; }
+void post_signal(int32_t, int) {}
+uint32_t signal_posts(int32_t, int) { return 0; }
+void set_signal_watched(bool) {}
+uint32_t watch_signal(int32_t) { return 0; }
+
+bool watch_proc(int32_t, uint32_t*, uint32_t*, bool*, int32_t*, ExitWatch**) { return false; }
+void unwatch_proc(int32_t) {}
+void event_states(EventState*, int) {}
+void signal_posts_all(int32_t, uint32_t (&out)[32]) {
+  for (auto& n : out) n = 0;
+}
 }
 namespace threads {
 void workloop_request(uint64_t, int32_t) {}
@@ -167,6 +276,9 @@ void kevent_request(bool manager) { ++requests[manager]; }
 }
 namespace trap {
 bool icmp_poll_err_is_readable(int) { return false; }
+bool necp_has_route_watch() { return false; }
+void necp_route_event() {}
+void necp_route_tick() {}
 }
 namespace ipc {
 void set_ready_batch_hook(ReadyBatchHook) {}
@@ -202,6 +314,8 @@ int main() {
   ownership(0, true, true);
   handoff();
   workq();
+  batch();
+  rearmed();
   if (failures) return 1;
-  puts("kevent: workloop ownership and workqueue rescan passed");
+  puts("kevent: workloop ownership, workqueue rescan, batches and rearmed descriptors passed");
 }

@@ -1,7 +1,13 @@
 
 
+
+
+
+
+
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 
@@ -25,6 +31,8 @@ enum Security : uint8_t {
   kSecWpa3Sae = 4,
   kSecEap = 5,
 };
+
+
 
 struct Report {
   uint32_t powered;
@@ -72,9 +80,9 @@ struct Command {
 };
 static_assert(sizeof(Command) == 16);
 
-inline constexpr uint8_t kEn0Mac[6] = {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01};
 
 void init();
+
 
 void enable();
 bool enabled();
@@ -84,6 +92,8 @@ void set_client_connected(bool connected);
 
 
 bool wait_for_report();
+bool wait_for_report_until(std::chrono::steady_clock::time_point deadline);
+
 
 void report(const Report& r);
 
@@ -101,13 +111,17 @@ void current(Report* out);
 bool powered();
 bool associated();
 
+
 void before_fork();
 void after_fork(bool child);
+
 
 int open_kev_socket();
 bool set_kev_filter(int fd, uint64_t arg, trap::Sys* out);
 void on_fd_closed(int fd);
 bool is_internal_fd(int fd);
+
+
 
 bool handle_ioctl(int fd, uint32_t cmd, uint64_t arg, trap::Sys* out);
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-late
+
 
 #include <errno.h>
 #include <mach/mach.h>
@@ -66,6 +66,21 @@ static int nonroot_restrictions(pid_t parent) {
   pid_t list[64] = {};
   int bytes = __proc_info(1, 1, 0, 0, list, sizeof list);
   if (bytes != (int)sizeof(pid_t) || list[0] != getpid()) return 0;
+
+  {
+    struct kinfo_proc kp[8];
+    const int ops[4][2] = {{KERN_PROC_ALL, 0}, {KERN_PROC_UID, 501}, {KERN_PROC_RUID, 501}, {KERN_PROC_PGRP, 0}};
+    for (int i = 0; i < 4; i++) {
+      int pmib[4] = {CTL_KERN, KERN_PROC, ops[i][0], ops[i][0] == KERN_PROC_PGRP ? getpgrp() : ops[i][1]};
+      size_t plen = sizeof kp;
+      if (sysctl(pmib, ops[i][0] == KERN_PROC_ALL ? 3 : 4, kp, &plen, NULL, 0) != 0 || plen != sizeof kp[0] ||
+          kp[0].kp_proc.p_pid != getpid())
+        return 0;
+    }
+    int pmib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_UID, 0};
+    size_t plen = sizeof kp;
+    if (sysctl(pmib, 4, kp, &plen, NULL, 0) != 0 || plen != 0) return 0;
+  }
 
   char buf[1024] = {};
   int mib[3] = {CTL_KERN, KERN_PROCARGS2, getpid()};

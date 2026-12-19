@@ -41,6 +41,17 @@ inline bool range_in_guest(uint64_t a, uint64_t len) {
 }
 
 
+
+
+inline bool mprotect_range(uint64_t addr, uint64_t size, uint64_t* len_out) {
+  if ((addr & (kPage - 1)) || size > UINT64_MAX - (kPage - 1)) return false;
+  uint64_t len = round_up(size);
+  if (!range_in_guest(addr, len)) return false;
+  *len_out = len;
+  return true;
+}
+
+
 void reserve_all();
 
 
@@ -49,6 +60,20 @@ void before_fork();
 void after_fork();
 
 struct Range { uint64_t lo, hi; };
+
+
+
+
+
+inline Range private_file_tail(uint64_t in_file, uint64_t len, uint64_t host_page) {
+  if (in_file == 0 || in_file >= len || host_page == 0 || host_page >= kPage ||
+      (host_page & (host_page - 1)) != 0 || (kPage % host_page) != 0)
+    return {0, 0};
+  const uint64_t host_end = (in_file + host_page - 1) & ~(host_page - 1);
+  const uint64_t guest_end = round_up(in_file) < len ? round_up(in_file) : len;
+  if (host_end >= guest_end) return {0, 0};
+  return {host_end, guest_end};
+}
 
 
 void reset_keeping(const Range* kept, int nkept);
@@ -63,11 +88,16 @@ void clear_ro_cache_dirty();
 void mark(uint64_t addr, uint64_t len, bool used);
 bool is_free(uint64_t addr, uint64_t len);
 
+
+bool claim_if_free(uint64_t addr, uint64_t len);
+
 uint64_t mapped_bytes();
 
 
 
-uint64_t allocate(uint64_t len, uint64_t hint = kAllocHint, uint64_t align = kPage);
+
+
+uint64_t allocate(uint64_t len, uint64_t hint = kAllocHint, uint64_t align = kPage, bool heap = false);
 
 
 void release(uint64_t addr, uint64_t len);
@@ -89,6 +119,12 @@ int reclaim_resize(uint32_t new_len, uint64_t* bytes_reclaimed_out,
 int reclaim_query(uint64_t* addr_out, uint64_t* size_out);
 int reclaim_update_accounting(uint64_t* bytes_reclaimed_out, uint64_t* timestamp_out);
 void reset_reclaim_lock_after_fork();
+
+
+
+
+void share_before_fork();
+void share_after_fork();
 
 
 

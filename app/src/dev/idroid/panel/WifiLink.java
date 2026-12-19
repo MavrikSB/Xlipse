@@ -78,6 +78,7 @@ final class WifiLink {
     private LocalSocket socket;
     private boolean started;
     private int sessionGen;
+    private int pokeGen;
     private Thread worker;
     private ConnectivityManager.NetworkCallback networkCallback;
     private BroadcastReceiver receiver;
@@ -91,12 +92,30 @@ final class WifiLink {
     }
 
     static synchronized void start(Context c) {
+
+
+
+        if (Device.current(c).ios()) HostPrivilege.onWifiLinkStarted(c);
         if (instance == null) instance = new WifiLink(c.getApplicationContext());
         instance.begin();
     }
 
+
+    static void poke() {
+        WifiLink cur;
+        synchronized (WifiLink.class) {
+            cur = instance;
+        }
+        if (cur == null) return;
+        synchronized (cur.lock) {
+            cur.pokeGen++;
+            cur.lock.notifyAll();
+        }
+    }
+
     static synchronized void stop() {
         if (instance != null) instance.shutdown();
+        HostPrivilege.onWifiLinkStopped();
     }
 
     static void refresh() {
@@ -187,9 +206,11 @@ final class WifiLink {
             worker = t;
         }
 
+
+
         publish();
-        publishScans();
         t.start();
+        publishScansIfStarted();
     }
 
     private void shutdown() {
@@ -390,18 +411,32 @@ final class WifiLink {
 
     @SuppressWarnings("deprecation")
     private WifiInfo currentWifiInfo(NetworkCapabilities caps) {
+        if (useHostPrivilege()) {
+            WifiInfo priv = HostPrivilege.getPrivilegedConnectionInfo();
+            if (priv != null) return priv;
+        }
+        WifiInfo fromCaps = null;
         if (Build.VERSION.SDK_INT >= 29 && caps != null) {
             TransportInfo ti = caps.getTransportInfo();
-            if (ti instanceof WifiInfo) return (WifiInfo) ti;
+            if (ti instanceof WifiInfo) fromCaps = (WifiInfo) ti;
+        }
+
+
+
+        if (fromCaps != null) {
+            String ssid = fromCaps.getSSID();
+            if (ssid != null && !ssid.isEmpty() && !"<unknown ssid>".equals(ssid))
+                return fromCaps;
         }
         WifiManager wm = app.getSystemService(WifiManager.class);
         if (wm != null) {
             try {
-                return wm.getConnectionInfo();
+                WifiInfo fresh = wm.getConnectionInfo();
+                if (fresh != null) return fresh;
             } catch (SecurityException ignored) {
             }
         }
-        return null;
+        return fromCaps;
     }
 
     private static byte mapSecurityType(WifiInfo info) {
@@ -597,13 +632,16 @@ final class WifiLink {
 
     @SuppressWarnings("deprecation")
     private void publishScans() {
-        WifiManager wm = app.getSystemService(WifiManager.class);
-        List<ScanResult> raw = null;
-        if (wm != null) {
-            try {
-                raw = wm.getScanResults();
-            } catch (SecurityException ignored) {
-                raw = null;
+        List<ScanResult> raw = useHostPrivilege()
+                ? HostPrivilege.getPrivilegedWifiScanResults() : null;
+        if (raw == null) {
+            WifiManager wm = app.getSystemService(WifiManager.class);
+            if (wm != null) {
+                try {
+                    raw = wm.getScanResults();
+                } catch (SecurityException ignored) {
+                    raw = null;
+                }
             }
         }
 
@@ -673,15 +711,22 @@ final class WifiLink {
         b.getInt();
 
         if (op == CMD_SCAN) {
-            WifiManager wm = app.getSystemService(WifiManager.class);
-            if (wm != null) {
-                try {
-                    wm.startScan();
-                } catch (SecurityException ignored) {
+            boolean startedScan = useHostPrivilege() && HostPrivilege.startWifiScan();
+            if (!startedScan) {
+                WifiManager wm = app.getSystemService(WifiManager.class);
+                if (wm != null) {
+                    try {
+                        wm.startScan();
+                    } catch (SecurityException ignored) {
+                    }
                 }
             }
             publishScansIfStarted();
         }
+    }
+
+    private boolean useHostPrivilege() {
+        return Device.current(app).ios() && HostPrivilege.isAvailable();
     }
 
     private static void readFully(InputStream in, byte[] buf) throws IOException {
@@ -707,9 +752,11 @@ final class WifiLink {
     }
 
     private void run(int gen) {
+        int attempt = 0;
         while (true) {
             byte[] packet = null;
             LocalSocket s;
+            int seenPoke;
             synchronized (lock) {
                 while (started && sessionGen == gen && !fresh && !freshScans) {
                     try {
@@ -719,6 +766,7 @@ final class WifiLink {
                     }
                 }
                 if (!started || sessionGen != gen) return;
+                seenPoke = pokeGen;
                 if (fresh && last != null) {
                     packet = last;
                     fresh = false;
@@ -735,12 +783,23 @@ final class WifiLink {
                 OutputStream out = s.getOutputStream();
                 out.write(packet);
                 out.flush();
+                attempt = 0;
             } catch (IOException e) {
                 lost(s, gen);
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException x) {
-                    return;
+                long delayMs = BootWait.retryDelayMs(attempt++, 1000);
+                long deadline = System.nanoTime() + delayMs * 1_000_000L;
+                synchronized (lock) {
+                    while (started && sessionGen == gen && pokeGen == seenPoke) {
+                        long leftNs = deadline - System.nanoTime();
+                        if (leftNs <= 0) break;
+                        try {
+                            lock.wait(leftNs / 1_000_000L, (int) (leftNs % 1_000_000L));
+                        } catch (InterruptedException x) {
+                            return;
+                        }
+                    }
+                    if (!started || sessionGen != gen) return;
+                    if (pokeGen != seenPoke) attempt = 0;
                 }
             }
         }

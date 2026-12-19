@@ -1,5 +1,12 @@
 
 
+
+
+
+
+
+
+
 #include "wifi.h"
 
 #include <arpa/inet.h>
@@ -32,6 +39,8 @@ using trap::Sys;
 template <typename T>
 T* gp(uint64_t addr) { return reinterpret_cast<T*>(addr); }
 
+
+
 constexpr uint32_t kKevVendorApple = 1;
 constexpr uint32_t kKevClassNetwork = 1;
 constexpr uint32_t kKevClassIeee80211 = 6;
@@ -45,12 +54,14 @@ constexpr uint32_t kKevInetAddrDeleted = 3;
 constexpr uint32_t kKevDlLinkOff = 12;
 constexpr uint32_t kKevDlLinkOn = 13;
 
+
 constexpr uint32_t kEvtPowerChanged = 1;
 constexpr uint32_t kEvtSsidChanged = 2;
 constexpr uint32_t kEvtBssidChanged = 3;
 constexpr uint32_t kEvtLinkChanged = 4;
 constexpr uint32_t kEvtAssocDone = 9;
 constexpr uint32_t kEvtScanDone = 10;
+
 
 constexpr uint32_t kChanFlag20MHz = 0x0002;
 constexpr uint32_t kChanFlag2GHz = 0x0008;
@@ -68,12 +79,14 @@ struct KevHeader {
 };
 static_assert(sizeof(KevHeader) == 24);
 
+
 struct NetEventData {
   uint32_t if_family;
   uint32_t if_unit;
   char if_name[16];
 };
 static_assert(sizeof(NetEventData) == 24);
+
 
 struct InetEventData {
   uint32_t if_family;
@@ -120,6 +133,8 @@ struct A80211Channel {
 };
 static_assert(sizeof(A80211Channel) == 12);
 
+
+
 constexpr size_t kMaxEventData = 600;
 constexpr size_t kEventRingSize = 32;
 constexpr size_t kCmdRingSize = 16;
@@ -143,6 +158,10 @@ struct Shared {
   bool enabled = false;
   bool client_connected = false;
   bool has_report = false;
+
+
+
+  bool guest_off = false;
   Report report{};
   uint32_t effective_ipv4_addr = 0;
   uint32_t effective_ipv4_mask = 0;
@@ -163,6 +182,7 @@ struct Shared {
 };
 
 Shared* g_shared = nullptr;
+
 
 struct KevSocket {
   int guest_fd;
@@ -222,8 +242,16 @@ Report default_fallback_report() {
 }
 
 Report effective_report_locked() {
-  if (!g_shared->has_report) return default_fallback_report();
-  return g_shared->report;
+  Report r = g_shared->has_report ? g_shared->report : default_fallback_report();
+  if (g_shared->guest_off) {
+    r.powered = 0;
+    r.associated = 0;
+    r.ssid_len = 0;
+    memset(r.ssid, 0, sizeof r.ssid);
+    memset(r.bssid, 0, sizeof r.bssid);
+    r.security = 0;
+  }
+  return r;
 }
 
 uint32_t enqueue_command_locked(CommandOp op, uint32_t arg = 0) {
@@ -264,6 +292,7 @@ void push_80211_event_locked(uint32_t code, const void* extra = nullptr, uint32_
   }
   push_shared_event_locked(kKevClassIeee80211, kKevSubclass80211, code, buf, n);
 }
+
 
 void push_assoc_done_locked(int32_t result) {
   uint8_t b[0x21c] = {};
@@ -548,6 +577,7 @@ Sys handle_get_a80211(uint64_t arg, A80211Req& req) {
   switch (req.req_type) {
     case 12: {
       uint8_t bits[32] = {};
+
       static constexpr uint8_t kCaps[] = {2, 3, 6, 9, 10, 14, 17, 19, 20};
       for (uint8_t bit : kCaps) bits[bit / 8] |= static_cast<uint8_t>(1u << (bit % 8));
       if (!give_guest(req, bits, sizeof bits)) return Sys::fail(d::EFAULT_);
@@ -766,6 +796,48 @@ Sys handle_get_a80211(uint64_t arg, A80211Req& req) {
   }
 }
 
+
+
+bool push_transition_locked(const Report& prev, const Report& now, uint32_t prev_addr,
+                            uint32_t prev_mask, uint32_t addr, uint32_t mask) {
+  bool pushed = false;
+  bool prev_assoc = prev.powered && prev.associated;
+  bool now_assoc = now.powered && now.associated;
+  if (prev.powered != now.powered) {
+    push_80211_event_locked(kEvtPowerChanged);
+    pushed = true;
+  }
+  bool link_changed = (prev_assoc != now_assoc) ||
+                      (prev.ssid_len != now.ssid_len) ||
+                      (memcmp(prev.ssid, now.ssid, std::min<uint32_t>(now.ssid_len, 32)) != 0) ||
+                      (memcmp(prev.bssid, now.bssid, 6) != 0) ||
+                      (prev.security != now.security);
+  if (link_changed) {
+    LinkChangedData lc{};
+    lc.down = now_assoc ? 0 : 1;
+    lc.rssi = std::clamp(now.rssi, -100, -20);
+    lc.noise = static_cast<uint16_t>(static_cast<int16_t>(-95));
+    lc.snr = static_cast<uint16_t>(std::max(0, lc.rssi + 95));
+    push_80211_event_locked(kEvtSsidChanged);
+    push_80211_event_locked(kEvtBssidChanged);
+    if (now_assoc) push_assoc_done_locked(1);
+    push_80211_event_locked(kEvtLinkChanged, &lc, sizeof lc);
+    pushed = true;
+  }
+  const bool prev_dl_up = prev_assoc || prev_addr != 0;
+  const bool now_dl_up = now_assoc || addr != 0;
+  if (prev_dl_up != now_dl_up || (link_changed && now_assoc)) {
+    push_dl_event_locked(now_dl_up ? kKevDlLinkOn : kKevDlLinkOff);
+    pushed = true;
+  }
+  if (prev_addr != addr || prev_mask != mask) {
+    if (prev_addr) push_inet_event_locked(kKevInetAddrDeleted, prev_addr, prev_mask);
+    if (addr) push_inet_event_locked(kKevInetNewAddr, addr, mask);
+    pushed = true;
+  }
+  return pushed;
+}
+
 Sys handle_set_a80211(const A80211Req& req) {
   switch (req.req_type) {
     case 10:
@@ -773,6 +845,7 @@ Sys handle_set_a80211(const A80211Req& req) {
       if (!powered()) return Sys::fail(d::ENXIO_);
       uint32_t ch_count = 0;
       uint32_t ch_list[kMaxScanChannels]{};
+
       if (req.req_type == 10 && req.req_data && req.req_len >= 0x48 &&
           vm::range_in_guest(req.req_data, req.req_len)) {
         uint32_t n = 0;
@@ -822,10 +895,51 @@ Sys handle_set_a80211(const A80211Req& req) {
       }
       return Sys::ok();
     }
-    case 19:
+    case 19: {
 
 
+
+
+
+
+
+      bool on = req.req_val != 0;
+      if (req.req_data || req.req_len) {
+        if (req.req_len < 12) return Sys::fail(d::EINVAL_);
+        uint32_t state0 = 0;
+        if (!trap::copy_in(&state0, req.req_data + 8, sizeof state0)) return Sys::fail(d::EFAULT_);
+        on = state0 != 0;
+      }
+      if (!g_shared) return Sys::ok();
+      uint32_t en0_addr = 0, en0_mask = 0;
+      trap::net_en0_ipv4(&en0_addr, &en0_mask);
+      bool changed = false, notify = false;
+      {
+        shm::Hold hold(g_shared->lock);
+        const Report prev = effective_report_locked();
+        g_shared->guest_off = !on;
+        const Report now = effective_report_locked();
+
+
+
+        changed = prev.powered != now.powered;
+        if (changed) {
+          g_shared->generation.fetch_add(1, std::memory_order_release);
+
+
+
+          const uint32_t addr = g_shared->has_report ? g_shared->effective_ipv4_addr : en0_addr;
+          const uint32_t mask = g_shared->has_report ? g_shared->effective_ipv4_mask : en0_mask;
+          notify = push_transition_locked(prev, now, addr, mask, addr, mask);
+        }
+      }
+      if (changed) {
+        shm::futex_wake_all(&g_shared->generation);
+        if (notify) shm::futex_wake_all(&g_shared->event_seq);
+        logf("ikernel: wifi: the guest turned Wi-Fi %s", on ? "on" : "off");
+      }
       return Sys::ok();
+    }
     case 20: {
       Report r{};
       current(&r);
@@ -912,15 +1026,18 @@ bool next_command(uint32_t after_seq, Command* out, uint32_t* new_cursor) {
   return true;
 }
 
-bool wait_for_report() {
+bool wait_for_report_until(std::chrono::steady_clock::time_point deadline) {
   using Clock = std::chrono::steady_clock;
-  const auto deadline = Clock::now() + std::chrono::seconds(2);
   while (g_shared->generation.load(std::memory_order_acquire) == 0) {
     const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - Clock::now()).count();
     if (left <= 0) return false;
     shm::wait(&g_shared->generation, 0, left);
   }
   return true;
+}
+
+bool wait_for_report() {
+  return wait_for_report_until(std::chrono::steady_clock::now() + std::chrono::seconds(2));
 }
 
 void report_scans(uint32_t scan_seq, const ScanEntry* entries, size_t count) {
@@ -943,7 +1060,9 @@ void report_scans(uint32_t scan_seq, const ScanEntry* entries, size_t count) {
       for (uint32_t i = 0; i < g_shared->active_scan_count; ++i) {
         g_shared->active_scans[i] = g_shared->latest_scans[i];
       }
-      if (n > 0) {
+
+
+      if (n > 0 && !g_shared->guest_off) {
         push_80211_event_locked(kEvtScanDone);
         wake_evt = true;
       }
@@ -973,46 +1092,15 @@ void report(const Report& r) {
     g_shared->generation.fetch_add(1, std::memory_order_release);
 
     if (!first) {
-      bool prev_assoc = prev.powered && prev.associated;
-      bool now_assoc = now_eff.powered && now_eff.associated;
-      if (prev.powered != now_eff.powered) {
-        push_80211_event_locked(kEvtPowerChanged);
-        notify_events = true;
-      }
-      bool link_changed = (prev_assoc != now_assoc) ||
-                          (prev.ssid_len != now_eff.ssid_len) ||
-                          (memcmp(prev.ssid, now_eff.ssid, std::min<uint32_t>(now_eff.ssid_len, 32)) != 0) ||
-                          (memcmp(prev.bssid, now_eff.bssid, 6) != 0) ||
-                          (prev.security != now_eff.security);
-      if (link_changed) {
-        LinkChangedData lc{};
-        lc.down = now_assoc ? 0 : 1;
-        lc.rssi = std::clamp(now_eff.rssi, -100, -20);
-        lc.noise = static_cast<uint16_t>(static_cast<int16_t>(-95));
-        lc.snr = static_cast<uint16_t>(std::max(0, lc.rssi + 95));
-        push_80211_event_locked(kEvtSsidChanged);
-        push_80211_event_locked(kEvtBssidChanged);
-        if (now_assoc) push_assoc_done_locked(1);
-        push_80211_event_locked(kEvtLinkChanged, &lc, sizeof lc);
-        notify_events = true;
-      }
-      const bool prev_dl_up = prev_assoc || prev_eff_addr != 0;
-      const bool now_dl_up = now_assoc || eff_addr != 0;
-      if (prev_dl_up != now_dl_up || (link_changed && now_assoc)) {
-        push_dl_event_locked(now_dl_up ? kKevDlLinkOn : kKevDlLinkOff);
-        notify_events = true;
-      }
-      if (prev_eff_addr != eff_addr || prev_eff_mask != eff_mask) {
-        if (prev_eff_addr) push_inet_event_locked(kKevInetAddrDeleted, prev_eff_addr, prev_eff_mask);
-        if (eff_addr) push_inet_event_locked(kKevInetNewAddr, eff_addr, eff_mask);
-        notify_events = true;
-      }
+      notify_events = push_transition_locked(prev, now_eff, prev_eff_addr, prev_eff_mask, eff_addr,
+                                             eff_mask);
     }
   }
   shm::futex_wake_all(&g_shared->generation);
   if (notify_events) shm::futex_wake_all(&g_shared->event_seq);
 
   if (first || notify_events) {
+
     logf("ikernel: wifi: %s, %s, sec=%u, rssi=%d dBm, freq=%u MHz, %u Mbps, en0 IPv4=%s",
          r.powered ? "on" : "off", r.associated ? "associated" : "idle",
          static_cast<unsigned>(r.security), r.rssi, r.frequency, r.link_speed,
@@ -1023,10 +1111,8 @@ void report(const Report& r) {
 void current(Report* out) {
   if (g_shared) {
     shm::Hold hold(g_shared->lock);
-    if (g_shared->has_report) {
-      *out = effective_report_locked();
-      return;
-    }
+    *out = effective_report_locked();
+    return;
   }
   *out = default_fallback_report();
 }
@@ -1079,6 +1165,8 @@ bool set_kev_filter(int fd, uint64_t arg, Sys* out) {
       }
     }
   }
+
+
   if (notify_fd >= 0) {
     Report r{};
     current(&r);

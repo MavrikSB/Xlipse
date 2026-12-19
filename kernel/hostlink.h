@@ -94,6 +94,33 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -110,8 +137,30 @@ extern int g_refresh_hz;
 enum Sensor : int { kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMotion = 4, kOrientation = 5 };
 inline constexpr int kSensors = 5;
 
+inline constexpr unsigned kKeyboards = 8;
+inline constexpr unsigned kMice = 8;
+inline constexpr unsigned kGamepads = 4;
+struct DeviceInfo {
+
+
+
+
+
+
+  uint32_t vendor, product, flags;
+  char uuid[40], name[128];
+};
+static_assert(sizeof(DeviceInfo) == 180);
+extern DeviceInfo boot_keyboards[kKeyboards];
+extern DeviceInfo boot_mice[kMice];
+extern DeviceInfo boot_gamepads[kGamepads];
+void keyboard_leds(unsigned slot, int source, uint32_t mask);
+
 struct Input {
-  enum Kind : uint32_t { kTouch, kTrackpad, kKey, kStylus, kDisconnected, kWheel, kSensor, kDeviceMotion, kPointer } kind;
+  enum Kind : uint32_t { kTouch, kTrackpad, kKey, kStylus, kDisconnected, kWheel, kSensor, kDeviceMotion, kGamepad, kMouse,
+                         kMouseDevice, kKeyboard, kKeyboardKey, kGamepadDevice, kPadSensor, kPadTouch, kPointer } kind;
+  unsigned slot;
+  const DeviceInfo* device;
   int source;
   uint32_t a, b;
   float x, y, z;
@@ -171,10 +220,22 @@ struct TorchSession {
 
 
 void power(bool on);
+
+
+
+void init_brightness();
 void brightness(uint32_t slider);
 
 
 void sensor_interval(Sensor sensor, uint32_t us);
+void gamepad_owner(unsigned slot, int source, uint32_t generation = 0);
+void gamepad_color(unsigned slot, uint32_t rgb);
+void gamepad_motion(unsigned slot, bool enabled);
+
+void player_light(unsigned slot, uint32_t mask, uint32_t value);
+
+
+void gamepad_motor(unsigned slot, uint32_t report);
 
 
 
@@ -186,7 +247,34 @@ struct Picture {
   uint64_t bytes_per_row;
   bool rgba16f;
 };
-inline constexpr int kMaxFps = 30;
+inline constexpr int kMaxFps = 60;
+
+
+
+
+struct ScanPacer {
+  uint64_t next_scan_us = 0;
+
+  uint64_t wait_us(uint64_t now_us, int cap_fps) {
+    if (!next_scan_us || cap_fps <= 0) return 0;
+    const uint64_t period = 1000000ULL / static_cast<uint64_t>(cap_fps);
+    const uint64_t early = period / 10;
+    const uint64_t max_deadline = now_us + period + early;
+    if (next_scan_us > max_deadline) next_scan_us = now_us + period;
+    const uint64_t earliest = next_scan_us > early ? next_scan_us - early : 0;
+    return now_us < earliest ? earliest - now_us : 0;
+  }
+
+  void note_scan(uint64_t now_us, int cap_fps) {
+    if (cap_fps <= 0) return;
+    const uint64_t period = 1000000ULL / static_cast<uint64_t>(cap_fps);
+    const uint64_t early = period / 10;
+    if (!next_scan_us || now_us > next_scan_us + early || next_scan_us > now_us + period + early)
+      next_scan_us = now_us + period;
+    else
+      next_scan_us += period;
+  }
+};
 void set_scanout(bool (*lock)(Picture*), void (*unlock)());
 
 

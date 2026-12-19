@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -51,7 +50,7 @@ final class AndroidFolder {
 
     static void choose(Activity a, Device device) {
         String saved = prefs(a).getString(device.name(), null);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(a, R.style.Idroid_Dialog)
+        Dialogs.Builder dialog = Dialogs.builder(a)
                 .setTitle(R.string.folder_title)
                 .setMessage(saved == null ? R.string.folder_detail : R.string.folder_title)
                 .setPositiveButton(R.string.folder_choose, (d, i) -> {
@@ -64,7 +63,7 @@ final class AndroidFolder {
                     }
                 }).setNegativeButton(android.R.string.cancel, null);
         if (saved != null) dialog.setNeutralButton(R.string.folder_stop, (d, i) -> set(a, device, null));
-        AlertDialog shown = dialog.show();
+        Dialogs.Modal shown = dialog.show();
         if (saved != null) new Thread(() -> {
             Uri tree = Uri.parse(saved);
             Uri root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
@@ -109,7 +108,7 @@ final class AndroidFolder {
     static synchronized void stop(Device device) {
         LocalSocket socket = active.remove(device);
         if (socket == null) return;
-        
+
         try {
             android.system.Os.shutdown(socket.getFileDescriptor(), android.system.OsConstants.SHUT_RDWR);
         } catch (android.system.ErrnoException e) {
@@ -195,8 +194,8 @@ final class AndroidFolder {
         }
     }
 
-    
-    
+
+
     private static void respond(Context app, Device device, String saved, JSONObject request,
                                 DataOutputStream out) throws IOException, JSONException {
         Uri tree = Uri.parse(saved);

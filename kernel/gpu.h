@@ -1,7 +1,19 @@
 
 
+
+
+
+
+
+
+
+
+
+
+
 #pragma once
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -9,54 +21,111 @@
 
 namespace idroid::gpu {
 
+
 inline constexpr char kServiceClass[] = "IOAcceleratorES";
+
 inline constexpr uint32_t kBundleClient = 0x52474658;
 
+
+
 bool use_record(const char* host_path);
+
+
 bool use_host(const char* socket_path);
+
 bool present();
+
+bool has_host();
+
+bool is_host_pidfd(int fd);
+
 void allow_only(const char* program);
 bool restricted();
+
+
 void keep_from(const char* program);
+
 bool kept_from_here();
+
 bool kept_from(const char* program);
 
+
 int32_t open(uint32_t type);
+
 void close(uint32_t type);
+
 void reset();
+
 
 void before_fork();
 void after_fork(bool child);
 
 void reset_after_fork();
 
-void frame_thread(bool compositor = false);
 
-int32_t method(uint32_t type, uint32_t selector, const std::vector<uint64_t>& in,
-               const std::string& struct_in, uint64_t struct_out_max, std::vector<uint64_t>& out,
+
+
+int32_t method(uint32_t type, uint32_t selector, std::span<const uint64_t> in,
+               const std::string& struct_in, uint64_t struct_out_max, std::span<uint64_t> out,
                std::vector<uint8_t>& struct_out);
+
+
+
+
+
+
+
 
 inline constexpr uint32_t kEventClient = 0x52475345;
 inline constexpr uint64_t kEventPortTag = 1ull << 63;
 
+
 uint64_t event_port_open();
-int32_t event_method(uint64_t name, uint32_t selector, const std::vector<uint64_t>& in,
-                     std::vector<uint64_t>& out);
+
+int32_t event_method(uint64_t name, uint32_t selector, std::span<const uint64_t> in,
+                     std::span<uint64_t> out);
+
+
 void event_port_gone(uint64_t name);
 
+
+
+
 bool event_wait(uint64_t name, uint64_t value, uint32_t timeout_ms);
+
 void event_signal(uint64_t name, uint64_t value);
 
-bool scaler_event_wait(uint64_t name, uint64_t value, uint32_t timeout_ms);
-bool scaler_event_signal(uint64_t name, uint64_t value);
-bool scaler_surface_lock(uint32_t surface, uint64_t event, uint64_t ready, uint64_t release, uint32_t timeout_ms);
 
-bool present_surface(uint32_t surface, bool* copied = nullptr, uint64_t since_ns = 0, uint64_t period_ns = 0);
+
+
+
+
+
+
+
+bool present_surface(uint32_t surface, bool* copied = nullptr, uint64_t since_ns = 0, uint64_t period_ns = 0,
+                     uint32_t swap = 0, uint64_t not_before_ns = 0);
+
+
+
+using Shown = gpulink::Shown;
+
+
+
+
+
+int shown(int* link, Shown* out, int max, uint32_t timeout_ms, unsigned feedback);
+
+
+
+void frame_thread(bool compositor = false);
+
 
 
 gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t period_ns,
                                  uint64_t wait_name, uint64_t wait_value, uint32_t timeout_ms,
-                                 uint64_t signal_name, uint64_t signal_value);
+                                 uint64_t signal_name, uint64_t signal_value, uint32_t swap = 0,
+                                 uint64_t not_before_ns = 0);
 
 
 
@@ -68,9 +137,25 @@ gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t p
 
 
 bool surface_ram(int* fd, uint64_t* size);
+
+
 void surface_lock(uint32_t id, bool read_only);
+
+
 bool surface_gone(uint32_t id);
+
+
+
+
+
 uint32_t surface_row_alignment();
+
+
+
+
+
+
+
 void write_corevideo_alignment();
 
 }

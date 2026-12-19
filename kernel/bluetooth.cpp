@@ -1,1002 +1,1059 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
+
+
+
+
+
 #include "bluetooth.h"
 
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/random.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <cstdlib>
-#include <cstring>
+#include <cstdint>
+#include <iterator>
 #include <mutex>
+#include <utility>
 
-#include "bluetooth_acl.h"
-#include "log.h"
 #include "signals.h"
 
 namespace idroid::bluetooth {
-namespace {
-std::mutex link_lock;
-int pending = -1;
-std::atomic<int> event_fd{-1};
-ino_t event_inode = 0;
-pid_t event_owner = 0;
 
-int panel_radio() {
+bool supported(const char* machine, const char* build, const char* socket) {
+  return !strcmp(machine, "iPhone14,7") && !strcmp(build, "24B156") &&
+         socket && *socket == '/' && strlen(socket) < sizeof(sockaddr_un::sun_path);
+}
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr auto never = Clock::time_point::max();
+
+struct Controller {
+  uint8_t address[6] = {2, 0, 0, 0x7a, 0xd2, 2};
+  uint8_t name[248]{}, device_class[3]{}, eir[241]{};
+  uint8_t inquiry_mode = 0, pairing = 0, page_scan = 0, le_host = 0;
+  uint8_t remaining = 0;
+  bool inquiry_complete = true, results[3] = {true, true, false};
+  bool pairing_events = false;
+  bool scanning = false, meta_events = false, reports = false;
+  bool enhanced_complete = false, listed = false;
+  uint8_t filter[7]{};
+  Clock::time_point inquiry = never;
+
+
+
+  unsigned command(unsigned opcode, const uint8_t* p, unsigned n, uint8_t* event) {
+    event[0] = 4;
+    event[1] = 0x0e;
+    event[2] = 4;
+    event[3] = 1;
+    event[4] = opcode;
+    event[5] = opcode >> 8;
+    auto& status = event[6];
+    uint8_t* data = event + 7;
+    auto read = [&](const void* bytes, unsigned size) {
+      if (n) status = 0x12;
+      else {
+        memcpy(data, bytes, size);
+        event[2] += size;
+      }
+    };
+    auto write = [&](void* dest, unsigned size) {
+      if (n != size) status = 0x12;
+      else memcpy(dest, p, n);
+    };
+    auto set = [&](uint8_t& dest, uint8_t max) {
+      if (n != 1 || *p > max) status = 0x12;
+      else dest = *p;
+    };
+    auto required = [&](unsigned size) {
+      if (n != size) status = 0x12;
+      return !status;
+    };
+    switch (opcode) {
+      case 0x0c03:
+        if (required(0)) {
+          Controller reset;
+          memcpy(reset.address, address, sizeof address);
+          *this = reset;
+        }
+        break;
+      case 0x1001: {
+        constexpr uint8_t version[] = {9, 0, 0, 9, 15, 0, 0, 0};
+        read(version, sizeof version);
+        break;
+      }
+      case 0x1002:
+        if (required(0)) {
+
+          data[0] = 0xb3;
+          data[1] = 0xcf;
+          data[2] = 0xa9;
+          data[4] = 0x80;
+          data[5] = 0xc4;
+          data[7] = 0xc3;
+          data[9] = 0x33;
+          data[10] = 0x60;
+          data[11] = 0x02;
+          data[12] = 0xc0;
+          data[14] = 0xe8;
+          data[15] = 0x02;
+          data[17] = 0x63;
+          data[18] = 0x88;
+          data[19] = 0x03;
+          data[20] = 0x18;
+          data[24] = 0x40;
+          data[25] = 0x17;
+          data[26] = 0xec;
+          data[27] = 0xa3;
+          data[28] = 0x08;
+          data[37] = 0x80;
+          event[2] += 64;
+        }
+        break;
+      case 0x1003: case 0x1004: {
+        bool extended = opcode == 0x1004;
+        if (!required(extended ? 1 : 0)) break;
+        unsigned page = extended ? p[0] : 0;
+        if (page > 2) { status = 0x12; break; }
+        if (extended) {
+          *data++ = page;
+          *data++ = 2;
+          event[2] += 2;
+        }
+        if (!page) {
+          data[0] = 0x04;
+          data[3] = 0x40;
+          data[4] = 0x40;
+          data[6] = 0x09;
+          data[7] = 0x80;
+        } else if (page == 1) data[0] = pairing | le_host;
+        event[2] += 8;
+        break;
+      }
+      case 0x1005: case 0x2002:
+        if (required(0)) {
+          data[0] = 251;
+          data[opcode == 0x1005 ? 3 : 2] = 4;
+          event[2] += opcode == 0x1005 ? 7 : 3;
+        }
+        break;
+      case 0x1009: read(address, sizeof address); break;
+      case 0x0c01:
+        if (required(8)) {
+          inquiry_complete = p[0] & 1;
+          results[0] = p[0] & 2;
+          results[1] = p[4] & 2;
+          results[2] = p[5] & 0x40;
+
+          pairing_events = (p[0] & 0x5c) == 0x5c && (p[2] & 0xc0) == 0xc0 && (p[6] & 0x27) == 0x27;
+          meta_events = p[7] & 0x20;
+        }
+        break;
+      case 0x2001:
+        if (required(8)) {
+          reports = p[0] & 2;
+          enhanced_complete = p[1] & 2;
+        }
+        break;
+      case 0x0c13: write(name, sizeof name); break;
+      case 0x0c14: read(name, sizeof name); break;
+      case 0x0c19: read(&page_scan, 1); break;
+      case 0x0c1a: set(page_scan, 3); break;
+      case 0x0c23: read(device_class, sizeof device_class); break;
+      case 0x0c24: write(device_class, sizeof device_class); break;
+      case 0x0c31: case 0x0c5b: required(1); break;
+      case 0x0c33: required(7); break;
+      case 0x0c44: read(&inquiry_mode, 1); break;
+      case 0x0c45: set(inquiry_mode, 2); break;
+      case 0x0c51: read(eir, sizeof eir); break;
+      case 0x0c52: write(eir, sizeof eir); break;
+      case 0x0c55: read(&pairing, 1); break;
+      case 0x0c56: set(pairing, 1); break;
+      case 0x0c6d:
+        if (required(2)) {
+          if (p[0] > 1 || p[1] > 1) status = 0x12;
+          else le_host = (p[0] << 1) | (p[1] << 2);
+        }
+        break;
+      case 0x2003: case 0x201c:
+        if (required(0)) {
+          if (opcode == 0x201c) {
+            data[0] = 0x70;
+            data[2] = 0xc0;
+            data[3] = 0x03;
+          }
+          event[2] += 8;
+        }
+        break;
+      case 0x2005: required(6); break;
+      case 0x200f:
+        if (required(0)) { data[0] = 1; ++event[2]; }
+        break;
+      case 0x2010:
+        if (required(0)) listed = false;
+        break;
+      case 0x2011: case 0x2012:
+        if (!required(7) || p[0] > 1) status = 0x12;
+        else if (opcode == 0x2011) {
+          if (listed && memcmp(filter, p, 7)) status = 7;
+          else { memcpy(filter, p, 7); listed = true; }
+        } else if (!listed || memcmp(filter, p, 7)) status = 0x02;
+        else listed = false;
+        break;
+      case 0x2018:
+        if (required(0)) {
+          if (getrandom(data, 8, 0) != 8) status = 3;
+          event[2] += 8;
+        }
+        break;
+      case 0x200b:
+        if (required(7)) {
+          unsigned interval = p[1] | p[2] << 8;
+          unsigned window = p[3] | p[4] << 8;
+          if (scanning) status = 0x0c;
+          else if (*p > 1 || interval > 0x4000 || window < 4 || window > interval || p[5] > 1 || p[6])
+            status = 0x12;
+        }
+        break;
+      case 0x200c:
+        if (required(2)) {
+          if (*p > 1 || p[1] > 1) status = 0x12;
+          else scanning = *p;
+        }
+        break;
+      case 0x0401:
+        if (!required(5) || !p[3] || p[3] > 0x30) status = 0x12;
+        else if (inquiry != never) status = 0x0c;
+        else {
+          inquiry = Clock::now() + std::chrono::milliseconds(1280 * p[3]);
+          remaining = p[4];
+        }
+        event[1] = 0x0f;
+        event[3] = status;
+        event[4] = 1;
+        event[5] = 1;
+        event[6] = 4;
+        break;
+      case 0x0402:
+        if (required(0)) {
+          if (inquiry == never) status = 0x0c;
+          inquiry = never;
+        }
+        break;
+
+      case 0xfc01: write(address, sizeof address); break;
+      case 0xfce2:
+        if (n < 4 || n > 251) status = 0x12;
+        else { memcpy(data, p, n); event[2] += n; }
+        break;
+      case 0xfe29:
+        if (required(9)) {
+
+          if (p[0] > 1 && p[0] != 0x19) status = 0x12;
+          else scanning = p[0] != 0;
+        }
+        break;
+      case 0xfe37: required(12); break;
+      case 0xfe3b:
+        if (required(1)) event[2] += 248;
+        break;
+      default: status = 1;
+    }
+    return 3u + event[2];
+  }
+
+  bool discovering() const { return scanning && meta_events && reports; }
+  bool inquiring() const { return inquiry != never && results[inquiry_mode]; }
+};
+
+
+
+int connect_panel(char notice = 0, const uint8_t* target = nullptr) {
   sockaddr_un addr{};
   addr.sun_family = AF_UNIX;
-  int n = snprintf(addr.sun_path + 1, sizeof(addr.sun_path) - 1, "dev.idroid.panel.radio.%u", getuid());
-  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (!socket_path || strlen(socket_path) >= sizeof addr.sun_path) return -1;
+  strcpy(addr.sun_path, socket_path);
+  int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
   if (fd < 0) return -1;
   ucred peer{};
   socklen_t size = sizeof peer;
-  timeval timeout{2, 0};
-  if (connect(fd, reinterpret_cast<sockaddr*>(&addr), offsetof(sockaddr_un, sun_path) + 1 + n) ||
+  uint8_t request[8] = {uint8_t(notice)};
+  if (notice == 'C') {
+    std::reverse_copy(target, target + 6, request + 1);
+  } else if (target) {
+    std::reverse_copy(target + 1, target + 7, request + 1);
+    request[7] = target[0];
+  }
+  ssize_t length = notice == 'C' ? 7 : target ? 8 : 1;
+  if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) ||
       getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid != getuid() ||
-      setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) ||
-      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout)) {
+      (notice && send(fd, request, length, MSG_NOSIGNAL) != length)) {
     close(fd);
     return -1;
   }
   return fd;
 }
 
-bool transfer(int fd, uint8_t* p, size_t size, bool sending) {
-  while (size) {
-    ssize_t n = sending ? send(fd, p, size, MSG_NOSIGNAL) : recv(fd, p, size, 0);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return false;
-    p += n;
-    size -= n;
+
+
+
+
+unsigned advertisement(const uint8_t* record, size_t n, uint8_t* out) {
+  if (n < 9 || n > 9 + 62 || record[6] > 1 || record[7] > 1) return 0;
+  const int rssi = static_cast<int8_t>(record[8]);
+  if (rssi < -127 || (rssi > 20 && rssi != 127)) return 0;
+  const uint8_t* p = record + 9;
+  const uint8_t* end = record + n;
+  unsigned length = 0;
+  for (unsigned part = 0; part < 2; ++part) {
+    const uint8_t* start = p;
+    while (p < end && *p) {
+      unsigned field = 1u + *p;
+      if (field > 31 || field > static_cast<unsigned>(end - p)) return 0;
+      if ((p - start) + field > 31) break;
+      p += field;
+    }
+    unsigned size = p - start;
+
+
+    if (!part && end - start > 31 && !*p &&
+        std::all_of(p, start + 31, [](uint8_t b) { return b == 0; }))
+      p = start + 31;
+    const bool response = p < end && *p;
+    if (!size && !response) break;
+    if (part && response) return 0;
+    uint8_t* event = out + length;
+    event[0] = 4;
+    event[1] = 0x3e;
+    event[2] = 12 + size;
+    event[3] = 2;
+    event[4] = 1;
+    if (part) event[5] = 4;
+    else if (record[7]) event[5] = 0;
+    else event[5] = response ? 2 : 3;
+    event[6] = record[6];
+    std::reverse_copy(record, record + 6, event + 7);
+    event[13] = size;
+    memcpy(event + 14, start, size);
+    event[14 + size] = record[8];
+    length += 15 + size;
+    if (!response) break;
   }
-  return true;
+  return length;
 }
 
-void* controller(void* arg) {
-  const int fd = static_cast<int>(reinterpret_cast<intptr_t>(arg));
-  uint8_t address[] = {2, 0, 0, 0x7a, 0xd2, 2};
-  uint8_t phone[6];
-  const bool paired = paired_phone(phone);
-  if (paired) std::reverse_copy(phone, phone + 6, address);
-  uint8_t header[4], params[255];
-  uint8_t events[8]{}, le_events[8]{}, random_address[6]{}, scan[7]{};
-  uint8_t eir[241]{}, name[248]{}, cod[3]{}, scan_enable = 0;
-  uint8_t sequence = 0;
+bool classic_record(const uint8_t* record, size_t n, unsigned prefix) {
+  return n > prefix && n <= prefix + 248 && !(record[6] & 3) &&
+         !std::all_of(record, record + 6, [](uint8_t b) { return b == 0; }) &&
+         !std::all_of(record, record + 6, [](uint8_t b) { return b == 0xff; }) &&
+         !std::any_of(record + prefix, record + n, [](uint8_t b) { return b < 32 || b == 127; });
+}
+
+
+
+
+unsigned inquiry_result(unsigned mode, const uint8_t* record, size_t n, uint8_t* out) {
+  if (!classic_record(record, n, 10)) return 0;
+  int rssi = static_cast<int8_t>(record[9]);
+  if (rssi < -127 || rssi > 20) return 0;
+  out[0] = 4;
+  out[1] = mode == 2 ? 0x2f : mode == 1 ? 0x22 : 2;
+  out[2] = mode == 2 ? 255 : 15;
+  out[3] = 1;
+  std::reverse_copy(record, record + 6, out + 4);
+  out[10] = 1;
+  memcpy(out + (mode ? 12 : 13), record + 6, 3);
+  if (mode) out[17] = record[9];
+  if (mode == 2) {
+    const uint8_t* name = record + 10;
+    size_t length = n - 10;
+
+    if (length > 238) {
+      length = 238;
+      while (length && (name[length] & 0xc0) == 0x80) --length;
+      if (!length) return 0;
+    }
+    out[18] = 1 + length;
+    out[19] = length == n - 10 ? 9 : 8;
+    memcpy(out + 20, name, length);
+  }
+  return 3u + out[2];
+}
+
+
+
+bool send_event(int fd, const uint8_t* p, size_t n) {
+  ssize_t k;
+  do { k = write(fd, p, n); } while (k < 0 && errno == EINTR);
+  return k == static_cast<ssize_t>(n);
+}
+
+
+
+
+
+struct ClassicPairing {
+  enum Stage { Idle, Paging, Request, Key, Capability, Confirm, Verify, Disconnect, Audio } stage = Idle;
+  Clock::time_point deadline = never;
+  uint8_t address[6]{}, name[248]{};
+  bool outgoing = false, routing = false, resume = false, encrypted = false;
+  uint8_t key_size = 0;
+  uint16_t flush_timeout = 0;
+
+
+  uint8_t pdu[1004]{};
+  unsigned used = 0;
+  uint8_t info[10]{};
+
+  bool acl(int events, int panel, const uint8_t* p) {
+    constexpr uint8_t credit[] = {4, 19, 5, 1, 1,0, 1,0};
+    if (!send_event(events, credit, sizeof credit)) return false;
+    if (!outgoing) return true;
+    unsigned len = p[3];
+    if (p[2] == 0 || p[2] == 0x20) used = 0;
+    else if (p[2] != 0x10 || !used) return finish(events);
+    if (!len || len > sizeof pdu - used) return finish(events);
+    memcpy(pdu + used, p + 5, len);
+    used += len;
+    if (used < 4) return true;
+    unsigned total = 4u + (pdu[0] | pdu[1] << 8);
+    if (total > sizeof pdu || used > total) return finish(events);
+    if (used < total) return true;
+    used = 0;
+
+    if (stage != Audio) {
+      if (total == sizeof info && pdu[2] == 1 && !pdu[3] && pdu[4] == 10)
+        memcpy(info, pdu, sizeof info);
+      return true;
+    }
+
+
+    if (!encrypted && (pdu[3] || (pdu[2] != 1 && pdu[2] != 0x40))) return finish(events);
+    return send(panel, pdu, total, MSG_NOSIGNAL) == total || finish(events);
+  }
+
+  bool receive(int events, int panel) {
+    uint8_t frame[5 + 251] = {2,1,0x20};
+    ssize_t n = recv(panel, frame + 5, 251, MSG_TRUNC);
+    if (n < 0 && (errno == EINTR || errno == EAGAIN)) return true;
+    if (n < 4 || n > 251 || frame[5] + 4 != n || frame[6]) return finish(events);
+    frame[3] = n;
+    return send_event(events, frame, 5 + n);
+  }
+
+  bool ready(int events, int panel, uint8_t size) {
+    if (!outgoing || stage != Verify || size < 7 || size > 16 || Clock::now() >= deadline)
+      return finish(events);
+    key_size = size;
+    if (resume) {
+      stage = Audio;
+      deadline = never;
+    } else if (!finish(events, true)) return false;
+    return stage != Audio || !info[0] || send(panel, info, sizeof info, MSG_NOSIGNAL) == sizeof info
+           || finish(events);
+  }
+
+  bool connected(int events) {
+    uint8_t up[] = {4, 3, 11, 0, 1,0, 0,0,0,0,0,0, 1,0};
+    memcpy(up + 6, address, 6);
+    uint8_t request[9] = {4, 0x17, 6};
+    memcpy(request + 3, address, 6);
+    stage = Key;
+    deadline = Clock::now() + std::chrono::seconds(30);
+    return send_event(events, up, sizeof up) && send_event(events, request, sizeof request);
+  }
+
+  bool start(int events, const uint8_t* record, size_t n) {
+    if (stage == Paging) {
+      if (!std::equal(address, address + 6, std::make_reverse_iterator(record + 6))
+          || (record[7] & 31) != 4) return finish(events);
+      memcpy(name, record + 9, n - 9);
+      return connected(events);
+    }
+    *this = {};
+    std::reverse_copy(record, record + 6, address);
+    memcpy(name, record + 9, n - 9);
+    uint8_t request[] = {4, 4, 10, 0,0,0,0,0,0, 0,0,0, 1};
+    memcpy(request + 3, address, 6);
+    memcpy(request + 9, record + 6, 3);
+    stage = Request;
+    deadline = Clock::now() + std::chrono::seconds(30);
+    return send_event(events, request, sizeof request);
+  }
+
+  bool finish(int events, bool verified = false, uint8_t pageError = 0x05) {
+    Stage previous = std::exchange(stage, Idle);
+    deadline = never;
+    if (previous == Idle) return true;
+    if (previous == Request || previous == Paging) {
+      uint8_t rejected[] = {4, 3, 11, pageError, 0,0, 0,0,0,0,0,0, 1,0};
+      if (previous == Request) rejected[3] = 0x0f;
+      memcpy(rejected + 6, address, 6);
+      return send_event(events, rejected, sizeof rejected);
+    }
+    if (!resume && previous >= Capability && previous <= Verify) {
+
+
+      uint8_t key[26] = {4, 0x18, 23};
+      memcpy(key + 3, address, 6);
+      key[25] = 4;
+      bool success = previous == Verify && verified && getrandom(key + 9, 16, 0) == 16;
+      uint8_t complete[] = {4, 0x36, 7, uint8_t(success ? 0 : 5), 0,0,0,0,0,0};
+      memcpy(complete + 4, address, 6);
+      if (!send_event(events, complete, sizeof complete)) return false;
+      if (success) {
+        if (!send_event(events, key, sizeof key)) return false;
+        if (outgoing) {
+          stage = Audio;
+          return true;
+        }
+
+
+
+        stage = Disconnect;
+        deadline = Clock::now() + std::chrono::seconds(1);
+        return true;
+      }
+    }
+
+    constexpr uint8_t down[] = {4, 5, 4, 0, 1,0, 0x13};
+    return send_event(events, down, sizeof down);
+  }
+
+  static bool handles(unsigned op) {
+    return op == 0x0406 || (op >= 0x0408 && op <= 0x040c) || op == 0x0419 ||
+           op == 0x0411 || op == 0x0413 || op == 0x0c27 || op == 0x0c28 || op == 0x0c37 || op == 0x1408 ||
+           op == 0x040f || op == 0x041b || op == 0x041d || op == 0x0809 || op == 0x080d ||
+           (op >= 0x042b && op <= 0x042d) || op == 0x0434;
+  }
+
+  bool command(int events, int panel, unsigned op, const uint8_t* p, unsigned n) {
+    auto status = [&](uint8_t error) {
+      uint8_t reply[] = {4, 15, 4, error, 1, uint8_t(op), uint8_t(op >> 8)};
+      return send_event(events, reply, sizeof reply);
+    };
+    if (op == 0x0406) {
+      if (n != 3) return status(0x12);
+      if (stage < Key || p[0] != 1 || p[1]) return status(2);
+      return status(0) && finish(events);
+    }
+    bool matches = stage != Idle && n >= 6 && !memcmp(p, address, 6);
+    if (op == 0x0408) {
+      uint8_t reply[13] = {4, 14, 10, 1, 8, 4};
+      if (n != 6) reply[6] = 0x12;
+      else {
+        memcpy(reply + 7, p, 6);
+        if (!matches || stage != Paging) reply[6] = 2;
+      }
+      return send_event(events, reply, sizeof reply) && (reply[6] || finish(events, false, 2));
+    }
+
+
+    if (op == 0x0411 || op == 0x0413) {
+      bool auth = op == 0x0411;
+      if (n != (auth ? 2u : 3u) || (!auth && p[2] > 1)) return status(0x12);
+      if (stage != Audio || p[0] != 1 || p[1]) return status(2);
+      if (!auth && !p[2]) return status(0x0c);
+      if (!status(0)) return false;
+      if (auth) {
+        constexpr uint8_t done[] = {4,6,3,0,1,0};
+        return send_event(events, done, sizeof done);
+      }
+      constexpr uint8_t change[] = {4,8,4,0,1,0,1};
+      encrypted = true;
+      return send_event(events, change, sizeof change);
+    }
+    if (op == 0x0c27 || op == 0x0c28) {
+
+
+
+      bool read = op == 0x0c27;
+      uint8_t reply[] = {4,14,uint8_t(read ? 8 : 6),1,uint8_t(op),0x0c,0,0,0,0,0};
+      if (n != (read ? 2u : 4u)) reply[6] = 0x12;
+      else {
+        memcpy(reply + 7, p, 2);
+        if (stage < Key || p[0] != 1 || p[1]) reply[6] = 2;
+        else if (read) {
+          reply[9] = flush_timeout;
+          reply[10] = flush_timeout >> 8;
+        } else if (p[3] > 7) reply[6] = 0x12;
+        else flush_timeout = p[2] | p[3] << 8;
+      }
+      return send_event(events, reply, 3 + reply[2]);
+    }
+    if (op == 0x0c37 || op == 0x1408) {
+      bool size = op == 0x1408;
+      uint8_t reply[] = {4,14,uint8_t(size ? 7 : 6),1,uint8_t(op),uint8_t(op >> 8),0,1,0,0};
+      if (n != (size ? 2u : 4u)) reply[6] = 0x12;
+      else if (stage < Key || p[0] != 1 || p[1]) reply[6] = 2;
+      else if (size) {
+        if (!encrypted) reply[6] = 0x0c;
+        else reply[9] = key_size;
+      }
+      return send_event(events, reply, 3 + reply[2]);
+    }
+    if (op == 0x0809 || op == 0x080d) {
+      bool role = op == 0x0809;
+      uint8_t reply[] = {4, 14, uint8_t(role ? 7 : 6), 1, uint8_t(op), 8, 0, 1,0, 0};
+      if (n != (role ? 2u : 4u)) reply[6] = 0x12;
+      else if (stage < Key || p[0] != 1 || p[1]) reply[6] = 2;
+      return send_event(events, reply, 3 + reply[2]);
+    }
+    if (op == 0x040f || op == 0x041b || op == 0x041d) {
+      if (n != (op == 0x040f ? 4u : 2u)) return status(0x12);
+      if (stage < Key || p[0] != 1 || p[1]) return status(2);
+      if (!status(0)) return false;
+      if (op == 0x040f) {
+        uint8_t changed[] = {4, 29, 5, 0, 1,0, p[2],p[3]};
+        return send_event(events, changed, sizeof changed);
+      }
+      uint8_t features[] = {4, 11, 11, 0, 1,0, uint8_t(outgoing ? 4 : 0),0,0,0x40,0,0,9,0};
+      constexpr uint8_t version[] = {4, 12, 8, 0, 1,0, 9, 0xff,0xff, 0,0};
+      return op == 0x041b ? send_event(events, features, sizeof features)
+                          : send_event(events, version, sizeof version);
+    }
+    if (op == 0x0409 || op == 0x040a) {
+      if (n != 7 || (op == 0x0409 && p[6] > 1)) return status(0x12);
+      if (!matches || stage != Request) return status(2);
+      if (!status(0)) return false;
+      if (op == 0x040a) return finish(events);
+      return connected(events);
+    }
+    if (op == 0x0419) {
+      if (n != 10) return status(0x12);
+      if (!matches) return status(2);
+      uint8_t remote[258] = {4, 7, 255, 0};
+      memcpy(remote + 4, address, 6);
+      memcpy(remote + 10, name, sizeof name);
+      return status(0) && send_event(events, remote, sizeof remote);
+    }
+
+    unsigned length;
+    Stage expected;
+    switch (op) {
+      case 0x040b: length = 22; expected = Key; break;
+      case 0x040c: length = 6; expected = Key; break;
+      case 0x042b: length = 9; expected = Capability; break;
+      case 0x0434: length = 7; expected = Capability; break;
+      default: length = 6; expected = Confirm; break;
+    }
+    uint8_t reply[13] = {4, 14, 10, 1, uint8_t(op), 4};
+    if (n >= 6) memcpy(reply + 7, p, 6);
+    if (n != length || (op == 0x042b && (p[6] > 4 || p[7] > 3 || p[8] > 5))) reply[6] = 0x12;
+    else if (!matches || stage != expected) reply[6] = 0x0c;
+    if (!send_event(events, reply, sizeof reply)) return false;
+    if (reply[6]) return true;
+    if (op == 0x040c && !resume) {
+
+
+      uint8_t remote[] = {4, 0x32, 9, 0,0,0,0,0,0, 3,0,4};
+      memcpy(remote + 3, address, 6);
+      uint8_t local[9] = {4, 0x31, 6};
+      memcpy(local + 3, address, 6);
+      stage = Capability;
+      return send_event(events, remote, sizeof remote) && send_event(events, local, sizeof local);
+    }
+    if (op == 0x042b) {
+      uint8_t confirm[13] = {4, 0x33, 10};
+      memcpy(confirm + 3, address, 6);
+      stage = Confirm;
+      return send_event(events, confirm, sizeof confirm);
+    }
+
+
+    if (op == 0x040b && outgoing) resume = true;
+    if (op == 0x042c || (op == 0x040b && resume)) {
+
+
+      uint8_t extra;
+      if (recv(panel, &extra, 1, MSG_PEEK) >= 0 || errno != EAGAIN) return finish(events);
+      stage = Verify;
+      if (send(panel, "?", 1, MSG_NOSIGNAL) == 1) return true;
+    }
+    return finish(events);
+  }
+};
+
+
+
+
+struct Central {
+  enum { Idle, Initiating, Connected } stage = Idle;
+  int panel = -1;
   uint8_t peer[7]{};
-  bool listed = false;
-  bool connecting = false, connected = false, classic_link = false;
-  uint8_t classic_peer[6]{};
-  struct SeenName {
-    uint8_t address[6], text[248];
-    std::chrono::steady_clock::time_point last;
+  Clock::time_point deadline = never;
+
+  void reset() {
+    if (panel >= 0) close(std::exchange(panel, -1));
+    stage = Idle;
+    deadline = never;
+  }
+
+  bool complete(int events, uint8_t error) {
+    uint8_t result[34] = {4, 62, 31, 10, error, 2};
+    memcpy(result + 8, peer, sizeof peer);
+    result[27] = 24;
+    result[31] = 72;
+    if (error) reset();
+    else { stage = Connected; deadline = never; }
+    return send_event(events, result, sizeof result);
+  }
+
+  bool end(int events, uint8_t reason) {
+
+
+
+
+    if (stage == Initiating) {
+      if (panel >= 0) close(std::exchange(panel, -1));
+      deadline = never;
+      return true;
+    }
+    reset();
+    uint8_t down[] = {4, 5, 4, 0, 2, 0, reason};
+    return send_event(events, down, sizeof down);
+  }
+
+  bool command(int events, const Controller& state, unsigned op, const uint8_t* p, unsigned n) {
+    auto status = [&](uint8_t error) {
+      uint8_t reply[] = {4, 15, 4, error, 1, uint8_t(op), uint8_t(op >> 8)};
+      return send_event(events, reply, sizeof reply);
+    };
+    if (op == 0x041d || op == 0x2016) {
+      if (n != 2) return status(0x12);
+      if (stage != Connected || p[0] != 2 || p[1]) return status(2);
+      if (!status(0)) return false;
+
+
+      constexpr uint8_t version[] = {4, 12, 8, 0, 2,0, 9, 0xff,0xff, 0,0};
+      constexpr uint8_t features[15] = {4, 62, 12, 4, 0, 2,0};
+      return op == 0x041d ? send_event(events, version, sizeof version)
+                          : send_event(events, features, sizeof features);
+    }
+    if (op == 0x0406) {
+      if (n != 3) return status(0x12);
+      if (stage != Connected) return status(2);
+      return status(0) && end(events, 0x16);
+    }
+    if (op == 0x200e) {
+      uint8_t reply[] = {4, 14, 4, 1, 14, 32, 0};
+      if (n) reply[6] = 0x12;
+      else if (stage != Initiating) reply[6] = 0x0c;
+      return send_event(events, reply, sizeof reply) && (reply[6] || complete(events, 2));
+    }
+
+
+    if (n < 10 || p[0] > 1 || p[1] > 3 || p[2] > 1 ||
+        !p[9] || p[9] > 7 || n != 10u + 16u * __builtin_popcount(p[9])) return status(0x12);
+    if (stage != Idle || !state.meta_events || !state.enhanced_complete || (p[0] && !state.listed))
+      return status(0x0c);
+    if (!status(0)) return false;
+    memcpy(peer, p[0] ? state.filter : p + 2, sizeof peer);
+    stage = Initiating;
+    panel = connect_panel('G', peer);
+    if (panel >= 0) deadline = Clock::now() + std::chrono::seconds(15);
+    return true;
+  }
+
+  bool receive(int events) {
+    uint8_t frame[9 + 23] = {2, 2, 0x20, 0, 0, 0, 0, 4, 0};
+    ssize_t n = recv(panel, frame + 9, 23, MSG_TRUNC);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return true;
+    if (n <= 0 || n > 23) return end(events, 0x13);
+    if (stage == Initiating)
+      return n == 1 && frame[9] == 'Y' ? complete(events, 0) : end(events, 0x13);
+    frame[3] = n + 4;
+    frame[5] = n;
+    return send_event(events, frame, n + 9);
+  }
+
+  bool acl(int events, const uint8_t* p) {
+    if (stage != Connected || p[1] != 2 || (p[2] & 15)) return true;
+    constexpr uint8_t credit[] = {4, 19, 5, 1, 2, 0, 1, 0};
+    if (!send_event(events, credit, sizeof credit)) return false;
+
+    if ((p[2] != 0 && p[2] != 0x20) || p[3] < 5 || p[3] > 27 ||
+        p[5] + 4 != p[3] || p[6]) return end(events, 0x13);
+    if (p[7] != 4 || p[8]) return true;
+    return send(panel, p + 9, p[5], MSG_NOSIGNAL) == p[5] || end(events, 0x13);
+  }
+};
+
+struct Transport { int commands, events; };
+
+void* serve(void* opaque) {
+  auto* transport = static_cast<Transport*>(opaque);
+  const auto [commands, events] = *transport;
+  delete transport;
+  Controller state;
+
+
+
+  int power = connect_panel('P');
+  if (power >= 0) close(power);
+  int scan = -1, inquiry = -1, visibility = -1;
+  bool offered = false, waiting = false;
+  ClassicPairing classic;
+  Central central;
+  auto end_offer = [&] {
+    if (visibility >= 0) close(std::exchange(visibility, -1));
+    waiting = false;
   };
-  SeenName names[32]{};
-  unsigned replace_name = 0;
-  uint8_t inquiry_mode = 0, pairing_mode = 0;
-  uint8_t lp_scan[12]{}, scan_control[9]{};
-  uint8_t host = 0;
-  unsigned host_acl_limit = 251;
-  uint8_t encryption_size = 0;
-  unsigned policy = 0, default_policy = 0, supervision = 0x7d00, flush_timeout = 0;
-  AttAssembler att;
-  bool scanning = false;
-  using Clock = std::chrono::steady_clock;
-  auto deadline = Clock::time_point::max();
-  auto report = deadline, next_adv = deadline;
-  const bool panel = !strcmp(getenv("IDROID_BT_CONTROLLER"), "panel");
-  const bool live = panel || !strcmp(getenv("IDROID_BT_CONTROLLER"), "android");
-  const char* incoming_switch = getenv("IDROID_IAP_IN");
-  const bool listen = live && incoming_switch && !strcmp(incoming_switch, "1");
-  bool pending_request = false;
-  uint8_t role = 0;
-  auto accept_by = Clock::time_point::max();
-  int radio = -1;
-  auto answer = [&](const uint8_t* peer_addr, bool accept, uint8_t value) {
-    uint8_t command[8]{};
-    command[0] = accept ? 14 : 15;
-    memcpy(command + 1, peer_addr, 6);
-    command[7] = value;
-    return transfer(radio, command, sizeof command, true);
-  };
-  auto fail_incoming = [&](uint8_t reason) {
-    uint8_t complete[14] = {4, 3, 11, reason};
-    memcpy(complete + 6, classic_peer, 6);
-    complete[12] = 1;
-    pending_request = connecting = false;
-    accept_by = Clock::time_point::max();
-    return transfer(fd, complete, sizeof complete, true);
-  };
-  uint8_t previous = 0;
-  auto retry = Clock::now();
-  auto stop_le = Clock::time_point::max();
-  auto idle_close = Clock::time_point::max();
-  unsigned classic_count = 0;
-  for (;;) {
-    if (!connected) att.reset();
-    auto now = Clock::now();
-    if (now >= accept_by) {
-      if (!answer(classic_peer, false, 0x10)) shutdown(radio, SHUT_RDWR);
-      if (!fail_incoming(0x10)) break;
+  uint8_t packet[259];
+  size_t have = 0;
+  while (true) {
+    int timeout = -1;
+    if (state.inquiry != never) {
+      auto now = Clock::now();
+      if (now >= state.inquiry) {
+        if (inquiry >= 0) close(std::exchange(inquiry, -1));
+        constexpr uint8_t complete[] = {4, 1, 1, 0};
+        if (state.inquiry_complete && !send_event(events, complete, sizeof complete)) break;
+        state.inquiry = never;
+
+
+        if (waiting && send(visibility, "D", 1, MSG_NOSIGNAL) != 1) end_offer();
+        waiting = false;
+      } else timeout = std::chrono::ceil<std::chrono::milliseconds>(state.inquiry - now).count();
     }
-    if (now >= deadline) {
-      deadline = report = Clock::time_point::max();
-      uint8_t done[] = {4, 1, 1, 0};
-      if (!transfer(fd, done, sizeof done, true)) break;
-      ILOG(kBluetooth, "bt-hci inquiry complete reports=%u", classic_count);
+    if (classic.deadline != never) {
+      auto now = Clock::now();
+      if (now >= classic.deadline) {
+        end_offer();
+        if (!classic.finish(events)) break;
+      } else {
+        int left = std::chrono::ceil<std::chrono::milliseconds>(classic.deadline - now).count();
+        if (timeout < 0 || left < timeout) timeout = left;
+      }
     }
-    if (live) {
-      if (scanning || !(previous & 1))
-        stop_le = Clock::time_point::max();
-      else if (stop_le == Clock::time_point::max())
-        stop_le = now + std::chrono::seconds(3);
-      uint8_t request = (scanning || ((previous & 1) && now < stop_le) ? 1 : 0) |
-                        (deadline != Clock::time_point::max() ? 2 : 0);
-      if (radio < 0 && (request || listen) && now >= retry) {
-        radio = panel ? panel_radio() : connect_radio();
-        previous = 0;
-        if (!panel && radio >= 0 && send(radio, "radio\n", 6, MSG_NOSIGNAL) != 6) {
-          close(radio);
-          radio = -1;
-        }
-        uint8_t enable = 13;
-        if (listen && radio >= 0 && !transfer(radio, &enable, 1, true)) {
-          close(radio);
-          radio = -1;
-        }
-        ILOG(kBluetooth, "bt-radio connected=%d", radio >= 0);
-        retry = Clock::now() + std::chrono::seconds(5);
+    if (central.deadline != never) {
+      auto now = Clock::now();
+      if (now >= central.deadline) {
+        if (!central.end(events, 0x08)) break;
+      } else {
+        int left = std::chrono::ceil<std::chrono::milliseconds>(central.deadline - now).count();
+        if (timeout < 0 || left < timeout) timeout = left;
       }
-      if (radio >= 0 && request != previous) {
-        if (send(radio, &request, 1, MSG_NOSIGNAL) != 1) {
-          if (listen)
-            shutdown(radio, SHUT_RDWR);
-          else {
-            close(radio);
-            radio = -1;
-          }
-        } else
-          previous = request;
-      }
-      if (!listen && !request && radio >= 0 && !connecting && !connected) {
-        if (idle_close == Clock::time_point::max()) idle_close = now + std::chrono::milliseconds(1500);
-        if (now >= idle_close) {
-          close(radio);
-          radio = -1;
-          idle_close = Clock::time_point::max();
-        }
-      } else
-        idle_close = Clock::time_point::max();
     }
-    if (live || !scanning)
-      next_adv = Clock::time_point::max();
-    else if (next_adv == Clock::time_point::max())
-      next_adv = now + std::chrono::milliseconds(350);
-    if (now >= next_adv) {
-      next_adv = now + std::chrono::milliseconds(900);
-      uint8_t adv[43] = {4, 0x3e, 40, 2, 1, 0,    0,    4, 2,    3,    4, 5,  2, 28,
-                         2, 1,    6,  3, 3, 0x12, 0x18, 3, 0x19, 0xc1, 3, 11, 9};
-      memcpy(adv + 27, "iDroid BLE", 10);
-      adv[37] = 4;
-      adv[38] = 0x16;
-      adv[39] = 0xf0;
-      adv[40] = 0xff;
-      adv[41] = sequence++;
-      adv[42] = 0xd8;
-      if (!transfer(fd, adv, sizeof adv, true)) break;
-      ILOG(kBluetooth, "bt-hci LE test report");
-    }
-    auto wake = std::min({report, deadline, next_adv, stop_le, idle_close, accept_by});
-    if (live && radio < 0 && (listen || scanning || deadline != Clock::time_point::max()))
-      wake = std::min(wake, retry);
-    if (wake != Clock::time_point::max() || radio >= 0) {
-      int ms =
-          wake == Clock::time_point::max()
-              ? -1
-              : std::max<int>(0, std::chrono::ceil<std::chrono::milliseconds>(wake - Clock::now()).count());
-      pollfd input[] = {{fd, POLLIN, 0}, {radio, POLLIN, 0}};
-      int ready = poll(input, 2, ms);
-      if (ready < 0 && errno == EINTR) continue;
-      if (ready < 0) break;
-      if (ready && !input[0].revents) {
-        uint8_t packet[258];
-        if (!transfer(radio, packet, 3, false) || (packet[0] != 4 && packet[0] != 2) ||
-            (packet[0] == 2 && (!transfer(radio, packet + 3, 2, false) || packet[4] || packet[3] > 251 ||
-                                !transfer(radio, packet + 5, packet[3], false))) ||
-            (packet[0] == 4 && !transfer(radio, packet + 3, packet[2], false))) {
-          ILOG(kBluetooth, "bt-radio disconnected");
-          close(radio);
-          radio = -1;
-          if (connected) {
-            uint8_t lost[] = {4, 5, 4, 0, 1, 0, 8};
-            if (!transfer(fd, lost, sizeof lost, true)) break;
-          } else if (connecting) {
-            uint8_t fail[22] = {4, 62, 19, 1, 0x3e};
-            if (classic_link) {
-              fail[1] = 3;
-              fail[2] = 11;
-              fail[3] = 4;
-              fail[4] = 0;
-              memcpy(fail + 6, classic_peer, 6);
-              fail[12] = 1;
-            }
-            if (!transfer(fd, fail, 3 + fail[2], true)) break;
-          }
-          connected = connecting = false;
-          pending_request = false;
-          accept_by = Clock::time_point::max();
-          retry = Clock::now() + std::chrono::seconds(5);
-          continue;
+    pollfd fds[] = {{commands, POLLIN, 0}, {scan, POLLIN, 0}, {events, 0, 0},
+                    {inquiry, POLLIN, 0}, {visibility, POLLIN, 0}, {central.panel, POLLIN, 0}};
+    int r = poll(fds, 6, timeout);
+    if (r < 0 && errno == EINTR) continue;
+    if (r < 0 || fds[2].revents) break;
+    if (!fds[0].revents) {
+      if (fds[5].revents && !central.receive(events)) break;
+      if (fds[4].revents && classic.stage == ClassicPairing::Audio) {
+        if (!classic.receive(events, visibility)) break;
+        if (classic.stage == ClassicPairing::Idle) end_offer();
+      } else if (fds[4].revents) {
+        uint8_t record[9 + 248];
+        ssize_t n = recv(visibility, record, sizeof record, MSG_TRUNC);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        auto now = Clock::now();
+        bool paging = classic.stage == ClassicPairing::Paging && now < classic.deadline;
+        if (n == 1 && record[0] == 'B' && paging && !classic.routing) {
+
+
+          classic.routing = true;
+          classic.deadline = now + std::chrono::seconds(12);
+        } else if (n == 1 && record[0] == 'R' && paging && !classic.routing) {
+
+
+          classic.resume = true;
+          if (!classic.connected(events)) break;
+        } else if (n == 2 && record[0] == 'A' && classic.stage == ClassicPairing::Verify) {
+          if (!classic.ready(events, visibility, record[1])) break;
+          if (classic.stage == ClassicPairing::Idle) end_offer();
+        } else if (n > 0 && !waiting && state.pairing && state.pairing_events &&
+            (classic.stage == ClassicPairing::Idle || paging)
+            && classic_record(record, n, 9)) {
+          if (!classic.start(events, record, n)) break;
+          if (classic.stage == ClassicPairing::Idle) end_offer();
+        } else {
+          end_offer();
+          bool approved = !classic.outgoing && n == 1 && record[0] == 'Y';
+          if (!classic.finish(events, approved && Clock::now() < classic.deadline)) break;
         }
-        if (packet[0] == 2) {
-          if (connected && packet[1] == 1 && packet[2] == 0x20 &&
-              !send_att(
-                  packet + 5, packet[3], host_acl_limit,
-                  [fd](uint8_t* p, unsigned n) { return transfer(fd, p, n, true); }, classic_link))
-            break;
-          continue;
-        }
-        if (listen && packet[1] == 4 && packet[2] == 10 && packet[12] == 1) {
-          if (connecting || connected) {
-            if (!answer(packet + 3, false, 0x0d)) shutdown(radio, SHUT_RDWR);
-            continue;
-          }
-          memcpy(classic_peer, packet + 3, 6);
-          classic_link = connecting = pending_request = true;
-          accept_by = Clock::now() + std::chrono::milliseconds(5060);
-          ILOG(kBluetooth, "bt-radio BR incoming request");
-          if (!transfer(fd, packet, 13, true)) break;
-          continue;
-        }
-        if (classic_link && packet[1] == 3 && packet[2] == 11 && connecting &&
-            (!pending_request || packet[3]) &&
-            !memcmp(packet + 6, classic_peer, 6)) {
-          pending_request = false;
-          accept_by = Clock::time_point::max();
-          connecting = false;
-          connected = packet[3] == 0;
-          encryption_size = 0;
-          policy = default_policy;
-          supervision = 0x7d00;
-          flush_timeout = 0;
-          ILOG(kBluetooth, "bt-radio BR connection status=%u", packet[3]);
-          if (!transfer(fd, packet, 14, true)) break;
-          continue;
-        }
-        if (classic_link && connected && packet[1] == 89 && packet[2] == 5 && packet[4] == 1 && !packet[5]) {
-          encryption_size =
-              (!packet[3] && (packet[6] == 1 || packet[6] == 2) && packet[7] <= 16) ? packet[7] : 0;
-          ILOG(kBluetooth, "bt-radio BR key size=%u", encryption_size);
-          packet[1] = 8;
-          packet[2] = 4;
-        }
-        if (classic_link && connected && packet[1] == 8 && packet[2] == 4) {
-          ILOG(kBluetooth, "bt-radio BR encryption status=%u enabled=%u", packet[3], packet[6]);
-          if (!transfer(fd, packet, 7, true)) break;
-          continue;
-        }
-        if (classic_link && connected && packet[1] == 24 && packet[2] == 23 &&
-            !memcmp(packet + 3, classic_peer, 6)) {
-          ILOG(kBluetooth, "bt-radio BR platform bond type=%u", packet[25]);
-          if (!transfer(fd, packet, 26, true)) break;
-          continue;
-        }
-        if (classic_link && connected && packet[1] == 6 && packet[2] == 3) {
-          if (!transfer(fd, packet, 6, true)) break;
-          continue;
-        }
-        if (!classic_link && packet[1] == 62 && packet[2] == 19 && packet[3] == 1 && connecting) {
-          connecting = false;
-          connected = !packet[4];
-          ILOG(kBluetooth, "bt-radio LE connection status=%u", packet[4]);
-          if (!transfer(fd, packet, 22, true)) break;
-          continue;
-        }
-        if (packet[1] == 5 && packet[2] == 4 && connected) {
-          ILOG(kBluetooth, "bt-radio disconnected reason=%u", packet[6]);
-          connected = false;
-          if (!transfer(fd, packet, 7, true)) break;
-          continue;
-        }
-        const bool classic = packet[1] == 0x2f && packet[2] == 255 && packet[3] == 1;
-        const bool le = packet[1] == 0x3e && packet[2] >= 12 && packet[3] == 2 && packet[4] == 1 &&
-                        packet[13] <= 31 && packet[2] == 12 + packet[13];
-        if ((classic && deadline != Clock::time_point::max()) || (le && scanning)) {
-          if (!transfer(fd, packet, 3 + packet[2], true)) break;
-          ILOG(kBluetooth, "bt-radio %s report", classic ? "classic" : "LE");
-          if (classic) {
-            ++classic_count;
-            for (unsigned i = 18; i < sizeof packet && packet[i] && packet[i] < sizeof packet - i;
-                 i += 1 + packet[i]) {
-              if (packet[i + 1] != 9 || packet[i] < 2) continue;
-              SeenName* slot = nullptr;
-              for (auto& entry : names)
-                if (!memcmp(entry.address, packet + 4, 6)) {
-                  slot = &entry;
-                  break;
-                }
-              if (!slot) slot = &names[replace_name++ % 32];
-              memcpy(slot->address, packet + 4, 6);
-              memset(slot->text, 0, sizeof slot->text);
-              memcpy(slot->text, packet + i + 2, packet[i] - 1);
-              slot->last = Clock::now();
-              break;
-            }
-            ILOG(kBluetooth, "bt-radio class=%02x%02x%02x", packet[14], packet[13], packet[12]);
-          }
-        }
-        continue;
       }
-      if (!ready && !live && wake == report && report < deadline) {
-        uint8_t result[258] = {4, 0x2f, 255, 1, 3, 2, 3, 4, 5, 2, 1, 0, 0x18, 4, 0x24, 0, 0, 0xd8, 12, 9};
-        memcpy(result + 20, "iDroid Test", 11);
-        result[31] = 3;
-        result[32] = 3;
-        result[33] = 0x0b;
-        result[34] = 0x11;
-        if (!transfer(fd, result, sizeof result, true)) break;
-        ++classic_count;
-        report = Clock::time_point::max();
-        continue;
+      if (fds[3].revents) {
+        uint8_t record[10 + 248], result[258]{};
+        ssize_t n = recv(inquiry, record, sizeof record, MSG_TRUNC);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n <= 0) close(std::exchange(inquiry, -1));
+        else if (Clock::now() < state.inquiry) {
+          unsigned size = inquiry_result(state.inquiry_mode, record, n, result);
+          if (size && send_event(events, result, size)) {
+            if (state.remaining && !--state.remaining) state.inquiry = Clock::now();
+          } else if (size && errno != EAGAIN) break;
+        }
       }
-      if (!ready) continue;
-    }
-    if (!transfer(fd, header, sizeof header, false)) break;
-    if (header[0] == 2) {
-      ILOG(kBluetooth, "bt-acl length=%u", header[3]);
-      uint8_t high, payload[251];
-      if (!transfer(fd, &high, 1, false) || high || header[3] > sizeof payload ||
-          !transfer(fd, payload, header[3], false))
-        break;
-      const unsigned length =
-          connected ? att.push(header[1] | (header[2] << 8), payload, header[3], classic_link) : 0;
-      if (length && classic_link) {
-        ILOG(kBluetooth, "bt-radio BR channel=%u code=%u", att.bytes[2] | (att.bytes[3] << 8), att.bytes[4]);
-        uint8_t prefix[] = {12, static_cast<uint8_t>(length), static_cast<uint8_t>(length >> 8)};
-        if (!transfer(radio, prefix, sizeof prefix, true) || !transfer(radio, att.bytes, length, true)) break;
-      } else if (length) {
-        ILOG(kBluetooth, "bt-radio ATT op=%02x", att.bytes[4]);
-        att.bytes[2] = 6;
-        att.bytes[3] = att.bytes[0];
-        if (!transfer(radio, att.bytes + 2, length - 2, true)) break;
+      if (fds[1].revents) {
+        uint8_t record[9 + 62], reports[2 * (15 + 31)];
+        ssize_t n = recv(scan, record, sizeof record, MSG_TRUNC);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n <= 0) {
+          close(scan);
+          scan = -1;
+        } else {
+          unsigned size = advertisement(record, n, reports);
+          if (size && !send_event(events, reports, size) && errno != EAGAIN) break;
+        }
       }
-      uint8_t ack[] = {4, 19, 5, 1, header[1], static_cast<uint8_t>(header[2] & 15), 1, 0};
-      if (!transfer(fd, ack, sizeof ack, true)) break;
       continue;
     }
-    if (header[0] != 1 || !transfer(fd, params, header[3], false)) break;
-    const unsigned op = header[1] | (header[2] << 8);
-    uint8_t event[258] = {4, 0x0e, 4, 1, header[1], header[2], 0};
-    uint8_t* data = event + 7;
-    switch (op) {
-      case 0x1408:
-        if (header[3] != 2)
-          event[6] = 18;
-        else {
-          memcpy(data, params, 2);
-          if (!connected || !classic_link || params[0] != 1 || params[1])
-            event[6] = 2;
-          else if (!encryption_size)
-            event[6] = 12;
-          else
-            data[2] = encryption_size;
-          event[2] += 3;
-        }
-        break;
-      case 0x040f: {
-        uint8_t status[] = {4, 15, 4, 0, 1, 15, 4};
-        if (header[3] != 4)
-          status[3] = 18;
-        else if (!classic_link || !connected || params[0] != 1 || params[1])
-          status[3] = 2;
-        if (!transfer(fd, status, sizeof status, true)) goto finished;
-        if (!status[3]) {
-          uint8_t changed[] = {4, 29, 5, 0, 1, 0, params[2], params[3]};
-          if (!transfer(fd, changed, sizeof changed, true)) goto finished;
-        }
-        continue;
-      }
-      case 0x080c:
-      case 0x080d:
-      case 0x080e:
-      case 0x080f:
-      case 0x0c27:
-      case 0x0c28:
-      case 0x0c36:
-      case 0x0c37: {
-        const bool defaults = op == 0x080e || op == 0x080f;
-        const bool write = op == 0x080d || op == 0x080f || op == 0x0c28 || op == 0x0c37;
-        unsigned offset = defaults ? 0 : 2;
-        if (header[3] != offset + (write ? 2 : 0)) {
-          event[6] = 18;
-          break;
-        }
-        if (!defaults) {
-          memcpy(data, params, 2);
-          event[2] += 2;
-          if (!connected || !classic_link || params[0] != 1 || params[1]) {
-            event[6] = 2;
-            break;
-          }
-        }
-        unsigned& value = defaults      ? default_policy
-                          : op < 0x0c00 ? policy
-                          : op < 0x0c30 ? flush_timeout
-                                        : supervision;
-        if (write)
-          value = params[offset] | (params[offset + 1] << 8);
-        else {
-          data[offset] = value;
-          data[offset + 1] = value >> 8;
-          event[2] += 2;
-        }
-        break;
-      }
-      case 0x0809:
-        if (header[3] != 2)
-          event[6] = 18;
-        else {
-          memcpy(data, params, 2);
-          if (!connected || !classic_link || params[0] != 1 || params[1]) event[6] = 2;
-          data[2] = role;
-          event[2] += 3;
-        }
-        break;
-      case 0x0409:
-      case 0x040a: {
-        if (!listen) {
-          event[6] = 1;
-          break;
-        }
-        const bool accept = op == 0x0409;
-        uint8_t status[] = {4, 15, 4, 0, 1, header[1], header[2]};
-        if (header[3] != 7 || (accept ? params[6] > 1 : params[6] < 0x0d || params[6] > 0x0f))
-          status[3] = 0x12;
-        else if (!pending_request || memcmp(classic_peer, params, 6))
-          status[3] = 2;
-        else if (!answer(params, accept, params[6])) {
-          status[3] = 3;
-          shutdown(radio, SHUT_RDWR);
-        }
-        ILOG(kBluetooth, "bt-radio BR incoming op=%04x status=%u", op, status[3]);
-        if (!transfer(fd, status, sizeof status, true)) goto finished;
-        if (!status[3]) {
-          if (accept) {
-            role = params[6];
-            pending_request = false;
-            accept_by = Clock::time_point::max();
-          } else if (!fail_incoming(params[6]))
-            goto finished;
-        }
-        continue;
-      }
-      case 0x0405:
-      case 0x0408:
-      case 0x0413:
-      case 0x0411: {
-        uint8_t status[] = {4, 15, 4, 0, 1, header[1], header[2]};
-        if (!live || radio < 0)
-          status[3] = 12;
-        else if (op == 0x0405) {
-          if (header[3] != 13)
-            status[3] = 18;
-          else if (connecting || connected)
-            status[3] = 12;
-          else {
-            uint8_t command[7] = {7};
-            role = 0;
-            memcpy(command + 1, params, 6);
-            memcpy(classic_peer, params, 6);
-            classic_link = connecting = transfer(radio, command, sizeof command, true);
-            if (!connecting) status[3] = 3;
-          }
-        } else if (op == 0x0408) {
-          uint8_t cancel = 9;
-          if (header[3] != 6) {
-            event[6] = 18;
-            break;
-          }
-          if (!classic_link || !connecting || pending_request || memcmp(classic_peer, params, 6) ||
-              !transfer(radio, &cancel, 1, true))
-            event[6] = 2;
-          memcpy(data, params, 6);
-          event[2] += 6;
-          break;
-        } else {
-          uint8_t auth = op == 0x0413 ? 10 : 8;
-          if (op == 0x0413 && (header[3] != 3 || params[2] != 1))
-            status[3] = 12;
-          else if (header[3] != (op == 0x0413 ? 3 : 2) || params[0] != 1 || params[1] != 0 || !classic_link ||
-                   !connected || !transfer(radio, &auth, 1, true))
-            status[3] = 2;
-        }
-        ILOG(kBluetooth, "bt-radio BR op=%04x status=%u", op, status[3]);
-        if (!transfer(fd, status, sizeof status, true)) goto finished;
-        continue;
-      }
-      case 0x2043:
-      case 0x200d: {
-        const bool ext = op == 0x2043;
-        const int offset = ext ? 2 : 5;
-        uint8_t status[] = {4, 15, 4, 0, 1, header[1], header[2]};
-        if (!live || radio < 0 || connecting || connected)
-          status[3] = 12;
-        else if (header[3] < (ext ? 26 : 25))
-          status[3] = 18;
-        else {
-          bool filter = params[ext ? 0 : 4];
-          uint8_t command[8] = {4};
-          if (filter && !listed)
-            status[3] = 12;
-          else {
-            memcpy(command + 1, filter ? peer : params + offset, 7);
-            classic_link = false;
-            connecting = transfer(radio, command, sizeof command, true);
-            if (!connecting) status[3] = 3;
-          }
-        }
-        ILOG(kBluetooth, "bt-radio connect status=%u", status[3]);
-        if (!transfer(fd, status, sizeof status, true)) goto finished;
-        continue;
-      }
-      case 0x0406:
-      case 0x200e: {
-        if (op == 0x0406 && header[3] == 3)
-          ILOG(kBluetooth, "bt-radio BR local disconnect=%u reason=%u", classic_link, params[2]);
-        uint8_t cancel = classic_link ? 9 : 5;
-        if (!(op == 0x0406 ? connected : (connecting && !classic_link)) || !transfer(radio, &cancel, 1, true))
-          event[6] = 2;
-        if (op == 0x200e) break;
-        uint8_t status[] = {4, 15, 4, event[6], 1, 6, 4};
-        if (!transfer(fd, status, sizeof status, true)) goto finished;
-        continue;
-      }
-      case 0x0419: {
-        uint8_t status[] = {4, 15, 4, 0, 1, 25, 4};
-        if (!live || header[3] != 10) status[3] = 18;
-        if (!transfer(fd, status, sizeof status, true)) goto finished;
-        if (status[3]) continue;
-        uint8_t response[258] = {4, 7, 255, 4};
-        memcpy(response + 4, params, 6);
-        for (const auto& entry : names) {
-          if (entry.text[0] && !memcmp(entry.address, params, 6) &&
-              Clock::now() - entry.last < std::chrono::seconds(60)) {
-            memcpy(response + 10, entry.text, 248);
-            response[3] = 0;
-            break;
-          }
-        }
-        ILOG(kBluetooth, "bt-radio BR remote name status=%u", response[3]);
-        if (!transfer(fd, response, sizeof response, true)) goto finished;
-        continue;
-      }
-      case 0x041b:
-      case 0x041c: {
-        const bool extended = op == 0x041c;
-        uint8_t status[] = {4, 15, 4, 0, 1, header[1], header[2]};
-        if (header[3] != (extended ? 3 : 2))
-          status[3] = 18;
-        else if (!connected || !classic_link || params[0] != 1 || params[1])
-          status[3] = 2;
-        else if (extended && params[2] > 1)
-          status[3] = 18;
-        ILOG(kBluetooth, "bt-radio BR features op=%04x status=%u", op, status[3]);
-        if (!transfer(fd, status, sizeof status, true)) goto finished;
-        if (status[3]) continue;
-        uint8_t response[16] = {4, 11, 11, 0, 1, 0};
-        auto* page = response + 6;
-        if (extended) {
-          response[1] = 35;
-          response[2] = 13;
-          response[6] = params[2];
-          response[7] = 1;
-          page += 2;
-        }
-        if (!extended || !params[2]) {
-          page[0] = 4;
-          page[6] = 1;
-          page[7] = 0x80;
-        } else
-          page[0] = 1;
-        if (!transfer(fd, response, 3 + response[2], true)) goto finished;
-        continue;
-      }
-      case 0x041d: {
-        ILOG(kBluetooth, "bt-radio remote version connected=%d", connected);
-        uint8_t status[] = {4, 15, 4, static_cast<uint8_t>(connected ? 0 : 2), 1, 29, 4};
-        uint8_t version[] = {4, 12, 8, 0, 1, 0, 9, 255, 255, 0, 0};
-        if (!transfer(fd, status, sizeof status, true) ||
-            (connected && !transfer(fd, version, sizeof version, true)))
-          goto finished;
-        continue;
-      }
-      case 0x2016: {
-        uint8_t status[] = {4, 15, 4, static_cast<uint8_t>(connected ? 0 : 2), 1, 22, 32};
-        uint8_t features[15] = {4, 62, 12, 4, 0, 1, 0};
-        if (!transfer(fd, status, sizeof status, true) ||
-            (connected && !transfer(fd, features, sizeof features, true)))
-          goto finished;
-        continue;
-      }
-      case 0x0c55:
-        data[0] = pairing_mode;
-        event[2]++;
-        break;
-      case 0x0c56:
-        if (header[3] == 1 && params[0] <= 1) {
-          pairing_mode = params[0];
-          host = (host & ~1u) | pairing_mode;
-        } else
-          event[6] = 0x12;
-        break;
-      case 0x0c44:
-        data[0] = inquiry_mode;
-        event[2]++;
-        break;
-      case 0x0c45:
-        if (header[3] == 1 && params[0] <= 2)
-          inquiry_mode = params[0];
-        else
-          event[6] = 0x12;
-        break;
-      case 0x0402:
-        if (deadline == Clock::time_point::max()) event[6] = 0x0c;
-        deadline = report = Clock::time_point::max();
-        break;
-      case 0x0401: {
-        if (header[3] != 5 || !params[3]) {
-          event[6] = 0x12;
-          break;
-        }
-        ILOG(kBluetooth, "bt-hci inquiry mode=%u", inquiry_mode);
-        classic_count = 0;
-        uint8_t status[] = {4, 15, 4, 0, 1, 1, 4};
-        deadline = Clock::now() + std::chrono::milliseconds(1280 * params[3]);
-        if (!live) report = Clock::now() + std::chrono::milliseconds(900);
-        if (!transfer(fd, status, sizeof status, true)) goto finished;
-        continue;
-      }
-      case 0xfe3b:
-        if (header[3] != 1)
-          event[6] = 0x12;
-        else
-          event[2] += 248;
-        break;
-      case 0xfe29:
-        if (header[3] == sizeof scan_control)
-          memcpy(scan_control, params, sizeof scan_control);
-        else
-          event[6] = 0x12;
-        if (!event[6]) scanning = scan_control[0] != 0;
-        break;
-      case 0xfe37:
-        if (header[3] == sizeof lp_scan)
-          memcpy(lp_scan, params, sizeof lp_scan);
-        else
-          event[6] = 0x12;
-        break;
-      case 0xfce2:
-        if (header[3] < 4 || header[3] > 251) {
-          event[6] = 0x12;
-          break;
-        }
-        memcpy(data, params, header[3]);
-        event[2] += header[3];
-        break;
-      case 0xfc01:
-        if (header[3] == 6) {
-          if (!paired) memcpy(address, params, 6);
-        }
-        else
-          event[6] = 0x12;
-        break;
-      case 0x0c03:
-        default_policy = 0;
-        host_acl_limit = 251;
-        if (radio >= 0) {
-          close(radio);
-          radio = -1;
-          previous = 0;
-          retry = Clock::now();
-        }
-        connected = connecting = false;
-        pending_request = false;
-        accept_by = Clock::time_point::max();
-        listed = false;
-        deadline = report = Clock::time_point::max();
-        scanning = false;
-        memset(events, 0, sizeof events);
-        memset(le_events, 0, sizeof le_events);
-        break;
-      case 0x0c01:
-      case 0x2001:
-        if (header[3] == 8)
-          memcpy(op == 0x0c01 ? events : le_events, params, 8);
-        else
-          event[6] = 0x12;
-        break;
-      case 0x1001:
-        data[0] = data[3] = 9;
-        data[4] = 0x0f;
-        event[2] += 8;
-        break;
-      case 0x1002:
-        data[0] = live ? 0xb3 : 3;
-        if (live) {
-          data[1] = listen ? 0xc3 : 0xc0;
-          data[2] = 0xe9;
-        }
-        if (live) data[4] = 0x80;
-        data[5] = live ? 0xde : 0xc0;
-        data[12] = 0xc0;
-        data[7] = 0xc3;
-        data[9] = live ? 0x33 : 0x03;
-        if (live) data[11] = 3;
-        data[10] = 0x60;
-        data[14] = 0xe8;
-        data[15] = 0x02;
-        data[17] = 0x63;
-        data[18] = 0x08;
-        if (live) data[20] = 0x10;
-        data[24] = 0x40;
-        data[25] = 0x17;
-        data[26] = live ? 0xfc : 0xcc;
-        data[27] = live ? 0xa3 : 0x80;
-        data[28] = 0x08;
-        data[37] = live ? 0xe0 : 0x60;
-        event[2] += 64;
-        break;
-      case 0x1003:
-        if (live) data[0] = 4;
-        data[3] = 0x40;
-        data[4] = 0x40;
-        data[6] = 1;
-        data[7] = 0x80;
-        event[2] += 8;
-        break;
-      case 0x1004:
-        if (header[3] != 1 || params[0] > 2) {
-          event[6] = 0x12;
-          break;
-        }
-        data[0] = params[0];
-        data[1] = 2;
-        if (!params[0]) {
-          if (live) data[2] = 4;
-          data[5] = 0x40;
-          data[6] = 0x40;
-          data[8] = 1;
-          data[9] = 0x80;
-        }
-        event[2] += 10;
-        if (params[0] == 1) data[2] = host;
-        break;
-      case 0x0c6d:
-        if (header[3] != 2)
-          event[6] = 0x12;
-        else
-          host = (pairing_mode & 1) | (params[0] << 1) | (params[1] << 2);
-        break;
-      case 0x0c33:
-        if (header[3] == 7) {
-          unsigned limit = params[0] | (params[1] << 8);
-          host_acl_limit = limit >= 4 ? std::min(limit, 251u) : 251;
-        } else
-          event[6] = 0x12;
-        break;
-      case 0x0c31:
-        if (header[3] != 1 || params[0] > 3) event[6] = 0x12;
-        break;
-      case 0x0c5b:
-        if (header[3] != 1 || params[0] > 1) event[6] = 0x12;
-        break;
-      case 0x0c13:
-        if (header[3] == sizeof name)
-          memcpy(name, params, sizeof name);
-        else
-          event[6] = 0x12;
-        break;
-      case 0x0c14:
-        memcpy(data, name, sizeof name);
-        event[2] += sizeof name;
-        break;
-      case 0x0c23:
-        memcpy(data, cod, 3);
-        event[2] += 3;
-        break;
-      case 0x0c24:
-        if (header[3] == 3)
-          memcpy(cod, params, 3);
-        else
-          event[6] = 0x12;
-        break;
-      case 0x0c19:
-        data[0] = scan_enable;
-        event[2]++;
-        break;
-      case 0x0c1a:
-        if (header[3] == 1 && params[0] <= 3)
-          scan_enable = params[0];
-        else
-          event[6] = 0x12;
-        break;
-      case 0x0c51:
-        memcpy(data, eir, sizeof eir);
-        event[2] += sizeof eir;
-        break;
-      case 0x0c52:
-        if (header[3] == sizeof eir)
-          memcpy(eir, params, sizeof eir);
-        else
-          event[6] = 0x12;
-        break;
-      case 0x1005:
-        data[0] = 0xfb;
-        data[3] = 4;
-        event[2] += 7;
-        break;
-      case 0x1009:
-        memcpy(data, address, 6);
-        event[2] += 6;
-        break;
-      case 0x2002:
-        data[0] = 0xfb;
-        data[2] = 4;
-        event[2] += 3;
-        break;
-      case 0x2003:
-        event[2] += 8;
-        break;
-      case 0x2005:
-        if (header[3] == 6)
-          memcpy(random_address, params, 6);
-        else
-          event[6] = 0x12;
-        break;
-      case 0x2041:
-        if (scanning)
-          event[6] = 0x0c;
-        else if (header[3] == 8 && params[2] == 1) {
-          memcpy(scan, params + 3, 5);
-          memcpy(scan + 5, params, 2);
-        } else
-          event[6] = 0x12;
-        break;
-      case 0x2042:
-        if (header[3] != 6 || params[0] > 1)
-          event[6] = 0x12;
-        else
-          scanning = params[0];
-        break;
-      case 0x200b:
-        if (scanning)
-          event[6] = 0x0c;
-        else if (header[3] == 7)
-          memcpy(scan, params, 7);
-        else
-          event[6] = 0x12;
-        break;
-      case 0x200c:
-        if (header[3] != 2 || params[0] > 1 || params[1] > 1)
-          event[6] = 0x12;
-        else
-          scanning = params[0];
-        break;
-      case 0x200f:
-        data[0] = live ? 1 : 0;
-        event[2]++;
-        break;
-      case 0x2010:
-        listed = false;
-        break;
-      case 0x2011:
-        if (header[3] != 7)
-          event[6] = 0x12;
-        else if (!live || (listed && memcmp(peer, params, 7)))
-          event[6] = 7;
-        else {
-          memcpy(peer, params, 7);
-          listed = true;
-        }
-        break;
-      case 0x2012:
-        if (header[3] != 7 || !listed || memcmp(peer, params, 7))
-          event[6] = 0x12;
-        else
-          listed = false;
-        break;
-      case 0x2018:
-        if (getrandom(data, 8, 0) != 8) event[6] = 3;
-        event[2] += 8;
-        break;
-      case 0x201c:
-        data[0] = live ? 0xf0 : 0x30;
-        if (live) data[2] = 0xf0;
-        event[2] += 8;
-        break;
-      default:
-        event[6] = 1;
-        break;
+    size_t need = have < 4 ? 4 : 4 + packet[3] + (packet[0] == 2);
+    ssize_t n = read(commands, packet + have, need - have);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    have += n;
+    if (packet[0] == 2) {
+      if (have < 4) continue;
+      if (packet[3] > 251 || (have >= 5 && packet[4])) break;
+      if (have < 5u + packet[3]) continue;
+      if (classic.stage >= ClassicPairing::Key && packet[1] == 1 && !(packet[2] & 15)) {
+        if (!classic.acl(events, visibility, packet)) break;
+        if (classic.stage == ClassicPairing::Idle) end_offer();
+      } else if (!central.acl(events, packet)) break;
+      have = 0;
+      continue;
     }
-    ILOG(kBluetooth, "bt-hci op=%04x len=%u status=%u", op, header[3], event[6]);
-    if (!transfer(fd, event, event[2] + 3, true)) break;
+    if (packet[0] != 1) break;
+    if (have < 4 || have < 4u + packet[3]) continue;
+    uint8_t event[258]{};
+    const unsigned op = packet[1] | (packet[2] << 8);
+    if (op == 0x0405) {
+      uint8_t status[] = {4, 15, 4, 0, 1, 5, 4};
+      if (packet[3] != 13) status[3] = 0x12;
+      else if (classic.stage != ClassicPairing::Idle || !(state.page_scan & 2) ||
+               !state.pairing || !state.pairing_events) status[3] = 0x0c;
+      if (!send_event(events, status, sizeof status)) break;
+      if (!status[3]) {
+        end_offer();
+        offered = true;
+        if (inquiry >= 0) close(std::exchange(inquiry, -1));
+        classic = {};
+        classic.outgoing = true;
+        memcpy(classic.address, packet + 4, 6);
+        classic.stage = ClassicPairing::Paging;
+        classic.deadline = Clock::now() + std::chrono::seconds(45);
+        visibility = connect_panel('C', classic.address);
+        if (visibility < 0 && !classic.finish(events)) break;
+      }
+      have = 0;
+      continue;
+    }
+    if (op == 0x2043 || op == 0x200e || op == 0x2016 ||
+        ((op == 0x0406 || op == 0x041d) && packet[3] >= 2 && packet[4] == 2 && !packet[5])) {
+      if (!central.command(events, state, op, packet + 4, packet[3])) break;
+      have = 0;
+      continue;
+    }
+    if (op == 0x0c35) {
+      have = 0;
+      continue;
+    }
+    if (ClassicPairing::handles(op)) {
+      bool pending = classic.stage != ClassicPairing::Idle;
+      if (!classic.command(events, visibility, op, packet + 4, packet[3])) break;
+      if (pending && classic.stage == ClassicPairing::Idle) end_offer();
+      have = 0;
+      continue;
+    }
+    bool active = state.discovering();
+    bool searching = state.inquiring();
+    unsigned size = state.command(op, packet + 4, packet[3], event);
+    bool reset = op == 0x0c03 && !event[6];
+    if (reset) central.reset();
+    if (!send_event(events, event, size)) break;
+
+
+
+
+
+
+    bool left = op == 0x0402 && searching && !state.inquiring() && classic.stage == ClassicPairing::Idle;
+
+
+    bool audio = classic.stage == ClassicPairing::Audio;
+    if (reset || (!audio && (!(state.page_scan & 2) || left))) {
+      offered = false;
+      end_offer();
+      if (reset) classic = {};
+      else if (!classic.finish(events)) break;
+    } else if (!audio && classic.stage != ClassicPairing::Idle && (!state.pairing || !state.pairing_events)) {
+      end_offer();
+      if (!classic.finish(events)) break;
+    } else if (!audio && !offered && state.inquiring()) {
+      offered = true;
+      visibility = connect_panel('V');
+      waiting = visibility >= 0;
+    }
+    if (searching != state.inquiring()) {
+      if (inquiry >= 0) close(inquiry);
+      inquiry = state.inquiring() && classic.stage != ClassicPairing::Paging ? connect_panel('I') : -1;
+    }
+    if (active != state.discovering()) {
+      if (scan >= 0) close(scan);
+      scan = state.discovering() ? connect_panel() : -1;
+    }
+    have = 0;
   }
-finished:
-  if (radio >= 0) close(radio);
-  close(fd);
+  if (scan >= 0) close(scan);
+  if (inquiry >= 0) close(inquiry);
+  if (visibility >= 0) close(visibility);
+  central.reset();
+  close(commands);
+  close(events);
   return nullptr;
 }
+
 }
 
-void closing(int fd) {
-  if (event_fd.load(std::memory_order_relaxed) != fd) return;
-  std::lock_guard<std::mutex> lock(link_lock);
-  if (event_fd != fd || event_owner != getpid()) return;
-  event_fd = -1;
-  struct stat st {};
-  if (!fstat(fd, &st) && S_ISSOCK(st.st_mode) && st.st_ino == event_inode) shutdown(fd, SHUT_RDWR);
-}
 
-int open_endpoint(const char* path, int flags) {
-  std::lock_guard<std::mutex> lock(link_lock);
-  ILOG(kBluetooth, "bt-hci open %s flags=%x", path, flags);
-  if (!strcmp(path, "/dev/idroid-bt-out")) {
-    if (pending < 0) {
-      errno = ENXIO;
-      return -1;
-    }
-    int fd = pending;
-    pending = -1;
-    struct stat st {};
-    if (!fstat(fd, &st)) {
-      event_inode = st.st_ino;
-      event_owner = getpid();
-      event_fd = fd;
-    }
-    return fd;
-  }
-  if (pending >= 0) {
-    close(pending);
-    pending = -1;
-  }
-  const char* model = getenv("IDROID_BT_CONTROLLER");
-  if (model && (!strcmp(model, "usb") || !strcmp(model, "panel-usb"))) {
-    bool local = !strcmp(model, "panel-usb");
-    int fd = local ? panel_radio() : connect_radio();
-    if (fd < 0) return -1;
-    timeval blocking{};
-    if ((!local && send(fd, "usb-hci\n", 8, MSG_NOSIGNAL) != 8) ||
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &blocking, sizeof blocking) ||
-        (pending = fcntl(fd, F_DUPFD_CLOEXEC, 0)) < 0) {
-      int error = errno;
-      close(fd);
-      errno = error ? error : EIO;
-      return -1;
-    }
-    return fd;
-  }
-  int pair[2];
-  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) return -1;
-  pending = fcntl(pair[0], F_DUPFD_CLOEXEC, 0);
-  pthread_t thread;
-  int err = pending < 0 ? errno
-                        : create_host_thread(&thread, nullptr, controller,
-                                             reinterpret_cast<void*>(static_cast<intptr_t>(pair[1])));
-  if (err) {
-    if (pending >= 0) close(pending);
-    pending = -1;
-    close(pair[0]);
-    close(pair[1]);
-    errno = err;
+
+
+int open_endpoint(bool commands, int flags) {
+  static std::mutex endpoints;
+  static int pending = -1;
+  std::lock_guard<std::mutex> hold(endpoints);
+  if (!commands && pending < 0) { errno = ENXIO; return -1; }
+  int fds[2];
+  if (pipe2(fds, O_CLOEXEC)) return -1;
+
+  if ((!commands && fcntl(fds[1], F_SETFL, O_NONBLOCK) < 0) ||
+      ((flags & O_NONBLOCK) && fcntl(fds[commands ? 1 : 0], F_SETFL, O_NONBLOCK) < 0)) {
+    int error = errno;
+    close(fds[0]);
+    close(fds[1]);
+    errno = error;
     return -1;
   }
-  pthread_detach(thread);
-  return pair[0];
+  if (commands) {
+    if (pending >= 0) close(pending);
+    pending = fds[0];
+    return fds[1];
+  }
+  auto* transport = new Transport{std::exchange(pending, -1), fds[1]};
+  pthread_t t;
+  int error = create_host_thread(&t, nullptr, serve, transport);
+  if (error) {
+    close(transport->commands);
+    delete transport;
+    close(fds[0]);
+    close(fds[1]);
+    errno = error;
+    return -1;
+  }
+  pthread_detach(t);
+  return fds[0];
 }
+
 }

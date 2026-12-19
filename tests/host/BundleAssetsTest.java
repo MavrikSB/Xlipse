@@ -60,6 +60,7 @@ public final class BundleAssetsTest {
                 addEntry(zos, "assets/clip/Clip.app/Clip", script);
             }
 
+
             File iosBundle = tmp.resolve("ios/System/Library/Extensions/reims-graphics.bundle").toFile();
             check(BundleAssets.install(apk, "assets/reims-graphics.bundle/", iosBundle, false) == 2);
             check(!tmp.resolve("ios/System/Library/escape.txt").toFile().exists());
@@ -71,6 +72,7 @@ public final class BundleAssetsTest {
             check(!perms(iosPlist).contains(PosixFilePermission.OTHERS_EXECUTE));
             check(perms(iosBin).contains(PosixFilePermission.OTHERS_READ));
             check(perms(iosBin).contains(PosixFilePermission.OTHERS_EXECUTE));
+
 
             Set<PosixFilePermission> dir0700 = EnumSet.of(
                     PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE);
@@ -86,6 +88,7 @@ public final class BundleAssetsTest {
             check(perms(iosBin).contains(PosixFilePermission.OTHERS_READ));
             check(perms(iosBin).contains(PosixFilePermission.OTHERS_EXECUTE));
 
+
             File macBundle = tmp.resolve("mac/System/Library/Extensions/reims-graphics.bundle").toFile();
             check(BundleAssets.install(apk, "assets/reims-graphics-macos.bundle/", macBundle, false) == 2);
             File macMacOS = new File(macBundle, "Contents/MacOS");
@@ -96,11 +99,13 @@ public final class BundleAssetsTest {
             check(perms(macBin).contains(PosixFilePermission.OTHERS_READ));
             check(perms(macBin).contains(PosixFilePermission.OTHERS_EXECUTE));
 
+
             File clipDir = tmp.resolve("clip").toFile();
             check(BundleAssets.install(apk, "assets/clip/", clipDir, true) == 1);
             File clipBin = new File(clipDir, "Clip.app/Clip");
             check(perms(clipBin).contains(PosixFilePermission.OTHERS_READ));
             check(perms(clipBin).contains(PosixFilePermission.OTHERS_EXECUTE));
+
 
             File missing = tmp.resolve("missing/bundle").toFile();
             check(BundleAssets.install(apk, "assets/does-not-exist/", missing, false) == 0);

@@ -1,10 +1,10 @@
 
 
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <pthread.h>
 #include <ucontext.h>
-#include <vector>
 
 namespace idroid {
 
@@ -59,6 +59,16 @@ struct ThreadHost {
 
   uint32_t fast_fpsr;
   uint32_t fast_fpcr;
+
+
+  int32_t terminating;
+
+
+
+  int32_t pthread_made;
+
+
+  std::atomic<uint32_t>* location_wait;
 };
 static_assert(__builtin_offsetof(ThreadHost, host_x18) == 8);
 static_assert(__builtin_offsetof(ThreadHost, host_tpidr) == 48);
@@ -84,6 +94,16 @@ ThreadHost* thread_prepare();
 bool thread_registered(const ThreadHost* th);
 
 
+struct LiveThread {
+  uint32_t port;
+  uint64_t key;
+};
+
+
+
+uint32_t live_threads(LiveThread* out, uint32_t max);
+
+
 void thread_retire();
 void threads_retired_reset();
 ThreadHost* current_thread();
@@ -100,9 +120,21 @@ inline constexpr int kDumpSignal = 30;
 
 
 inline constexpr int kSuspendSignal = 63;
+
+
+
+inline constexpr int kTerminateSignal = 62;
 int thread_suspend_port(uint32_t port);
-void copy_live_thread_ports(std::vector<uint32_t>& ports);
 int thread_resume_port(uint32_t port);
+
+
+
+
+
+
+int thread_terminate_port(uint32_t port);
+
+bool thread_ending();
 
 
 int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_t* count);
@@ -114,10 +146,6 @@ int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_
 
 
 int thread_info_port(uint32_t port, int32_t flavor, uint32_t* out, uint32_t* count);
-
-
-uint64_t thread_handle(int32_t host_tid);
-int32_t thread_of_handle(uint64_t handle);
 void set_dispatchqueue_offset(uint64_t off);
 bool try_heal_zero_x18_tsd_fault(ucontext_t* uc, uint64_t faddr, uint64_t tsd);
 
@@ -165,6 +193,8 @@ void install_seccomp();
 
 
 extern "C" void idroid_enter_guest_regs(const uint64_t* regs) __attribute__((noreturn));
+
+extern "C" void idroid_enter_guest_state(const uint64_t* state) __attribute__((noreturn));
 
 extern "C" void idroid_fast_svc_entry();
 

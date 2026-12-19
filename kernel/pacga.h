@@ -22,6 +22,15 @@ inline bool is_pacga(uint32_t insn) { return (insn & 0xffe0fc00u) == 0x9ac03000u
 
 
 
+inline bool is_soft_pacga(uint32_t insn) { return (insn & 0xffff8000u) == 0x8000u; }
+
+
+inline uint32_t decode_soft_pacga(uint32_t insn) {
+  return is_soft_pacga(insn) ? (0x9ac03000u | (((insn >> 10) & 31u) << 16) | (insn & 0x3ffu)) : insn;
+}
+
+
+
 uint64_t code(const uint64_t key[2], uint64_t pointer, uint64_t modifier);
 
 

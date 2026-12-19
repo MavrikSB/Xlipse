@@ -38,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import org.json.JSONException;
 
+
 final class CameraLink implements Closeable {
     static final String ENABLED = "iphone_camera_enabled";
     static final String HAS_WIDE = "camera_has_ultra_wide";
@@ -51,7 +52,9 @@ final class CameraLink implements Closeable {
     private static final class Client {
         final LocalSocket socket;
         final boolean front;
+
         final boolean wide;
+
         int pendingPreviewShots;
         boolean asked;
 
@@ -68,6 +71,7 @@ final class CameraLink implements Closeable {
     private LocalSocket bound;
     private LocalServerSocket listener;
     private volatile Client current;
+    private final List<LocalSocket> encoders = new ArrayList<>();
     private volatile boolean closed;
     private volatile boolean paused;
     private boolean requestingPermission;
@@ -90,7 +94,9 @@ final class CameraLink implements Closeable {
     private ImageReader stillReader;
     private CameraCaptureSession session;
     private Integer cameraRotation;
+
     private Float zoomRatio;
+
     static final String ULTRA_WIDE = "Back Ultra Wide Camera";
     private int copyRotation;
 
@@ -131,6 +137,17 @@ final class CameraLink implements Closeable {
             if (socket.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
             socket.setSoTimeout(5000);
             int mode = socket.getInputStream().read();
+            if (mode == 8) {
+                synchronized (this) {
+                    if (closed) return;
+                    encoders.add(socket);
+                }
+                try { VideoEncoderLink.serve(socket); }
+                finally {
+                    synchronized (this) { encoders.remove(socket); }
+                }
+                return;
+            }
             if (mode != 5 && mode != 6 && mode != 7) return;
             socket.setSoTimeout(0);
             client = new Client(socket, mode == 7, mode == 6);
@@ -281,6 +298,7 @@ final class CameraLink implements Closeable {
             w = 1920;
             h = 1080;
         }
+
         return selectSize(sizes, Math.min(1920, Math.max(w, h)),
                           Math.min(1080, Math.min(w, h)));
     }
@@ -290,10 +308,16 @@ final class CameraLink implements Closeable {
         if (am == null) return false;
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         am.getMemoryInfo(info);
+
         return info.totalMem > 0 && info.totalMem <= 9L * 1024 * 1024 * 1024;
     }
 
     private static Size stillSize(Context context, CameraCharacteristics info, Size[] sizes) {
+
+
+
+
+
         if (constrainedMemory(context)) {
             Size preview = previewSize(context, sizes);
             if (preview != null) return preview;
@@ -324,6 +348,7 @@ final class CameraLink implements Closeable {
         return best;
     }
 
+
     static Size selectSize(Size[] sizes, int maxLongSide, int maxShortSide) {
         Size best = null;
         long bestUsable = 0, bestArea = Long.MAX_VALUE;
@@ -342,6 +367,10 @@ final class CameraLink implements Closeable {
         return best;
     }
 
+
+
+
+
     static Float widestZoom(CameraCharacteristics info) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null;
         android.util.Range<Float> range = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
@@ -352,6 +381,11 @@ final class CameraLink implements Closeable {
     static JSONObject capabilities(Context context) throws CameraAccessException, JSONException {
         return capabilities(context, false);
     }
+
+
+
+
+
 
     static JSONObject capabilities(Context context, boolean noUltraWide) throws CameraAccessException, JSONException {
         CameraManager manager = context.getSystemService(CameraManager.class);
@@ -383,6 +417,10 @@ final class CameraLink implements Closeable {
             lenses.put(name, lens);
             Float zoom = facing == CameraCharacteristics.LENS_FACING_BACK && !noUltraWide ? widestZoom(info) : null;
             if (zoom != null && !lenses.has(ULTRA_WIDE)) {
+
+
+
+
                 JSONObject wide = new JSONObject();
                 wide.put("width", still.getWidth()).put("height", still.getHeight());
                 if (focal != null && focal.length > 0) wide.put("FocalLength", focal[0] * zoom);
@@ -403,6 +441,11 @@ final class CameraLink implements Closeable {
         return lenses;
     }
 
+
+
+
+
+
     private static CameraCharacteristics widestPhysical(CameraManager manager, CameraCharacteristics logical) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null;
         float[] own = logical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
@@ -417,6 +460,7 @@ final class CameraLink implements Closeable {
                     widest = c;
                 }
             } catch (CameraAccessException | IllegalArgumentException e) {
+
             }
         }
         return widest;
@@ -519,16 +563,33 @@ final class CameraLink implements Closeable {
         CameraYuv yuv = new CameraYuv(width, height, rotation);
         frame[0] = (byte) tag;
         ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
+
         int maxImages = tag == 1 ? 2 : 3;
         ImageReader images = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, maxImages);
         images.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
             private boolean sending;
+            private Image pending;
+            private boolean shotAtAcquisition;
 
             @Override public void onImageAvailable(ImageReader source) {
                 if (current != client || (source != reader && source != stillReader)) return;
                 if (sending && tag == 1) return;
-                try (Image image = tag == 1 ? source.acquireNextImage() : source.acquireLatestImage()) {
-                    if (image == null || sending) return;
+                Image next = tag == 1 ? source.acquireNextImage() : source.acquireLatestImage();
+                if (next == null) return;
+
+                shotAtAcquisition = client.pendingPreviewShots > 0;
+                if (sending) {
+
+
+                    if (pending != null) pending.close();
+                    pending = next;
+                    return;
+                }
+                send(source, next);
+            }
+
+            private void send(ImageReader source, Image next) {
+                try (Image image = next) {
                     retries = errors = 0;
                     header.putLong(1, image.getTimestamp());
                     Image.Plane[] planes = image.getPlanes();
@@ -539,7 +600,7 @@ final class CameraLink implements Closeable {
                             v.getBuffer(), v.getRowStride(), v.getPixelStride());
                     if (tag == 0) {
                         frame[0] = 0;
-                        if (client.pendingPreviewShots > 0) {
+                        if (shotAtAcquisition) {
                             frame[0] = 1;
                             client.pendingPreviewShots--;
                         }
@@ -552,6 +613,12 @@ final class CameraLink implements Closeable {
                     handler.post(() -> {
                         sending = false;
                         if (tag == 1) onImageAvailable(source);
+                        else if (pending != null) {
+                            Image latest = pending;
+                            pending = null;
+                            if (current == client && source == reader) send(source, latest);
+                            else latest.close();
+                        }
                     });
                 });
             }
@@ -643,6 +710,7 @@ final class CameraLink implements Closeable {
             closed = true;
             peer = current;
             current = null;
+            for (LocalSocket encoder : encoders) disconnect(encoder);
         }
         if (peer != null) disconnect(peer.socket);
         try { listener.close(); } catch (IOException ignored) {}

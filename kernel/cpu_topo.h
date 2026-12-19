@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+
 
 #pragma once
 
@@ -220,6 +220,19 @@ inline void init() {
 inline const Info& info() {
   if (!g_initialized) init();
   return g_info;
+}
+
+inline uint8_t cluster_count(const Info& t) { return t.heterogeneous ? 2 : 1; }
+
+inline void fill_cpu_to_cluster(const Info& t, uint8_t* table, size_t len) {
+  if (!table || len == 0) return;
+  memset(table, 0, len);
+  if (!t.heterogeneous) return;
+  const size_t total = t.total > 0 ? static_cast<size_t>(t.total) : 0;
+  const size_t limit = total < len ? total : len;
+  for (size_t c = 0; c < limit && c < static_cast<size_t>(CPU_SETSIZE); ++c) {
+    table[c] = CPU_ISSET(static_cast<int>(c), &t.p_mask) ? 1 : 0;
+  }
 }
 
 inline int8_t tier_for_qos(uint32_t qos) {

@@ -1,13 +1,46 @@
 
 package dev.idroid.panel;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-
+/** Timing decisions for guest startup and shutdown. */
 final class BootWait {
     private BootWait() {}
 
+    static boolean panelReady(boolean connected, boolean ready, boolean bootShown,
+                              long connectedMs, long timeoutMs) {
+        return connected && (ready || bootShown || connectedMs >= timeoutMs);
+    }
+
+    static String rebootRequest(File marker) {
+        try {
+            String word = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.US_ASCII).trim();
+            if ("halt".equals(word) || "restart".equals(word)) return word;
+        } catch (IOException ignored) {
+        }
+        return null;
+    }
+
+    static final class PanelLoss {
+        static final long GRACE_MS = 15_000;
+        private long missingSince = -1;
+
+        boolean ended(boolean answering, long now, File marker) {
+            if (answering) {
+                missingSince = -1;
+                return false;
+            }
+            if (missingSince < 0) missingSince = now;
+            return now - missingSince >= GRACE_MS || rebootRequest(marker) != null;
+        }
+    }
+
+    /** Short boot helpers can finish well inside Android's 100 ms timed Process.waitFor poll. */
     static boolean exited(Process p, int seconds) throws InterruptedException {
         return await(p, seconds, null);
     }

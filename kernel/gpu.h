@@ -34,7 +34,7 @@ bool use_record(const char* host_path);
 bool use_host(const char* socket_path);
 
 bool present();
-
+bool pci_ids(uint32_t* vendor_id, uint32_t* device_id);
 bool has_host();
 
 bool is_host_pidfd(int fd);

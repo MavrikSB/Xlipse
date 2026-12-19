@@ -537,7 +537,7 @@ public final class SetupActivity extends Activity {
                 gpu = p;
                 gpuFor = asked;
                 probing = false;
-                if (!isFinishing()
+                if (!isFinishing() && !isDestroyed()
                         && (step == Step.GPU || step == Step.FIRMWARE))
                     render();
             });
@@ -546,7 +546,8 @@ public final class SetupActivity extends Activity {
 
     private void gpu() {
         title.setText(words(getText(R.string.gpu_title)));
-        text(body, getString(R.string.gpu_body), 16, WHITE);
+        if (bootRefused()) text(body, words(getText(R.string.gpu_start_failed)), 16, WHITE);
+        else if (gpu != Gpu.Probe.FAILED) text(body, getString(R.string.gpu_body), 16, WHITE);
         boolean allowed = cpuAllowed();
         if (!Gpu.supportsHost()) {
             if (allowed) {
@@ -580,19 +581,16 @@ public final class SetupActivity extends Activity {
             go(Step.FIRMWARE);
             return;
         }
-        int what = blocked ? (gpu == Gpu.Probe.NO_HOST ? R.string.gpu_required_build : R.string.gpu_unsupported)
-                : gpu == Gpu.Probe.YES ? R.string.gpu_ok
-                : gpu == Gpu.Probe.EXPERIMENTAL ? R.string.gpu_experimental
-                : gpu == Gpu.Probe.APPS ? appsMsg
-                : gpu == Gpu.Probe.SERVICES ? servicesMsg
-                : gpu == Gpu.Probe.NO_HOST ? R.string.gpu_no_host : R.string.gpu_refused;
+        int what = gpu.message(Device.current(this), allowed);
         int color = blocked ? RED : gpu == Gpu.Probe.YES || gpu == Gpu.Probe.APPS ? GREEN
                 : gpu == Gpu.Probe.EXPERIMENTAL ? BLUE : AMBER;
         item(R.string.gpu_title, getString(what), color);
-        if (blocked) sayWhatChanged();
-        if (gpu == Gpu.Probe.NO_HOST || gpu == Gpu.Probe.REFUSED) {
-            if (blocked) text(body, getString(R.string.gpu_required_report), 14, GREY);
-            else if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
+        boolean unsupported = blocked && gpu != Gpu.Probe.FAILED;
+        if (unsupported) sayWhatChanged();
+        if (gpu == Gpu.Probe.NO_HOST || gpu == Gpu.Probe.REFUSED || gpu == Gpu.Probe.FAILED) {
+            if (unsupported) text(body, getString(R.string.gpu_required_report), 14, GREY);
+            else if (allowed && Device.current(this) == Device.PHONE)
+                text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
             String detail = Gpu.probeDetail(this, gpu);
             text(body, detail, 14, GREY);
             Button copy = button(body, getString(R.string.gpu_copy), null);
@@ -602,10 +600,28 @@ public final class SetupActivity extends Activity {
                 copy.setText(R.string.phantom_copied);
             });
         }
+        if (gpu == Gpu.Probe.FAILED) {
+            View.OnClickListener retry = v -> {
+                gpu = null;
+                render();
+            };
+            if (allowed) button(body, getString(R.string.retry), retry);
+            else {
+                next.setText(R.string.retry);
+                next.setOnClickListener(retry);
+            }
+        }
         if (blocked) {
             offerCancelDownload();
             offerCpu();
-            next.setEnabled(false);
+            if (unsupported) next.setEnabled(false);
+        } else if (bootRefused() && Kernel.hasFirmware(this)) {
+            next.setText(words(getText(R.string.first_boot_start)));
+            next.setOnClickListener(v -> {
+                startActivity(new Intent(this, MainActivity.class));
+                finish();
+            });
+            if (!allowed) offerCpu();
         }
         if (!blocked && Device.current(this).ios()) gpuPaths();
     }

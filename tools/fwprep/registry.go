@@ -240,7 +240,7 @@ func padAdded() map[string][]kv {
 var deviceFills map[string][]byte
 var deviceAdded map[string][]kv
 
-var removed = map[string]bool{"xART": true}
+var removed = map[string]bool{"xART": true, "ane": true}
 
 func u32(v uint32) []byte { return binary.LittleEndian.AppendUint32(nil, v) }
 func u64(v uint64) []byte { return binary.LittleEndian.AppendUint64(nil, v) }
@@ -760,13 +760,13 @@ func makeRegistry(devicetree, out string, camera bool) error {
 	return os.WriteFile(out, serializeRegistry(nodeValue(reg)), 0o644)
 }
 
-const registryVersion = "14\n"
+const registryVersion = "15\n"
 
-const watchRegistryVersion = "3.2\n"
+const watchRegistryVersion = "3.3\n"
 
-const macRegistryVersion = "mac-5\n"
+const macRegistryVersion = "mac-6\n"
 
-const padRegistryVersion = "pad-5\n"
+const padRegistryVersion = "pad-6\n"
 
 func stampFor(dt *dtNode) string {
 	if m, _ := dt.prop("model"); strings.HasPrefix(cstr(m), "Watch") {
@@ -814,7 +814,7 @@ func refreshRegistry(root, tree string) (bool, error) {
 		return false, fmt.Errorf("registry.bin is missing or invalid (%w) and no device tree is available", regErr)
 	}
 	switch string(stamp) {
-	case "", "1\n", "2\n", "3\n", "4\n", "5\n", "6\n", "7\n", "8\n", "9\n", "10\n", "11\n", "12\n", "13\n":
+	case "", "1\n", "2\n", "3\n", "4\n", "5\n", "6\n", "7\n", "8\n", "9\n", "10\n", "11\n", "12\n", "13\n", "14\n":
 		return true, migrateRegistry(dir)
 	default:
 		return false, fmt.Errorf("cannot migrate registry version %q without its device tree", stamp)

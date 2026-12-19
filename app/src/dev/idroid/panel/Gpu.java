@@ -329,11 +329,26 @@ final class Gpu {
      * SERVICES: built-in wallpapers (and camera on iPhone) use the GPU, the rest draws on the CPU.
      */
     enum Probe {
-        YES, EXPERIMENTAL, APPS, SERVICES, NO_HOST, REFUSED;
+        YES, EXPERIMENTAL, APPS, SERVICES, NO_HOST, REFUSED, FAILED;
 
         // Accelerating these services does not change scrolling or app rendering.
         boolean cpuRendering() {
-            return this == SERVICES || this == NO_HOST || this == REFUSED;
+            return this == SERVICES || this == NO_HOST || this == REFUSED || this == FAILED;
+        }
+
+        int message(Device device, boolean cpuAllowed) {
+            switch (this) {
+                case YES: return R.string.gpu_ok;
+                case EXPERIMENTAL: return R.string.gpu_experimental;
+                case APPS: return device == Device.WATCH ? R.string.gpu_apps : R.string.gpu_apps_device;
+                case NO_HOST: return cpuAllowed ? R.string.gpu_no_host : R.string.gpu_required_build;
+                case FAILED: return R.string.gpu_check_failed;
+                case REFUSED: return cpuAllowed ? R.string.gpu_refused : R.string.gpu_unsupported;
+                case SERVICES:
+                    if (!cpuAllowed) return R.string.gpu_unsupported;
+                    return device == Device.PAD ? R.string.gpu_pad_services : R.string.gpu_services;
+                default: throw new AssertionError(this);
+            }
         }
     }
 

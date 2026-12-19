@@ -8,8 +8,19 @@
 
 namespace idroid {
 
-
-
+struct DarwinSigInfo {
+  int32_t signo;
+  int32_t err;
+  int32_t code;
+  int32_t pid;
+  uint32_t uid;
+  int32_t status;
+  uint64_t addr;
+  uint64_t value;
+  int64_t band;
+  uint64_t pad[7];
+};
+static_assert(sizeof(DarwinSigInfo) == 104);
 
 struct ThreadHost {
   static constexpr uint64_t kMagic = 0x524f4944;
@@ -128,8 +139,8 @@ int thread_resume_port(uint32_t port);
 int thread_terminate_port(uint32_t port);
 
 bool thread_ending();
-
-
+void end_if_terminating();
+bool stop_exec_siblings();
 int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_t* count);
 
 

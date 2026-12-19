@@ -90,8 +90,11 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 	} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, islandFill == "yes" && !isWatch(root)); err != nil {
 		fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 	}
-	if err := writePlist(filepath.Join(managed, ".GlobalPreferences.plist"), map[string]any{"CAEnableDeepFramebuffer": false}); err != nil {
-		return err
+	if err := seedManagedGlobalPrefs(root, isWatch(root)); err != nil {
+		if !errors.Is(err, errMalformedManagedGlobalPrefs) {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "fwprep: keeping damaged managed global preferences: %v\n", err)
 	}
 	if err := stageSystemApps(root); err != nil {
 		if !errors.Is(err, errLaunchIndex) {
@@ -109,6 +112,45 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 		return err
 	}
 	return disableDaemons(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root))
+}
+
+const (
+	deepFramebufferKey = "CAEnableDeepFramebuffer"
+	arkitPlaneMLKey    = "com.apple.arkit.planeEstimation.mlOnANEDevices"
+)
+
+var errMalformedManagedGlobalPrefs = errors.New("malformed managed global preferences")
+
+func seedManagedGlobalPrefs(root string, watch bool) error {
+	path := filepath.Join(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist")
+	want := map[string]any{deepFramebufferKey: false}
+	if !watch {
+		want[arkitPlaneMLKey] = false
+	}
+	missing := map[string]any{}
+	if raw, err := os.ReadFile(path); err == nil {
+		var doc any
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			return fmt.Errorf("%w: %s: %v", errMalformedManagedGlobalPrefs, path, err)
+		}
+		prefs, ok := doc.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%w: %s: not a dictionary", errMalformedManagedGlobalPrefs, path)
+		}
+		for k, v := range want {
+			if _, ok := prefs[k]; !ok {
+				missing[k] = v
+			}
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	} else {
+		missing = want
+	}
+	return mergePlist(path, missing)
 }
 
 var prunedPosterApps = map[string]bool{

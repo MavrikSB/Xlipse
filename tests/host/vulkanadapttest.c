@@ -408,6 +408,93 @@ int main(void) {
     }
     puts("Vulkan adapter: Maleoon 920 driver filter and SPIR-V cap strip passed");
 
+    {
+#define I(n, op) ((uint32_t)(n) << 16 | (op))
+        uint32_t module[] = {
+            0x07230203u, 0x00010000u, 0, 16, 0,
+            I(2, 17), 1,
+            I(2, 17), 52,
+            I(6, 11), 1, 0x4C534C47u, 0x6474732Eu, 0x3035342Eu, 0,
+            I(3, 14), 0, 1,
+            I(7, 15), 4, 2, 0x6E69616Du, 0, 3, 4,
+            I(3, 16), 2, 7,
+            I(4, 71), 3, 30, 0,
+            I(3, 71), 3, 13,
+            I(4, 71), 4, 30, 0,
+            I(2, 19), 5,
+            I(3, 33), 6, 5,
+            I(3, 22), 7, 32,
+            I(4, 23), 8, 7, 4,
+            I(4, 23), 9, 7, 2,
+            I(4, 32), 10, 1, 8,
+            I(4, 32), 11, 3, 8,
+            I(4, 59), 10, 3, 1,
+            I(4, 59), 11, 4, 3,
+            I(4, 43), 7, 12, 0,
+            I(5, 44), 9, 13, 12, 12,
+            I(5, 54), 5, 2, 0, 6,
+            I(2, 248), 14,
+            I(7, 12), 8, 15, 1, 78, 3, 13,
+            I(3, 62), 4, 15,
+            I(1, 253),
+            I(1, 56),
+        };
+        const size_t words = sizeof module / 4;
+        size_t out_n = 0;
+        uint32_t* lowered = lower_np_interpolate_at_offset(module, words, &out_n);
+        assert(lowered && out_n > words);
+        assert(lowered[0] == module[0] && lowered[3] > module[3]);
+        uint32_t frag_coord = 0, new_vectors = 0, dpdx = 0, dpdy = 0, fract = 0, interface_has = 0;
+        uint32_t defines_result = 0, offsets_used = 0, loads_v = 0;
+        size_t i = 5;
+        for (; i < out_n; i += lowered[i] >> 16) {
+            const uint32_t* w = lowered + i;
+            uint32_t n = w[0] >> 16, op = w[0] & 0xffff;
+            assert(n && i + n <= out_n);
+            if (op == 71 && n == 4 && w[2] == 11 && w[3] == 15) frag_coord = w[1];
+            if (op == 23) new_vectors++;
+            if (op == 12) {
+                assert(w[4] != 78);
+                fract += w[4] == 10;
+            }
+            dpdx += op == 207;
+            dpdy += op == 208;
+            if (op == 129 && w[2] == 15) defines_result = w[1] == 8;
+            if (op == 129) offsets_used += w[3] == 13 || w[4] == 13;
+            if (op == 61 && w[3] == 3) loads_v = w[1] == 8;
+        }
+        assert(i == out_n);
+        assert(frag_coord >= 16 && frag_coord < lowered[3]);
+        for (i = 5; i < out_n; i += lowered[i] >> 16)
+            if ((lowered[i] & 0xffff) == 15)
+                for (uint32_t k = 5; k < (lowered[i] >> 16); k++) interface_has |= lowered[i + k] == frag_coord;
+        assert(interface_has);
+        assert(new_vectors == 2);
+        assert(dpdx == 1 && dpdy == 1 && fract == 1 && defines_result && offsets_used == 1 && loads_v);
+        free(lowered);
+
+        uint32_t smooth[sizeof module / 4];
+        memcpy(smooth, module, sizeof module);
+        for (i = 5; i < words; i += smooth[i] >> 16)
+            if (smooth[i] == I(3, 71) && smooth[i + 2] == 13) smooth[i + 2] = 0 /* RelaxedPrecision */;
+        assert(lower_np_interpolate_at_offset(smooth, words, &out_n) == NULL);
+
+        for (uint32_t dec = 16; dec <= 17; ++dec) {
+            uint32_t elsewhere[sizeof module / 4];
+            memcpy(elsewhere, module, sizeof module);
+            for (i = 5; i < words; i += elsewhere[i] >> 16)
+                if (elsewhere[i] == I(4, 71) && elsewhere[i + 1] == 4) {
+                    elsewhere[i] = I(3, 71);
+                    elsewhere[i + 1] = 3;
+                    elsewhere[i + 2] = dec;
+                    elsewhere[i + 3] = I(1, 0);
+                    break;
+                }
+            assert(lower_np_interpolate_at_offset(elsewhere, words, &out_n) == NULL);
+        }
+#undef I
+    }
+    puts("Vulkan adapter: Maleoon 920 NoPerspective InterpolateAtOffset lowering passed");
 
     {
         Device fdev = {

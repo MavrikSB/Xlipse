@@ -108,7 +108,7 @@ void on_exit(int status);
 
 void note_tweak_culprit(const char* dylib_name, bool from_backtrace);
 
-
+bool ending();
 void stay_if_ending();
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a);
@@ -124,6 +124,7 @@ trap::Sys execve(trap::Ctx& c, const uint64_t* a);
 [[noreturn]] void exec_replace(const char* path, const char* const* argv);
 trap::Sys fork();
 trap::Sys wait4(trap::Ctx& c, const uint64_t* a);
+trap::Sys wait_id(trap::Ctx& c, const uint64_t* a);
 trap::Sys kill(trap::Ctx& c, const uint64_t* a);
 
 
@@ -279,11 +280,41 @@ uint64_t start_abstime_of(int32_t pid);
 struct Cred {
   uint32_t ruid, euid, svuid, rgid, egid, svgid;
   bool sugid = false;
+  uint32_t ngroups = 0;
+  uint32_t groups[16] = {};
+  uint32_t groups_seq = 0;
 };
-
-
+inline uint32_t group_list(const Cred& cr, uint32_t out[16]) {
+  for (;;) {
+    const uint32_t seq = __atomic_load_n(&cr.groups_seq, __ATOMIC_ACQUIRE);
+    if (seq & 1) continue;
+    uint32_t stored[16];
+    uint32_t n = __atomic_load_n(&cr.ngroups, __ATOMIC_RELAXED);
+    if (n > 16) n = 16;
+    for (uint32_t i = 0; i < n; ++i) stored[i] = __atomic_load_n(&cr.groups[i], __ATOMIC_RELAXED);
+    const uint32_t egid = __atomic_load_n(&cr.egid, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&cr.groups_seq, __ATOMIC_RELAXED) != seq) continue;
+    out[0] = egid;
+    uint32_t k = 1;
+    for (uint32_t i = 0; i < n && k < 16; ++i) {
+      bool seen = false;
+      for (uint32_t j = 0; j < k; ++j) seen |= out[j] == stored[i];
+      if (!seen) out[k++] = stored[i];
+    }
+    return k;
+  }
+}
+inline bool in_group(const Cred& cr, uint32_t gid, uint32_t primary) {
+  if (gid == primary) return true;
+  uint32_t list[16];
+  const uint32_t n = group_list(cr, list);
+  for (uint32_t i = 1; i < n; ++i)
+    if (list[i] == gid) return true;
+  return false;
+}
 Cred& cred();
-
+int set_groups(const uint32_t* gids, uint32_t n);
 bool set_ids(bool gid, idroid::cred::Which which, uint32_t a, uint32_t b, Cred* result);
 inline constexpr uint32_t kAuthIdNone = UINT32_MAX - 100;
 
@@ -370,6 +401,17 @@ trap::Sys set_darwin_role(int32_t pid, int32_t darwin_role);
 trap::Sys get_darwin_role(int32_t pid);
 bool task_role_of_pid(int32_t pid, int32_t* role);
 bool set_task_role_of_pid(int32_t pid, int32_t role);
+struct TaskSuppressionPolicy {
+  int32_t active;
+  int32_t lowpri_cpu;
+  int32_t timer_throttle;
+  int32_t disk_throttle;
+  int32_t throughput_qos;
+  int32_t suppressed_cpu;
+  int32_t background_sockets;
+};
+bool task_suppression_of_pid(int32_t pid, TaskSuppressionPolicy* out);
+bool set_task_suppression_of_pid(int32_t pid, const TaskSuppressionPolicy& policy);
 trap::Sys suspend_resume(int32_t pid, bool suspend);
 
 int task_suspend_resume(int task, bool suspend);

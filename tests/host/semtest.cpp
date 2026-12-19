@@ -18,6 +18,8 @@
 #include "../../kernel/shm.h"
 
 namespace idroid {
+static bool ending;
+bool thread_ending() { return ending; }
 namespace commpage {
 uint64_t host_frequency() { return 1000000000; }
 }  
@@ -62,7 +64,13 @@ int main() {
   check(v->load() == 0, "it is gone");
   check(sem::trywait(v) == darwin::EAGAIN_, "an empty semaphore is EAGAIN");
 
-  
+  ending = true;
+  check(sem::wait(v) == darwin::EINTR_, "termination ends an empty wait");
+  sem::post(v);
+  check(sem::wait(v) == darwin::EINTR_ && v->load() == 1, "termination leaves a posted token available");
+  ending = false;
+  check(sem::wait(v) == 0, "a live waiter can consume the token");
+
   v->store(0);
   int ready[2];
   if (pipe(ready) != 0) {

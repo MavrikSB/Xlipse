@@ -150,8 +150,15 @@ static bool g_swap_release = false;
 
 namespace gpu {
 bool available = false, excluded = false, hosted = false;
+uint32_t test_vendor_id = 0, test_device_id = 0;
 static std::vector<Shown> shown_swaps;
 bool present() { return available; }
+bool pci_ids(uint32_t* vendor_id, uint32_t* device_id) {
+  if (!available || !test_vendor_id) return false;
+  if (vendor_id) *vendor_id = test_vendor_id;
+  if (device_id) *device_id = test_device_id;
+  return true;
+}
 bool has_host() { return hosted; }
 bool kept_from(const char* name) { return excluded && !strcmp(name, "cameracaptured"); }
 bool kept_from_here() { return excluded; }
@@ -592,7 +599,6 @@ static void test_trackpad_scroll(const uint32_t* pointer) {
                              .x = x, .y = y, .time_ns = now});
   };
   uint32_t offset = pointer[2];
-  // The queue carries a size word, a 28-byte header and a 28-byte scroll report.
   auto scrolled = [&](int x, int y, double distance = -1.0) {
     int32_t dx = 0, dy = 0;
     const uint32_t end = pointer[2];
@@ -672,8 +678,6 @@ static void test_trackpad_scroll(const uint32_t* pointer) {
   expect("diagonal scrolling follows display rotation", scrolled(1, -1), 1);
   iokit::g_touch_rotate = 0;
 
-  // A two-finger gesture often follows a tap to focus the document. The
-  // contacts arrive separately; do not inject a second primary click.
   auto masks = [&](std::initializer_list<uint32_t> expected) {
     const uint32_t end = pointer[2];
     uint32_t at = offset;
@@ -735,8 +739,6 @@ static void test_trackpad_scroll(const uint32_t* pointer) {
   contact(0, 3, .55f);
   expect("a cancelled long-press drag releases the primary button", masks({1, 1, 0}), 1);
 
-  // Android reports back and forward alongside the three ordinary buttons.
-  // A mouse disconnect must not release another connection's primary drag.
   hostlink::deliver_input({.kind = Input::kPointer, .source = 3, .a = 1});
   offset = pointer[2];
   hostlink::deliver_input({.kind = Input::kPointer, .source = 4, .a = 8 | 16 | 32});
@@ -792,7 +794,7 @@ static void test_touch_startup() {
     expect("open touchscreen queue", 0, 1);
     return;
   }
-  send(Input::kTouch, 1, 0, 0);  // even an open queue is not ready before its notification port
+  send(Input::kTouch, 1, 0, 0);
   expect("arm touchscreen queue", hid_request(2818, mig::Kobj::kIoConnect, touch_conn).ret, 0);
   send(Input::kTouch, 1, 0, 1);
   send(Input::kTouch, 1, 0, 2);
@@ -922,6 +924,52 @@ static void* alloc_guest_ool(size_t size) {
   return nullptr;
 }
 
+static void test_gpu_pci_ids() {
+  std::string match, plane, ask_vendor, ask_device;
+  putCStr(match, "<dict><key>IOProviderClass</key><string>IOAcceleratorES</string></dict>");
+  putCStr(plane, "IOService");
+  putCStr(ask_vendor, "vendor-id");
+  put32(ask_vendor, 16);
+  putCStr(ask_device, "device-id");
+  put32(ask_device, 16);
+
+  const auto iter = ask_port(2804, mig::Kobj::kIoObject, 0, match);
+  const auto accel = ask_port(2802, mig::Kobj::kIoIterator, iter);
+  expect("GPU accelerator entry", accel != ~0ull, 1);
+  if (accel == ~0ull) return;
+
+  const auto piter = ask_port(2814, mig::Kobj::kIoObject, accel, plane);
+  const auto parent = ask_port(2802, mig::Kobj::kIoIterator, piter);
+  expect("GPU parent entry", parent != ~0ull, 1);
+  if (parent == ~0ull) return;
+
+  std::string reply;
+  expect("GPU parent class", ask(2800, static_cast<uint32_t>(parent), "", &reply), 0);
+  expect("GPU parent class is AppleARMIODevice", cstrFrom(reply) == "AppleARMIODevice", 1);
+  expect("GPU parent vendor-id", ask(2812, static_cast<uint32_t>(parent), ask_vendor, &reply), 0);
+  expect("GPU parent vendor-id bytes",
+         reply.size() >= 8 && u32At(reply, 0) == 4 && u32At(reply, 4) == 0x5143u, 1);
+  expect("GPU parent device-id", ask(2812, static_cast<uint32_t>(parent), ask_device, &reply), 0);
+  expect("GPU parent device-id bytes",
+         reply.size() >= 8 && u32At(reply, 0) == 4 && u32At(reply, 4) == 0x44050a31u, 1);
+
+  std::string hid_match;
+  putCStr(hid_match, "<dict><key>IOProviderClass</key><string>IOHIDResource</string></dict>");
+  const auto hiter = ask_port(2804, mig::Kobj::kIoObject, 0, hid_match);
+  const auto hid = ask_port(2802, mig::Kobj::kIoIterator, hiter);
+  if (hid != ~0ull) {
+    constexpr int32_t noResources = static_cast<int32_t>(0xe00002be);
+    constexpr int32_t notFound = static_cast<int32_t>(0xe00002f0);
+    expect("sibling IOHIDResource lacks vendor-id",
+           ask(2812, static_cast<uint32_t>(hid), ask_vendor, &reply), noResources);
+    std::string search_vendor;
+    putCStr(search_vendor, "IOService");
+    putCStr(search_vendor, "vendor-id");
+    put32(search_vendor, 3);
+    expect("sibling IOHIDResource upward search lacks vendor-id",
+           ask(2879, static_cast<uint32_t>(hid), search_vendor, &reply), notFound);
+  }
+}
 
 static void test_gpu_methods() {
   std::string match, type;
@@ -1867,8 +1915,20 @@ int main() {
     int status = 0;
     expect("GPU method replies", child > 0 && waitpid(child, &status, 0) == child && status == 0, 1);
   }
-
-
+  {
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+      gpu::available = true;
+      gpu::test_vendor_id = 0x5143u;
+      gpu::test_device_id = 0x44050a31u;
+      test_gpu_pci_ids();
+      fflush(stdout);
+      _exit(failures ? 1 : 0);
+    }
+    int status = 0;
+    expect("GPU parent PCI IDs", child > 0 && waitpid(child, &status, 0) == child && status == 0, 1);
+  }
   std::string cameraClass;
   putCStr(cameraClass, "AppleCamera");
   constexpr int32_t notFound = static_cast<int32_t>(0xe00002f0);

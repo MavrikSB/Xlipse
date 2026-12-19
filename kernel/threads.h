@@ -46,6 +46,7 @@ trap::Sys workq_kernreturn(trap::Ctx& c, const uint64_t* a);
 void reset_after_fork();
 
 void kill_others();
+void registered();
 
 extern bool g_qos_nice;
 void qos_nice_init();

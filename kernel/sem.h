@@ -8,8 +8,7 @@
 
 namespace idroid::sem {
 
-
-void wait(std::atomic<uint32_t>* value);
+int wait(std::atomic<uint32_t>* value);
 
 
 int trywait(std::atomic<uint32_t>* value);

@@ -87,8 +87,8 @@ void clear_ro_cache_dirty();
 
 void mark(uint64_t addr, uint64_t len, bool used);
 bool is_free(uint64_t addr, uint64_t len);
-
-
+bool page_free_unlocked(uint64_t addr);
+bool fault_is_protection(int si_code, uint64_t addr);
 bool claim_if_free(uint64_t addr, uint64_t len);
 
 uint64_t mapped_bytes();

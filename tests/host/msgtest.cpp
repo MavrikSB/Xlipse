@@ -51,8 +51,8 @@ static void* gated_ticket_helper(void*) {
 }
 
 namespace idroid {
-
-bool thread_ending() { return false; }
+static thread_local bool ending;
+bool thread_ending() { return ending; }
 static void (*g_sig_hook)(ThreadHost*) = nullptr;
 bool guest_signal_has_pending(ThreadHost* th) {
   const bool pending = th && (__atomic_load_n(&th->pending_sigs, __ATOMIC_ACQUIRE) != 0);
@@ -1614,6 +1614,17 @@ int main(int argc, char** argv) {
   check(stale_notification_ticket(), "a retired ring ticket cannot notify the replacement hook");
   shm::init();
   ipc::init(static_cast<int32_t>(getpid()));
+  uint32_t ends[2];
+  ipc::eventlink_create(ends);
+  check(!ipc::eventlink_associate(ends[0], ipc::kEventlinkOnWait), "associate eventlink on wait");
+  uint64_t count = 0;
+  idroid::ending = true;
+  check(ipc::eventlink_wait(ends[0], &count, false, -1) == 37, "termination ends an eventlink wait");
+  idroid::ending = false;
+  check(!ipc::eventlink_signal(ends[1]) && !ipc::eventlink_wait(ends[0], &count, false, 0) && count == 1,
+        "terminated waiter releases the eventlink claim");
+  ipc::eventlink_destroy(ends[0]);
+  ipc::port_deallocate(ends[1]);
   blocked_receiver_wakes();
   blocked_receiver_round_trip();
   uint32_t port = ipc::port_allocate(1);
@@ -3702,15 +3713,13 @@ int main(int argc, char** argv) {
     ipc::task_destroy(broker, bpid);
   }
 
-  // Bind queued-message inspection and delivery to the receiver captured
-  // when the hook was installed, including port sets and the zero-key API.
   {
     for (bool is_set : {false, true}) {
       uint32_t port = ipc::port_allocate(1);
       uint32_t watch = is_set ? ipc::port_allocate(3) : port;
       if (is_set) check(!ipc::port_insert_member(port, watch), "identity: add watched member");
       const uint64_t key = ipc::set_ready_hook(watch, [](uint64_t) {}, 0xabc001);
-      const uint64_t wrong = key ^ (1ull << 32);  // same slot, another generation
+      const uint64_t wrong = key ^ (1ull << 32);
       uint32_t request[] = {20, 24, port, 0, 0, 0x7272};
       check(key && !ipc::kernel_send(port, 20, reinterpret_cast<const uint8_t*>(request), sizeof request),
             "identity: queue current receiver message");

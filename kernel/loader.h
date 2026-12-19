@@ -5,6 +5,8 @@
 #pragma once
 #include <cstdint>
 
+#include "vm.h"
+
 namespace idroid::loader {
 
 struct SharedCache {
@@ -18,15 +20,14 @@ struct SharedCache {
 };
 extern SharedCache g_cache;
 extern uint32_t g_platform;
+extern vm::Range g_pacga_keep;
 inline bool is_macos() { return g_platform == 1; }
 
 
 void register_file(uint64_t dev, uint64_t ino, const char* guest_path);
 const char* known_path(uint64_t dev, uint64_t ino);
 
-
-
-
+const char* cache_region_path(const char* name, uint64_t lo, uint64_t hi, uint64_t& off);
 
 const char* shared_cache_dir();
 void map_shared_cache(const char* guest_dir);

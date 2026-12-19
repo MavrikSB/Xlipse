@@ -56,6 +56,7 @@ namespace idroid::trap {
 bool net_route_fd(int fd);
 bool net_lo_reconnect(int fd);
 bool net_ctl_fd(int fd);
+bool local_dgram(int fd);
 Sys net_ctl_write(int fd, const void* buf, size_t len);
 
 
@@ -96,6 +97,38 @@ constexpr uint8_t kGuestReuseTracked = 1u << 2;
 constexpr int kInertBits = 65536;
 constexpr uint32_t kNstatCtlId = 2;
 std::atomic<uint64_t> g_inert_ctl[kInertBits / 64];
+constexpr uint64_t kLocalDgramUnknown = 0;
+constexpr uint64_t kLocalDgramOther = 1;
+constexpr uint64_t kLocalDgramUnix = 2;
+std::atomic<uint64_t> g_local_dgram_state[kInertBits / 32];
+
+bool local_dgram_probe(int fd) {
+  int v = 0;
+  socklen_t n = sizeof v;
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &v, &n) != 0 || v != SOCK_DGRAM) return false;
+  n = sizeof v;
+  return getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &v, &n) == 0 && v == AF_UNIX;
+}
+
+void set_local_dgram_state(int fd, uint64_t state) {
+  if (fd < 0 || fd >= kInertBits) return;
+  const unsigned shift = static_cast<unsigned>(fd & 31) * 2;
+  const uint64_t mask = 3ull << shift;
+  const uint64_t val = (state & 3ull) << shift;
+  auto& slot = g_local_dgram_state[fd >> 5];
+  uint64_t cur = slot.load(std::memory_order_relaxed);
+  while (!slot.compare_exchange_weak(cur, (cur & ~mask) | val,
+                                     std::memory_order_release,
+                                     std::memory_order_relaxed)) {}
+}
+
+void set_local_dgram(int fd, bool v) {
+  set_local_dgram_state(fd, v ? kLocalDgramUnix : kLocalDgramOther);
+}
+
+void clear_local_dgram(int fd) {
+  set_local_dgram_state(fd, kLocalDgramUnknown);
+}
 
 struct IcmpProbe {
   uint64_t order = 0;
@@ -938,6 +971,7 @@ Sys open_route_socket(int type) {
     close(fd);
     return Sys::fail(d::err(e));
   }
+  set_local_dgram(fd, true);
   meta_install_fresh(fd, false);
   g_has_routes = true;
   return Sys::ok(fd);
@@ -1414,12 +1448,16 @@ void handle_message(CtlSocket& s, const uint8_t* data, size_t len) {
 }
 
 bool local_dgram(int fd) {
-  int v = 0;
-  socklen_t n = sizeof v;
-  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &v, &n) != 0 || v != SOCK_DGRAM) return false;
-  n = sizeof v;
-  return getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &v, &n) == 0 && v == AF_UNIX;
+  if (fd < 0) return false;
+  if (fd < kInertBits) {
+    const unsigned shift = static_cast<unsigned>(fd & 31) * 2;
+    const uint64_t state = (g_local_dgram_state[fd >> 5].load(std::memory_order_acquire) >> shift) & 3ull;
+    if (state == kLocalDgramUnix) return true;
+    if (state == kLocalDgramOther) return false;
+  }
+  return local_dgram_probe(fd);
 }
+
 
 namespace {
 
@@ -1588,6 +1626,7 @@ int lo_convert(int fd, uint32_t port) {
     struct stat current{};
     bool same = flags >= 0 && !fstat(aliases[i], &current) &&
                 current.st_dev == old.st_dev && current.st_ino == old.st_ino;
+    if (same) clear_local_dgram(aliases[i]);
     if (!same || dup3(s, aliases[i], (flags & FD_CLOEXEC) ? O_CLOEXEC : 0) < 0) {
       if (i) continue;
       int e = same ? errno : EBADF;
@@ -1968,6 +2007,7 @@ uint32_t control_to_guest(int fd, msghdr& msg, uint8_t* dst, uint32_t room, bool
       memcpy(dst + at + kDarwinCmsgHeader, fds, fit * 4);
       for (size_t i = 0; i < fit; ++i) {
         set_inert_ctl(fds[i], false);
+        set_local_dgram(fds[i], local_dgram_probe(fds[i]));
         meta_install_fresh(fds[i], false);
       }
       at = std::min(room, darwin_cmsg_align(clen) + at);
@@ -2239,6 +2279,7 @@ Sys open_socket(int domain, int type, int protocol) {
       setsockopt(fd, IPPROTO_IP, IP_RECVTTL, &one, sizeof one);
       setsockopt(fd, IPPROTO_IP, IP_RECVERR, &one, sizeof one);
       set_inert_ctl(fd, false);
+      set_local_dgram(fd, false);
       if (auto m = meta_install_fresh(fd, true))
         m->is_icmp_v4.store(true, std::memory_order_release);
     }
@@ -2248,6 +2289,7 @@ Sys open_socket(int domain, int type, int protocol) {
     int fd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_ICMPV6);
     if (fd >= 0) {
       set_inert_ctl(fd, false);
+      set_local_dgram(fd, false);
       if (auto m = meta_install_fresh(fd, true))
         m->is_icmp_v6.store(true, std::memory_order_release);
     }
@@ -2260,6 +2302,7 @@ Sys open_socket(int domain, int type, int protocol) {
     int fd = socket(domain == 2 ? AF_INET : AF_INET6, type, protocol);
     if (fd >= 0) {
       set_inert_ctl(fd, false);
+      set_local_dgram(fd, false);
       meta_install_fresh(fd, true);
     }
     if (fd >= 0 && type == SOCK_STREAM) kevent::socket_waiting(fd);
@@ -2272,6 +2315,7 @@ Sys open_socket(int domain, int type, int protocol) {
     int fd = socket(AF_UNIX, type, 0);
     if (fd >= 0) {
       set_inert_ctl(fd, false);
+      set_local_dgram(fd, type == SOCK_DGRAM);
       meta_install_fresh(fd, false);
     }
     if (fd >= 0 && type != SOCK_DGRAM) kevent::socket_waiting(fd);
@@ -2297,6 +2341,7 @@ Sys open_socket(int domain, int type, int protocol) {
       int fd = ::idroid::wifi::open_kev_socket();
       if (fd >= 0) {
         set_inert_ctl(fd, false);
+        set_local_dgram(fd, true);
         meta_install_fresh(fd, false);
         return Sys::ok(fd);
       }
@@ -2304,6 +2349,7 @@ Sys open_socket(int domain, int type, int protocol) {
     int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (fd >= 0) {
       set_inert_ctl(fd, false);
+      set_local_dgram(fd, false);
       meta_install_fresh(fd, false);
     }
     return host(fd);
@@ -2315,6 +2361,7 @@ Sys open_socket(int domain, int type, int protocol) {
     close(pair[1]);
     if (keep < 0) { close(pair[0]); return Sys::fail(d::EMFILE_); }
     set_inert_ctl(pair[0], true);
+    set_local_dgram(pair[0], true);
     meta_install_fresh(pair[0], false);
     ctl_register(pair[0], keep);
     kevent::socket_waiting(pair[0]);
@@ -2357,6 +2404,7 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
     return Sys::fail(d::err(ECONNABORTED));
   }
   set_inert_ctl(conn, false);
+  set_local_dgram(conn, false);
   meta_install_fresh(conn, peer.storage.ss_family == AF_INET || peer.storage.ss_family == AF_INET6);
 
   int flags = fcntl(fd, F_GETFL);
@@ -3790,6 +3838,7 @@ uint32_t net_host_ifindex_to_guest(uint32_t hif) { return host_ifindex_to_guest(
 
 void net_fd_closed(int fd) {
   set_inert_ctl(fd, false);
+  clear_local_dgram(fd);
   ctl_close(fd);
   meta_close(fd);
   wifi::on_fd_closed(fd);
@@ -3811,6 +3860,7 @@ void net_fd_closed(int fd) {
 }
 
 void necp_duplicated(int from, int to, bool clofork, bool fileport) {
+  clear_local_dgram(to);
   meta_duplicate(from, to);
   if (!g_has_necp || from == to) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
@@ -3834,6 +3884,20 @@ void necp_before_fork() { g_necp_lock.lock(); g_ctl_lock.lock(); g_meta_lock.loc
 void necp_after_fork() { g_meta_lock.unlock(); g_ctl_lock.unlock(); g_necp_lock.unlock(); }
 
 void necp_reset(NecpReset how) {
+  if (how != NecpReset::Exec) {
+    for (auto& w : g_local_dgram_state) w.store(0, std::memory_order_relaxed);
+  } else {
+    for (size_t w = 0; w < kInertBits / 32; ++w) {
+      uint64_t word = g_local_dgram_state[w].load(std::memory_order_relaxed);
+      if (!word) continue;
+      for (int lane = 0; lane < 32; ++lane) {
+        if (((word >> (lane * 2)) & 3ull) == kLocalDgramUnknown) continue;
+        int fd = static_cast<int>(w * 32 + lane);
+        int fl = fcntl(fd, F_GETFD);
+        if (fl < 0 || (fl & FD_CLOEXEC)) clear_local_dgram(fd);
+      }
+    }
+  }
   if (how == NecpReset::Exec && g_has_meta.load(std::memory_order_acquire)) {
     std::lock_guard<std::mutex> hold(g_meta_lock);
     for (size_t i = 0; i < g_fd_meta.size(); ++i) {
@@ -4059,8 +4123,11 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       int domain = a[0] == 1 ? AF_UNIX : int(a[0]);
       *out = host(socketpair(domain, a[1], a[2], pair));
       if (!out->err) {
+        bool is_udgram = domain == AF_UNIX && (a[1] & 0xf) == SOCK_DGRAM;
         set_inert_ctl(pair[0], false);
         set_inert_ctl(pair[1], false);
+        set_local_dgram(pair[0], is_udgram);
+        set_local_dgram(pair[1], is_udgram);
         meta_install_fresh(pair[0], false);
         meta_install_fresh(pair[1], false);
         memcpy(gp<void>(a[3]), pair, sizeof pair);

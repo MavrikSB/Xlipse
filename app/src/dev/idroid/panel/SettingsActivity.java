@@ -1687,6 +1687,14 @@ public final class SettingsActivity extends Activity {
             case SHIZUKU_ADB:
                 return getString(R.string.settings_priv_status_shizuku_adb);
             default:
+                if (mode == HostPrivilege.Mode.SHIZUKU || mode == HostPrivilege.Mode.AUTO) {
+                    if (HostPrivilege.isShizukuRunning() && !HostPrivilege.isShizukuGranted())
+                        return getString(R.string.settings_priv_shizuku_denied);
+                    if (!HostPrivilege.isShizukuRunning() && !HostPrivilege.isDirectRootAlive())
+                        return getString(R.string.settings_priv_shizuku_off);
+                }
+                if (mode == HostPrivilege.Mode.ROOT && !HostPrivilege.isDirectRootAlive())
+                    return getString(R.string.settings_priv_root_off);
                 return getString(R.string.settings_priv_status_waiting, privilegeModeLabel(mode));
         }
     }

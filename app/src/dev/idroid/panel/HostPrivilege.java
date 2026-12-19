@@ -216,9 +216,7 @@ final class HostPrivilege {
         Mode m = currentMode;
         if (m == Mode.OFF) return;
         if (m == Mode.ROOT) {
-            if (wifiLinkActive) {
-                ensureDirectRootAsync();
-            }
+            ensureDirectRootAsync(interactivePrompt);
             return;
         }
         if (m == Mode.SHIZUKU) {
@@ -386,6 +384,10 @@ final class HostPrivilege {
     }
 
     static void ensureDirectRootAsync() {
+        ensureDirectRootAsync(false);
+    }
+
+    static void ensureDirectRootAsync(boolean manual) {
         if (isDirectRootAlive()) {
             return;
         }
@@ -395,7 +397,7 @@ final class HostPrivilege {
         final long myLaunchGen;
         final String token;
         synchronized (directRootLock) {
-            if (!wifiLinkActive || (currentMode != Mode.ROOT && currentMode != Mode.AUTO)) {
+            if ((!manual && !wifiLinkActive) || (currentMode != Mode.ROOT && currentMode != Mode.AUTO)) {
                 return;
             }
             if (isDirectRootAlive() || rootStarting) {
@@ -420,8 +422,8 @@ final class HostPrivilege {
                         .redirectErrorStream(true)
                         .start();
                 synchronized (directRootLock) {
-                    if (!wifiLinkActive
-                            || wifiLinkSessionGen != mySessionGen
+                    if ((!manual && !wifiLinkActive)
+                            || (wifiLinkActive && wifiLinkSessionGen != mySessionGen)
                             || activeLaunchGen != myLaunchGen
                             || (currentMode != Mode.ROOT && currentMode != Mode.AUTO)) {
                         p.destroy();

@@ -56,6 +56,11 @@ def gpu_sources():
 
 def gpu_libraries(llvm, lib):
     gpu_sources()
+    prebuilt = os.environ.get("XLIPSE_PREBUILT_GPU")
+    if prebuilt:
+        for f in ("libreims_vgpu.so", "libreims_vgpu_compile.so"):
+            shutil.copy(os.path.join(prebuilt, f), os.path.join(lib, f))
+        return
     cargo = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo" + EXE)
     wrapper = lambda n: os.path.join(llvm, n + (".cmd" if os.name == "nt" else ""))
     env = dict(os.environ,

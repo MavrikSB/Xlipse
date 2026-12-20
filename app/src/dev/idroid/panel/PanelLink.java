@@ -32,6 +32,7 @@ final class PanelLink {
     private static final int NO_PICTURES = 0x504E4449;
     private static final int SENSOR_RATE = 0x52534449;
     private static final int DEVICE_MOTION = 0x4D444449;
+    private static final int COMPASS_MOTION = 0x4D434449;
     private static final int CURSOR_OPT_IN = 0x55434449;
     private static final int CURSOR_IMAGE = 0x42434449;
     private static final int CURSOR_POS = 0x50434449;
@@ -77,7 +78,7 @@ final class PanelLink {
         void onConnection(PanelLink source, int connection);
         default void onCursorImage(int width, int height, ByteBuffer pixels) {}
         default void onCursorPos(int x, int y, int w, int h, int panelW, int panelH, boolean visible) {}
-        /** The display's colour matrix (Night Shift, True Tone): row-major, on linear RGB. */
+        
         default void onColorMatrix(PanelLink source, float[] matrix) {}
     }
 
@@ -220,7 +221,15 @@ final class PanelLink {
         outbox.reading(nanos, sensor, x, y, z);
     }
 
+    
+    synchronized void compassMotion(long nanos, float[] m, int calFlags) {
+        if (!running || socket == null || outbox.full()) return;
+        ByteBuffer b = motionSample(nanos, COMPASS_MOTION);
+        for (int i = 0; i < 18; ++i) b.putFloat(m[i]);
+        b.putInt(calFlags);
+    }
 
+    
     synchronized void deviceMotion(long nanos, float[] m) {
         if (!running || socket == null || outbox.full()) return;
         ByteBuffer b = motionSample(nanos, DEVICE_MOTION);

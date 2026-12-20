@@ -30,7 +30,8 @@ final class Mouse {
     }
 
     static boolean motion(MotionEvent e) {
-        return MouseState.mouseEventSource(e.getSource());
+        return MouseState.mouseEventSource(e.getSource())
+                && (e.getPointerCount() <= 0 || MouseState.mouseTool(e.getToolType(0)));
     }
 
 

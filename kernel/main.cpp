@@ -373,6 +373,7 @@ int main(int argc, char** argv) {
   if (bluetooth::socket_path) bluetooth::audio::init();
   trap::init_status_lock();
   hostlink::init_brightness();
+  hostlink::init();
   trap::init_ino_cache();
 
 

@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -35,6 +35,12 @@ final class AvcProtocol {
         for (int i = 0; i < table.length; i++) table[i] = (byte) (16 + (i * (peak - 16) + 127) / 255);
         return table;
     }
+
+
+
+    static native boolean packNative(ByteBuffer dst, int offset, ByteBuffer y, int yRow,
+                                     ByteBuffer u, int uRow, ByteBuffer v, int vRow,
+                                     int width, int height, boolean tenBit, boolean fullRange);
 
 
 

@@ -10,7 +10,7 @@ import java.nio.ByteOrder;
 
 final class PanelOutput {
     private static final int TIME = 0x4D544449;
-    private static final int MAX_SAMPLE = 48;
+    private static final int MAX_SAMPLE = 80;
 
     static final class Batch {
         private final ByteBuffer data = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN);

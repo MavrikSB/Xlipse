@@ -121,6 +121,16 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -135,9 +145,15 @@ extern int g_refresh_hz;
 
 
 enum Sensor : int {
-  kAccelerometer = 1, kGyro = 2, kMagnetometer = 3, kDeviceMotion = 4, kOrientation = 5, kAmbientLight = 6
+  kAccelerometer = 1,
+  kGyro = 2,
+  kMagnetometer = 3,
+  kDeviceMotion = 4,
+  kOrientation = 5,
+  kAmbientLight = 6,
+  kCompassMotion = 7,
 };
-inline constexpr int kSensors = 6;
+inline constexpr int kSensors = 7;
 
 inline constexpr unsigned kKeyboards = 8;
 inline constexpr unsigned kMice = 8;
@@ -160,7 +176,8 @@ void keyboard_leds(unsigned slot, int source, uint32_t mask);
 
 struct Input {
   enum Kind : uint32_t { kTouch, kTrackpad, kKey, kStylus, kDisconnected, kWheel, kSensor, kDeviceMotion, kGamepad, kMouse,
-                         kMouseDevice, kKeyboard, kKeyboardKey, kGamepadDevice, kPadSensor, kPadTouch, kPointer } kind;
+                         kMouseDevice, kKeyboard, kKeyboardKey, kGamepadDevice, kPadSensor, kPadTouch, kPointer,
+                         kCompassMotion } kind;
   unsigned slot;
   const DeviceInfo* device;
   int source;
@@ -169,7 +186,7 @@ struct Input {
   float pressure;
   float altitude;
   float azimuth;
-  float motion[10];
+  float motion[18];
   uint64_t time_ns;
 };
 using InputSink = void (*)(const Input&);
@@ -221,6 +238,10 @@ struct TorchSession {
 };
 
 
+
+void init();
+
+
 void power(bool on);
 
 
@@ -230,6 +251,9 @@ void brightness(uint32_t slider);
 
 
 void sensor_interval(Sensor sensor, uint32_t us);
+
+
+bool sensor_interval_of(Sensor sensor, uint32_t* out_us);
 void gamepad_owner(unsigned slot, int source, uint32_t generation = 0);
 void gamepad_color(unsigned slot, uint32_t rgb);
 void gamepad_motion(unsigned slot, bool enabled);

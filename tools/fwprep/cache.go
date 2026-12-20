@@ -323,6 +323,36 @@ func rewriteTpidrro(b []byte, m mapping) int {
 	return n
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 const (
 	machMagic64    = 0xFEEDFACF
 	cpuTypeArm64   = 0x0100000C

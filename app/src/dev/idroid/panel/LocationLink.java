@@ -135,8 +135,11 @@ final class LocationLink {
         b.putFloat(loc.hasAltitude() ? (float) loc.getAltitude() : Float.NaN);
         b.putFloat(loc.hasAccuracy() && loc.getAccuracy() > 0 ? loc.getAccuracy() : 65f);
         b.putFloat(Build.VERSION.SDK_INT >= 26 && loc.hasVerticalAccuracy() ? loc.getVerticalAccuracyMeters() : -1f);
-        b.putFloat(loc.hasSpeed() ? loc.getSpeed() : -1f);
-        b.putFloat(loc.hasBearing() ? loc.getBearing() : -1f);
+        boolean hasSpeed = loc.hasSpeed();
+        float rawSpeed = hasSpeed ? loc.getSpeed() : -1f;
+        b.putFloat(MotionAxes.filterSpeed(hasSpeed, rawSpeed));
+        b.putFloat(MotionAxes.filterCourse(loc.hasBearing(), loc.hasBearing() ? loc.getBearing() : -1f,
+                hasSpeed, rawSpeed));
 
 
         b.putLong(loc.getElapsedRealtimeNanos());

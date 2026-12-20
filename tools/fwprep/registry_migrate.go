@@ -164,6 +164,7 @@ func migrateRegistry(dir string) error {
 		singleFramebufferLayer(v)
 		addBacklightControl(v, next)
 		removeDeviceTreeNodes(v)
+		wrapBlockStorageDevice(v, next)
 		return writeRegistryAndStamp(dir, v, registryVersion)
 	}
 	return fmt.Errorf("registry has no AppleARMPE node")
@@ -231,8 +232,8 @@ func addBacklightControl(v value, next *ids) {
 	}
 }
 
-// removeDeviceTreeNodes strips removed DeviceTree nodes (e.g. ane) from legacy
-// registries migrated without a retained DeviceTree.
+
+
 func removeDeviceTreeNodes(v value) {
 	node, children, ok := registryNodes(v)
 	if !ok {
@@ -259,5 +260,41 @@ func removeDeviceTreeNodes(v value) {
 	}
 	if kept != nil {
 		node.set("children", kept)
+	}
+}
+
+
+
+func wrapBlockStorageDevice(v value, next *ids) {
+	node, children, ok := registryNodes(v)
+	if !ok {
+		return
+	}
+	if class, _ := node.get("class"); class == vStr("IOBlockStorageDevice") {
+		return
+	}
+	for i, child := range children {
+		cnode, _, _ := registryNodes(child)
+		if class, _ := cnode.get("class"); class == vStr("IOMedia") {
+			if props, _ := cnode.get("props"); props != nil {
+				if d, ok := props.(vDict); ok {
+					bsd, _ := d.get("BSD Name")
+					whole, _ := d.get("Whole")
+					if bsd == vStr("disk0") && whole == vBool(true) {
+						blk := nodeValue(&regNode{
+							name:   "IOBlockStorageDevice",
+							class:  "IOBlockStorageDevice",
+							chain:  []string{"IOBlockStorageDevice", "IOService", "IORegistryEntry", "OSObject"},
+							planes: 1,
+							id:     next.take(),
+						}).(vDict)
+						blk.set("children", vArray{child})
+						children[i] = blk
+						return
+					}
+				}
+			}
+		}
+		wrapBlockStorageDevice(child, next)
 	}
 }

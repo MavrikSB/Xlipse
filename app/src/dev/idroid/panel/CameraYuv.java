@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -53,13 +53,20 @@ final class CameraYuv {
 
 
 
+    private static native boolean sameBytes(ByteBuffer a, int first, ByteBuffer b, int second, int length);
+
+
+
 
     static boolean isInterleavedNv12(ByteBuffer u, int uRow, int uPixel,
-                                     ByteBuffer v, int vRow, int vPixel, int width, int height) {
+                                     ByteBuffer v, int vRow, int vPixel, int width, int height,
+                                     boolean nativeAvailable) {
         if (uPixel != 2 || vPixel != 2 || uRow != vRow || uRow < width || width < 4 || height < 4)
             return false;
         long span = (long) (height / 2 - 1) * uRow + width - 1;
         if (span > u.remaining() || span > v.remaining()) return false;
+        if (nativeAvailable && u.isDirect() && v.isDirect())
+            return sameBytes(u, u.position() + 1, v, v.position(), (int) span - 1);
         ByteBuffer fromU = u.duplicate(), fromV = v.duplicate();
         fromU.position(u.position() + 1);
         fromU.limit(u.position() + (int) span);

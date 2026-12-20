@@ -1210,10 +1210,45 @@ void size_disk() {
   struct statfs hs{};
   statfs(hp, &hs);
   const uint64_t size = static_cast<uint64_t>(hs.f_blocks) * hs.f_bsize;
-  for (auto& n : g_nodes) {
+  int whole_disk = -1;
+  uint64_t top = 0;
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    auto& n = g_nodes[i];
+    if (n.id > top) top = n.id;
     if (n.cls != "IOMedia" && n.cls != "AppleAPFSVolume") continue;
     for (auto& kv : n.props.dict)
       if (kv.first == "Size") kv.second.num = size;
+    if (whole_disk < 0 && n.cls == "IOMedia") {
+      const Value* bsd = n.props.get("BSD Name");
+      const Value* whole = n.props.get("Whole");
+      if (bsd && bsd->s == "disk0" && whole && whole->t == Value::kBool && whole->b)
+        whole_disk = static_cast<int>(i);
+    }
+  }
+
+
+
+  if (whole_disk >= 0) {
+    bool has_blk = false;
+    for (int p = g_nodes[whole_disk].parent; p >= 0; p = g_nodes[p].parent) {
+      if (conforms(g_nodes[p], "IOBlockStorageDevice")) { has_blk = true; break; }
+    }
+    if (!has_blk && g_nodes[whole_disk].parent >= 0) {
+      int par = g_nodes[whole_disk].parent;
+      int blk_idx = static_cast<int>(g_nodes.size());
+      Node blk;
+      blk.name = blk.cls = "IOBlockStorageDevice";
+      blk.chain = {"IOBlockStorageDevice", "IOService", "IORegistryEntry", "OSObject"};
+      blk.id = ++top;
+      blk.planes = 1;
+      blk.props.t = Value::kDict;
+      blk.parent = par;
+      blk.children.push_back(whole_disk);
+      g_nodes.push_back(std::move(blk));
+      g_nodes[whole_disk].parent = blk_idx;
+      for (int& c : g_nodes[par].children)
+        if (c == whole_disk) { c = blk_idx; break; }
+    }
   }
 }
 
@@ -1653,8 +1688,22 @@ void input_properties(const Node& node, Value& props, const uint32_t* generation
   props.dict.emplace_back("HIDKeyboardSupportedModifiers", std::move(modifiers));
 }
 
+bool motion_sensor_rate_override(int node, uint32_t* out_us);
+bool motion_sensor_is_fastpath(int node);
+
 const Value& node_properties(int node, Value& snapshot, const uint32_t* generation = nullptr) {
   const Value& props = g_nodes[node].props;
+  uint32_t rate_us = 0;
+  const bool has_rate = motion_sensor_rate_override(node, &rate_us);
+  const bool is_fastpath = motion_sensor_is_fastpath(node);
+  if (has_rate || is_fastpath) {
+    snapshot = props;
+    if (has_rate) set_prop(snapshot, "ReportInterval", make_num(rate_us, 64));
+
+
+    if (is_fastpath) set_prop(snapshot, "QueueSize", make_num(0x10000 - 12 - 28, 32));
+    return snapshot;
+  }
   if (g_nodes[node].cls == "IOBlockStorageDriver") {
     auto& io = proc::transfers();
     Value stats;
@@ -2976,6 +3025,8 @@ void update_cursor_layer(const std::string& inband, uint32_t sid) {
   iosurface::unhold(sid);
 }
 
+namespace { void reset_hid_after_fork(); }
+
 void reset_after_fork() {
   g_iters.reset_after_fork();
   g_conns.reset_after_fork();
@@ -3007,7 +3058,7 @@ void reset_after_fork() {
   new (&g_composer) Composer();
 
   new (&g_front.lock) std::mutex();
-  new (&g_hid_lock) std::mutex();
+  reset_hid_after_fork();
 }
 
 namespace {
@@ -3038,7 +3089,9 @@ constexpr uint32_t kUsageStylus = 0x20;
 
 constexpr uint32_t kUsagePageAppleVendor = 0xFF00, kUsagePageAppleVendorMotion = 0xFF0C, kUsagePageSensor = 0x20;
 constexpr uint32_t kUsageAccel = 0x03, kUsageGyro = 0x09, kUsageCompass = 0x0A;
-constexpr uint32_t kUsageDeviceMotion = 0x05, kUsageDeviceOrientation = 0x8A;
+constexpr uint32_t kUsageCompassMotion = 0x04, kUsageDeviceMotion = 0x05,
+                   kUsageCompassMotionAccessory = 0x08, kUsageDeviceOrientation = 0x8A;
+
 constexpr uint32_t kUsageAmbientLight = 0x04;
 constexpr uint32_t kUsagePageTelephony = 0x0B, kUsageTelephonyPhone = 0x01, kUsageRinger = 0x2E;
 
@@ -3726,12 +3779,70 @@ static_assert(sizeof(HidDeviceMotionEvent) == 116);
 
 
 
+
+
+struct CompassMotionReport {
+  uint8_t version;
+  int8_t calibration_level;
+  uint16_t status;
+  uint64_t source_id;
+  float cal_score;
+  float mag_raw[3];
+  float attitude[4];
+  float rotation_rate[3];
+  float user_acceleration[3];
+  float heading_deg;
+  float heading_accuracy_deg;
+  float mag_bias[3];
+  float mag_bias_var[3];
+  float mount_angle_deg;
+  uint32_t trailer;
+} __attribute__((packed));
+static_assert(sizeof(CompassMotionReport) == 108);
+static_assert(offsetof(CompassMotionReport, version) == 0x00);
+static_assert(offsetof(CompassMotionReport, calibration_level) == 0x01);
+static_assert(offsetof(CompassMotionReport, status) == 0x02);
+static_assert(offsetof(CompassMotionReport, source_id) == 0x04);
+static_assert(offsetof(CompassMotionReport, cal_score) == 0x0C);
+static_assert(offsetof(CompassMotionReport, mag_raw) == 0x10);
+static_assert(offsetof(CompassMotionReport, attitude) == 0x1C);
+static_assert(offsetof(CompassMotionReport, rotation_rate) == 0x2C);
+static_assert(offsetof(CompassMotionReport, user_acceleration) == 0x38);
+static_assert(offsetof(CompassMotionReport, heading_deg) == 0x44);
+static_assert(offsetof(CompassMotionReport, heading_accuracy_deg) == 0x48);
+static_assert(offsetof(CompassMotionReport, mag_bias) == 0x4C);
+static_assert(offsetof(CompassMotionReport, mag_bias_var) == 0x58);
+static_assert(offsetof(CompassMotionReport, mount_angle_deg) == 0x64);
+static_assert(offsetof(CompassMotionReport, trailer) == 0x68);
+
+struct HidCompassMotionEvent {
+  HidEventHeader h;
+  uint32_t size, type, options;
+  uint8_t depth, reserved[3];
+  uint16_t usage_page, usage;
+  uint32_t version, length;
+  CompassMotionReport report;
+} __attribute__((packed));
+static_assert(sizeof(HidCompassMotionEvent) == 164);
+
+
+
 struct LatestMotion {
   shm::Lock lock;
   uint64_t time_ns;
   HidDeviceMotionEvent event;
 };
+struct LatestCompassMotion {
+  shm::Lock lock;
+  uint64_t time_ns;
+
+
+  uint32_t rate_us[2];
+  bool rate_configured[2];
+  HidCompassMotionEvent event;
+};
 LatestMotion* g_latest_motion;
+LatestCompassMotion* g_latest_compass_motion;
 
 void device_motion_from_host(int node, const float* m, uint64_t time_ns) {
   static uint64_t floor;
@@ -3748,9 +3859,12 @@ void device_motion_from_host(int node, const float* m, uint64_t time_ns) {
   memcpy(e.report.attitude, m, 16);
   memcpy(e.report.rotation_rate, m + 4, 12);
   memcpy(e.report.user_acceleration, m + 7, 12);
-  {
+  if (g_latest_motion) {
+    const uint64_t recv_ns = now_ns();
     shm::Hold hold(g_latest_motion->lock);
-    g_latest_motion->time_ns = time_ns ? time_ns : now_ns();
+
+
+    g_latest_motion->time_ns = (time_ns > 0 && time_ns <= recv_ns) ? time_ns : recv_ns;
     g_latest_motion->event = e;
   }
   for (auto& h : g_hid)
@@ -3793,6 +3907,66 @@ void ambient_light_from_host(HidService& d, double x, double y, double z, uint64
   hid_enqueue(d, &q, sizeof q);
 }
 
+
+
+void compass_motion_from_host(int node_04, int node_08, const float* m, uint32_t cal_flags, uint64_t time_ns) {
+  static uint64_t floor;
+  const int primary_node = node_08 >= 0 ? node_08 : node_04;
+  if (primary_node < 0) return;
+  HidCompassMotionEvent e{};
+  e.h = {mach_time_of(floor, time_ns), g_nodes[primary_node].id, 1, 0, 1};
+  e.size = sizeof e - sizeof e.h;
+  e.type = 1;
+  e.options = 1;
+  e.usage_page = kUsagePageAppleVendorMotion;
+  e.usage = primary_node == node_08 ? kUsageCompassMotionAccessory : kUsageCompassMotion;
+  e.length = sizeof e.report;
+  e.report.version = 2;
+  const uint32_t raw_level = cal_flags & 0xFFu;
+  const bool has_gyro = (cal_flags & 0x100u) != 0;
+  const uint8_t level = static_cast<uint8_t>(raw_level > 5 ? 5 : raw_level);
+  e.report.calibration_level = static_cast<int8_t>(level);
+
+
+
+  uint16_t status = 0x011Cu;
+  if (has_gyro) status |= 0x0200u;
+  if (level > 0) status |= 0x2400u;
+  e.report.status = status;
+  e.report.source_id = 0;
+  e.report.cal_score = level > 0 ? static_cast<float>(level) / 5.0f : -1.0f;
+  memcpy(e.report.mag_raw, m + 10, 12);
+  memcpy(e.report.attitude, m, 16);
+  memcpy(e.report.rotation_rate, m + 4, 12);
+  memcpy(e.report.user_acceleration, m + 7, 12);
+  e.report.heading_deg = m[16];
+  e.report.heading_accuracy_deg = m[17];
+  memcpy(e.report.mag_bias, m + 13, 12);
+  e.report.mag_bias_var[0] = 1.0f;
+  e.report.mag_bias_var[1] = 1.0f;
+  e.report.mag_bias_var[2] = 1.0f;
+  e.report.mount_angle_deg = -1.0f;
+  e.report.trailer = 0;
+  if (g_latest_compass_motion) {
+    const uint64_t recv_ns = now_ns();
+    shm::Hold hold(g_latest_compass_motion->lock);
+
+
+    g_latest_compass_motion->time_ns = (time_ns > 0 && time_ns <= recv_ns) ? time_ns : recv_ns;
+    g_latest_compass_motion->event = e;
+  }
+  auto enqueue_for = [&](int node, uint16_t usage) {
+    if (node < 0) return;
+    e.h.sender = g_nodes[node].id;
+    e.usage = usage;
+    for (auto& h : g_hid)
+      if (h.node == node) hid_enqueue(h, &e, sizeof e);
+  };
+  enqueue_for(node_04, kUsageCompassMotion);
+  enqueue_for(node_08, kUsageCompassMotionAccessory);
+}
+
+
 struct MotionSensor {
   hostlink::Sensor sensor;
   uint32_t page, usage, event_type;
@@ -3803,7 +3977,9 @@ constexpr MotionSensor kMotionSensors[] = {
     {hostlink::kMagnetometer, kUsagePageAppleVendor, kUsageCompass, 21},
     {hostlink::kDeviceMotion, kUsagePageAppleVendorMotion, kUsageDeviceMotion, 1},
     {hostlink::kOrientation, kUsagePageSensor, kUsageDeviceOrientation, 10},
-    {hostlink::kAmbientLight, kUsagePageAppleVendor, kUsageAmbientLight, 12}};
+    {hostlink::kAmbientLight, kUsagePageAppleVendor, kUsageAmbientLight, 12},
+    {hostlink::kCompassMotion, kUsagePageAppleVendorMotion, kUsageCompassMotion, 1},
+    {hostlink::kCompassMotion, kUsagePageAppleVendorMotion, kUsageCompassMotionAccessory, 1}};
 
 const MotionSensor* motion_sensor_of(uint32_t page, uint32_t usage) {
   for (const auto& m : kMotionSensors)
@@ -3899,8 +4075,51 @@ void service_properties(int node, uint32_t generation, const Request& rq) {
   if (!interval || interval->t != Value::kNumber) return;
   const MotionSensor* m = motion_sensor_of(node);
   if (!m) return;
-  ILOG(kMissing, "motion sensor %d: every %llu us", m->sensor, (unsigned long long)interval->integer());
-  hostlink::sensor_interval(m->sensor, static_cast<uint32_t>(interval->integer()));
+  const uint32_t requested_us = static_cast<uint32_t>(interval->integer());
+  uint32_t effective_us = requested_us;
+  if (m->sensor == hostlink::kCompassMotion && g_latest_compass_motion) {
+    const int idx = m->usage == kUsageCompassMotionAccessory ? 1 : 0;
+    shm::Hold hold(g_latest_compass_motion->lock);
+    g_latest_compass_motion->rate_us[idx] = requested_us;
+    g_latest_compass_motion->rate_configured[idx] = true;
+    const uint32_t r0 = g_latest_compass_motion->rate_us[0];
+    const uint32_t r1 = g_latest_compass_motion->rate_us[1];
+    effective_us = (r0 > 0 && r1 > 0) ? std::min(r0, r1) : (r0 > 0 ? r0 : r1);
+
+
+    hostlink::sensor_interval(m->sensor, effective_us);
+  } else {
+    hostlink::sensor_interval(m->sensor, effective_us);
+  }
+  ILOG(kMissing, "motion sensor %d (usage %#x): every %u us (effective %u us)",
+       m->sensor, m->usage, requested_us, effective_us);
+}
+
+bool motion_sensor_rate_override(int node, uint32_t* out_us) {
+  const MotionSensor* m = motion_sensor_of(node);
+  if (!m) return false;
+  if (m->sensor == hostlink::kCompassMotion && g_latest_compass_motion) {
+    const int idx = m->usage == kUsageCompassMotionAccessory ? 1 : 0;
+    shm::Hold hold(g_latest_compass_motion->lock);
+    if (!g_latest_compass_motion->rate_configured[idx]) return false;
+    if (out_us) *out_us = g_latest_compass_motion->rate_us[idx];
+    return true;
+  }
+  return hostlink::sensor_interval_of(m->sensor, out_us);
+}
+
+bool motion_sensor_is_fastpath(int node) {
+  const MotionSensor* m = motion_sensor_of(node);
+  return m && (m->sensor == hostlink::kDeviceMotion || m->sensor == hostlink::kCompassMotion);
+}
+
+void reset_hid_after_fork() {
+  new (&g_hid_lock) std::mutex();
+  g_hid.clear();
+  g_pointer_buttons.clear();
+  memset(g_fingers, 0, sizeof g_fingers);
+  g_stylus = {};
+  g_trackpad = {};
 }
 
 
@@ -4534,8 +4753,25 @@ void input_from_host(const hostlink::Input& in) {
       motion_from_host(*d, m.event_type, in.x * k, in.y * k, in.z * k, in.time_ns);
     }
   } else if (in.kind == hostlink::Input::kDeviceMotion) {
-    static const int node = hid_node_of(kUsagePageAppleVendorMotion, kUsageDeviceMotion);
-    if (node >= 0) device_motion_from_host(node, in.motion, in.time_ns);
+    static size_t motion_cached_nodes = 0;
+    static int motion_node = -1;
+    if (motion_cached_nodes != g_nodes.size()) {
+      motion_cached_nodes = g_nodes.size();
+      motion_node = hid_node_of(kUsagePageAppleVendorMotion, kUsageDeviceMotion);
+    }
+    if (motion_node >= 0) device_motion_from_host(motion_node, in.motion, in.time_ns);
+  } else if (in.kind == hostlink::Input::kCompassMotion) {
+
+
+    static size_t compass_cached_nodes = 0;
+    static int compass_node_04 = -1, compass_node_08 = -1;
+    if (compass_cached_nodes != g_nodes.size()) {
+      compass_cached_nodes = g_nodes.size();
+      compass_node_04 = hid_node_of(kUsagePageAppleVendorMotion, kUsageCompassMotion);
+      compass_node_08 = hid_node_of(kUsagePageAppleVendorMotion, kUsageCompassMotionAccessory);
+    }
+    if (compass_node_04 >= 0 || compass_node_08 >= 0)
+      compass_motion_from_host(compass_node_04, compass_node_08, in.motion, in.b, in.time_ns);
   }
 }
 
@@ -4926,13 +5162,20 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         uint32_t options = rd.u32();
         int start = rq.id == 2806 ? (bit == 2 ? g_dt_root : 0) : node;
         if (start >= 0) {
-          std::vector<int> stack = children_in(start, bit);
-          while (!stack.empty()) {
-            int c = stack.front();
-            stack.erase(stack.begin());
-            items.push_back(c);
-            if (options & 1)
-              for (int k : children_in(c, bit)) stack.push_back(k);
+          if (options & 2) {
+            for (int p = g_nodes[start].parent; p >= 0; p = g_nodes[p].parent) {
+              if (g_nodes[p].planes & bit) items.push_back(p);
+              if (!(options & 1)) break;
+            }
+          } else {
+            std::vector<int> stack = children_in(start, bit);
+            while (!stack.empty()) {
+              int c = stack.front();
+              stack.erase(stack.begin());
+              items.push_back(c);
+              if (options & 1)
+                for (int k : children_in(c, bit)) stack.push_back(k);
+            }
           }
         }
       }
@@ -5273,7 +5516,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       g_conns.at(opened)->package_fd = package_fd;
       if (conforms(g_nodes[node], "IOHIDEventService") && type == kHidFastPathClientType) {
         const MotionSensor* m = motion_sensor_of(node);
-        if (!m || m->sensor != hostlink::kDeviceMotion) { out.ret = kIOReturnUnsupported; return true; }
+        if (!m || (m->sensor != hostlink::kDeviceMotion && m->sensor != hostlink::kCompassMotion)) {
+          out.ret = kIOReturnUnsupported;
+          return true;
+        }
       } else if (conforms(g_nodes[node], "IOHIDEventService")) {
         if (type != kHidEventServiceClientType) { out.ret = kIOReturnUnsupported; return true; }
         std::lock_guard<std::mutex> hold(g_hid_lock);
@@ -5477,13 +5723,47 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
 
         if (selector > 2) { out.ret = kIOReturnUnsupported; return true; }
         if (selector == 2 && cn.fast_path) {
-          shm::Hold hold(g_latest_motion->lock);
-          const uint64_t now = now_ns();
-          if (g_latest_motion->time_ns && now - g_latest_motion->time_ns < 250000000ull) {
-            memcpy(cn.fast_path + 1, &g_latest_motion->event, sizeof g_latest_motion->event);
-            __atomic_store_n(cn.fast_path, static_cast<uint32_t>(sizeof g_latest_motion->event), __ATOMIC_RELEASE);
+          const MotionSensor* m = motion_sensor_of(cn.node);
+          uint64_t max_age_ns = 250000000ull;
+          uint32_t rate_us = 0;
+          if (m && hostlink::sensor_interval_of(m->sensor, &rate_us) && rate_us > 0) {
+            const uint64_t window = static_cast<uint64_t>(rate_us) * 2000ull + 50000000ull;
+            if (window > max_age_ns) max_age_ns = std::min<uint64_t>(window, 2000000000ull);
+          }
+          auto copy_latest = [&](auto* slot) {
+            if (!slot) {
+              __atomic_store_n(cn.fast_path, 0u, __ATOMIC_RELEASE);
+              return;
+            }
+            shm::Hold hold(slot->lock);
+            const uint64_t now = now_ns();
+            if (slot->time_ns && now >= slot->time_ns && now - slot->time_ns < max_age_ns) {
+              memcpy(cn.fast_path + 1, &slot->event, sizeof slot->event);
+              __atomic_store_n(cn.fast_path, static_cast<uint32_t>(sizeof slot->event),
+                               __ATOMIC_RELEASE);
+            } else {
+              __atomic_store_n(cn.fast_path, 0u, __ATOMIC_RELEASE);
+            }
+          };
+          if (m && m->sensor == hostlink::kCompassMotion) {
+            if (!g_latest_compass_motion) {
+              __atomic_store_n(cn.fast_path, 0u, __ATOMIC_RELEASE);
+            } else {
+              shm::Hold hold(g_latest_compass_motion->lock);
+              const uint64_t now = now_ns();
+              if (g_latest_compass_motion->time_ns && now >= g_latest_compass_motion->time_ns &&
+                  now - g_latest_compass_motion->time_ns < max_age_ns) {
+                HidCompassMotionEvent ev = g_latest_compass_motion->event;
+                ev.h.sender = g_nodes[cn.node].id;
+                ev.usage = static_cast<uint16_t>(m->usage);
+                memcpy(cn.fast_path + 1, &ev, sizeof ev);
+                __atomic_store_n(cn.fast_path, static_cast<uint32_t>(sizeof ev), __ATOMIC_RELEASE);
+              } else {
+                __atomic_store_n(cn.fast_path, 0u, __ATOMIC_RELEASE);
+              }
+            }
           } else {
-            __atomic_store_n(cn.fast_path, 0u, __ATOMIC_RELEASE);
+            copy_latest(g_latest_motion);
           }
         }
       } else if (cls == "AppleM2ScalerCSCDriver" && !async) {
@@ -6036,6 +6316,9 @@ void set_serial(const char* serial) {
   if (g_loaded.load(std::memory_order_acquire)) configure_platform();
 }
 
-void init() { g_latest_motion = shm::make<LatestMotion>(); }
+void init() {
+  g_latest_motion = shm::make<LatestMotion>();
+  g_latest_compass_motion = shm::make<LatestCompassMotion>();
+}
 
 }

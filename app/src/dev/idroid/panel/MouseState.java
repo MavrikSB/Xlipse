@@ -19,6 +19,10 @@ final class MouseState {
             | MotionEvent.BUTTON_TERTIARY | MotionEvent.BUTTON_BACK | MotionEvent.BUTTON_FORWARD;
 
     static boolean mouseSource(int sources) {
+
+
+
+        if ((sources & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) return false;
         return (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
                 || (sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE;
     }
@@ -27,6 +31,12 @@ final class MouseState {
 
     static boolean mouseEventSource(int source) {
         return source == InputDevice.SOURCE_MOUSE || source == InputDevice.SOURCE_MOUSE_RELATIVE;
+    }
+
+    
+
+    static boolean mouseTool(int toolType) {
+        return toolType != MotionEvent.TOOL_TYPE_STYLUS && toolType != MotionEvent.TOOL_TYPE_ERASER;
     }
 
     static final class Device {

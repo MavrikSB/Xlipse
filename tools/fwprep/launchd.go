@@ -17,7 +17,9 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-const launchdPruneVersion = "p1-2-v34\n"
+
+
+const launchdPruneVersion = "p1-2-v35\n"
 
 const (
 	appCryptexPrefix   = "/System/Cryptexes/App/"
@@ -584,6 +586,13 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex bool) {
 			delete(job, "KeepAlive")
 			if watch || label != "com.apple.weatherd" {
 				delete(job, "LaunchEvents")
+			}
+
+
+
+
+			if label == "com.apple.spaceattributiond" {
+				delete(job, "_LimitLoadToDeviceTree")
 			}
 		}
 	}

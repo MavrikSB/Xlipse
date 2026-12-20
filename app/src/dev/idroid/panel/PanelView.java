@@ -1287,15 +1287,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private float iosShown(long now) {
         if (!up(now)) {
             splashFade = 0;
-            if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) splashStart = now;
-        } else if (splashStart != 0) {
-            if (splashFade == 0) {
-                splashFade = now;
+            if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
+                splashStart = now;
                 if (!chimeScheduled) {
                     chimeScheduled = true;
                     postDelayed(bootChime, 2000);
                 }
             }
+        } else if (splashStart != 0) {
+            if (splashFade == 0) splashFade = now;
             if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) splashStart = splashFade = 0;
         }
         return shown(now);

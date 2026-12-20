@@ -1291,7 +1291,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 splashStart = now;
                 if (!chimeScheduled) {
                     chimeScheduled = true;
-                    postDelayed(bootChime, 2000);
+                    postDelayed(bootChime, (long) (BootAnimation.INTRO * 1000) + 2000);
                 }
             }
         } else if (splashStart != 0) {

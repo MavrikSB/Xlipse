@@ -66,7 +66,6 @@ static void ask_twice(struct answer* out) {
   munmap(got, len);
 }
 */
-
 import "C"
 
 func pacgaByCore() []coreCode {

@@ -2,11 +2,26 @@
 
 package dev.idroid.panel;
 
+
+
+
+
+
+
+
+
+
+
 final class MotionAxes {
     static final int ROTATION_0 = 0, ROTATION_90 = 1, ROTATION_180 = 2, ROTATION_270 = 3;
     private static final float INV_SQRT2 = 0.70710678f;
 
-    private static final double[] ANGLES = {0, 0, 180, -90, 90};
+    static final int IDLE_US = 200_000;
+    private static final long FRESH_NS = 250_000_000L;
+
+    private static final long FRESH_LIMIT_NS = FRESH_NS - 20_000_000L;
+
+    static final long COALESCE_NS = 20_000_000L;
 
     private MotionAxes() { }
 
@@ -24,6 +39,7 @@ final class MotionAxes {
         }
     }
 
+    
     static float remapY(int rotation, float x, float y) {
         switch (rotation) {
             case ROTATION_90:  return x;
@@ -32,6 +48,11 @@ final class MotionAxes {
             default:           return y;
         }
     }
+
+    
+
+
+
 
     static void remapQuaternion(int rotation, float[] q, float[] out) {
         float w = q[0], x = q[1], y = q[2], z = q[3];
@@ -63,24 +84,14 @@ final class MotionAxes {
         }
     }
 
-    static int fromGravity(float[] v, float gEarth, int rotation, int held) {
-        float sx = remapX(rotation, v[0], v[1]);
-        float sy = remapY(rotation, v[0], v[1]);
-        float x = -sx / gEarth, y = -sy / gEarth, z = -v[2] / gEarth;
-        float g = (float) Math.sqrt(x * x + y * y + z * z);
-        if (g < 0.8f || g > 1.2f) return held;
-        int now = held;
-        if (Math.hypot(x, y) > 0.5f * g) {
-            double angle = Math.toDegrees(Math.atan2(x, -y));
-            if (held < 1 || held > 4 || distance(angle, ANGLES[held]) > 60) {
-                now = 1;
-                for (int o = 2; o <= 4; ++o)
-                    if (distance(angle, ANGLES[o]) < distance(angle, ANGLES[now])) now = o;
-            }
-        } else if (Math.abs(z) > 0.9f * g) {
-            now = z < 0 ? 5 : 6;
-        }
-        return now;
+
+    static int flatFromGravity(float[] v, float g, int held) {
+        float xy2 = v[0] * v[0] + v[1] * v[1], z2 = v[2] * v[2];
+        float total = xy2 + z2;
+        if (total < 0.64f * g * g || total > 1.44f * g * g) return held;
+        if (xy2 > 0.25f * total) return 0;
+        if (z2 > 0.81f * total) return v[2] > 0 ? 5 : 6;
+        return held;
     }
 
     

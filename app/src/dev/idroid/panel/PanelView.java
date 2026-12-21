@@ -1392,10 +1392,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 splashStart = now;
                 surfaceCleared = false;
                 android.util.Log.i("iDroid", "splash start");
-                if (!chimeScheduled) {
-                    chimeScheduled = true;
-                    postDelayed(bootChime, (long) (BootAnimation.INTRO * 1000) + 2000);
-                }
             }
         } else if (splashStart != 0) {
             if (splashFade == 0) {
@@ -1447,6 +1443,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             animation.draw(c, screen.centerX(), cy, unit, t);
         } else {
             animation.drawLogo(c, screen.centerX(), screen.centerY(), scale, 1);
+            if (!chimeScheduled) {
+                chimeScheduled = true;
+                postDelayed(bootChime, 2000);
+            }
         }
         float told = Math.max(0, Math.min(1, (t - BootAnimation.INTRO + 0.6f) / 0.6f));
         if (told > 0) {

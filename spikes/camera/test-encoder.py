@@ -35,14 +35,14 @@ def record(command, mode, width, height, frames, pause=False, sync=2, rates=None
                     raise ValueError("Invalid parameter set")
                 stream.extend(b"\0\0\0\1" + param)
             sizes = []
-            # Fill the guest encoder's six slots before reading the first reply.
+
             for start in range(0, len(frames), 6):
                 if pause and start == 6:
-                    # An established session must outlive the five-second handshake timeout.
+
                     time.sleep(5.6)
                 batch = [bytes([i == sync]) + (struct.pack(">I", (rates or {}).get(i, 0)) if screen else b"") + pixels
                          for i, pixels in enumerate(frames[start:start + 6], start)]
-                # Beside the replies, as the guest sends: a large one can wait for its reader.
+
                 writer = threading.Thread(target=lambda: (link.stdin.writelines(batch), link.stdin.flush()))
                 writer.start()
                 for i in range(start, start + len(batch)):
@@ -87,7 +87,7 @@ parser.add_argument("--package", default="dev.idroid.panel")
 args = parser.parse_args()
 bridge = ["adb", "shell", "-T", "run-as", args.package, "toybox", "nc", "-W", "8", "-U", "files/camera.sock"]
 w, h = 1280, 720
-# The screen's encoder spends little on the first frame of a whole new picture and refines the next ones.
+
 for mode, name, kind, hold in ((8, "AVC", "h264", 1), (9, "HEVC", "hevc", 6)):
     solid = [bytes([y]) * (w * h) + bytes([u, v]) * (w * h // 4) for y, u, v in COLORS for _ in range(hold)]
     for attempt in range(2):
@@ -95,7 +95,7 @@ for mode, name, kind, hold in ((8, "AVC", "h264", 1), (9, "HEVC", "hevc", 6)):
         check_colors(data, kind, w, h, hold)
         print(f"{name} session {attempt + 1}: sync frames and YUV colors OK")
 
-# Half a second to settle, a second at the first rate, then at half of it.
+
 _, sizes = record(bridge, 9, 640, 480, moving(640, 480, 180), sync=0, rates={90: RATE // 2})
 for first, last, rate in ((30, 90, RATE), (120, 180, RATE // 2)):
     bits = sum(sizes[first:last]) * 8

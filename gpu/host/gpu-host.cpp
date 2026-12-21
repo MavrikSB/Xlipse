@@ -487,10 +487,6 @@ class Host {
 
   void place_thread(int32_t tid, const char* comm) { perf_.place_thread(tid, comm); }
 
-
-  void release_thread(int32_t tid) { perf_.forget_thread(tid); }
-
-
   void serve(int fd) {
     bool display = false;
     SwapTimes swaps;
@@ -4146,7 +4142,6 @@ int main(int argc, char** argv) {
       const int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
       host.place_thread(tid, name);
       host.serve(fd);
-      host.release_thread(tid);
     }).detach();
   }
 }

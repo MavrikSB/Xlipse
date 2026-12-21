@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 from collections import deque
 import os
 import plistlib
@@ -9,6 +10,9 @@ import sys
 import xml.parsers.expat
 import zipfile
 import zlib
+
+
+
 
 ARM64 = 0x0100000C
 MH_MAGIC_64 = 0xFEEDFACF
@@ -28,6 +32,7 @@ def is_directory(info):
 
 
 def resolve(archive, members, root, name):
+
     parts = root.rstrip("/").split("/")
     base = len(parts)
     pending = deque(name.split("/"))
@@ -91,7 +96,7 @@ def check_slice(stream, offset, size):
     if filetype != MH_EXECUTE:
         fail("invalid Mach-O file type for the app executable (expected MH_EXECUTE)")
     offset += 32
-    if command_bytes > end - offset or count > command_bytes
+    if command_bytes > end - offset or count > command_bytes // 8:
         fail("invalid Mach-O load command table")
     end = offset + command_bytes
     for _ in range(count):
@@ -107,11 +112,12 @@ def check_slice(stream, offset, size):
 
 
 def check_executable(stream, size):
+
     magic, count = struct.unpack(">II", read_at(stream, 0, 8, size))
     if magic != FAT_MAGIC:
         check_slice(stream, 0, size)
         return
-    if count > (size - 8)
+    if count > (size - 8) // 20 or count > 4096:
         fail("invalid universal binary architecture table")
     slices = []
     for i in range(count):
@@ -131,6 +137,7 @@ def check_executable(stream, size):
 
 
 def payload(archive):
+
     apps = set()
     members = {}
     for entry in archive.infolist():
@@ -152,6 +159,7 @@ def payload(archive):
         members[path] = entry
     if len(apps) != 1:
         fail("expected one .app directory in Payload/")
+
     for path in members:
         parent = posixpath.dirname(path)
         while parent != "Payload":
@@ -195,6 +203,7 @@ def extract(archive, members, root, out):
     for name, dest, target in links:
         if os.path.isabs(target) or resolve(archive, members, root, name[len(root):]) is None:
             continue
+
         os.symlink(target, dest)
 
 

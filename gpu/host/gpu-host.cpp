@@ -566,17 +566,28 @@ class Host {
           const double start = g_verbose ? trace_now_ms() : 0;
           double ready = 0, copied_at = 0;
           rp.scalars_out = 1;
+          bool unwaited = false;
           const auto result = gpulink::run_swap(
-              [&] { return display_wait(fd, peer.get(), rq.in[3], rq.in[4], rq.in[5], &now) == kIOReturnSuccess; },
+              [&] { return true; },
               [&](uint64_t* copied) {
                 if (g_verbose) ready = trace_now_ms();
-                return present(static_cast<uint32_t>(rq.in[0]), copied, rq.in[1], rq.in[2]) == kIOReturnSuccess;
+                RgfxPresentSurfaceWait signal = {};
+                signal.event_obj_id = display_event(rq.in[3]);
+                signal.value = rq.in[4];
+                signal.timeout_ms = static_cast<uint32_t>(rq.in[5]);
+                const bool ok = present(static_cast<uint32_t>(rq.in[0]), copied, rq.in[1], rq.in[2],
+                                        signal.event_obj_id ? &signal : nullptr) == kIOReturnSuccess;
+                if (!ok)
+                  unwaited = display_wait(fd, peer.get(), rq.in[3], rq.in[4], rq.in[5], &now) != kIOReturnSuccess;
+                return ok;
               },
               [&] {
                 if (g_verbose) copied_at = trace_now_ms();
                 return display_signal(rq.in[6], rq.in[7]) == kIOReturnSuccess;
               });
-          rp.out[0] = static_cast<uint64_t>(result);
+          const auto final_result = result == gpulink::SwapResult::Panel && unwaited
+                                        ? gpulink::SwapResult::WaitFailed : result;
+          rp.out[0] = static_cast<uint64_t>(final_result);
           if (g_verbose && result == gpulink::SwapResult::Released)
             swaps.note(start, ready, copied_at, trace_now_ms());
           break;
@@ -3621,7 +3632,8 @@ class Host {
     return kIOReturnSuccess;
   }
 
-  int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns) {
+  int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns,
+                  const RgfxPresentSurfaceWait* signal = nullptr) {
     const bool timed = g_verbose;
     uint64_t entered_ns = 0, done_ns = 0;
     if (timed) {
@@ -3642,7 +3654,7 @@ class Host {
 
 
     display_out_->note_presented();
-    const uint64_t seqno = post_present(surface);
+    const uint64_t seqno = post_present(surface, signal);
     auto pending = copies_.emplace(seqno, CopyState::kPending).first;
     copy_changed_.wait_for(hold, std::chrono::milliseconds(kPresentDrawnMs),
                            [&] { return pending->second != CopyState::kPending; });
@@ -3720,12 +3732,14 @@ class Host {
     return true;
   }
 
-  uint64_t post_present(uint32_t surface) {
+  uint64_t post_present(uint32_t surface, const RgfxPresentSurfaceWait* signal = nullptr) {
     struct {
       RgfxPresentSurface show;
       RgfxPresentSurfaceGen gen;
+      RgfxPresentSurfaceWait signal;
     } message = {};
     static_assert(offsetof(decltype(message), gen) == RGFX_PRESENT_SURFACE_GEN_OFFSET, "the generation follows");
+    static_assert(offsetof(decltype(message), signal) == RGFX_PRESENT_SURFACE_WAIT_OFFSET, "the signal follows");
     message.show.header.type = RGFX_CMD_PRESENT_SURFACE;
     message.show.iosurface_id = surface;
     message.show.transaction_id = ++present_ids_;
@@ -3741,7 +3755,12 @@ class Host {
       }
     }
     uint64_t seqno = 0;
-    post(cached ? bytes_of(message) : bytes_of(message.show), 0, nullptr, &seqno, [] { return false; });
+    if (signal) {
+      message.signal = *signal;
+      if (!cached) message.signal.flags |= RGFX_PRESENT_WAIT_NO_GEN;
+    }
+    const size_t size = signal ? sizeof message : cached ? RGFX_PRESENT_SURFACE_WAIT_OFFSET : sizeof message.show;
+    post(ControlMessage{reinterpret_cast<const uint8_t*>(&message), size}, 0, nullptr, &seqno, [] { return false; });
     presents_[seqno] = surface;
     shown_surface_ = surface;
     shown_seqno_ = seqno;

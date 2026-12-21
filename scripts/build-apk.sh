@@ -160,6 +160,16 @@ if [ -f build/camera/ISP.mediacapture ]; then
 else
   echo "build-apk.sh: no build/camera/ISP.mediacapture: guest camera unavailable"
 fi
+
+if [ -f build/guest-airplay/H264H7.videoencoder ]; then
+  mkdir -p "$O/assets/airplay"
+  cp build/guest-airplay/H264H7.videoencoder "$O/assets/airplay/"
+  (cd "$O" && zip -q base.apk assets/airplay/H264H7.videoencoder)
+else
+  echo "build-apk.sh: no build/guest-airplay: iOS cannot mirror its screen to an AirPlay receiver"
+fi
+
+
 if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
   mkdir -p "$O/assets/audio"
   cp -R build/guest-audio/iDroidAudio.driver "$O/assets/audio/"

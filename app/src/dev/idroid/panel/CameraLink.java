@@ -141,12 +141,12 @@ final class CameraLink implements Closeable {
             socket.setSoTimeout(5000);
             InputStream in = new LocalSocketInput(socket.getInputStream());
             int mode = in.read();
-            if (mode == 8) {
+            if (mode == 8 || mode == 9) {
                 synchronized (this) {
                     if (closed) return;
                     encoders.add(socket);
                 }
-                try { VideoEncoderLink.serve(socket); }
+                try { VideoEncoderLink.serve(socket, mode == 9); }
                 finally {
                     synchronized (this) { encoders.remove(socket); }
                 }
@@ -472,11 +472,11 @@ final class CameraLink implements Closeable {
         return lens;
     }
 
-    /**
-     * The physical camera behind a logical one with the shortest focal length, shorter than the
-     * logical camera's own: its ultra wide sensor. Null where Camera2 names none (API < 28, a
-     * camera that is not logical, or no physical camera wider than the logical one).
-     */
+    
+
+
+
+
     private static CameraCharacteristics widestPhysical(CameraManager manager, CameraCharacteristics logical) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null;
         float[] own = logical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
@@ -690,8 +690,8 @@ final class CameraLink implements Closeable {
         });
     }
 
-    /** Camera handler only. The camera is gone or was not to be had: ask again shortly, and
-     *  whenever Android says it is free. */
+    
+
     private void lose() {
         lost = true;
         handler.removeCallbacks(retry);

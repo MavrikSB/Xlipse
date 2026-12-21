@@ -143,6 +143,14 @@ var codePatches = []codePatch{
 		words: []uint32{branch(0x229366B38, 0x2300DE040) | 0x80000000, 0x910103E0}},
 	{addr: 0x229366B5C, phone: true, sum: "27b44ae046e4fe6856c456d0d2b573ccbbb3e71ba58c0e4327f5a2fbd26ac7d3",
 		words: []uint32{branch(0x229366B5C, 0x2300DE040) | 0x80000000}},
+
+
+
+
+
+
+	{addr: 0x22C7A5298, phone: true, sum: "5a376905b758f6550042c329a2377c53b247fdc62698ea494096e2a706df4359",
+		words: []uint32{branch(0x22C7A5298, 0x22C7A5314)}},
 }
 
 const posterPC = 0x222D56470
@@ -1107,7 +1115,7 @@ func patchCache(dir string) error {
 
 const (
 	watchCachePatchVersion = "2\n"
-	phoneCachePatchVersion = "phone-10\n"
+	phoneCachePatchVersion = "phone-11\n"
 )
 
 func refreshCachePatches(root string) error {

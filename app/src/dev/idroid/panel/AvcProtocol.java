@@ -162,6 +162,47 @@ final class AvcProtocol {
     }
 
 
+
+
+    static byte[] encoderParameterSet(ByteBuffer data, int type) throws IOException {
+        if (data == null) throw new IOException("Missing AVC configuration");
+        int pos = data.position(), end = data.limit();
+        int previous = 0;
+        byte[] result = null;
+        while (pos < end) {
+            int prefix = pos;
+            while (pos < end && data.get(pos) == 0) ++pos;
+            if (pos - prefix < 2 || pos == end || data.get(pos) != 1)
+                throw new IOException("Expected Annex B parameter set");
+            ++pos;
+            int start = pos, zeros = 0;
+            while (pos < end) {
+                byte b = data.get(pos);
+                if (b == 1 && zeros >= 2) break;
+                zeros = b == 0 ? zeros + 1 : 0;
+                ++pos;
+            }
+            int size = pos - zeros - start;
+            if (size < 2 || size > 65535) throw new IOException("Bad AVC parameter size");
+            int header = data.get(start) & 255, nal = header & 31;
+
+            if ((header & 0x80) != 0 || (header & 0x60) == 0 || (nal != 7 && nal != 8) || nal <= previous)
+                throw new IOException("Unexpected AVC parameter set");
+            previous = nal;
+            if (nal == type) {
+                result = new byte[size];
+                ByteBuffer view = data.duplicate();
+                view.position(start);
+                view.get(result);
+            }
+            if (pos == end) break;
+            pos -= zeros;
+        }
+        if (result == null) throw new IOException("Missing AVC parameter set " + type);
+        return result;
+    }
+
+
     private ByteBuffer parameter(int type) throws IOException {
         int length = in.readInt();
         if (length < 2 || length > 65535) throw new IOException("Bad parameter size");

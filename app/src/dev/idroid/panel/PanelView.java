@@ -1391,19 +1391,23 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (!bootShown && splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
                 splashStart = now;
                 surfaceCleared = false;
+                android.util.Log.i("iDroid", "splash start");
                 if (!chimeScheduled) {
                     chimeScheduled = true;
                     postDelayed(bootChime, (long) (BootAnimation.INTRO * 1000) + 2000);
                 }
             }
         } else if (splashStart != 0) {
-            if (splashFade == 0) splashFade = now;
-            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) {
-                splashStart = splashFade = 0;
-                removeCallbacks(bootChime);
+            if (splashFade == 0) {
+                splashFade = now;
+                android.util.Log.i("iDroid", "splash fade after " + (now - splashStart) + " ms");
             }
+            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) splashStart = splashFade = 0;
         }
-        if (!mac && !watch && splashStart == 0 && up(now)) bootShown = true;
+        if (!mac && !watch && splashStart == 0 && up(now) && !bootShown) {
+            bootShown = true;
+            android.util.Log.i("iDroid", "boot shown without a splash");
+        }
         return shown(now);
     }
 

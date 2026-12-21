@@ -49,6 +49,19 @@ final class BootAnimation {
         stroke.setStrokeWidth(ANTENNA_WIDTH);
     }
 
+    private static final float LOGO_WIDTH = 0.2f;
+
+    void drawLogo(Canvas c, float cx, float cy, float unit, float opacity) {
+        c.save();
+        c.translate(cx, cy);
+        float s = unit * LOGO_WIDTH / 180f;
+        c.scale(s, s);
+        fill.setColor(WHITE);
+        fill.setAlpha((int) (255 * opacity));
+        c.drawPath(apple, fill);
+        c.restore();
+    }
+
     void draw(Canvas c, float cx, float cy, float unit, float t) {
         c.save();
         c.translate(cx, cy);

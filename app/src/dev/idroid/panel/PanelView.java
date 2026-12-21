@@ -1391,15 +1391,19 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (!bootShown && splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
                 splashStart = now;
                 surfaceCleared = false;
-                if (!chimeScheduled) {
-                    chimeScheduled = true;
-                    postDelayed(bootChime, (long) (BootAnimation.INTRO * 1000) + 2000);
-                }
             }
         } else if (splashStart != 0) {
-            if (splashFade == 0 && homeShown(now) && now - splashStart >= (long) (BootAnimation.INTRO * 1000))
+            if (splashFade == 0) {
                 splashFade = now;
-            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) splashStart = splashFade = 0;
+                if (!chimeScheduled) {
+                    chimeScheduled = true;
+                    postDelayed(bootChime, 2000);
+                }
+            }
+            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) {
+                splashStart = splashFade = 0;
+                removeCallbacks(bootChime);
+            }
         }
         if (!mac && !watch && splashStart == 0 && up(now)) bootShown = true;
         return shown(now);

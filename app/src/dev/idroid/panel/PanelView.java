@@ -169,6 +169,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         boolean resetOrientation = false;
         synchronized (lock) {
             if (link != source) return;
+            if (fresh || stats != boot) {
+                bootShown = false;
+                post(this::keepMoving);
+            }
             if (stats != boot) color.set(null);
             stats = boot;
             linkBaseline = linkFrames;
@@ -1384,18 +1388,20 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private float iosShown(long now) {
         if (!up(now)) {
             splashFade = 0;
-            if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
+            if (!bootShown && splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
                 splashStart = now;
-                bootShown = true;
+                surfaceCleared = false;
                 if (!chimeScheduled) {
                     chimeScheduled = true;
                     postDelayed(bootChime, (long) (BootAnimation.INTRO * 1000) + 2000);
                 }
             }
         } else if (splashStart != 0) {
-            if (splashFade == 0) splashFade = now;
+            if (splashFade == 0 && homeShown(now) && now - splashStart >= (long) (BootAnimation.INTRO * 1000))
+                splashFade = now;
             if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) splashStart = splashFade = 0;
         }
+        if (!mac && !watch && splashStart == 0 && up(now)) bootShown = true;
         return shown(now);
     }
 
@@ -1415,9 +1421,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private boolean up(long now) {
         if (mac) return connected && (DisplayLink.frames() + linkFrames > 0 || now - connectedAt >= readyAtLatest);
-        if (!bootShown) return false;
-        if (connected && linkFrames > 0) return true;
-        return connected && (ready || now - connectedAt >= readyAtLatest);
+        return connected && (ready || bootShown || linkFrames > 0 || now - connectedAt >= readyAtLatest);
     }
 
 

@@ -652,6 +652,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             surfaceReady = true;
             surfaceCleared = false;
             trackpadDrawn = false;
+            splashStart = 0;
+            splashFade = 0;
             downSince = SystemClock.uptimeMillis();
             hasExternal = externalHolder != null;
         }
@@ -1361,7 +1363,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         synchronized (lock) {
             long now = SystemClock.uptimeMillis();
             boolean up = up(now);
-            moving = (surfaceReady || externalHolder != null) && (splashStart == 0 ? !up
+            moving = (surfaceReady || externalHolder != null) && (splashStart == 0 ? !up || !bootShown
                     : splashFade != 0 || up || now - splashStart < (long) (BootAnimation.INTRO * 1000));
         }
         if (moving && !ticking) {
@@ -1384,6 +1386,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             splashFade = 0;
             if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
                 splashStart = now;
+                bootShown = true;
                 if (!chimeScheduled) {
                     chimeScheduled = true;
                     postDelayed(bootChime, (long) (BootAnimation.INTRO * 1000) + 2000);
@@ -1412,6 +1415,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private boolean up(long now) {
         if (mac) return connected && (DisplayLink.frames() + linkFrames > 0 || now - connectedAt >= readyAtLatest);
+        if (!bootShown) return false;
         if (connected && linkFrames > 0) return true;
         return connected && (ready || now - connectedAt >= readyAtLatest);
     }

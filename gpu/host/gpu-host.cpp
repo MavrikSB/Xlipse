@@ -178,33 +178,11 @@ struct Record {
 constexpr uint32_t kRecordMagic = 0x56444749;
 
 bool g_verbose = false;
-bool g_trace_frames = false;
 bool g_trace = false;
 bool g_trace_draws = false;
-bool g_trace_pipelines = false;
 bool g_batch = true;
 bool g_frame_hint = true;
 bool g_guest_work_hint = true;
-
-std::string format_log(const char* fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  char line[512];
-  va_list again;
-  va_copy(again, ap);
-  const int n = vsnprintf(line, sizeof line, fmt, ap);
-  va_end(ap);
-  std::string out;
-  if (n >= static_cast<int>(sizeof line)) {
-    out.resize(static_cast<size_t>(n) + 1);
-    vsnprintf(&out[0], out.size(), fmt, again);
-    out.pop_back();
-  } else if (n > 0) {
-    out.assign(line, static_cast<size_t>(n));
-  }
-  va_end(again);
-  return out;
-}
 
 void say(const char* fmt, ...) {
   va_list ap;
@@ -4049,7 +4027,7 @@ int main(int argc, char** argv) {
   if (argc - arg != 1) {
     fprintf(stderr,
             "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
-            "                [--trace-frames] [--trace-pipelines] [--no-frame-hint] [--no-guest-work-hint]\n"
+            "                [--no-frame-hint] [--no-guest-work-hint]\n"
             "                [--driver DIR] [--adapt] [--present-wait-ms MS] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"

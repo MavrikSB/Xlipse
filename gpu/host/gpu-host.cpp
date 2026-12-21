@@ -185,7 +185,6 @@ bool g_trace_pipelines = false;
 bool g_batch = true;
 bool g_frame_hint = true;
 bool g_guest_work_hint = true;
-bool g_hint_async = true;
 
 std::string format_log(const char* fmt, ...) {
   va_list ap;
@@ -458,13 +457,6 @@ class Host {
     }
   };
 
-  void start_hint_reporter() {
-    std::thread([this] {
-      pthread_setname_np(pthread_self(), "hint-report");
-      for (;;) frame_hint_.report_next();
-    }).detach();
-  }
-
   void start_present_logger() {
     std::thread([this] {
       pthread_setname_np(pthread_self(), "present-log");
@@ -694,7 +686,7 @@ class Host {
       rp.struct_out_size = static_cast<uint32_t>(struct_out.size());
       if (!send_packet(fd, rp, struct_out, pass_fd)) break;
       if (timing.elapsed > 0 && rp.result == kIOReturnSuccess)
-        frame_hint_.report(timing.elapsed, 1000000000LL / 60, timing.start, timing.cpu, timing.gpu);
+        frame_hint_.report(timing.elapsed, 1000000000LL / 60);
     }
     if (peer) {
       {
@@ -3702,7 +3694,7 @@ class Host {
       const uint64_t now = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
       if (now > since_ns)
         frame_hint_.report(static_cast<int64_t>(now - since_ns), static_cast<int64_t>(period_ns),
-                           0, 0, 0, drawn);
+                           drawn, false);
 
 
       static std::atomic<uint64_t> last_placement_ns{0};
@@ -4054,8 +4046,6 @@ int main(int argc, char** argv) {
       g_frame_hint = false;
     } else if (!strcmp(argv[arg], "--no-guest-work-hint")) {
       g_guest_work_hint = false;
-    } else if (!strcmp(argv[arg], "--no-hint-async")) {
-      g_hint_async = false;
     } else {
       break;
     }
@@ -4063,7 +4053,7 @@ int main(int argc, char** argv) {
   if (argc - arg != 1) {
     fprintf(stderr,
             "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
-            "                [--trace-frames] [--trace-pipelines] [--no-frame-hint] [--no-guest-work-hint] [--no-hint-async]\n"
+            "                [--trace-frames] [--trace-pipelines] [--no-frame-hint] [--no-guest-work-hint]\n"
             "                [--driver DIR] [--adapt] [--present-wait-ms MS] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
@@ -4078,8 +4068,6 @@ int main(int argc, char** argv) {
             "  --no-frame-hint  no performance hint session of this process's threads, which each frame's\n"
             "                   time from its swap to the window's picture is reported to (frame_hint.hpp)\n"
             "  --no-guest-work-hint  use the host's work duration for both frame hint sessions\n"
-            "  --no-hint-async  the present's own thread reports each frame to the hint service,\n"
-            "                   instead of a reporter thread\n"
             "  --driver DIR     Vulkan through the driver in DIR (libvulkan_freedreno.so) in place of the\n"
             "                   device's own, by libidroid_vulkan.so beside this program\n"
             "  --adapt          show Vulkan 1.1 and 1.2 drivers to the runtime as 1.3\n"
@@ -4121,11 +4109,10 @@ int main(int argc, char** argv) {
   static DisplayOut display(say);
   if (relay && !display.start(mode_width, mode_height, relay)) relay = nullptr;
   if (!host.start(relay ? &display : nullptr, surface_ram_mib << 20)) return 1;
-  if (g_frame_hint && g_hint_async && relay) host.start_hint_reporter();
   if (g_verbose && relay) host.start_present_logger();
   started.store(true);
   if (g_frame_hint) {
-    if (relay) say("the frame hint: %s reports each frame", g_hint_async ? "a reporter thread" : "the present's thread");
+    if (relay) say("the frame hint: the present's thread reports each frame");
     else say("the frame hint: no display, no frames to report");
   }
   std::thread([dump_set] {

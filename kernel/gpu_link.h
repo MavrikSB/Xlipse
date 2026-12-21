@@ -133,6 +133,7 @@ enum Op : uint32_t {
 
 
   kSurfaceClientGone = 19,
+  kScalerSurfaceLock = 20,
 };
 inline constexpr unsigned kSurfacePolling = 1u;
 inline constexpr unsigned kTimeline = 1u, kTransit = 2u;

@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Sat, 19 Dec 2026 22:53:58 +0200
+Subject: [PATCH] Xlipse: XLIPSE_NO_AREA_HINT knob for the render-area hint
+ experiment
+
+(cherry picked from commit 39f9e52cea2372694892d3fe84947aca9226801d)
+---
+ crates/metal2vulkan-runtime/src/pass.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/pass.rs b/crates/metal2vulkan-runtime/src/pass.rs
+index 324922bc9056f2ef476a9a278c4416748877f352..bcb5eea7cb899ce287c8d24930c71ead65378f87 100644
+--- a/crates/metal2vulkan-runtime/src/pass.rs
++++ b/crates/metal2vulkan-runtime/src/pass.rs
+@@ -2043,7 +2043,8 @@ impl Pass {
+             },
+         };
+         pass.discard = discardable(&pass, d);
+-        if let Some([hx, hy, hw, hh]) = d.render_area_hint {
++        let area_hint = if std::env::var_os("XLIPSE_NO_AREA_HINT").is_some() { None } else { d.render_area_hint };
++        if let Some([hx, hy, hw, hh]) = area_hint {
+             let mut has_target = false;
+             let mut safe = !pass.resolving;
+             if safe {

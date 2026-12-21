@@ -44,7 +44,7 @@ note() {
 prepare_files() {
     local f LC_ALL=C
     for f in "$1"/*; do
-        if [ -f "$f" ] && [ "${f%.patch}" = "$f" ]; then cat "$f" || return 1; fi
+        if [ -f "$f" ] && [ "${f%.patch}" = "$f" ] && [ "${f##*/}" != series ]; then cat "$f" || return 1; fi
     done
 }
 pinned() {

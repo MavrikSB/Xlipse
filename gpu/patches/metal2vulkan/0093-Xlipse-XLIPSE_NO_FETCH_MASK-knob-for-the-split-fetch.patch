@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Sat, 19 Dec 2026 23:09:23 +0200
+Subject: [PATCH] Xlipse: XLIPSE_NO_FETCH_MASK knob for the split-fetch
+ ordering experiment
+
+(cherry picked from commit 741c7bde5295472494543b8a27f9b84f4b03a434)
+---
+ crates/metal2vulkan-runtime/src/render_encoder.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index a1a1743bcfd7cccc07f81e5bc151bd4a9362b20a..d8dfd83deffc8f9449f7acd63623e96f5e055333 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -3532,7 +3532,8 @@ impl RenderCommandEncoder {
+         if self.drew {
+             self.shadowed.iter_mut().for_each(Shadowed::barrier);
+         }
+-        if self.drew_here
++        if std::env::var_os("XLIPSE_NO_FETCH_MASK").is_none()
++            && self.drew_here
+             && hazards != FETCH_RESTART
+             && (hazards == 0 || (!self.owed && !self.wrote && hazards & self.scissor_cells() == 0))
+         {

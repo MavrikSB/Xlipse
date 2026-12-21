@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 
@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 
 namespace idroid::trap::codesign_parse {
 
@@ -417,7 +418,12 @@ inline bool is_system_binary_path(const char* guest_path) {
 
 inline bool is_platform_binary(const char* guest_path, const ParsedSig& sig) {
   if (is_system_binary_path(guest_path)) return true;
-  return sig.team[0] == '\0';
+  if (sig.team[0]) return false;
+  const std::string_view path(guest_path ? guest_path : "");
+  if (path.starts_with("/private/var/containers/Bundle/Application/") ||
+      path.starts_with("/var/containers/Bundle/Application/"))
+    return std::string_view(sig.ident).starts_with("com.apple.");
+  return true;
 }
 
 inline uint32_t status_flags_for(const char* guest_path, const ParsedSig& sig) {

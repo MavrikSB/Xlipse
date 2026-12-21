@@ -78,6 +78,7 @@ enum Op : uint32_t {
 
 
 
+
   kSurfaceRam = 12,
 
 
@@ -123,8 +124,17 @@ enum Op : uint32_t {
 
 
   kFrameThread = 17,
-  kScalerSurfaceLock = 18,
+
+
+
+
+  kSurfacePoll = 18,
+
+
+
+  kSurfaceClientGone = 19,
 };
+inline constexpr unsigned kSurfacePolling = 1u;
 inline constexpr unsigned kTimeline = 1u, kTransit = 2u;
 inline constexpr unsigned kShownMax = (kScalars - 1) / 3;
 inline constexpr unsigned shown_stride(unsigned feedback) {

@@ -55,9 +55,11 @@ final class BootStats {
 
     static int optionWidth(String arg) {
         if ("--keyboard".equals(arg) || "--mouse".equals(arg) || "--gamepad".equals(arg)) return 7;
+        if ("--direct-lookup".equals(arg)) return 1;
         return "--no-qos-nice".equals(arg) || "--sileo".equals(arg)
                 || "--tweaks".equals(arg) || decoderFlag(arg) || "--pacga-trap".equals(arg)
-                || "--adaptive-phase".equals(arg) || "--no-frame-pace".equals(arg) ? 1 : 2;
+                || "--home-cores".equals(arg) || "--adaptive-phase".equals(arg)
+                || "--no-frame-pace".equals(arg) ? 1 : 2;
     }
 
 
@@ -164,7 +166,7 @@ final class BootStats {
         return gpu;
     }
 
-    /** Last --dynamic-island mode in extra ikernel arguments, or null when not overridden. */
+    
     static String dynamicIslandOverride(java.util.List<String> extra) {
         String mode = null;
         for (int i = 0; i < extra.size(); ) {
@@ -179,7 +181,7 @@ final class BootStats {
         return mode;
     }
 
-    /** Effective Dynamic Island mode from the Settings value and any ikernel.args override. */
+    
     static String resolveDynamicIslandMode(String configured, java.util.List<String> extra) {
         String override = dynamicIslandOverride(extra);
         String mode = override != null ? override : configured;

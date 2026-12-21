@@ -56,6 +56,7 @@ bool mac() { return g_mac; }
 namespace memobj {
 bool prepare_write(uint64_t, uint64_t) { return false; }
 void forget_region(uint64_t, uint64_t) {}
+void note_fresh(uint64_t, uint64_t) {}
 void on_unmap(uint64_t, uint64_t) {}
 void on_protect(uint64_t, uint64_t, int) {}
 void reset_local() {}
@@ -96,7 +97,7 @@ static bool failed_write_preserves_source(size_t len) {
   if (pid == 0) {
     const int rw = PROT_READ | PROT_WRITE;
     void* src = mmap(nullptr, len, rw, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    int fd = static_cast<int>(syscall(SYS_memfd_create, "shareabletest", 1 /* MFD_CLOEXEC */));
+    int fd = static_cast<int>(syscall(SYS_memfd_create, "shareabletest", 1 ));
     rlimit lim{};
     if (src == MAP_FAILED || fd < 0 || ftruncate(fd, len) || getrlimit(RLIMIT_FSIZE, &lim)) _exit(1);
     lim.rlim_cur = len / 2;
@@ -120,7 +121,7 @@ int main() {
   {
     const size_t len = 8 * vm::kPage;
     const int rw = PROT_READ | PROT_WRITE;
-    int fd = static_cast<int>(syscall(SYS_memfd_create, "shareabletest", 1 /* MFD_CLOEXEC */));
+    int fd = static_cast<int>(syscall(SYS_memfd_create, "shareabletest", 1 ));
     void* src = mmap(nullptr, len, rw, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     struct stat st{};
     bool ok = src != MAP_FAILED && fd >= 0 && ftruncate(fd, len) == 0 &&
@@ -409,8 +410,8 @@ int main() {
     bool mac_ok = false;
     pid_t mac_pid = fork();
     if (mac_pid == 0) {
-      // vm::deallocate keeps PROT_NONE reservations. Drop the two inherited
-      // iOS test mappings before reserving a fresh macOS guest range.
+
+
       for (uint64_t addr : {heap_addr, hinted})
         if (addr && munmap(reinterpret_cast<void*>(addr), 0x970000)) _exit(1);
       identity::g_mac = true;

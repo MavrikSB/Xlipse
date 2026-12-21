@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 
@@ -77,7 +77,11 @@ void unhold(uint32_t id);
 
 
 
+
 bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, uint64_t* pages_length);
+
+
+void registration_done(uint32_t id, uint64_t unconfirmed_client);
 
 
 bool ram_pixels(uint32_t id, uint64_t base, uint64_t length, uint64_t* at);

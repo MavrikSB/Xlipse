@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "lock.h"
+
+namespace idroid::trap {
+
+
+
+
+inline Lock g_open_lock;
+inline bool g_execing = false;
+
+}

@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import java.io.File;
@@ -190,6 +190,33 @@ public final class BundleAssetsTest {
                     BundleAssetsTest::setPosix, partialStamp) == 2);
             check(new File(partialBundle, "reims-graphics").isFile());
             check(partialStamp.isFile());
+
+
+            Path danglingBundle = Files.createDirectory(tmp.resolve("dangling-leaf"));
+            Path missingTarget = danglingBundle.resolve("missing");
+            Path danglingPlist = Files.createSymbolicLink(danglingBundle.resolve("Info.plist"), missingTarget);
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", danglingBundle.toFile(),
+                    false) == 2);
+            check(!Files.isSymbolicLink(danglingPlist));
+            check(!Files.exists(missingTarget));
+            check(java.util.Arrays.equals(plist, Files.readAllBytes(danglingPlist)));
+            check(java.util.Arrays.equals(MACHO_64, Files.readAllBytes(danglingBundle.resolve("reims-graphics"))));
+
+
+            File nestedApk = tmp.resolve("nested.apk").toFile();
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(nestedApk))) {
+                addEntry(zos, "assets/test/Contents/Info.plist", plist);
+                addEntry(zos, "assets/test/reims-graphics", MACHO_64);
+            }
+            Path partialNested = Files.createDirectory(tmp.resolve("dangling-parent"));
+            Path danglingParent = Files.createSymbolicLink(partialNested.resolve("Contents"),
+                    partialNested.resolve("missing"));
+            File nestedStamp = BundleAssets.stampFile(stampDir, "assets/test/", partialNested.toFile());
+            check(BundleAssets.install(nestedApk, "assets/test/", partialNested.toFile(), false,
+                    BundleAssetsTest::setPosix, nestedStamp) == 1);
+            check(Files.isSymbolicLink(danglingParent));
+            check(java.util.Arrays.equals(MACHO_64, Files.readAllBytes(partialNested.resolve("reims-graphics"))));
+            check(!nestedStamp.exists());
 
 
             byte[] plistV2 = "<plist version=\"2\"/>".getBytes(StandardCharsets.UTF_8);

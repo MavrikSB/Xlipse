@@ -820,7 +820,8 @@ void add_virtual_services() {
                   {"MetalPluginClassName", str("RgfxMetalDevice")},
                   {"IOGLESBundleName", str("AppleMetalGLRenderer")},
                   {"IOGLESMetalBundleName", str("AppleMetalGLRenderer")},
-                  {"IOGLESDefaultUseMetal", flag(true)}};
+                  {"IOGLESDefaultUseMetal", flag(true)},
+                  {"model", str("GPU")}};
   n.id = ++top;
   n.planes = 1;
   n.props.t = Value::kDict;
@@ -1691,7 +1692,45 @@ void input_properties(const Node& node, Value& props, const uint32_t* generation
 bool motion_sensor_rate_override(int node, uint32_t* out_us);
 bool motion_sensor_is_fastpath(int node);
 
-const Value& node_properties(int node, Value& snapshot, const uint32_t* generation = nullptr) {
+struct GpuBusyCache {
+  shm::Lock lock;
+  uint64_t last_ns;
+  uint64_t last_util;
+};
+GpuBusyCache* g_gpu_busy;
+
+uint64_t read_gpu_utilization(bool allow_sample) {
+  static constexpr uint64_t kMinSampleIntervalNs = 200'000'000ULL;
+  if (!g_gpu_busy) return 0;
+  shm::Hold hold(g_gpu_busy->lock);
+  if (!allow_sample) return g_gpu_busy->last_util;
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  const uint64_t now_ns =
+      static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000ULL + static_cast<uint64_t>(ts.tv_nsec);
+  if (g_gpu_busy->last_ns != 0 && now_ns >= g_gpu_busy->last_ns &&
+      now_ns - g_gpu_busy->last_ns < kMinSampleIntervalNs) {
+    return g_gpu_busy->last_util;
+  }
+  if (int fd = ::open("/sys/class/kgsl/kgsl-3d0/gpubusy", O_RDONLY | O_CLOEXEC); fd >= 0) {
+    char buf[64] = {};
+    ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
+    ::close(fd);
+    if (n > 0) {
+      unsigned long long busy = 0, total = 0;
+      if (sscanf(buf, "%llu %llu", &busy, &total) == 2 && total > 0) {
+        uint64_t util = static_cast<uint64_t>((busy * 100ULL + total / 2ULL) / total);
+        if (util > 100) util = 100;
+        g_gpu_busy->last_util = util;
+      }
+    }
+  }
+  g_gpu_busy->last_ns = now_ns;
+  return g_gpu_busy->last_util;
+}
+
+const Value& node_properties(int node, Value& snapshot, const uint32_t* generation = nullptr,
+                             bool sample_gpu = true) {
   const Value& props = g_nodes[node].props;
   uint32_t rate_us = 0;
   const bool has_rate = motion_sensor_rate_override(node, &rate_us);
@@ -1702,6 +1741,20 @@ const Value& node_properties(int node, Value& snapshot, const uint32_t* generati
 
 
     if (is_fastpath) set_prop(snapshot, "QueueSize", make_num(0x10000 - 12 - 28, 32));
+    return snapshot;
+  }
+  if (g_nodes[node].cls == "RgfxAccelerator") {
+
+
+    const uint64_t util = read_gpu_utilization(sample_gpu);
+    Value stats;
+    stats.t = Value::kDict;
+    Value v;
+    v.t = Value::kNumber;
+    v.num = util;
+    stats.dict.emplace_back("Device Utilization %", std::move(v));
+    snapshot = props;
+    snapshot.dict.emplace_back("PerformanceStatistics", std::move(stats));
     return snapshot;
   }
   if (g_nodes[node].cls == "IOBlockStorageDriver") {
@@ -1862,7 +1915,7 @@ bool matches(int i, const Value& m) {
     if (!any) return false;
   }
   Value snapshot;
-  const Value& props = node_properties(i, snapshot);
+  const Value& props = node_properties(i, snapshot, nullptr, false);
   if (const Value* v = m.get("IOPropertyMatch")) {
     if (v->t == Value::kDict && !prop_match(props, *v)) return false;
     if (v->t == Value::kArray) {
@@ -2961,9 +3014,43 @@ void swap_end(Swap swap) {
 extern std::mutex g_hid_lock;
 }
 
-uint64_t g_cursor_hash = 0;
-uint32_t g_cursor_hash_w = 0;
-uint32_t g_cursor_hash_h = 0;
+
+
+
+struct CursorImage {
+  std::mutex lock;
+  std::vector<uint8_t> pixels;
+  uint32_t width = 0, height = 0;
+  bool bgra = false;
+
+  void update(const uint8_t* src, size_t stride, uint32_t w, uint32_t h, bool is_bgra) {
+    const size_t row = size_t{w} * 4;
+    const size_t bytes = row * h;
+    std::lock_guard<std::mutex> hold(lock);
+    if (w == width && h == height && is_bgra == bgra) {
+      if (stride == row) {
+        if (!memcmp(pixels.data(), src, bytes)) return;
+      } else {
+        uint32_t y = 0;
+        while (y < h && !memcmp(pixels.data() + y * row, src + y * stride, row)) ++y;
+        if (y == h) return;
+      }
+    }
+    width = w;
+    height = h;
+    bgra = is_bgra;
+    pixels.resize(bytes);
+    for (uint32_t y = 0; y < h; ++y) memcpy(pixels.data() + y * row, src + y * stride, row);
+    if (!bgra) {
+      hostlink::cursor_image(w, h, pixels.data());
+      return;
+    }
+    auto rgba = pixels;
+    for (size_t i = 0; i < bytes; i += 4) std::swap(rgba[i], rgba[i + 2]);
+    hostlink::cursor_image(w, h, rgba.data());
+  }
+};
+CursorImage g_cursor_image;
 
 void update_cursor_layer(const std::string& inband, uint32_t sid) {
   const uint32_t panel_w = static_cast<uint32_t>(kPanelWidth);
@@ -2981,44 +3068,15 @@ void update_cursor_layer(const std::string& inband, uint32_t sid) {
   if (!iosurface::hold(sid, &lay, &base)) return;
   const uint32_t w = static_cast<uint32_t>(lay.width);
   const uint32_t h = static_cast<uint32_t>(lay.height);
-  const size_t min_bytes =
-      lay.offset + (h ? (static_cast<size_t>(h - 1) * lay.bytes_per_row + static_cast<size_t>(w) * 4) : 0);
-  if (base && w > 0 && h > 0 && w <= 1024 && h <= 1024 &&
-      lay.bytes_per_row >= static_cast<uint64_t>(w) * 4 && lay.alloc_size >= min_bytes) {
+  const size_t row = size_t{w} * 4;
+  uint64_t tail = 0;
+  if (base && w && h && lay.width <= 1024 && lay.height <= 1024 && lay.bytes_per_row >= row &&
+      !__builtin_mul_overflow(uint64_t{h - 1}, lay.bytes_per_row, &tail) &&
+      lay.offset <= lay.alloc_size && tail <= lay.alloc_size - lay.offset &&
+      row <= lay.alloc_size - lay.offset - tail) {
     iosurface::cpu_reads(sid);
     const uint8_t* pixels = static_cast<const uint8_t*>(base) + lay.offset;
-    uint64_t hash = 14695981039346656037ULL;
-    for (uint32_t y = 0; y < h; ++y) {
-      const uint8_t* row = pixels + static_cast<size_t>(y) * lay.bytes_per_row;
-      for (uint32_t x = 0; x < w; ++x) {
-        uint32_t px;
-        memcpy(&px, row + static_cast<size_t>(x) * 4, sizeof px);
-        hash ^= px;
-        hash *= 1099511628211ULL;
-      }
-    }
-    if (hash != g_cursor_hash || w != g_cursor_hash_w || h != g_cursor_hash_h) {
-      std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4);
-      const bool bgra = lay.pixel_format != 0x52474241u;
-      for (uint32_t y = 0; y < h; ++y) {
-        const uint8_t* src = pixels + static_cast<size_t>(y) * lay.bytes_per_row;
-        uint8_t* out = rgba.data() + static_cast<size_t>(y) * w * 4;
-        for (uint32_t x = 0; x < w; ++x) {
-          if (bgra) {
-            out[x * 4 + 0] = src[x * 4 + 2];
-            out[x * 4 + 1] = src[x * 4 + 1];
-            out[x * 4 + 2] = src[x * 4 + 0];
-            out[x * 4 + 3] = src[x * 4 + 3];
-          } else {
-            memcpy(out + x * 4, src + x * 4, 4);
-          }
-        }
-      }
-      hostlink::cursor_image(w, h, rgba.data());
-      g_cursor_hash = hash;
-      g_cursor_hash_w = w;
-      g_cursor_hash_h = h;
-    }
+    g_cursor_image.update(pixels, lay.bytes_per_row, w, h, lay.pixel_format != 0x52474241u);
     hostlink::cursor_pos(dst[0], dst[1], static_cast<uint32_t>(dst[2]), static_cast<uint32_t>(dst[3]),
                          panel_w, panel_h, true);
   }
@@ -3051,9 +3109,7 @@ void reset_after_fork() {
 
   new (&g_swaps) std::deque<Swap>();
   g_swaps_pid = 0;
-  g_cursor_hash = 0;
-  g_cursor_hash_w = 0;
-  g_cursor_hash_h = 0;
+  new (&g_cursor_image) CursorImage();
 
   new (&g_composer) Composer();
 
@@ -4917,6 +4973,7 @@ bool surface_props(const std::string& ser, iosurface::Props* p) {
 void init_input() {
   g_buttons = shm::make<ButtonReports>();
   g_inputs = shm::make<InputRegistry>();
+  g_gpu_busy = shm::make<GpuBusyCache>();
 
   for (auto& settings : g_inputs->settings) settings = {};
   std::copy_n(hostlink::boot_mice, hostlink::kMice, g_inputs->mice);
@@ -4941,6 +4998,16 @@ bool disk_node(const char* name, bool* raw, uint32_t* rdev) {
   return false;
 }
 
+const char* boot_volume_uuid() {
+  load();
+  for (const Node& n : g_nodes) {
+    if (n.cls != "AppleAPFSVolume" || n.name != "Macintosh HD") continue;
+    const Value* uuid = n.props.get("UUID");
+    if (uuid && uuid->t == Value::kString) return uuid->s.c_str();
+  }
+  return nullptr;
+}
+
 uint64_t user_client_trap(const uint64_t* a) {
   load();
   uint64_t data = 0;
@@ -4948,6 +5015,10 @@ uint64_t user_client_trap(const uint64_t* a) {
   if (!conn) return static_cast<uint32_t>(kIOReturnBadArgument);
   const std::string& cls = g_nodes[conn->node].cls;
   if (cls == "IOSurfaceRoot") return iosurface::trap(static_cast<uint32_t>(a[1]), a + 2);
+  if (g_nodes[conn->node].socket.empty() && conforms(g_nodes[conn->node], gpu::kServiceClass)) {
+    const int32_t r = gpu::trap(conn->type, static_cast<uint32_t>(a[1]), a + 2);
+    if (r != kIOReturnUnsupported) return static_cast<uint32_t>(r);
+  }
   ILOG(kMissing, "IOConnectTrap %s index %llu", cls.c_str(), (unsigned long long)a[1]);
   return static_cast<uint32_t>(kIOReturnUnsupported);
 }
@@ -5187,7 +5258,9 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       std::string nm = rd.cstr();
       uint32_t cap = rd.u32();
       Value snapshot;
-      const Value* v = node_properties(node, snapshot, &object_generation).get(nm.c_str());
+      const Value* v = node_properties(node, snapshot, &object_generation,
+                                       nm == "PerformanceStatistics")
+                           .get(nm.c_str());
       if (!v) { out.ret = kIOReturnNoResources; return true; }
       std::string bytes;
       if (!prop_bytes(*v, &bytes)) { out.ret = kIOReturnBadArgument; return true; }
@@ -5210,10 +5283,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         options = rd.u32();
       }
       Value snapshot;
-      const Value* v = node_properties(node, snapshot, &object_generation).get(nm.c_str());
+      const Value* v = node_properties(node, snapshot, &object_generation,
+                                       nm == "PerformanceStatistics")
+                           .get(nm.c_str());
       if (options & 2) {
         for (int c = g_nodes[node].parent; c >= 0 && !v; c = g_nodes[c].parent)
-          v = node_properties(c, snapshot).get(nm.c_str());
+          v = node_properties(c, snapshot, nullptr, nm == "PerformanceStatistics").get(nm.c_str());
       } else if (options & 1) {
         const int bit = registered_plane_bit(plane);
         if (!v && bit && (g_nodes[node].planes & bit)) {
@@ -5227,7 +5302,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             for (int ch : children_in(c, bit)) {
               if (visited[static_cast<size_t>(ch)]) continue;
               visited[static_cast<size_t>(ch)] = 1;
-              v = node_properties(ch, snapshot).get(nm.c_str());
+              v = node_properties(ch, snapshot, nullptr, nm == "PerformanceStatistics")
+                      .get(nm.c_str());
               if (v) break;
               q.push_back(ch);
             }

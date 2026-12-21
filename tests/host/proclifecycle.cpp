@@ -52,6 +52,9 @@ namespace torch {
 void on_process_exit() {}
 void release_process(int32_t) {}
 }
+namespace identity {
+bool mac() { return false; }
+}
 
 namespace vm {
 int map_anon(uint64_t*, uint64_t, uint64_t, uint32_t, int) { fatal("unexpected mapping"); }
@@ -70,6 +73,10 @@ int create_host_thread(pthread_t* th, const pthread_attr_t* attr, void* (*fn)(vo
   ++thread_attempts;
   if (int err = thread_error.exchange(0)) return err;
   return pthread_create(th, attr, fn, arg);
+}
+extern "C" int idroid_guest_write(void* dst, const void* src, size_t n) {
+  memcpy(dst, src, n);
+  return 0;
 }
 }
 
@@ -546,7 +553,7 @@ void detached_undo_waiter() {
     alarm(5);
     shm::init(); p::init_first(100); ipc::init(100); sem::init();
     auto set = sem::get(0, 1, 0600);
-    int16_t lock[][3] = {{0, 1, 0}, {0, -1, 010000 /*SEM_UNDO*/}};
+    int16_t lock[][3] = {{0, 1, 0}, {0, -1, 010000 }};
     check(!set.err && !sem::operate(set.v0, reinterpret_cast<uint64_t>(lock), 2).err,
           "hold lock with undo before detached cleanup");
     Child survivor = reserve_child(false);
@@ -561,7 +568,7 @@ void detached_undo_waiter() {
       byte(gate[0], false);
       sem::release(100);
       byte(gate[0], false);
-      int16_t take[3] = {0, -1, 04000 /*IPC_NOWAIT*/};
+      int16_t take[3] = {0, -1, 04000 };
       _exit(sem::operate(set.v0, reinterpret_cast<uint64_t>(take), 1).err ? 1 : 0);
     }
     idroid::ThreadHost th{};
@@ -779,7 +786,7 @@ void initial_killed_watcher() {
     namespace sem = idroid::sysv_sem;
     sem::init();
     auto set = sem::get(0, 1, 0600);
-    int16_t ops[][3] = {{0, 1, 0}, {0, -1, 010000 /*SEM_UNDO*/}};
+    int16_t ops[][3] = {{0, 1, 0}, {0, -1, 010000 }};
     check(!set.err && !sem::operate(set.v0, reinterpret_cast<uint64_t>(ops), 2).err,
           "initial process holds a semaphore with SEM_UNDO");
     Child survivor = reserve_child(false);
@@ -822,7 +829,7 @@ void initial_killed_watcher() {
       byte(grand.go, true); close(grand.go);
       host_ended(grand);
       p::poll_children();
-      int16_t take[3] = {0, -1, 04000 /*IPC_NOWAIT*/};
+      int16_t take[3] = {0, -1, 04000 };
       check(!sem::operate(set.v0, reinterpret_cast<uint64_t>(take), 1).err,
             "survivor sees the killed initial process's undo adjustment");
       bool gone;

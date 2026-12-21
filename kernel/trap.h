@@ -49,6 +49,8 @@ uint64_t mach(Ctx& c, int num, const uint64_t* a);
 void reset_sync_after_fork();
 bool synthetic_device(const char* host_path);
 bool is_anonymous_pipe(int fd);
+int guest_pipe2(int* fds, int flags);
+void close_exec_pipes();
 
 
 uint32_t net_ipv4_source();
@@ -75,6 +77,8 @@ void necp_reset(NecpReset how);
 
 
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap);
+
+int entitlement_strings(const char* guest_path, const char* key, char* out, size_t cap);
 void codesign_before_fork();
 void codesign_after_fork(bool child);
 
@@ -96,6 +100,8 @@ int replace_guest_slot(int from, int to, int flags);
 
 
 void init_ino_cache();
+
+bool set_casefold_volume(const char* guest);
 
 void init_boot_session_uuid();
 void record_inode_path(int32_t fsid, uint64_t ino, const char* guest_path, bool listed = false);

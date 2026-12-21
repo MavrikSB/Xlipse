@@ -3,10 +3,27 @@
 set -e
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
-BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
 JAR="$SDK/platforms/android-37.0/android.jar"
 [ -f "$JAR" ] || JAR="$SDK/platforms/android-37/android.jar"
 [ -f "$JAR" ] || { echo "Install Android SDK Platform 37" >&2; exit 1; }
+BT_VERSION=
+if [ -d "$SDK/build-tools" ]; then
+  BT_VERSION="$(ls "$SDK/build-tools" | sort -V | tail -1)"
+fi
+[ -n "$BT_VERSION" ] || { echo "build-apk.sh: install Android SDK Build-Tools under $SDK/build-tools" >&2; exit 1; }
+BT="$SDK/build-tools/$BT_VERSION"
+
+tool() {
+  for cand in "$BT/$1" "$BT/$1.bat" "$BT/$1.exe"; do
+    if [ -f "$cand" ]; then printf '%s\n' "$cand"; return 0; fi
+  done
+  echo "build-apk.sh: missing $1 in $BT; install or repair Android SDK Build-Tools" >&2
+  return 1
+}
+AAPT2="$(tool aapt2)"
+D8="$(tool d8)"
+ZIPALIGN="$(tool zipalign)"
+APKSIGNER="$(tool apksigner)"
 O=build/apk
 if [ -z "$VERSION_NAME" ]; then
   VERSION_NAME="$(git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null | sed 's/^v//')"
@@ -16,31 +33,36 @@ if [ -z "$VERSION_CODE" ]; then
   VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null)"
   [ -n "$VERSION_CODE" ] || { VERSION_CODE=1; echo "build-apk.sh: no git history: version code 1"; }
 fi
-tool() {
-  for cand in "$1" "$1.bat" "$1.exe"; do
-    if [ -f "$cand" ]; then printf '%s\n' "$cand"; return 0; fi
-  done
-  echo "build-apk.sh: no $1" >&2
-  return 1
-}
-D8="$(tool "$BT/d8")"
-APKSIGNER="$(tool "$BT/apksigner")"
+
 command -v zip >/dev/null || { echo "build-apk.sh: no zip: it packs the APK (install zip, or zip.exe on Windows)"; exit 1; }
 rm -rf "$O" && mkdir -p "$O/classes" "$O/hidden-classes" "$O/dex" "$O/gen"
-"$BT/aapt2" compile --dir app/res -o "$O/res.zip"
-"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+"$AAPT2" compile --dir app/res -o "$O/res.zip"
+"$AAPT2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
 if [ -d app/hidden-api ]; then
   javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/hidden-classes" $(find app/hidden-api -name '*.java')
 fi
-RUNTIME_JARS="$(ls app/libs/runtime/*.jar 2>/dev/null || true)"
 JAVAC_CP="$JAR:$O/hidden-classes"
-for rj in $RUNTIME_JARS; do JAVAC_CP="$JAVAC_CP:$rj"; done
+
+
+for rj in app/libs/runtime/*.jar; do
+  [ -f "$rj" ] || continue
+  JAVAC_CP="$JAVAC_CP:$rj"
+done
 javac --release 8 -Xlint:-options -cp "$JAVAC_CP" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
 find "$O/classes" -name '*.class' > "$O/dex-args.txt"
-for rj in $RUNTIME_JARS; do printf '%s\n' "$rj" >> "$O/dex-args.txt"; done
+for rj in app/libs/runtime/*.jar; do
+  [ -f "$rj" ] || continue
+  printf '%s\n' "$rj" >> "$O/dex-args.txt"
+done
 "$D8" --lib "$JAR" --min-api 26 --output "$O/dex" "@$O/dex-args.txt"
-if [ -x "$BT/dexdump" ] && "$BT/dexdump" "$O/dex/classes.dex" | grep -qE "Class descriptor.*Landroid/(net/wifi/IWifiManager|bluetooth/IBluetoothManager|app/IActivityManager)"; then
+
+
+DEXDUMP=
+for cand in "$BT/dexdump" "$BT/dexdump.exe"; do
+  if [ -f "$cand" ]; then DEXDUMP="$cand"; break; fi
+done
+if [ -n "$DEXDUMP" ] && "$DEXDUMP" "$O/dex/classes.dex" | grep -qE "Class descriptor.*Landroid/(net/wifi/IWifiManager|bluetooth/IBluetoothManager|app/IActivityManager)"; then
   echo "build-apk.sh: compile-only hidden-api stub leaked into classes.dex" >&2
   exit 1
 fi
@@ -145,10 +167,15 @@ if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
 else
   echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"
 fi
-if [ -f build/guest-gamepad/GamepadOutput.plugin/GamepadOutput ]; then
+if [ -f build/guest-gamepad/GamepadOutput.plugin/GamepadOutput ] &&
+   [ -f build/guest-gamepad/GamepadOutput.plugin/Info.plist ]; then
   mkdir -p "$O/assets/gamepad"
   cp -R build/guest-gamepad/GamepadOutput.plugin "$O/assets/gamepad/"
   (cd "$O" && zip -q -r base.apk assets/gamepad)
+
+else
+
+  echo "build-apk.sh: no complete gamepad plug-in; run scripts/build-gamepad.sh for controller feedback"
 fi
 if [ -f build/guest-audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio ]; then
   mkdir -p "$O/assets/audio-mac"
@@ -187,7 +214,8 @@ if [ -d build/guest-installer/share ]; then
 fi
 mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 (cd "$O" && zip -q base.apk assets/LICENSE)
-"$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk"
+"$ZIPALIGN" -f 4 "$O/base.apk" "$O/aligned.apk"
+
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
   -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1

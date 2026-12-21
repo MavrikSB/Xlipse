@@ -201,9 +201,16 @@ final class PanelLink {
 
 
     void resyncOrientation() {
-        MotionSensors ms;
-        synchronized (this) { ms = sensors; }
-        if (ms != null) ms.resyncOrientation();
+        resyncOrientation(null);
+    }
+
+    void resyncOrientation(Runnable afterDispatch) {
+        MotionSensors ms = sensors;
+        if (ms != null) {
+            ms.resyncOrientation(afterDispatch);
+        } else if (afterDispatch != null) {
+            afterDispatch.run();
+        }
     }
 
     synchronized void pointer(long nanos, int buttons, int flags, float x, float y) {

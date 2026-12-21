@@ -162,8 +162,8 @@ def payload(archive):
 
 
 def extract(archive, members, root, out):
-    # Start in a fresh directory. Install leaf links last, so even a
-    # case-insensitive host never follows one while creating regular files.
+
+
     if not os.path.isdir(out):
         try:
             os.stat(out)
@@ -172,7 +172,10 @@ def extract(archive, members, root, out):
         except OSError as error:
             fail("cannot read the output directory: " + (error.strerror or str(error)))
         fail("output path is not a directory: " + out)
-    os.mkdir(os.path.join(out, "Payload"))
+    staged = os.path.join(out, "Payload")
+    if os.path.lexists(staged):
+        fail("output directory already holds Payload: " + out)
+    os.mkdir(staged)
     links = []
     for name, info in members.items():
         dest = os.path.join(out, name)

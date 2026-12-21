@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
@@ -129,7 +130,7 @@ final class IosFileTree {
         return dir;
     }
 
-
+    
     static File localStorage(File mobileDir) {
         if (mobileDir == null) return null;
         String key = mobileDir.getPath();
@@ -192,7 +193,7 @@ final class IosFileTree {
 
     private static String canonicalPrefix(File dir) {
         try {
-            String p = dir.getCanonicalPath();
+            String p = RealPath.canonical(dir);
             return p.endsWith(File.separator) ? p : p + File.separator;
         } catch (IOException e) {
             return null;
@@ -203,7 +204,7 @@ final class IosFileTree {
         String mobilePrefix = canonicalPrefix(mobileDir);
         if (mobilePrefix == null) return null;
         try {
-            String groupsCanon = appGroups.getCanonicalPath();
+            String groupsCanon = RealPath.canonical(appGroups);
             if (!groupsCanon.startsWith(mobilePrefix)) return null;
             return groupsCanon.endsWith(File.separator) ? groupsCanon : groupsCanon + File.separator;
         } catch (IOException e) {
@@ -213,7 +214,7 @@ final class IosFileTree {
 
     private static boolean staysInside(String basePrefix, File target) {
         try {
-            return target.getCanonicalPath().startsWith(basePrefix);
+            return RealPath.canonical(target).startsWith(basePrefix);
         } catch (IOException e) {
             return false;
         }
@@ -268,8 +269,18 @@ final class IosFileTree {
         return null;
     }
 
-
+    
     static File inside(File base, String rel, String id) throws FileNotFoundException {
+        return inside(base, rel, id, false);
+    }
+
+    
+    static File forDeletion(File base, String rel, String id) throws FileNotFoundException {
+        return inside(base, rel, id, true);
+    }
+
+    private static File inside(File base, String rel, String id, boolean forDeletion)
+            throws FileNotFoundException {
 
 
         if (!rel.isEmpty()) {
@@ -279,8 +290,17 @@ final class IosFileTree {
         }
         File f = rel.isEmpty() ? base : new File(base, rel);
         try {
-            String b = base.getCanonicalPath();
-            String p = f.getCanonicalPath();
+            String b = RealPath.canonical(base);
+            String p;
+            try {
+                p = RealPath.canonical(f);
+            } catch (NoSuchFileException e) {
+                if (!forDeletion || rel.isEmpty() || !Files.isSymbolicLink(f.toPath())) throw e;
+
+                String parent = f.getParentFile().toPath().toRealPath().toString();
+                f = new File(parent, f.getName());
+                p = f.getPath();
+            }
             String prefix = b.endsWith(File.separator) ? b : b + File.separator;
             if (!p.equals(b) && !p.startsWith(prefix))
                 throw new FileNotFoundException(id + " leaves its root");
@@ -290,7 +310,7 @@ final class IosFileTree {
         return f;
     }
 
-
+    
 
 
 
@@ -299,8 +319,8 @@ final class IosFileTree {
         String baseCanon;
         String dirCanon;
         try {
-            baseCanon = base.getCanonicalPath();
-            dirCanon = dir.getCanonicalPath();
+            baseCanon = RealPath.canonical(base);
+            dirCanon = RealPath.canonical(dir);
         } catch (IOException e) {
             throw new FileNotFoundException(parentId + ": " + e.getMessage());
         }
@@ -313,7 +333,7 @@ final class IosFileTree {
         for (File f : children) {
             if (isHiddenBookkeeping(f.getName(), atRoot)) continue;
             try {
-                String p = f.getCanonicalPath();
+                String p = RealPath.canonical(f);
                 if (!p.equals(baseCanon) && !p.startsWith(basePrefix)) continue;
             } catch (IOException e) {
                 continue;
@@ -323,22 +343,12 @@ final class IosFileTree {
         return visible;
     }
 
-
+    
     static boolean delete(File f) {
-        if (f.isDirectory() && !isLink(f)) {
+        if (Files.isDirectory(f.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             File[] all = f.listFiles();
             if (all != null) for (File c : all) delete(c);
         }
         return f.delete();
-    }
-
-    static boolean isLink(File f) {
-        try {
-            File p = f.getParentFile();
-            File here = p == null ? f : new File(p.getCanonicalFile(), f.getName());
-            return !here.getCanonicalPath().equals(here.getAbsolutePath());
-        } catch (IOException e) {
-            return true;
-        }
     }
 }

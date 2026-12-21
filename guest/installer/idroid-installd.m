@@ -121,6 +121,7 @@ static dispatch_queue_t orientationLockQueue(void) {
 
 static BOOL gSpringBoardReady = NO;
 static int gLastOrientationLock = -1;
+static BOOL gBootOrientationPending;
 
 
 
@@ -838,8 +839,15 @@ static void runAction(char command) {
   if (command == 'R' || command == 'r') {
     const char *what = command == 'R' ? "lock" : "unlock";
     dispatch_async(orientationLockQueue(), ^{
+      BOOL boot = gBootOrientationPending;
+      gBootOrientationPending = NO;
 
       int locked = runOrientationHelper(what);
+
+
+
+
+      if (boot && command == 'R' && locked == 0) locked = runOrientationHelper(what);
       if (locked >= 0) reportOrientationLock(locked == 1);
     });
     return;
@@ -1704,6 +1712,8 @@ int main(int argc, char **argv) {
     size_t size = sizeof enabled;
     packagesEnabled = sysctlbyname("kern.idroid.packages", &enabled, &size, NULL, 0) == 0 &&
                       size == sizeof enabled && enabled == 1;
+
+    gBootOrientationPending = access(kHomeReady, F_OK) != 0 && errno == ENOENT;
     watchControls();
     watchOrientationLock();
     watchHome();

@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 
@@ -13,6 +13,9 @@ struct stat;
 namespace idroid::path {
 
 inline constexpr size_t kMax = 4096;
+
+
+inline bool g_direct_lookup = false;
 
 
 inline char* append_u64(char* dst, char* end, uint64_t v) {
@@ -120,6 +123,10 @@ const char* process_cwd();
 
 
 int chdir(const char* guest, bool thread = false);
+int chdir_fd(int fd, bool thread = false);
+
+
+int fd_guest_path(int fd, char* out, char* sealed_host = nullptr);
 
 void thread_cwd_clear();
 

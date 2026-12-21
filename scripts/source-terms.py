@@ -35,9 +35,12 @@ def terms(text):
         lines.append(MARKER.sub('', re.sub(r'\s*\*+/\s*$', '', line)).rstrip())
         if in_block and '*/' in line:
             break
+
+
     rest, notice = [], False
     for line in lines:
-        notice = bool(HOLDER.match(line)) or (notice and bool(line.strip()))
+        notice = bool(HOLDER.match(line)) or (
+            notice and bool(line.strip()) and not TERMS.search(line))
         if not notice:
             rest.append(line)
     rest = '\n'.join(rest)

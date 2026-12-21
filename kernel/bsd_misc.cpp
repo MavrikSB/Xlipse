@@ -418,6 +418,17 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
     case B_pid_shutdown_sockets:
       *out = Sys::ok(0);
       return true;
+    case B_audit: {
+
+
+
+
+
+      if (proc::cred().euid != 0) { *out = Sys::fail(d::EPERM_); return true; }
+      if (a[1] > 32767 ) { *out = Sys::fail(d::EINVAL_); return true; }
+      *out = Sys::ok(0);
+      return true;
+    }
     case B_auditon: {
 
       const int32_t cmd = static_cast<int32_t>(a[0]);

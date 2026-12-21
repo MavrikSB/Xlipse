@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -19,7 +19,7 @@ final class DisplayLink {
 
     private static volatile PanelView owner;
 
-
+    
     static final boolean LOADED = load();
 
     private static boolean load() {
@@ -31,12 +31,12 @@ final class DisplayLink {
         }
     }
 
-
+    
     static synchronized void surface(PanelView view, Surface surface) {
         surface(view, view, surface);
     }
 
-
+    
 
 
 
@@ -51,29 +51,29 @@ final class DisplayLink {
         setSurface(surface, parent != null && parent.isValid() ? parent : null);
     }
 
-
+    
     static synchronized void panel(PanelView view, int left, int top, int width, int height,
                                    int quarterTurns, boolean on) {
         if (view == owner) setPanel(left, top, width, height, quarterTurns, on);
     }
 
-
+    
     static synchronized void alpha(PanelView view, float alpha) {
         if (view == owner) setAlpha(alpha);
     }
 
-
+    
     static synchronized void cursorImage(PanelView view, int width, int height, byte[] rgba) {
         if (LOADED && view == owner) setCursorImage(width, height, rgba);
     }
 
-
+    
     static synchronized void cursorPos(
             PanelView view, int x, int y, int w, int h, int panelW, int panelH, boolean visible) {
         if (LOADED && view == owner) setCursorPos(x, y, w, h, panelW, panelH, visible);
     }
 
-
+    
 
 
 
@@ -81,12 +81,12 @@ final class DisplayLink {
         return LOADED && listeningNative(path);
     }
 
-
+    
     static long frames() {
         return LOADED ? frameCount() : 0;
     }
 
-
+    
 
 
 
@@ -95,17 +95,17 @@ final class DisplayLink {
         return LOADED ? frameSizeNative() : 0;
     }
 
-
+    
     static synchronized boolean onScreen(PanelView view) {
         return LOADED && view == owner && onScreenNative();
     }
 
-
+    
     static void displayRefreshRate(int displayId, float modeHz, float liveHz, boolean capped) {
         if (LOADED && (modeHz > 0f || liveHz > 0f)) setDisplayRefreshRate(displayId, modeHz, liveHz, capped);
     }
 
-
+    
 
 
 
@@ -114,18 +114,26 @@ final class DisplayLink {
         if (view != null) view.post(view::layoutByFrameSize);
     }
 
-
+    
     private static void onLayerShown() {
         PanelView view = owner;
         if (view != null) view.post(view::onLayerShown);
     }
 
-
+    
     static synchronized void frameRate(PanelView view, float hz) {
         if (view == owner) setFrameRate(hz);
     }
 
+    static synchronized void press(PanelView view, int guestHz) {
+        if (view != owner || Build.VERSION.SDK_INT < 31) return;
+        Display d = view.getDisplay();
+        onPress(ScrollPacing.retouchPeriodNanos(guestHz, d == null ? 0 : d.getRefreshRate()));
+    }
 
+    private static native void onPress(long periodNanos);
+
+    
     static synchronized void drag(PanelView view, int guestHz) {
         if (view != owner || Build.VERSION.SDK_INT < 31) return;
         Display d = view.getDisplay();
@@ -133,7 +141,7 @@ final class DisplayLink {
         setPacing(ScrollPacing.dragWaitNanos(guestHz, hz), ScrollPacing.STOPPED_MS * 1_000_000L, true);
     }
 
-
+    
     static synchronized void fling(PanelView view, boolean start) {
         if (view != owner || Build.VERSION.SDK_INT < 31) return;
         Display d = start ? view.getDisplay() : null;

@@ -119,6 +119,11 @@ struct LocalMap {
 
 RegionNotes g_regions;
 
+
+
+
+RegionNotes g_fresh;
+
 constexpr int kLocalMaps = 512;
 LocalMap g_local[kLocalMaps];
 int g_local_used = 0;
@@ -249,6 +254,7 @@ bool insert_slot_locked(const LocalMap& m) {
 
 void remove_overlap_locked(uint64_t lo, uint64_t hi) {
   g_regions.forget(lo, hi);
+  g_fresh.forget(lo, hi);
   if (hi <= lo || g_local_used == 0) return;
   for (int i = g_local_used - 1; i >= 0; --i) {
     if (i >= g_local_used) continue;
@@ -793,10 +799,10 @@ int new_backing(uint64_t len, int* index, bool immutable, Ledger ledger = Ledger
 }
 
 int snapshot_entry(int file_id, uint64_t offset, uint64_t len) {
-  int src = fd_for(file_id, /*rdonly=*/true);
+  int src = fd_for(file_id, true);
   if (src < 0) return -1;
   int idx = -1;
-  int dst = new_backing(len, &idx, /*immutable=*/true);
+  int dst = new_backing(len, &idx, true);
   if (dst >= 0) {
     off_t pos = static_cast<off_t>(offset);
     while (len) {
@@ -1799,12 +1805,17 @@ bool prepare_write(uint64_t addr, uint64_t len) {
 }
 
 void note_region(uint64_t addr, uint64_t len) { g_regions.add(addr, addr + vm::round_up(len)); }
-void forget_region(uint64_t addr, uint64_t len) { g_regions.forget(addr, addr + len); }
+void forget_region(uint64_t addr, uint64_t len) {
+  g_regions.forget(addr, addr + len);
+  g_fresh.forget(addr, addr + len);
+}
+void note_fresh(uint64_t addr, uint64_t len) { g_fresh.add(addr, addr + vm::round_up(len)); }
 
 void on_unmap(uint64_t addr, uint64_t len) {
   if (!len) return;
   bump_maps_gen(addr, addr + len);
   g_regions.forget(addr, addr + len);
+  g_fresh.forget(addr, addr + len);
   isa_compat::forget(addr, len);
   uint64_t u0 = addr, u1 = addr + len;
   if (g && u0 < kRemoteHi && u1 > kRemoteLo) {
@@ -1879,6 +1890,7 @@ void on_protect(uint64_t addr, uint64_t len, int new_prot) {
   if (!len) return;
   bump_maps_gen();
   g_regions.forget(addr, addr + len);
+  g_fresh.forget(addr, addr + len);
 
 
   if (new_prot != (PROT_READ | PROT_EXEC)) isa_compat::forget(addr, len);
@@ -1932,6 +1944,7 @@ void reset_local() {
 
   isa_compat::forget_all();
   g_regions.reset(false);
+  g_fresh.reset(false);
   g_copy_busy.clear(std::memory_order_relaxed);
   new (&g_local_lock) Lock();
 
@@ -1949,6 +1962,7 @@ void reset_local() {
 void reset_lock_after_fork() {
   isa_compat::reset_after_fork();
   g_regions.reset(true);
+  g_fresh.reset(true);
   g_copy_busy.clear(std::memory_order_relaxed);
   new (&g_local_lock) Lock();
   new (&g_completed_lock) Lock();
@@ -2191,8 +2205,27 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
 
 
 
-
+    bool fresh = false;
     if (!want_copy) {
+      uint64_t flo = 0, fhi = 0;
+      if (g_fresh.find(addr, &flo, &fhi) && addr + len <= fhi) {
+        fresh = true;
+        if (g_local_count.load(std::memory_order_relaxed)) {
+          LocalGuard lg;
+          for (int i = 0; i < g_local_used && fresh; ++i)
+            if (g_local[i].lo < addr + len && g_local[i].hi > addr) fresh = false;
+        }
+      }
+      if (fresh) {
+        prepare_write(addr, len);
+        slices.push_back({addr, addr + len, PROT_READ | PROT_WRITE});
+      }
+    }
+
+
+
+
+    if (!want_copy && !fresh) {
       prepare_write(addr, len);
       uint64_t cursor = addr;
       const uint64_t end = addr + len;
@@ -2566,7 +2599,7 @@ namespace {
 bool make_exportable(uint64_t addr, uint64_t len, int prot) {
   for (int attempt = 0; ; ++attempt) {
     int idx = 0;
-    int fd = new_backing(len, &idx, /*immutable=*/false, Ledger::kNone, /*reserved=*/true);
+    int fd = new_backing(len, &idx, false, Ledger::kNone, true);
     bool ok = fd >= 0 && vm::make_shareable(addr, len, prot, fd);
     int err = errno;
     if (fd >= 0) close(fd);
@@ -2821,7 +2854,7 @@ int map_entry_remote(int target_task, uint64_t index, uint64_t* addr_io, uint64_
       port_gone(static_cast<uint64_t>(file_id));
       return 4;
     }
-    int kr = probe_exec(pfd, eff_prot, /*use_private=*/false);
+    int kr = probe_exec(pfd, eff_prot, false);
     close(pfd);
     if (kr) {
       port_gone(static_cast<uint64_t>(file_id));

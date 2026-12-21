@@ -1,14 +1,19 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 
 
 #pragma once
 
+#include <sys/xattr.h>
+
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <new>
 
 #include "codesign_parse.h"
 
@@ -364,6 +369,15 @@ inline bool is_protected_keychain_path(const char* canonical_guest_path) {
 
 
 
+
+inline bool sandbox_profile_class(const char* storage_class, size_t len) {
+  constexpr char kProfiles[] = "sandbox_profile";
+  constexpr size_t kLen = sizeof kProfiles - 1;
+  return storage_class && len >= kLen && !memcmp(storage_class + len - kLen, kProfiles, kLen);
+}
+
+
+
 inline bool is_potentially_protected_path(const char* p) {
   if (!p || p[0] != '/') return false;
   if (p[1] == '/' || strstr(p, "/..") != nullptr) return true;
@@ -435,6 +449,19 @@ class ExtensionTable {
     return -1;
   }
 
+
+  bool grant(int64_t handle, Access access, const char* canonical_path) {
+    char norm[kMaxPathLen] = {};
+    if (handle <= 0 || !normalize_guest_path(canonical_path, norm, sizeof norm)) return false;
+    for (Entry& e : entries_) {
+      if (!e.active || e.handle != handle) continue;
+      e.access = access;
+      snprintf(e.path, sizeof e.path, "%s", norm);
+      return true;
+    }
+    return false;
+  }
+
   bool release(int64_t handle) {
     if (handle <= 0) return false;
     for (int i = 0; i < kMaxExtensions; ++i) {
@@ -474,11 +501,21 @@ class ExtensionTable {
   size_t count_ = 0;
 };
 
+
+
+
+inline bool exception_grants_allow(const ExtensionTable* grants, const char* canonical_path, bool need_write) {
+  return grants && !is_protected_keychain_path(canonical_path) && grants->allows(canonical_path, need_write);
+}
+
 struct PolicyContext {
   uint32_t euid = 0;
   bool bypass_entitlement = false;
   const char* self_container = nullptr;
   const ExtensionTable* extensions = nullptr;
+
+
+  const ExtensionTable* grants = nullptr;
 };
 
 
@@ -508,7 +545,7 @@ inline bool should_deny_path(const PolicyContext& ctx, const char* guest_path, b
   char norm[kMaxSubjectLen];
   if (!target_requires_extension(ctx.self_container, guest_path, norm, sizeof norm)) return false;
   if (ctx.extensions && ctx.extensions->allows(norm, need_write)) return false;
-  return true;
+  return !exception_grants_allow(ctx.grants, norm, need_write);
 }
 
 
@@ -541,6 +578,34 @@ enum class CheckResult {
   kNoSuchProcess,
 };
 
+
+
+inline bool profile_vault(const char* host_path, int fd) {
+
+
+  constexpr char kAttr[] = "user.com.apple.rootless";
+  auto get = [&](void* buf, size_t cap) {
+    return host_path ? getxattr(host_path, kAttr, buf, cap) : fgetxattr(fd, kAttr, buf, cap);
+  };
+  char small[64];
+  ssize_t n = get(small, sizeof small);
+  if (n >= 0 || errno != ERANGE) return n > 0 && sandbox_profile_class(small, static_cast<size_t>(n));
+  for (int tries = 0; tries < 3; ++tries) {
+    const ssize_t size = get(nullptr, 0);
+    if (size <= 0) return false;
+    std::unique_ptr<char[]> big(new (std::nothrow) char[static_cast<size_t>(size)]);
+    if (!big) return false;
+    n = get(big.get(), static_cast<size_t>(size));
+    if (n >= 0) return n > 0 && sandbox_profile_class(big.get(), static_cast<size_t>(n));
+    if (errno != ERANGE) return false;
+  }
+  return false;
+}
+
+
+
+
+bool profile_vault_denied(const char* host_path, int fd);
 bool host_path_denied(const char* host_path, bool need_write);
 bool guest_path_denied(const char* guest_path, bool need_write);
 CheckResult check_path_for_pid(int32_t target_pid, const char* guest_path, bool need_write);
@@ -551,6 +616,9 @@ int issue_extension(const char* ext_class, uint32_t type, const char* subject, u
                     int32_t target_pid, char* out_tok, size_t out_cap);
 int consume_extension(const char* tok, size_t tok_len, int64_t* handle_out,
                       char* container_out = nullptr, size_t container_cap = 0);
+
+
+void assign_container(int64_t handle, const char* path);
 int release_extension(int64_t handle);
 
 }

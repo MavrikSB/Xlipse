@@ -21,42 +21,42 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Hardware rendering (gpu/README.md): the GPU's host, a process of this app beside iOS's.
- * The package carries it as three native libraries, the one place an app may execute a
- * file from: libgpuhost.so (gpu-host), libreims_vgpu.so (the library it holds the device
- * of) and libreims_vgpu_compile.so (the library's shader compile helper). iOS's side, the
- * Metal bundle, is among the package's assets and goes into the root at every boot, so
- * the two ends are always of one build.
- */
+
+
+
+
+
+
+
+
 final class Gpu {
     private static final String TAG = "iDroid";
-    /** The host's socket, in the abstract namespace: this app's processes alone may connect. */
+    
     private static final String SOCKET = "@dev.idroid.panel.gpu";
-    /** The Metal bundle: the phone's, the watch's, and macOS's (Contents/MacOS layout). */
+    
     private static final String BUNDLE = "assets/gpu/reims-graphics.bundle/";
     private static final String WATCH_BUNDLE = "assets/gpu-watch/reims-graphics.bundle/";
     private static final String MAC_BUNDLE = "assets/gpu-mac/reims-graphics.bundle/";
-    /** The GPU's host, as the package carries it. */
+    
     static final String HOST = "libgpuhost.so";
     static final String[] PROGRAMS = {HOST, "libreims_vgpu_compile.so", "libidroidrelay.so"};
 
     private Gpu() { }
 
-    // The host and its Vulkan library need pthread_cond_clockwait and memfd_create.
+
     static boolean supportsHost() {
         return Build.VERSION.SDK_INT >= 30;
     }
 
-    /**
-     * Mesa's Turnip (Adreno) and PanVK (ARM Mali Bifrost/Valhall over mali_kbase) and what loads
-     * them (libidroid_vulkan.so + libadrenotools via gpu-host --driver), where the device's own
-     * driver is below metal2vulkan's floor.
-     */
+    
+
+
+
+
     static final String TURNIP = "libvulkan_freedreno.so";
     static final String PANVK = "libvulkan_panfrost.so";
     private static final String SHIM = "libidroid_vulkan.so";
-    /** Beside the root: the driver the last host that took a device had ("system", "turnip", "panvk"). */
+    
     static final String DRIVER = "gpu-driver";
 
     enum Driver {
@@ -97,14 +97,14 @@ final class Gpu {
         return "SM6475".equalsIgnoreCase(soc);
     }
 
-    /**
-     * Whether RenderBox GPU rendering (RB_DISABLE_GPU=0) is enabled by default for a boot attempt:
-     * requires the full Vulkan runtime floor (not small-floor or the 1.3 adapter) on the device's
-     * system driver with full compositor acceleration ({@link Probe#YES}). Bundled Mesa fallbacks
-     * (Turnip, PanVK) and reduced-floor or apps-only modes keep RB_DISABLE_GPU=1 (Turnip SAFE on
-     * Adreno 830 produces rendering corruption and excessive render-pass restarts). Overridable via
-     * files/ikernel.args.
-     */
+    
+
+
+
+
+
+
+
     static boolean supportsRenderBoxGpu(Attempt a) {
         return a != null && !a.small && !a.adapt
                 && a.driver == Driver.SYSTEM
@@ -137,7 +137,7 @@ final class Gpu {
         }
     }
 
-    /** One boot or probe uses the same policy for its identity, order and commands. */
+    
     static final class DriverPolicy {
         final Device device;
         final DriverMode driver;
@@ -160,7 +160,7 @@ final class Gpu {
         }
     }
 
-    /** The user's choice to have iOS drawn on the CPU where the GPU cannot draw for it. */
+    
     private static final String CPU_PREF = "cpu_rendering";
 
     static boolean cpuChosen(Context c) {
@@ -171,34 +171,34 @@ final class Gpu {
         c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(CPU_PREF, on).apply();
     }
 
-    /**
-     * Drawn on the CPU iOS is slow, and where that was what a device got without asking, it
-     * read as a bug of iDroid's. So a device whose GPU cannot draw for iOS is not supported:
-     * the guide stops at its GPU step and a boot does not start (Kernel.boot), unless the
-     * user chose CPU rendering there, told what to expect (SetupActivity.chooseCpu; Settings
-     * turns it off again). For development an empty file no-gpu beside the root leaves the
-     * GPU out on purpose.
-     */
+    
+
+
+
+
+
+
+
     static boolean cpuAllowed(Context c, File home) {
         return cpuChosen(c) || new File(home, "no-gpu").exists();
     }
 
-    /**
-     * Starts the host and returns ikernel's options for a boot that draws with it; none
-     * where there is no host to start. See attempts() for driver and compositor selection.
-     * `lighter`: the iPhone's picture where the CPU draws it (Probe.cpuRendering), the one a
-     * host for the wallpapers alone is told of.
-     */
+    
+
+
+
+
+
     static List<String> start(Context c, File home, PhoneDisplay display, PhoneDisplay lighter, boolean enableCamera) {
         return start(c, home, display, lighter, enableCamera, null);
     }
 
-    /**
-     * Same as {@link #start(Context, File, PhoneDisplay, PhoneDisplay, boolean)}, running {@code beforeOptions}
-     * (if non-null) before selecting the panel mode when it comes from the guest identity file
-     * (iPad), and otherwise after gpu-host is listening and before inspecting root state
-     * (wallpaper cache and camera provider) so guest preparation can overlap Vulkan startup.
-     */
+    
+
+
+
+
+
     static List<String> start(Context c, File home, PhoneDisplay display, PhoneDisplay lighter,
             boolean enableCamera, Runnable beforeOptions) {
         if (!supportsHost()) return Collections.emptyList();
@@ -218,7 +218,7 @@ final class Gpu {
                 if (!hasMacBundle) return Collections.emptyList();
             }
             invalidateStaleCache(c, dir, host, bundleDst);
-            // Inspect the previous boot's log before clearing it (preferTurnip).
+
             List<Attempt> order = attempts(c, home, policy);
             log.delete();
             boolean prepDone = false;
@@ -228,11 +228,11 @@ final class Gpu {
             }
             boolean timedOut = false;
             for (Attempt a : order) {
-                // The frames go to this app's window through the relay the package carries for a
-                // host of another user (the development boot's), unless the host connects directly.
-                // For debugging, a file gpu-host.args beside the root, one argument a line: the
-                // host's options (-v, --trace: a line for each command buffer), after
-                // the driver's, so that they can change them. Production boots omit -v.
+
+
+
+
+
                 List<String> cmd = a.command(libs, host, policy.turnip);
                 cmd.addAll(hostFlags(home));
                 if (device.ios() && fastPathsThisBoot(c)) {
@@ -245,9 +245,9 @@ final class Gpu {
                     }
                 }
                 PhoneDisplay drawn = a.probe.cpuRendering() ? lighter : display;
-                // The pictures are the guest's panel (--mode): the app lays the panel out by
-                // them, and the identity says what the guest was told to draw. A watch's stay the
-                // iPhone's, as its case is sized from the watch's own (PanelView, WatchCase).
+
+
+
                 if (device == Device.MAC) {
                     int[] geom = Device.macPanelGeometry(c);
                     Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);
@@ -262,11 +262,11 @@ final class Gpu {
                 cmd.add(SOCKET);
                 long from = log.length();
                 Process p = launch(cmd, dir, log, a.small);
-                // It listens once it has its device: a moment where there is one.
+
                 if (listens(p, log, from, SOCKET)) {
                     Probe probe = a.effectiveProbe(policy.device, policy.appsOnly, log, from);
                     Log.i(TAG, "the GPU's host is up (" + a.name() + ", " + probe + ")");
-                    remember(c, home, a, !timedOut);
+                    remember(c, home, a, policy.driver, !timedOut);
                     if (beforeOptions != null && !prepDone) {
                         beforeOptions.run();
                         prepDone = true;
@@ -290,7 +290,7 @@ final class Gpu {
                 if (p.isAlive()) timedOut = true;
                 boolean ended = end(p);
                 Log.w(TAG, "the GPU's host did not start with " + a.name());
-                // One that has not ended may still hold the socket: no other is tried.
+
                 if (!ended) break;
             }
             Log.w(TAG, "no GPU's host (files/gpu-host.log): drawing on the CPU");
@@ -311,8 +311,8 @@ final class Gpu {
     static List<String> serviceOptions(File home, boolean restricted, boolean enableCamera) {
         List<String> options = new ArrayList<>();
         Collections.addAll(options, "--gpu", SOCKET);
-        // An earlier boot may have installed the ISP. Leave its files intact.
-        // IOKit omits the camera if cameracaptured cannot use the GPU.
+
+
         boolean capture = enableCamera && hasCameraProvider(home);
         if (restricted) {
             Collections.addAll(options, "--gpu-only", "MercuryPosterExtension", "--gpu-only", "CollectionsPoster");
@@ -323,15 +323,15 @@ final class Gpu {
         return options;
     }
 
-    /**
-     * EXPERIMENTAL: works through an experimental driver (e.g. PanVK on Mali).
-     * APPS: for the apps alone, the window server compositing on the CPU.
-     * SERVICES: built-in wallpapers (and camera on iPhone) use the GPU, the rest draws on the CPU.
-     */
+    
+
+
+
+
     enum Probe {
         YES, EXPERIMENTAL, APPS, SERVICES, NO_HOST, REFUSED, FAILED;
 
-        // Accelerating these services does not change scrolling or app rendering.
+
         boolean cpuRendering() {
             return this == SERVICES || this == NO_HOST || this == REFUSED || this == FAILED;
         }
@@ -352,12 +352,12 @@ final class Gpu {
         }
     }
 
-    /**
-     * Can this device's GPU draw for iOS? The host is started as a boot starts it (without
-     * the display, on a socket of its own) and asked nothing: it listens once the library
-     * has taken the device. With the device's driver, then bundled Mesa drivers where the
-     * package carries them. A few seconds; not on the main thread.
-     */
+    
+
+
+
+
+
     static Probe probe(Context c) {
         if (!supportsHost()) return Probe.NO_HOST;
         String libs = c.getApplicationInfo().nativeLibraryDir;
@@ -379,7 +379,7 @@ final class Gpu {
                 if (!up && p.isAlive()) timedOut = true;
                 boolean ended = end(p);
                 if (up) {
-                    remember(c, home, a, !timedOut);
+                    remember(c, home, a, policy.driver, !timedOut);
                     return a.effectiveProbe(policy.device, policy.appsOnly, log, from);
                 }
                 if (!ended) break;
@@ -391,7 +391,7 @@ final class Gpu {
         return Probe.REFUSED;
     }
 
-    /** The setup probe and the actual boot must agree about which processes can use Metal. */
+    
     static final class Attempt {
         final Driver driver;
         final boolean small, adapt;
@@ -404,8 +404,8 @@ final class Gpu {
             this.probe = probe;
         }
 
-        // A phone's adapter that bridges ordered attachment access gives the iOS
-        // compositor its blends: backboardd draws with the GPU too.
+
+
         Probe effectiveProbe(Device device, boolean appsOnly, File log, long from) {
             boolean full = probe == Probe.APPS && adapt && device == Device.PHONE
                     && !appsOnly
@@ -432,13 +432,18 @@ final class Gpu {
 
     private static List<Attempt> attempts(Context c, File home, DriverPolicy policy) {
         boolean shim = new File(c.getApplicationInfo().nativeLibraryDir, SHIM).isFile();
-        List<Attempt> order = attempts(policy.device, drivers(c, home, policy), shim, policy.appsOnly, cpuAllowed(c, home));
+        String currentStamp = stamp(c, policy.driver);
+        List<String> saved = home != null
+                ? Kernel.lines(new File(home, DRIVER))
+                : Collections.emptyList();
+        List<Attempt> order = attempts(policy.device, drivers(c, home, policy, saved, currentStamp),
+                shim, policy.appsOnly, cpuAllowed(c, home));
         if (home != null)
-            promoteRemembered(order, Kernel.lines(new File(home, DRIVER)), stamp(c));
+            promoteRemembered(order, saved, currentStamp);
         return order;
     }
 
-    /** Without the attempts that leave iOS drawn on the CPU (a host for the wallpapers alone), unless allowed. */
+    
     static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly, boolean cpu) {
         List<Attempt> order = attempts(device, drivers, shim, appsOnly);
         if (!cpu) order.removeIf(a -> a.probe.cpuRendering());
@@ -465,13 +470,13 @@ final class Gpu {
             Probe mode = driver == Driver.PANVK ? Probe.EXPERIMENTAL : Probe.YES;
             order.add(new Attempt(driver, false, false, appsOnly ? Probe.APPS : mode));
         }
-        // A native Vulkan 1.3+ driver passes the unadapted small floor without the adapter
-        // (BGR10_XR blends without dualSrcBlend fall back to shader blends, and options() caps
-        // its refresh rate at 60 Hz). PanVK's small floor is the full-GPU attempt for a driver
-        // that only lacks shaderOutputLayer or 1024-thread compute workgroups (e.g. Mali-G78).
-        // Promote it ahead of the system small floor and adapter fallback only when PanVK
-        // precedes System (explicit or remembered PanVK); explicit System and fresh Auto keep
-        // the system adapter first.
+
+
+
+
+
+
+
         boolean panvkBeforeSystem = drivers.indexOf(Driver.PANVK) >= 0
                 && drivers.indexOf(Driver.PANVK) < drivers.indexOf(Driver.SYSTEM);
         if (device != Device.WATCH) {
@@ -482,9 +487,9 @@ final class Gpu {
                     order.add(new Attempt(driver, true, false, appsOnly ? Probe.APPS : Probe.EXPERIMENTAL));
             }
         }
-        // Try the system driver with the 1.3 adapter for Vulkan 1.1/1.2 devices before
-        // settling for lower-tier fallbacks. Start with apps only; the probe log says
-        // whether the adapter can bridge ordered attachment access for the compositor.
+
+
+
         if (shim && device == Device.PHONE)
             order.add(new Attempt(Driver.SYSTEM, true, true, Probe.APPS));
         for (Driver driver : drivers) {
@@ -509,12 +514,12 @@ final class Gpu {
         return new File(libs, lib).exists();
     }
 
-    /** ARM Mali's kbase kernel interface, the node PanVK loads against; no SoC name needed. */
+    
     static boolean hasMaliKbase() {
         return new File("/dev/mali0").exists() || new File("/dev/mali").exists();
     }
 
-    /** The driver choices this package carries, in the order Settings offers them. */
+    
     static List<DriverMode> driverModes(Context c) {
         List<DriverMode> modes = new ArrayList<>();
         modes.add(DriverMode.AUTO);
@@ -586,38 +591,35 @@ final class Gpu {
         }
     }
 
-    /**
-     * The drivers to try, in order. On a first boot or after the package or system changes,
-     * Auto tries the device's own driver first, so a usable system driver is not passed over
-     * for PanVK; PanVK is offered only where Mali's kbase exists or where the user chose it.
-     * Turnip is preferred on the SoC named in preferTurnipSoc, and whichever driver last took
-     * the device (with this package and system) goes first, PanVK included.
-     */
-    private static List<Driver> drivers(Context c, File home, DriverPolicy policy) {
+    
+
+
+
+
+
+
+    private static List<Driver> drivers(Context c, File home, DriverPolicy policy,
+                                        List<String> saved, String currentStamp) {
         List<Driver> available = new ArrayList<>();
         available.add(Driver.SYSTEM);
         DriverMode pref = policy.driver;
-        String currentStamp = stamp(c);
         boolean preferTurnip = available.contains(Driver.TURNIP)
-                && preferTurnip(home, currentStamp, policy.device);
-        List<String> saved = home != null
-                ? Kernel.lines(new File(home, DRIVER))
-                : Collections.emptyList();
+                && preferTurnip(home, saved, currentStamp, policy.device, prefersTurnipSoc());
         return orderDrivers(available, pref, preferTurnip, saved, currentStamp);
     }
 
-    /**
-     * Whether PanVK is offered: in Auto only on a Mali kbase, where PanVK can load; an
-     * explicit PanVK choice still tries a packaged driver.
-     */
+    
+
+
+
     static boolean includePanvk(boolean packaged, boolean maliKbase, DriverMode mode) {
         return packaged && (maliKbase || mode == DriverMode.PANVK);
     }
 
-    /**
-     * Applies the user's driver choice, the Turnip SoC preference and the last driver that
-     * took the device, in that order. Returns a new list; the inputs are not modified.
-     */
+    
+
+
+
     static List<Driver> orderDrivers(List<Driver> available, DriverMode pref, boolean preferTurnip,
                                      List<String> saved, String currentStamp) {
         List<Driver> order = new ArrayList<>(available);
@@ -652,12 +654,16 @@ final class Gpu {
 
     static boolean preferTurnip(File home, String stamp, Device device, boolean preferSoc) {
         List<String> record = home != null ? Kernel.lines(new File(home, DRIVER))
-                : java.util.Collections.emptyList();
+                : Collections.emptyList();
+        return preferTurnip(home, record, stamp, device, preferSoc);
+    }
+
+    static boolean preferTurnip(File home, List<String> record, String stamp, Device device, boolean preferSoc) {
         boolean stamped = record.size() >= 2 && stamp.equals(record.get(1));
         if (preferSoc && !stamped) return true;
         if (stamped && "turnip".equals(record.get(0))) return true;
-        // The probe only creates a device. It can still be lost drawing the first
-        // login frame. Check the previous boot's first 64 KiB before clearing it.
+
+
         return home != null && device == Device.MAC
                 && stamped && "system".equals(record.get(0))
                 && says(new File(home, "gpu-host.log"), 0, "(rt-device-lost)");
@@ -689,10 +695,10 @@ final class Gpu {
         return a.driver.id + "\n" + stamp + "\n" + (mode.isEmpty() ? "" : mode + "\n");
     }
 
-    /** Records the attempt that took the device, with this package's and this system's stamp. */
-    private static void remember(Context c, File home, Attempt a, boolean persistMode) {
+    
+    private static void remember(Context c, File home, Attempt a, DriverMode mode, boolean persistMode) {
         if (home == null) return;
-        String record = formatRecord(a, stamp(c), persistMode);
+        String record = formatRecord(a, stamp(c, mode), persistMode);
         try (OutputStream out = new FileOutputStream(new File(home, DRIVER))) {
             out.write(record.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         } catch (IOException e) {
@@ -700,24 +706,33 @@ final class Gpu {
         }
     }
 
-    /** This package's install (its last update) and this system's build, the drivers' both. */
-    private static String stamp(Context c) {
+    
+
+
+
+
+    static String driverStamp(String baseStamp, DriverMode mode) {
+        return baseStamp + " " + mode.name();
+    }
+
+    
+    private static String stamp(Context c, DriverMode mode) {
         long installed = 0;
         try {
             installed = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
         } catch (android.content.pm.PackageManager.NameNotFoundException e) {
             Log.w(TAG, "no package info", e);
         }
-        return installed + " " + android.os.Build.FINGERPRINT;
+        return driverStamp(installed + " " + android.os.Build.FINGERPRINT, mode);
     }
 
-    /**
-     * Ends a host that did not take the device, and waits for it, so that its socket is free for
-     * the next: SIGTERM first, which ends a host that has not started at once (gpu-host.cpp,
-     * exit_on_sigterm), then SIGKILL after 3 s, waited for 3 s more. False where it has not ended
-     * then (inside a call to the GPU's driver, which a SIGKILL waits for): its socket may still be
-     * taken, and the caller tries no other host, so that iOS boots on the CPU without waiting.
-     */
+    
+
+
+
+
+
+
     private static boolean end(Process p) throws InterruptedException {
         p.destroy();
         if (p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) return true;
@@ -725,7 +740,7 @@ final class Gpu {
         return p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
     }
 
-    /** The host started in `dir`, its output added to `log`, its caches (compiled pipelines) under HOME. */
+    
     private static Process launch(List<String> cmd, File dir, File log, boolean small) throws IOException {
         File mesaCache = new File(dir, ".cache/mesa");
         mesaCache.mkdirs();
@@ -743,22 +758,22 @@ final class Gpu {
         return b.start();
     }
 
-    /**
-     * Whether the host listens on `socket` within 15 s, once it has its device, and is still
-     * running then. A host that ends, even after saying it listens, or a driver the library
-     * refuses (which it says, and then ends), is no. `from`: the log's length before the host
-     * started, so that only its own output counts, however fast it comes.
-     */
+    
+
+
+
+
+
     private static boolean listens(Process p, File log, long from, String socket)
             throws InterruptedException {
         String ready = "gpu-host: listening on " + socket + "\n";
         return BootWait.await(p, 15, () -> says(log, from, ready));
     }
 
-    /**
-     * The panel the guest draws, from the identity the firmware's preparation wrote
-     * (kernel/identity.cpp), or null where there is none or it is the default's.
-     */
+    
+
+
+
     private static int[] panel(File home) {
         int w = 0, h = 0;
         for (String line : Kernel.lines(new File(home, "root/System/Library/Caches/idroid/identity"))) {
@@ -772,10 +787,10 @@ final class Gpu {
         return w > 0 && h > 0 ? new int[]{w, h} : null;
     }
 
-    /** The probe's own log, kept short enough to read and paste from the setup screen. */
+    
     static String probeDetail(Context c, Probe outcome) {
         StringBuilder detail = new StringBuilder();
-        // NO_HOST did not run the host or replace a log left by an earlier probe.
+
         if (outcome != Probe.NO_HOST) {
             File log = new File(Kernel.home(c), "gpu-probe.log");
             try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
@@ -795,22 +810,22 @@ final class Gpu {
                     if (detail.length() >= 4096) break;
                 }
             } catch (IOException e) {
-                // A missing or unreadable log is a finding too, not another probe.
+
             }
         }
         return outcome.name() + "\n" + (detail.length() == 0
                 ? c.getString(R.string.gpu_detail_missing) : detail.toString());
     }
 
-    /** The rendering options shared with scripts/boot-gpu.sh. */
+    
     static void addRenderingEnvironment(List<String> o, Context c, Device device, Attempt a) {
         final boolean feedback = device == Device.PHONE && feedbackPaths(c);
         if (device != Device.MAC) {
             if (!feedback) Collections.addAll(o, "--system-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1");
             Collections.addAll(o, "--system-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
         }
-        // Clamp vibrancy before blending into the 8-bit framebuffer (GuestFiles).
-        // Otherwise the press highlight turns a light button and its glyph white together.
+
+
         if (device.ios() && (a.probe == Probe.YES || a.probe == Probe.EXPERIMENTAL))
             Collections.addAll(o, "--system-env", "CA_VIBRANT_CLAMP_LIMIT=1");
         String rbDisable = supportsRenderBoxGpu(a) ? "RB_DISABLE_GPU=0" : "RB_DISABLE_GPU=1";
@@ -824,19 +839,19 @@ final class Gpu {
     private static List<String> options(Context c, File home, Device device, Attempt a, boolean enableCamera) {
         List<String> o = serviceOptions(home, false, enableCamera);
         addRenderingEnvironment(o, c, device, a);
-        // iOS draws as often as this screen refreshes, up to the rate the system allows.
-        // The fastest advertised mode can be above that (a 165 Hz mode on a panel capped
-        // at 120 Hz): asking for it makes SurfaceFlinger repeat and drop frames unevenly.
-        // Sampled at boot, this fixes the guest's beat for the session: kernel/main.cpp
-        // takes it from --refresh into the guest's environment once, and nothing can
-        // change it short of a reboot. The boot rate ignores battery saver: capping it
-        // at 60 Hz under saver would latch the guest there for the whole session.
-        // PanelView caps only its own window and layer requests at 60 Hz while saver
-        // is on, and lets them back to the guest's rate when saver goes off. While
-        // saver is on the guest may pace above the 60 Hz panel until saver turns off.
-        // Settings' refresh rate lowers that rate, for this boot, the same way: the guest then
-        // paces its frames at the limit and PanelView asks the panel for its reported rate.
-        // Keep 60 Hz on small-floor GPUs (e.g. 2-core Mali-G57) so high-refresh panels do not saturate them.
+
+
+
+
+
+
+
+
+
+
+
+
+
         float allowed = allowedRate(c, device, a.small);
         int limit = RefreshMode.current(c).hz;
         if (limit > 0 && allowed > limit) allowed = limit;
@@ -844,22 +859,22 @@ final class Gpu {
         return o;
     }
 
-    /**
-     * The refresh rate Settings gives iOS from the next boot: as fast as the screen allows, or
-     * lowered to 60 or 30 Hz (steadier motion and less battery; the least work for a slow
-     * processor). The one source of the guest's --refresh, with allowedRate.
-     */
+    
+
+
+
+
     enum RefreshMode {
         AUTO(R.string.settings_refresh_auto, R.string.settings_refresh_auto_detail, 0),
         HZ60(R.string.settings_refresh_60, R.string.settings_refresh_60_detail, 60),
         HZ30(R.string.settings_refresh_30, R.string.settings_refresh_30_detail, 30);
 
         private static final String PREF = "refresh_mode";
-        /** The earlier "Limit to 60 Hz" switch: still read, so that a person who set it keeps it. */
+        
         private static final String LEGACY_CAP_60 = "cap-60hz";
         final int label;
         final int detail;
-        /** The limit in Hz; 0 for none. */
+        
         final int hz;
 
         RefreshMode(int label, int detail, int hz) {
@@ -881,10 +896,10 @@ final class Gpu {
         }
     }
 
-    /**
-     * ikernel's --refresh for a boot that draws on the CPU, where options() is not used: the
-     * selected ceiling bounded by the screen, including equality; Auto remains 0.
-     */
+    
+
+
+
     static int limitedRate(Context c) {
         int limit = RefreshMode.current(c).hz;
         if (limit <= 0) return 0;
@@ -892,13 +907,13 @@ final class Gpu {
         return rate >= 10 ? Math.round(rate) : 0;
     }
 
-    /**
-     * The rate the active macOS or default display may refresh at: for macOS with a
-     * connected presentation display, uses that external display's active mode rate
-     * (capped at 60 Hz under battery saver); otherwise uses DEFAULT_DISPLAY's highest
-     * mode at its current resolution at or under the peak the system allows (`saver`:
-     * capped at 60 Hz). 0 with no display.
-     */
+    
+
+
+
+
+
+
     static float allowedRate(Context c, boolean saver) {
         return allowedRate(c, Device.current(c), saver);
     }
@@ -918,8 +933,8 @@ final class Gpu {
         float peak = Settings.System.getFloat(c.getContentResolver(), "peak_refresh_rate", 0);
         if (saver) peak = Math.min(peak == 0 ? 60 : peak, 60);
         float allowed = 0;
-        // No known cap (no setting): keep the fastest mode at this resolution, as
-        // before. With a cap but no mode fitting under it, clamp to the cap.
+
+
         for (Display.Mode m : d.getSupportedModes())
             if (m.getPhysicalWidth() == now.getPhysicalWidth()
                     && m.getPhysicalHeight() == now.getPhysicalHeight()
@@ -929,7 +944,7 @@ final class Gpu {
         return allowed;
     }
 
-    /** An APK reinstall can change all the timestamps without changing any GPU code. */
+    
     private static void invalidateStaleCache(Context c, File dir, File host, File bundleDst) {
         File bundleBin = new File(bundleDst, "reims-graphics");
         if (!bundleBin.exists()) bundleBin = new File(bundleDst, "Contents/MacOS/reims-graphics");
@@ -956,7 +971,7 @@ final class Gpu {
 
     static void updateCaches(File dir, File marker, List<String> prev, String fp, String key) throws IOException {
         if (key == null || prev.size() != 2 || !key.equals(prev.get(1))) {
-            // A failed cleanup must never leave a reusable key for a later rollback.
+
             Files.deleteIfExists(marker.toPath());
             resetCaches(dir);
             ShaderPrecompile.start(ShaderPrecompile.dir(dir));
@@ -985,14 +1000,14 @@ final class Gpu {
         Files.deleteIfExists(f.toPath());
     }
 
-    /** The bundle's files (those under `from` in the package) into `to`, where they differ; false where the package has none. */
+    
     private static boolean installBundle(Context c, String from, File to) throws IOException {
         File stamp = BundleAssets.stampFile(new File(c.getFilesDir(), "bundle-stamps"), from, to);
         return BundleAssets.install(
                 new File(c.getApplicationInfo().sourceDir), from, to, false, GuestFiles::chmod, stamp) > 0;
     }
 
-    /** Whether `log`, from byte `from` on (its first 64 KiB of that), says `what`. */
+    
     private static boolean says(File log, long from, String what) {
         try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
             r.seek(Math.min(from, r.length()));

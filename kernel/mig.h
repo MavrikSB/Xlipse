@@ -65,4 +65,7 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
 
 uint64_t self_limit_bytes_remaining();
 
+void before_fork();
+void after_fork(bool child);
+
 }

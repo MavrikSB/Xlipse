@@ -497,6 +497,60 @@ func TestClearSetAside(t *testing.T) {
 	}
 }
 
+
+
+func TestClearSetAsideMac(t *testing.T) {
+	for _, cmd := range []struct {
+		name string
+		run  func(root string) error
+	}{
+		{"job", func(root string) error { return jobCmd([]string{"-root", root}) }},
+		{"data", func(root string) error {
+
+			for _, d := range []string{"System/Library/Templates/Data/private/etc", "System/Library/Templates/Data/private/var/db", "System/Library/xpc", "System/Library/LaunchDaemons", "System/Library/LaunchAgents"} {
+				if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+					return err
+				}
+			}
+			if err := writePlist(filepath.Join(root, "System/Library/xpc/launchd.plist"), map[string]any{"LaunchDaemons": map[string]any{}}); err != nil {
+				return err
+			}
+			return dataCmd([]string{"-root", root})
+		}},
+	} {
+		t.Run(cmd.name, func(t *testing.T) {
+			root := t.TempDir()
+			sv := filepath.Join(root, "System/Library/CoreServices/SystemVersion.plist")
+			if err := os.MkdirAll(filepath.Dir(sv), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(sv, []byte(`<plist version="1.0"><dict><key>ProductName</key><string>macOS</string></dict></plist>`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			v := filepath.Join(root, "private/var")
+			for _, d := range []string{"dirs_cleaner/Ax/com.apple.launchd.wuaT3KeA9l", "dirs_cleaner/oP", "dirs_cleaner/ze", "folders/vb/T"} {
+				if err := os.MkdirAll(filepath.Join(v, d), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(v, "dirs_cleaner/oP/CalNotificationsAvailable"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.run(root); err != nil {
+				t.Fatalf("fwprep %s: %v", cmd.name, err)
+			}
+			left, err := os.ReadDir(filepath.Join(v, "dirs_cleaner"))
+			if err != nil || len(left) != 0 {
+				t.Errorf("dirs_cleaner: %d left, %v; want it there and empty", len(left), err)
+			}
+			if _, err := os.Stat(filepath.Join(v, "folders/vb/T")); err != nil {
+				t.Errorf("a live directory is gone: %v", err)
+			}
+		})
+	}
+}
+
+
 func TestClearSetAsideLink(t *testing.T) {
 	root, other := t.TempDir(), t.TempDir()
 	if err := os.MkdirAll(filepath.Join(other, "dir"), 0o755); err != nil {
@@ -572,7 +626,7 @@ func TestSyncSpringBoardIslandFillBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Off/activities boot with key absent: no-op, bytes and mode preserved.
+
 	if err := syncSpringBoardIslandFill(root, false); err != nil {
 		t.Fatalf("fill=false noop: %v", err)
 	}
@@ -581,7 +635,7 @@ func TestSyncSpringBoardIslandFillBinary(t *testing.T) {
 		t.Fatalf("fill=false modified plist unexpectedly")
 	}
 
-	// Always boot: adds island fill key, keeps fwprep keys, binary format, and 0600 mode.
+
 	if err := syncSpringBoardIslandFill(root, true); err != nil {
 		t.Fatalf("fill=true: %v", err)
 	}
@@ -597,7 +651,7 @@ func TestSyncSpringBoardIslandFillBinary(t *testing.T) {
 		t.Fatalf("mode changed: err=%v mode=%o", err, info.Mode().Perm())
 	}
 
-	// Second always boot: idempotent no-op.
+
 	withKey, _ := os.ReadFile(path)
 	if err := syncSpringBoardIslandFill(root, true); err != nil {
 		t.Fatalf("fill=true idempotent: %v", err)
@@ -606,7 +660,7 @@ func TestSyncSpringBoardIslandFillBinary(t *testing.T) {
 		t.Fatalf("fill=true rewrote already-set plist")
 	}
 
-	// Off/activities after always: removes only island fill key.
+
 	if err := syncSpringBoardIslandFill(root, false); err != nil {
 		t.Fatalf("fill=false remove: %v", err)
 	}
@@ -623,7 +677,7 @@ func TestSyncSpringBoardIslandFillBinary(t *testing.T) {
 }
 
 func TestSyncSpringBoardIslandFillRecoveryAndXML(t *testing.T) {
-	// Missing file (deleted by an earlier build) restores SBDontLockEver for both fill states.
+
 	root := t.TempDir()
 	path := filepath.Join(root, springBoardManagedRelPath)
 	if err := syncSpringBoardIslandFill(root, false); err != nil {
@@ -651,7 +705,7 @@ func TestSyncSpringBoardIslandFillRecoveryAndXML(t *testing.T) {
 		t.Fatalf("missing fill=true mismatch: format=%d doc=%#v", format, doc)
 	}
 
-	// A 1-key XML plist written by an earlier always-mode boot recovers SBDontLockEver for both fill states.
+
 	for _, fill := range []bool{true, false} {
 		overwritten, err := plist.Marshal(map[string]any{islandFillKey: true}, plist.XMLFormat)
 		if err != nil {
@@ -676,7 +730,7 @@ func TestSyncSpringBoardIslandFillRecoveryAndXML(t *testing.T) {
 		}
 	}
 
-	// A root carrying another key without SBDontLockEver keeps SBDontLockEver absent across fill toggles.
+
 	otherRaw, err := plist.Marshal(map[string]any{"Custom": "keep"}, plist.BinaryFormat)
 	if err != nil {
 		t.Fatal(err)
@@ -708,7 +762,7 @@ func TestSyncSpringBoardIslandFillRecoveryAndXML(t *testing.T) {
 		t.Fatalf("other-key fill=false mismatch: %#v", doc)
 	}
 
-	// XML plist stays XML and preserves unrelated keys.
+
 	xmlRaw, err := plist.Marshal(map[string]any{"SBDontLockEver": true, "Custom": "keep"}, plist.XMLFormat)
 	if err != nil {
 		t.Fatal(err)
@@ -758,7 +812,7 @@ func TestSyncSpringBoardIslandFillCorruptAndSymlink(t *testing.T) {
 		}
 	}
 
-	// Symlink target is rejected without touching the link target.
+
 	outside := filepath.Join(t.TempDir(), "outside.plist")
 	if err := writePlist(outside, map[string]any{"SBDontLockEver": true}); err != nil {
 		t.Fatal(err)
@@ -785,7 +839,7 @@ func TestJobCmdIslandFill(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Omitting -island-fill leaves the key untouched.
+
 	if err := jobCmd([]string{"-root", root}); err != nil {
 		t.Fatalf("jobCmd default: %v", err)
 	}
@@ -794,7 +848,7 @@ func TestJobCmdIslandFill(t *testing.T) {
 		t.Fatalf("omitted -island-fill altered plist: %#v", doc)
 	}
 
-	// -island-fill no removes only the island key.
+
 	if err := jobCmd([]string{"-root", root, "-island-fill", "no"}); err != nil {
 		t.Fatalf("jobCmd no: %v", err)
 	}
@@ -806,7 +860,7 @@ func TestJobCmdIslandFill(t *testing.T) {
 		t.Fatalf("jobCmd no left %s: %#v", islandFillKey, doc)
 	}
 
-	// -island-fill yes restores the island key without losing SBDontLockEver.
+
 	if err := jobCmd([]string{"-root", root, "-island-fill", "yes"}); err != nil {
 		t.Fatalf("jobCmd yes: %v", err)
 	}
@@ -867,7 +921,7 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 	if err := os.MkdirAll(disks, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Existing non-empty disk0s1 lets makeDisk return without invoking ikernel.
+
 	if err := os.WriteFile(filepath.Join(disks, "disk0s1"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -894,7 +948,7 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// dataCmd -island-fill yes keeps XML format, Custom key, and 0600 mode while setting SBDontLockEver + fill.
+
 	if err := dataCmd([]string{"-root", root, "-ikernel", "/nonexistent", "-island-fill", "yes"}); err != nil {
 		t.Fatalf("dataCmd -island-fill yes: %v", err)
 	}
@@ -907,7 +961,7 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 		t.Fatalf("dataCmd mode changed: err=%v mode=%o", err, info.Mode().Perm())
 	}
 
-	// dataCmd -island-fill keep leaves an existing plist untouched while still preparing Data files.
+
 	beforeKeep, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -924,7 +978,7 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 		t.Fatalf("dataCmd -island-fill keep skipped Data volume preparation: %v", err)
 	}
 
-	// dataCmd -lockscreen keeps XML + Custom, clears SBDontLockEver and island fill.
+
 	if err := dataCmd([]string{"-root", root, "-ikernel", "/nonexistent", "-lockscreen"}); err != nil {
 		t.Fatalf("dataCmd -lockscreen: %v", err)
 	}
@@ -933,7 +987,7 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 		t.Fatalf("dataCmd -lockscreen mismatch: format=%d doc=%#v", format, doc)
 	}
 
-	// dataCmd -island-fill keep on a fresh root still initializes SBDontLockEver.
+
 	os.Remove(path)
 	if err := dataCmd([]string{"-root", root, "-ikernel", "/nonexistent", "-island-fill", "keep"}); err != nil {
 		t.Fatalf("dataCmd -island-fill keep (missing): %v", err)
@@ -943,7 +997,7 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 		t.Fatalf("dataCmd -island-fill keep (missing) mismatch: format=%d doc=%#v", format, doc)
 	}
 
-	// dataCmd -lockscreen removes the plist when SBDontLockEver was its only key, and keeps it absent.
+
 	if err := dataCmd([]string{"-root", root, "-ikernel", "/nonexistent", "-lockscreen"}); err != nil {
 		t.Fatalf("dataCmd -lockscreen remove empty: %v", err)
 	}
@@ -957,7 +1011,7 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 		t.Fatalf("dataCmd -lockscreen recreated plist: %v", err)
 	}
 
-	// dataCmd -lockscreen -island-fill yes creates a fill-only plist without SBDontLockEver.
+
 	if err := dataCmd([]string{"-root", root, "-ikernel", "/nonexistent", "-lockscreen", "-island-fill", "yes"}); err != nil {
 		t.Fatalf("dataCmd -lockscreen -island-fill yes: %v", err)
 	}
@@ -966,7 +1020,7 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 		t.Fatalf("dataCmd -lockscreen -island-fill yes mismatch: format=%d doc=%#v", format, doc)
 	}
 
-	// Symlink at com.apple.springboard.plist is rejected without touching its target or failing boot.
+
 	outside := filepath.Join(t.TempDir(), "outside.plist")
 	outsideRaw, err := plist.Marshal(map[string]any{"Keep": "outside"}, plist.XMLFormat)
 	if err != nil {
@@ -994,7 +1048,7 @@ func TestSeedManagedGlobalPrefs(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist")
 
-	// Fresh phone/iPad root: seeds both keys.
+
 	if err := seedManagedGlobalPrefs(root, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1003,8 +1057,8 @@ func TestSeedManagedGlobalPrefs(t *testing.T) {
 		t.Fatalf("fresh phone prefs = %#v", prefs)
 	}
 
-	// Existing root with XML plist (as written by GuestFiles.shallowFramebuffer) and an extra
-	// key: merges arkitPlaneMLKey while keeping existing keys and user-overridden values.
+
+
 	xml := `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1027,7 +1081,7 @@ func TestSeedManagedGlobalPrefs(t *testing.T) {
 		t.Fatalf("merged prefs = %#v", prefs)
 	}
 
-	// Existing explicit override for arkitPlaneMLKey is preserved.
+
 	if err := writePlist(path, map[string]any{deepFramebufferKey: false, arkitPlaneMLKey: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -1039,7 +1093,7 @@ func TestSeedManagedGlobalPrefs(t *testing.T) {
 		t.Fatalf("override changed: %#v", prefs)
 	}
 
-	// Watch root only seeds CAEnableDeepFramebuffer.
+
 	watchRoot := t.TempDir()
 	watchPath := filepath.Join(watchRoot, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist")
 	if err := seedManagedGlobalPrefs(watchRoot, true); err != nil {
@@ -1053,7 +1107,7 @@ func TestSeedManagedGlobalPrefs(t *testing.T) {
 		t.Fatalf("watch unexpectedly seeded %s: %#v", arkitPlaneMLKey, prefs)
 	}
 
-	// Damaged or non-dictionary file is left untouched and returns a malformed error.
+
 	for _, bad := range [][]byte{
 		[]byte("not a plist"),
 		[]byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array/></plist>`),
@@ -1069,7 +1123,7 @@ func TestSeedManagedGlobalPrefs(t *testing.T) {
 		}
 	}
 
-	// fwprep job refreshes existing iOS roots at boot.
+
 	jobRoot := t.TempDir()
 	if err := jobCmd([]string{"-root", jobRoot}); err != nil {
 		t.Fatalf("jobCmd: %v", err)
@@ -1106,8 +1160,8 @@ func TestPrepareDataMalformedManagedGlobalPrefs(t *testing.T) {
 		return root, filepath.Join(managed, ".GlobalPreferences.plist")
 	}
 
-	// Malformed or non-dictionary managed preferences must be preserved and must not stop
-	// prepareData from completing the rest of a scripted boot.
+
+
 	for _, bad := range [][]byte{
 		[]byte("not a plist"),
 		[]byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array/></plist>`),
@@ -1132,7 +1186,7 @@ func TestPrepareDataMalformedManagedGlobalPrefs(t *testing.T) {
 		}
 	}
 
-	// Real filesystem errors on the preferences path must still fail prepareData.
+
 	root, path := setupRoot(t)
 	if err := os.Mkdir(path, 0o755); err != nil {
 		t.Fatal(err)
@@ -1141,5 +1195,112 @@ func TestPrepareDataMalformedManagedGlobalPrefs(t *testing.T) {
 		t.Fatal("prepareData succeeded when .GlobalPreferences.plist is a directory")
 	} else if errors.Is(err, errMalformedManagedGlobalPrefs) {
 		t.Fatalf("I/O error was misclassified as malformed: %v", err)
+	}
+}
+
+func TestRecordingCodec(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing map[string]any
+		want     bool
+	}{
+		{"fresh", nil, false},
+		{"upgrade", map[string]any{"other": map[string]any{"Enabled": true}}, false},
+		{"explicit", map[string]any{"recordingHEVC": map[string]any{"Enabled": true}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, replayKitFlags)
+			if tc.existing != nil {
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := writePlist(path, tc.existing); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := jobCmd([]string{"-root", root}); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var flags map[string]map[string]any
+			if _, err := plist.Unmarshal(data, &flags); err != nil {
+				t.Fatal(err)
+			}
+			if flags["recordingHEVC"]["Enabled"] != tc.want || tc.existing["other"] != nil && flags["other"]["Enabled"] != true {
+				t.Fatalf("flags %v", flags)
+			}
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := seedRecordingCodec(root); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.Stat(path)
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatalf("rewrote flags: %v", err)
+			}
+		})
+	}
+}
+
+func TestRecordingCodecKeepsInvalidOverride(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, replayKitFlags)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"broken", "<plist></plist>", "<plist><array/></plist>"} {
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := seedRecordingCodec(root); err == nil {
+			t.Errorf("accepted invalid override %q", raw)
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != raw {
+			t.Errorf("changed override %q: %q %v", raw, b, err)
+		}
+	}
+}
+
+func TestRecordingCodecKeepsGuestMetadata(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, replayKitFlags)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("<plist><dict/></plist>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]byte{"user.idroid.mode": binary.LittleEndian.AppendUint16(nil, 0444),
+		"user.idroid.owner": binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, 501), 501)}
+	for key, value := range want {
+		if err := unix.Setxattr(path, key, value, 0); err != nil {
+			if err == unix.ENOTSUP || err == unix.EOPNOTSUPP || err == unix.ENOSYS {
+				t.Skip(err)
+			}
+			t.Fatal(err)
+		}
+	}
+	if err := seedRecordingCodec(root); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	got := readGuestMetaXattrs(int(f.Fd()))
+	for key, value := range want {
+		if !bytes.Equal(got[key], value) {
+			t.Errorf("%s: got %x want %x", key, got[key], value)
+		}
+	}
+	if st, err := f.Stat(); err != nil || st.Mode().Perm() != 0600 {
+		t.Errorf("host mode changed: %v, %v", st, err)
 	}
 }

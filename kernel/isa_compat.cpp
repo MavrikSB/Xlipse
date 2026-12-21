@@ -11,6 +11,8 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cfenv>
+#include <cmath>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
@@ -26,7 +28,7 @@
 namespace idroid::isa_compat {
 namespace {
 
-bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_sha3;
+bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_sha3, g_dit, g_sb, g_frintts;
 std::atomic<bool> g_cntpct{false};
 bool g_pacga_stubs = true;
 bool g_soft_pacga = false;
@@ -85,6 +87,40 @@ bool jscvt(mcontext_t& m, uint32_t insn) {
   fp->fpsr |= exception;
   if ((insn & 31) != 31) m.regs[insn & 31] = result;
   m.pstate = (m.pstate & ~0xf0000000ull) | (exact ? 1ull << 30 : 0);
+  m.pc += 4;
+  return true;
+}
+
+
+
+
+bool frintts(mcontext_t& m, uint32_t insn) {
+  auto* fp = fp_context(m);
+  if (!fp || (fp->fpcr & 3)) return false;
+  const bool dbl = insn & (1u << 22), x = insn & (1u << 15), wide = insn & (1u << 16);
+  const unsigned rn = (insn >> 5) & 31, rd = insn & 31;
+  double v;
+  if (dbl) memcpy(&v, &fp->vregs[rn], 8);
+  else { float f; memcpy(&f, &fp->vregs[rn], 4); v = f; }
+  double r;
+  if (!x) {
+    r = std::trunc(v);
+  } else {
+    static constexpr int kModes[] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO};
+    const int saved = fegetround();
+    fesetround(kModes[(fp->fpcr >> 22) & 3]);
+    r = std::nearbyint(v);
+    fesetround(saved);
+  }
+  const double limit = wide ? 0x1p63 : 0x1p31;
+  uint32_t exception = 0;
+  if (std::isnan(v) || r < -limit || r >= limit) r = -limit, exception = 1;
+  else if (r != v) exception = 1u << 4;
+  if (fp->fpcr & (exception << 8)) return false;
+  fp->fpsr |= exception;
+  fp->vregs[rd] = 0;
+  if (dbl) memcpy(&fp->vregs[rd], &r, 8);
+  else { const float f = static_cast<float>(r); memcpy(&fp->vregs[rd], &f, 4); }
   m.pc += 4;
   return true;
 }
@@ -291,13 +327,17 @@ void init() {
   g_generic_pac = !(hwcap & HWCAP_PACG);
   g_rcpc = !(hwcap & HWCAP_LRCPC);
   g_sha3 = !(hwcap & HWCAP_SHA3);
+  g_dit = !(hwcap & HWCAP_DIT);
+  g_sb = !(hwcap & HWCAP_SB);
+  g_frintts = !(getauxval(AT_HWCAP2) & HWCAP2_FRINT);
 
   if (getrandom(g_generic_key.data(), sizeof g_generic_key, 0) != sizeof g_generic_key)
     fatal("cannot initialize software PACGA key");
-  if (g_jscvt || g_address_pac || g_generic_pac || g_rcpc || g_sha3)
-    ILOG(kLoad, "software ARM64 instructions:%s%s%s%s%s", g_jscvt ? " JSCVT" : "",
+  if (g_jscvt || g_address_pac || g_generic_pac || g_rcpc || g_sha3 || g_dit || g_sb || g_frintts)
+    ILOG(kLoad, "software ARM64 instructions:%s%s%s%s%s%s%s%s", g_jscvt ? " JSCVT" : "",
          g_address_pac ? " address PAuth" : "", g_generic_pac ? " PACGA" : "",
-         g_rcpc ? " RCpc" : "", g_sha3 ? " SHA3" : "");
+         g_rcpc ? " RCpc" : "", g_sha3 ? " SHA3" : "", g_dit ? " DIT" : "", g_sb ? " SB" : "",
+         g_frintts ? " FRINTTS" : "");
 }
 
 
@@ -367,6 +407,24 @@ bool emulate(ucontext_t* uc) {
   }
 
   if (pacga_stubs() && loader::is_pacga_branch(m.pc, insn)) return true;
+
+
+
+
+
+  if (g_dit && (op == 0xd53b42a0u ||
+                op == 0xd51b42a0u ||
+                (insn & 0xfffff0ffu) == 0xd503405fu)) {
+    if (op == 0xd53b42a0u && (insn & 31) != 31) m.regs[insn & 31] = 0;
+    m.pc += 4;
+    return true;
+  }
+  if (g_sb && insn == 0xd50330ffu) {
+    m.pc += 4;
+    return true;
+  }
+  if (g_frintts && (insn & 0xffbe7c00u) == 0x1e284000u)
+    return frintts(m, insn);
   if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc && !g_sha3) return false;
   if (plain_forms::plain_form(insn, lacks()) && rewrite_page(m.pc)) return true;
   if (g_jscvt && (insn & 0xfffffc00u) == 0x1e7e0000u)

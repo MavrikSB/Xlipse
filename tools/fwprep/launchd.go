@@ -19,7 +19,7 @@ import (
 
 
 
-const launchdPruneVersion = "p1-2-v35\n"
+const launchdPruneVersion = "p1-2-v37\n"
 
 const (
 	appCryptexPrefix   = "/System/Cryptexes/App/"
@@ -161,7 +161,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.biomesyncd",
 	"com.apple.videosubscriptionsd",
 	"com.apple.gamed",
-	"com.apple.passd",
 	"com.apple.seserviced",
 	"com.apple.frauddefensed",
 
@@ -170,14 +169,13 @@ var launchdDisabledLabels = []string{
 	"com.apple.findmy.findmybeaconingd",
 	"com.apple.pipelined",
 
+
 	"com.apple.ScreenTimeSettingsAgent",
 	"com.apple.UsageTrackingAgent",
 	"com.apple.FamilyControlsAgent",
 	"com.apple.ManagedSettingsAgent",
 	"com.apple.familycircled",
 	"com.apple.askpermissiond",
-	"com.apple.deviceconfigurationd",
-	"com.apple.DeviceConfigurationAgent",
 	"com.apple.appmanagedfeaturesd",
 
 	"com.apple.cloudpaird",
@@ -229,7 +227,109 @@ var accountServiceLabels = []string{
 	"com.apple.icloud.searchpartyd",
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 var launchdReenabledLabels = append([]string{
+	"com.apple.passd",
+
 	"com.apple.gamepolicyd",
 	"com.apple.deviceaccessd",
 	"com.apple.healthd",
@@ -266,6 +366,10 @@ var launchdReenabledLabels = append([]string{
 	"com.apple.financed",
 	"com.apple.ScreenTimeAgent",
 	"com.apple.dmd",
+
+
+	"com.apple.deviceconfigurationd",
+	"com.apple.DeviceConfigurationAgent",
 }, accountServiceLabels...)
 
 var launchdDisabledAppExtensions = []string{}
@@ -516,7 +620,13 @@ var watchOwnLabels = map[string]bool{
 	"com.apple.watchpresenced":             true,
 }
 
+
+
+
+
 var watchDisabledLabels = []string{
+	"com.apple.deviceconfigurationd",
+	"com.apple.DeviceConfigurationAgent",
 	"com.apple.accessoryd",
 	"com.apple.biomed",
 	"com.apple.searchd",
@@ -525,6 +635,7 @@ var watchDisabledLabels = []string{
 	"com.apple.rapportd",
 	"com.apple.healthlited",
 	"com.apple.locationd",
+	"com.apple.passd",
 }
 
 func productName(root string) string {
@@ -739,6 +850,10 @@ func jobCmd(args []string) (result error) {
 		usage()
 	}
 	if isMac(*root) {
+
+
+
+		clearSetAside(*root)
 		if err := refreshMacLaunchd(*root); err != nil {
 			return err
 		}
@@ -759,6 +874,9 @@ func jobCmd(args []string) (result error) {
 		}
 		if err := syncMacEthernet(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set macOS's Ethernet address: %v\n", err)
+		}
+		if err := refreshMacClickToShowDesktop(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot turn off click to show the desktop: %v\n", err)
 		}
 		if err := preferMacLoginJPEG(*root); err != nil {
 			return err
@@ -823,6 +941,7 @@ func jobCmd(args []string) (result error) {
 		if err := seedAirPlayClock(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set AirPlay's network clock: %v\n", err)
 		}
+		seedScreenRecording(*root)
 		if err := seedManagedGlobalPrefs(*root, false); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set managed global preferences: %v\n", err)
 		}

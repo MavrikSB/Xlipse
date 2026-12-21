@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 #pragma once
@@ -176,6 +176,16 @@ extern bool g_macos_ssv;
 bool is_macos_sealed_guest_path(const char* guest_path);
 bool is_macos_sealed_host_path(const char* host_path);
 bool is_macos_sealed_fd(int fd);
+
+
+
+
+
+
+
+
+void whole_second_times(struct ::stat& st);
+void sealed_volume_times(const char* host_path, struct ::stat& st);
 
 
 bool is_read_only_host_path(const char* host_path);

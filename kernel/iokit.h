@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 
@@ -37,6 +37,10 @@ bool serve(mig::Kobj kind, const mig::Request& rq, mig::ReplySpec& out);
 
 
 bool disk_node(const char* name, bool* raw, uint32_t* rdev);
+
+
+
+const char* boot_volume_uuid();
 
 
 uint64_t user_client_trap(const uint64_t* a);

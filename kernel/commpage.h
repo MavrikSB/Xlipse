@@ -30,6 +30,11 @@ constexpr uint64_t scale_ticks(uint64_t elapsed, Scale s) {
 }
 uint64_t frequency();
 uint64_t absolute_time();
+
+
+
+
+uint64_t wait_until(uint64_t deadline);
 void update_fast_time(bool allow);
 
 void quiescent_tick();

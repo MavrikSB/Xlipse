@@ -3,7 +3,9 @@
 cd "$(dirname "$0")/.." || exit 1
 HOST=1
 if [ "${1:-}" = --no-host ]; then HOST=0; shift; fi
-TESTS="${*:-foundation installtxn spawn fork appfork xpcreply xpcburst manyports portsets surfacetiles bigdir volattr pwritev openlock punchrace setattrlist clone mementry mainpanel panelpower workloops workloop_sync bootfixes vmreclaim fileport killed terminate exitquiet mincore persona auditsession settid issetugid isa portchurn devid deviceid workgroup remapshare vmcopy sendonce machnotify rwlock condtarget decoderthreads semshare surfaceport network kqclear kqproc kqexec kqwatch kqkill hidmotion motionattitude hidkeyboard hidmouse hidgamepad timebase itimer aio torch quickactions csreplace once location remove shebang}"
+TESTS="${*:-foundation installtxn spawn fork appfork xpcreply xpcburst manyports portsets surfacetiles bigdir volattr pwritev openlock punchrace setattrlist clone mementry mainpanel panelpower workloops workloop_sync bootfixes vmreclaim fileport killed terminate exitquiet mincore persona auditsession settid issetugid isa portchurn devid deviceid workgroup remapshare vmcopy sendonce machnotify rwlock condtarget decoderthreads threadprobe semshare surfaceport network kqclear kqproc kqexec kqwatch kqkill hidmotion motionattitude hidkeyboard hidmouse hidgamepad timebase itimer aio torch quickactions csreplace once location remove shebang}"
+
+
 if [ -z "$*" ] && [ "${IDROID_TARGET:-shell}" != shell ]; then TESTS="$TESTS loopdgram"; fi
 if [ -z "$*" ]; then TESTS="$TESTS micaccess"; fi
 if [ -z "$*" ]; then TESTS="$TESTS taskdyld"; fi

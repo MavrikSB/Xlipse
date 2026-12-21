@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.content.Context;
+import android.os.Build;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
@@ -23,6 +24,7 @@ import java.nio.file.Path;
 final class Kernel {
     private static final String TAG = "iDroid";
     private static final long PANEL_GONE_MS = 5000;
+    private static final long PHANTOM_SETTLE_MS = 300;
     static final String DEFAULT_SERIAL = "F2LXJ0NN0D27";
 
 
@@ -44,10 +46,13 @@ final class Kernel {
     private static boolean shuttingDown;
     private static volatile int generation;
     private static final Object bootLock = new Object();
+    private static final Object exitLock = new Object();
+    private static int analyzedBoot;
+    private static int phantomKilledBoot;
 
     enum State { NO_FIRMWARE, RUNNING, FAILED }
 
-    /** The last boot needed a working GPU host. Setup checks the device separately. */
+    
     private static volatile boolean gpuRequired;
 
     static boolean gpuRequired() {
@@ -70,6 +75,21 @@ final class Kernel {
     static synchronized State boot(Context c) {
         if (shuttingDown) return State.FAILED;
         return boot(c, false);
+    }
+
+    
+
+
+
+
+    static synchronized boolean needsSetup(Context c) {
+        if (shuttingDown) return false;
+        if (process != null && process.isAlive()) return false;
+        if (!Setup.needed(c)) return false;
+        if (process == null && hasFirmware(c) && panelAnswers(c)) return false;
+        synchronized (bootLock) { ++generation; }
+        shutdown();
+        return true;
     }
 
     static synchronized State safeBoot(Context c) throws IOException {
@@ -257,7 +277,7 @@ final class Kernel {
                     prefs.edit().putInt("boot-scale", scale).commit();
                 else Log.w(TAG, "could not refresh MobileGestalt scale");
             }
-            if (display != null && !extra.contains("--phone-display")) {
+            if (display != null && !PhoneDisplay.overrides(extra)) {
                 cmd.add("--phone-display");
                 cmd.add(display.spec());
             }
@@ -291,6 +311,19 @@ final class Kernel {
             cmd.add("--serial");
             cmd.add(customSerial);
         }
+        String repairKey = IconCache.REBUILD + device.model;
+        boolean repair = IconCache.eligible(device.ios(), program, gpu, extra)
+                && panelPrefs.getBoolean(repairKey, false);
+        if (repair) {
+            try {
+                File discarded = IconCache.prepare(home, cmd);
+                if (discarded != null && !FirmwareInstall.deleteTree(discarded))
+                    Log.w(TAG, "Cannot remove old icon cache " + discarded);
+            } catch (IOException e) {
+                Log.w(TAG, "Cannot rebuild icons", e);
+                repair = false;
+            }
+        }
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
@@ -316,6 +349,8 @@ final class Kernel {
                 boot.gpu = requestsGpu;
                 boot.serviceGpu = gpu.contains("--gpu-only");
             }
+            if (repair && !panelPrefs.edit().remove(repairKey).commit())
+                Log.w(TAG, "Cannot clear icon rebuild request");
             ExitReport.watch(c, process);
             activeMacPanelSpec = macPanelSpec;
             saveMacPanelSpec(c, macPanelSpec);
@@ -687,16 +722,85 @@ final class Kernel {
 
     private static void watchEnd(Context c, Process p, File ended, int boot) {
         Thread t = new Thread(() -> {
+            boolean phantom = false;
             try {
-                p.waitFor();
-            } catch (InterruptedException e) {
-                return;
+                try {
+                    p.waitFor();
+                } catch (InterruptedException e) {
+                    return;
+                }
+                int unexpected = guestEnded(c, p, ended, boot);
+                if (unexpected >= 0) phantom = inspectUnexpectedExit(c, p, boot, unexpected);
+            } finally {
+                synchronized (exitLock) {
+                    if (phantom) phantomKilledBoot = boot;
+                    if (analyzedBoot < boot) analyzedBoot = boot;
+                    exitLock.notifyAll();
+                }
             }
-            guestEnded(c, p, ended, boot);
         }, "ikernel-end");
         t.setDaemon(true);
         t.start();
     }
+
+    
+
+
+
+    static boolean awaitPhantomKill(int boot, long timeoutMs) {
+        long deadline = android.os.SystemClock.uptimeMillis() + timeoutMs;
+        synchronized (exitLock) {
+            while (analyzedBoot < boot && boot == generation) {
+                long left = deadline - android.os.SystemClock.uptimeMillis();
+                if (left <= 0) break;
+                try {
+                    exitLock.wait(left);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            return phantomKilledBoot == boot;
+        }
+    }
+
+    private static boolean stillOwnsBoot(Process p, int boot) {
+        synchronized (Kernel.class) {
+            synchronized (bootLock) {
+                return process == p && boot == generation;
+            }
+        }
+    }
+
+    private static boolean inspectUnexpectedExit(Context c, Process p, int boot, int status) {
+        if (Build.VERSION.SDK_INT >= 31 && status == ExitSummary.SIGKILL_STATUS) {
+
+
+            android.os.SystemClock.sleep(PHANTOM_SETTLE_MS);
+            if (!stillOwnsBoot(p, boot)) return false;
+            int surviving = countOwnProcesses();
+            String why = why(c);
+            Setup.Phantom limit = Setup.phantom(c);
+            boolean monitorEnabled = limit == Setup.Phantom.ON || limit == Setup.Phantom.ADB;
+            boolean phantom = ExitSummary.likelyPhantomKill(
+                    Build.VERSION.SDK_INT, monitorEnabled, status, why, surviving);
+            synchronized (Kernel.class) {
+                synchronized (bootLock) {
+                    if (process != p || boot != generation) return false;
+                    if (phantom) Setup.clearPhantomAdb(c);
+                }
+            }
+            Log.w(TAG, "ikernel ended unexpectedly: status=" + status
+                    + ", surviving=" + surviving
+                    + ", phantom=" + Setup.phantomSummary(limit)
+                    + (phantom ? " (suspected Android phantom process limit)" : ""));
+            return phantom;
+        }
+        Log.w(TAG, "ikernel ended unexpectedly: status=" + status);
+        return false;
+    }
+
+
 
     enum End { HALT, RESTART, UNKNOWN }
 
@@ -711,18 +815,20 @@ final class Kernel {
         return End.UNKNOWN;
     }
 
-    private static synchronized void guestEnded(Context app, Process child, File marker, int boot) {
-        if (process != child) return;
+    
+    private static synchronized int guestEnded(Context app, Process child, File marker, int boot) {
+        if (process != child) return -1;
+        int status = child == null ? -1 : child.exitValue();
         End end;
         synchronized (bootLock) {
-            if (boot != generation) return;
-            end = takeEnd(marker, child == null ? -1 : child.exitValue());
+            if (boot != generation) return -1;
+            end = takeEnd(marker, status);
             if (end != End.UNKNOWN || child == null) ++generation;
         }
         if (end == End.UNKNOWN) {
             if (child != null) closeVideo();
             WifiLink.stop();
-            return;
+            return child != null ? status : -1;
         }
         boolean restart = end == End.RESTART;
         Log.i(TAG, "iOS ended itself: " + (restart ? "restart" : "shut down"));
@@ -730,6 +836,7 @@ final class Kernel {
         EndListener listener = onEnd;
         if (listener != null) listener.onEnd(restart);
         else if (restart) boot(app);
+        return -1;
     }
 
     private static long procStartTime(int pid) {
@@ -1110,7 +1217,40 @@ final class Kernel {
         }
     }
 
+    
+    private static int countOwnProcesses() {
+        File[] entries = new File("/proc").listFiles();
+        if (entries == null) return -1;
+        int self = android.os.Process.myPid();
+        int uid = android.os.Process.myUid();
+        int count = 0;
+        for (File e : entries) {
+            int pid;
+            try {
+                pid = Integer.parseInt(e.getName());
+            } catch (NumberFormatException x) {
+                continue;
+            }
+            if (pid == self) continue;
+            try {
+                if (Os.stat(e.getPath()).st_uid != uid) continue;
+                String exe = exePath(Os.readlink("/proc/" + pid + "/exe"));
+                if (isManagedProgram(exe)) ++count;
+            } catch (ErrnoException x) {
 
+            }
+        }
+        return count;
+    }
+
+    private static boolean isManagedProgram(String exe) {
+        if (exe.endsWith("/libikernel.so")) return true;
+        for (String program : Gpu.PROGRAMS)
+            if (exe.endsWith("/" + program)) return true;
+        return false;
+    }
+
+    
     private static String exePath(String path) {
         final String suffix = " (deleted)";
         return path.endsWith(suffix) ? path.substring(0, path.length() - suffix.length()) : path;

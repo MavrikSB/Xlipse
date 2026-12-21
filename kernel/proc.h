@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 
@@ -28,6 +28,15 @@ int wait_helper(int pid, int* status, bool nohang = false);
 
 
 void* shared_slot(const char* name, size_t size);
+
+
+
+inline constexpr unsigned kMaxPtys = 1024;
+void set_pty_owner(unsigned n, uint32_t uid);
+
+
+void forget_pty_owner(unsigned n);
+uint32_t pty_owner(unsigned n);
 
 
 
@@ -80,7 +89,9 @@ uint32_t watch_signal(int32_t dsig);
 
 
 
-void record_exec_image(const char* guest_path, char* canonical_out, size_t canonical_cap);
+
+void record_exec_image(const char* guest_path, char* canonical_out, size_t canonical_cap,
+                       int argc = 0, const char* const* argv = nullptr);
 
 
 
@@ -108,7 +119,9 @@ void on_exit(int status);
 
 void note_tweak_culprit(const char* dylib_name, bool from_backtrace);
 
+
 bool ending();
+
 void stay_if_ending();
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a);
@@ -133,6 +146,11 @@ int terminate_process(int32_t pid);
 trap::Sys getppid();
 
 bool path_of(int32_t pid, char* out, size_t cap);
+
+
+
+bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out, size_t cap,
+             size_t* len);
 
 
 
@@ -208,6 +226,36 @@ int shed_tier(const char* path, long pct, const ShedLevels& levels);
 int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                 int early_appex);
 
+
+
+
+
+
+
+class ShedHistory {
+ public:
+  static constexpr int64_t kBaseNs = 20000000000LL;
+  static constexpr int kMaxDoublings = 5;
+
+  static constexpr int64_t wait_ns(int again) {
+    return kBaseNs << (again < 0 ? 0 : again > kMaxDoublings ? kMaxDoublings : again);
+  }
+
+  bool may_shed(const char* path, int64_t now_ns, bool severe) const;
+
+  void shed(const char* path, int64_t now_ns);
+
+ private:
+  static constexpr int kCap = 512;
+  struct Entry {
+    uint64_t hash;
+    int64_t at_ns;
+    int again;
+  };
+  static uint64_t hash(const char* path);
+  Entry entries_[kCap] = {};
+};
+
 int host_pids(int32_t* out, int cap);
 inline constexpr int kMaxProcs = 512;
 
@@ -277,13 +325,24 @@ int snapshot_net(NetSnapshot* out, int max_out);
 uint64_t start_abstime_of(int32_t pid);
 
 
+
+bool start_time_of(int32_t pid, int64_t* sec, int32_t* usec);
+
+
 struct Cred {
   uint32_t ruid, euid, svuid, rgid, egid, svgid;
   bool sugid = false;
+
+
   uint32_t ngroups = 0;
   uint32_t groups[16] = {};
+
+
   uint32_t groups_seq = 0;
 };
+
+
+
 inline uint32_t group_list(const Cred& cr, uint32_t out[16]) {
   for (;;) {
     const uint32_t seq = __atomic_load_n(&cr.groups_seq, __ATOMIC_ACQUIRE);
@@ -305,6 +364,8 @@ inline uint32_t group_list(const Cred& cr, uint32_t out[16]) {
     return k;
   }
 }
+
+
 inline bool in_group(const Cred& cr, uint32_t gid, uint32_t primary) {
   if (gid == primary) return true;
   uint32_t list[16];
@@ -313,8 +374,14 @@ inline bool in_group(const Cred& cr, uint32_t gid, uint32_t primary) {
     if (list[i] == gid) return true;
   return false;
 }
+
+
 Cred& cred();
+
+
+
 int set_groups(const uint32_t* gids, uint32_t n);
+
 bool set_ids(bool gid, idroid::cred::Which which, uint32_t a, uint32_t b, Cred* result);
 inline constexpr uint32_t kAuthIdNone = UINT32_MAX - 100;
 
@@ -374,7 +441,8 @@ bool update_dyld_info(uint64_t addr, uint64_t size);
 bool dyld_info_of_pid(int32_t pid, uint64_t* addr, uint64_t* size);
 
 void issue_container(int32_t pid, const char* path);
-void consume_container(const char* path);
+
+bool consume_container(const char* path);
 
 bool cred_of_pid(int32_t pid, Cred* out);
 

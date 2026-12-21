@@ -34,6 +34,9 @@ SharedKey* g_shared = nullptr;
 
 std::mutex g_ext_mu;
 ExtensionTable g_exts;
+
+
+ExtensionTable g_grants;
 bool g_bypass_entitlement = false;
 bool g_container_manager_entitlement = false;
 char g_exe_path[path::kMax] = {};
@@ -103,7 +106,18 @@ bool evaluate_guest_path_denied(const char* guest_path, bool need_write) {
   if (!target_requires_extension(self_container, guest_path, norm, sizeof norm)) return false;
 
   std::lock_guard<std::mutex> lock(g_ext_mu);
-  return !g_exts.allows(norm, need_write);
+  if (g_exts.allows(norm, need_write)) return false;
+  return !exception_grants_allow(&g_grants, norm, need_write);
+}
+
+void load_exception_grants(const char* exe, const char* key, Access access) {
+  char paths[2048];
+  const int n = trap::entitlement_strings(exe, key, paths, sizeof paths);
+  std::lock_guard<std::mutex> lock(g_ext_mu);
+  const char* p = paths;
+  for (int i = 0; i < n; ++i, p += strlen(p) + 1) {
+    if (p[0] == '/') g_grants.add(access, p);
+  }
 }
 
 }
@@ -125,6 +139,7 @@ void on_exec(const char* canonical_exe_path) {
   {
     std::lock_guard<std::mutex> lock(g_ext_mu);
     g_exts.clear();
+    g_grants.clear();
   }
   g_bypass_entitlement = false;
   g_container_manager_entitlement = false;
@@ -135,6 +150,10 @@ void on_exec(const char* canonical_exe_path) {
   }
 
   snprintf(g_exe_path, sizeof g_exe_path, "%s", canonical_exe_path);
+  load_exception_grants(canonical_exe_path, "com.apple.security.temporary-exception.files.absolute-path.read-only",
+                        Access::kReadOnly);
+  load_exception_grants(canonical_exe_path, "com.apple.security.temporary-exception.files.absolute-path.read-write",
+                        Access::kReadWrite);
   char val[16];
   if (trap::entitlement(canonical_exe_path, "com.apple.private.security.container-manager", val,
                         sizeof val) ||
@@ -152,6 +171,16 @@ void on_exec(const char* canonical_exe_path) {
   }
   proc::set_sandbox_bypass(g_bypass_entitlement);
 }
+
+bool profile_vault_denied(const char* host_path, int fd) {
+
+
+
+
+
+  return proc::sandboxed(proc::self_pid()) && profile_vault(host_path, fd);
+}
+
 
 bool host_path_denied(const char* host_path, bool need_write) {
   if (!g_shared || !g_shared->ready) return false;
@@ -247,6 +276,7 @@ int consume_extension(const char* tok, size_t tok_len, int64_t* handle_out,
   if (!verify_token(g_shared->key, tok, tok_len, proc::self_pid(), &f)) return d::EINVAL_;
 
   const bool is_container = strcmp(f.ext_class, "com.apple.sandbox.container") == 0;
+
   Access mode = is_container ? Access::kNone : classify_extension(f.ext_class, f.type, f.subject);
   char canon[kMaxPathLen] = {};
   if (mode != Access::kNone) {
@@ -267,6 +297,12 @@ int consume_extension(const char* tok, size_t tok_len, int64_t* handle_out,
   }
   if (handle_out) *handle_out = handle;
   return 0;
+}
+
+void assign_container(int64_t handle, const char* path) {
+  if (proc::consume_container(path)) return;
+  std::lock_guard<std::mutex> lock(g_ext_mu);
+  g_exts.grant(handle, Access::kReadWrite, path);
 }
 
 int release_extension(int64_t handle) {

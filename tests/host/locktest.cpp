@@ -555,6 +555,7 @@ int main() {
   }
   if (proc::is_early_shed_appex(nullptr) ||
       proc::is_early_shed_appex("") ||
+      proc::is_early_shed_appex("/System/Library/ExtensionKit/Extensions/Wallpaper.appex/Contents/MacOS/Wallpaper") ||
       proc::is_early_shed_appex("/Applications/iDroidAssistant.app/PlugIns/Share.appex/Share") ||
       proc::is_early_shed_appex("/Applications/iDroidAssistant.app/PlugIns/Folder.appex/Folder") ||
       proc::is_early_shed_appex("/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent") ||
@@ -616,6 +617,7 @@ int main() {
     const char* folder = "/Applications/Files.app/PlugIns/Folder.appex/Folder";
     const char* webkit = "/System/Library/ExtensionKit/Extensions/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent";
     const char* daemon = "/usr/libexec/duetexpertd";
+    const char* settings = "/System/Library/ExtensionKit/Extensions/Wallpaper.appex/Contents/MacOS/Wallpaper";
     const char* image = "/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension";
     const char* aerial = "/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension";
     const char* app = "/Applications/MobileSafari.app/MobileSafari";
@@ -625,6 +627,7 @@ int main() {
       int want;
     } cases[] = {
         {widget, 15, 0}, {share, 15, -1}, {folder, 15, -1}, {webkit, 15, -1}, {daemon, 15, -1},
+        {settings, 33, -1}, {settings, 14, -1}, {settings, 11, 0},
         {image, 33, -1}, {aerial, 33, -1}, {image, 11, 0}, {aerial, 11, 0},
         {share, 11, 0},  {folder, 11, 0}, {webkit, 11, -1}, {daemon, 11, -1},
         {webkit, 8, 1},  {daemon, 8, 1},  {app, 8, -1},     {widget, 8, 0},
@@ -641,6 +644,287 @@ int main() {
       printf("shed_tier(16 GB, WebKit at 8%% and 5%%): FAILED\n");
       failures++;
     }
+  }
+
+
+
+
+  {
+    constexpr int64_t kSec = 1000000000LL;
+    proc::ShedHistory hist;
+    int shed_failures = 0;
+
+    auto check_boundary = [&](const char* label, const char* path, int64_t since, int64_t wait,
+                              bool severe) {
+      if (hist.may_shed(path, since, severe) && wait > 0) {
+        printf("ShedHistory(%s): FAILED (may_shed at t0)\n", label);
+        shed_failures++;
+      }
+      if (hist.may_shed(path, since + wait - 1, severe)) {
+        printf("ShedHistory(%s): FAILED (allowed 1 ns before %lld s)\n", label,
+               static_cast<long long>(wait / kSec));
+        shed_failures++;
+      }
+      if (!hist.may_shed(path, since + wait, severe)) {
+        printf("ShedHistory(%s): FAILED (blocked at exact %lld s)\n", label,
+               static_cast<long long>(wait / kSec));
+        shed_failures++;
+      }
+    };
+
+
+    const char* wallpaper =
+        "/System/Library/ExtensionKit/Extensions/Wallpaper.appex/Wallpaper";
+    if (!hist.may_shed(wallpaper, 0, false) || !hist.may_shed(wallpaper, 0, true)) {
+      printf("ShedHistory(initial): FAILED (fresh path blocked)\n");
+      shed_failures++;
+    }
+    const int64_t ladder_s[] = {20, 40, 80, 160, 320, 640, 640, 640};
+    int64_t t = 0;
+    for (int step = 0; step < 8; ++step) {
+      const int64_t wait = ladder_s[step] * kSec;
+      hist.shed(wallpaper, t);
+      char lbl[32];
+      snprintf(lbl, sizeof lbl, "ladder_%d_%llds", step, static_cast<long long>(ladder_s[step]));
+      check_boundary(lbl, wallpaper, t, wait, false);
+
+      check_boundary("ladder_severe", wallpaper, t, 20 * kSec, true);
+      t += wait;
+    }
+
+
+    hist = proc::ShedHistory{};
+    const char* poster =
+        "/System/Library/ExtensionKit/Extensions/Poster.appex/Poster";
+    t = 100 * kSec;
+    hist.shed(poster, t);
+
+    t += 2 * 20 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("doubling_before_2w_40s", poster, t, 40 * kSec, false);
+
+    t += 2 * 40 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("doubling_before_2w_80s", poster, t, 80 * kSec, false);
+
+    t += 2 * 80 * kSec;
+    hist.shed(poster, t);
+    check_boundary("reset_at_exact_2w", poster, t, 20 * kSec, false);
+
+    t += 20 * kSec;
+    hist.shed(poster, t);
+    check_boundary("redouble_after_reset", poster, t, 40 * kSec, false);
+
+    hist = proc::ShedHistory{};
+    t = 400 * kSec;
+    hist.shed(poster, t);
+    t += 25 * kSec;
+    hist.shed(poster, t);
+    check_boundary("doubling_mid_window_40s", poster, t, 40 * kSec, false);
+
+    hist = proc::ShedHistory{};
+    t = 500 * kSec;
+    hist.shed(poster, t);
+    t += 2 * 20 * kSec;
+    hist.shed(poster, t);
+    check_boundary("base_reset_at_2w", poster, t, 20 * kSec, false);
+
+    hist = proc::ShedHistory{};
+    t = 1000 * kSec;
+    for (int i = 0; i < 6; ++i) {
+      hist.shed(poster, t);
+      t += ladder_s[i] * kSec;
+    }
+    hist.shed(poster, t);
+    t += 2 * 640 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("cap_before_2w_640s", poster, t, 640 * kSec, false);
+    t += 2 * 640 * kSec;
+    hist.shed(poster, t);
+    check_boundary("cap_reset_at_exact_2w", poster, t, 20 * kSec, false);
+
+
+    hist = proc::ShedHistory{};
+    t = 2000 * kSec;
+    for (int i = 0; i < 5; ++i) {
+      hist.shed(wallpaper, t);
+      t += ladder_s[i] * kSec;
+    }
+    hist.shed(wallpaper, t);
+
+    check_boundary("normal_to_severe_query", wallpaper, t, 20 * kSec, true);
+    if (hist.may_shed(wallpaper, t + 20 * kSec, false)) {
+      printf("ShedHistory(severe_to_normal_query): FAILED (normal wait lost)\n");
+      shed_failures++;
+    }
+    check_boundary("severe_to_normal_preserved", wallpaper, t, 640 * kSec, false);
+
+    const int64_t t_sev = t + 20 * kSec;
+    hist.shed(wallpaper, t_sev);
+    check_boundary("shed_during_severe_20s", wallpaper, t_sev, 20 * kSec, true);
+    check_boundary("after_severe_shed_normal_640s", wallpaper, t_sev, 640 * kSec, false);
+
+
+    hist = proc::ShedHistory{};
+    t = 3000 * kSec;
+    int64_t t_last_sev = t;
+    for (int i = 0; i < 12; ++i) {
+      if (!hist.may_shed(poster, t, true)) {
+        printf("ShedHistory(sustained_severe_%d): FAILED (blocked at 20 s)\n", i);
+        shed_failures++;
+      }
+      hist.shed(poster, t);
+      check_boundary("sustained_severe", poster, t, 20 * kSec, true);
+      t_last_sev = t;
+      t += 20 * kSec;
+    }
+    check_boundary("sustained_severe_back_to_normal_40s", poster, t_last_sev, 40 * kSec, false);
+
+
+
+    hist = proc::ShedHistory{};
+    t = 3500 * kSec;
+    hist.shed(poster, t);
+    t += 20 * kSec;
+    hist.shed(poster, t);
+    t += 40 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("early_shed_at_40s_minus_1ns", poster, t, 40 * kSec, false);
+    t += 40 * kSec;
+    hist.shed(poster, t);
+    check_boundary("ontime_shed_at_40s_doubles_80s", poster, t, 80 * kSec, false);
+    t += 20 * kSec;
+    hist.shed(poster, t);
+    check_boundary("early_severe_keeps_80s", poster, t, 80 * kSec, false);
+    t += 80 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("early_shed_at_80s_minus_1ns", poster, t, 80 * kSec, false);
+    t += 80 * kSec;
+    hist.shed(poster, t);
+    check_boundary("ontime_shed_at_80s_doubles_160s", poster, t, 160 * kSec, false);
+
+
+    hist = proc::ShedHistory{};
+    const char* p_a = "/Applications/Weather.app/PlugIns/WidgetA.appex/WidgetA";
+    const char* p_b = "/Applications/Weather.app/PlugIns/WidgetB.appex/WidgetB";
+    t = 4000 * kSec;
+    for (int i = 0; i < 6; ++i) {
+      hist.shed(p_a, t);
+      t += ladder_s[i] * kSec;
+    }
+    if (!hist.may_shed(p_b, t, false)) {
+      printf("ShedHistory(independent_fresh): FAILED\n");
+      shed_failures++;
+    }
+    hist.shed(p_b, t);
+    check_boundary("independent_b_20s", p_b, t, 20 * kSec, false);
+
+    hist.shed(p_a, t);
+    hist.shed(p_b, t + 20 * kSec);
+    if (hist.may_shed(p_a, t + 640 * kSec - 1, false) ||
+        !hist.may_shed(p_a, t + 640 * kSec, false)) {
+      printf("ShedHistory(independent_a_640s): FAILED\n");
+      shed_failures++;
+    }
+    hist.shed("", t);
+    if (hist.may_shed("", t + 20 * kSec - 1, false) || !hist.may_shed("", t + 20 * kSec, false) ||
+        !hist.may_shed("/", t, false)) {
+      printf("ShedHistory(empty_vs_slash): FAILED\n");
+      shed_failures++;
+    }
+
+
+    char paths[513][48];
+    for (int i = 0; i < 513; ++i) snprintf(paths[i], sizeof paths[i], "/tmp/shed/appex_%d", i);
+    hist = proc::ShedHistory{};
+    t = 5000 * kSec;
+    for (int i = 0; i < 512; ++i) hist.shed(paths[i], t + i * 1000LL);
+    for (int i = 0; i < 512; ++i) {
+      if (hist.may_shed(paths[i], t + 512000LL, false)) {
+        printf("ShedHistory(capacity_512_%d): FAILED (evicted early)\n", i);
+        shed_failures++;
+        break;
+      }
+    }
+
+    hist.shed(paths[512], t + 512000LL);
+    if (!hist.may_shed(paths[0], t + 512000LL, false)) {
+      printf("ShedHistory(overflow_evict_oldest): FAILED (paths[0] still blocked)\n");
+      shed_failures++;
+    }
+    for (int i = 1; i <= 512; ++i) {
+      if (hist.may_shed(paths[i], t + 512000LL, false)) {
+        printf("ShedHistory(overflow_keep_%d): FAILED (wrong entry evicted)\n", i);
+        shed_failures++;
+        break;
+      }
+    }
+
+
+
+    hist = proc::ShedHistory{};
+    const int64_t t_base = 6000 * kSec;
+    hist.shed(paths[0], t_base);
+    const int64_t t_fill = t_base + 20 * kSec;
+    for (int i = 1; i < 512; ++i) hist.shed(paths[i], t_fill + i);
+
+
+
+    hist.shed(paths[0], t_fill + 1000);
+    if (hist.may_shed(paths[1], t_fill + 1000, false)) {
+      printf("ShedHistory(refresh_no_evict): FAILED (paths[1] evicted on update)\n");
+      shed_failures++;
+    }
+    hist.shed(paths[512], t_fill + 2000);
+    if (!hist.may_shed(paths[1], t_fill + 2000, false)) {
+      printf("ShedHistory(refresh_evict_next): FAILED (paths[1] not evicted)\n");
+      shed_failures++;
+    }
+    if (hist.may_shed(paths[0], t_fill + 1000 + 40 * kSec - 1, false) ||
+        !hist.may_shed(paths[0], t_fill + 1000 + 40 * kSec, false)) {
+      printf("ShedHistory(refresh_keep_40s): FAILED\n");
+      shed_failures++;
+    }
+    for (int i = 2; i <= 512; ++i) {
+      if (hist.may_shed(paths[i], t_fill + 2000, false)) {
+        printf("ShedHistory(refresh_keep_%d): FAILED\n", i);
+        shed_failures++;
+        break;
+      }
+    }
+
+    hist.shed(paths[1], t_fill + 3000);
+    if (!hist.may_shed(paths[2], t_fill + 3000, false)) {
+      printf("ShedHistory(evict_chain): FAILED (paths[2] not evicted)\n");
+      shed_failures++;
+    }
+
+    hist = proc::ShedHistory{};
+    t = 7000 * kSec;
+    for (int i = 0; i < 512; ++i) {
+      const int64_t ts = (i == 256) ? (t - 1) : (t + i);
+      hist.shed(paths[i], ts);
+    }
+    hist.shed(paths[512], t + 1000);
+    if (!hist.may_shed(paths[256], t + 1000, false) || hist.may_shed(paths[0], t + 1000, false)) {
+      printf("ShedHistory(oldest_in_middle): FAILED\n");
+      shed_failures++;
+    }
+
+    hist = proc::ShedHistory{};
+    t = 8000 * kSec;
+    hist.shed(paths[0], t);
+    hist.shed(paths[0], t + 20 * kSec);
+    for (int i = 1; i <= 512; ++i) hist.shed(paths[i], t + 20 * kSec + i);
+    if (!hist.may_shed(paths[0], t + 20 * kSec + 1000, false)) {
+      printf("ShedHistory(evicted_escalated_query): FAILED\n");
+      shed_failures++;
+    }
+    hist.shed(paths[0], t + 20 * kSec + 1000);
+    check_boundary("evicted_restarts_at_20s", paths[0], t + 20 * kSec + 1000, 20 * kSec, false);
+
+    printf("ShedHistory: %s\n", shed_failures ? "FAILED" : "ok");
+    failures += shed_failures;
   }
 
 

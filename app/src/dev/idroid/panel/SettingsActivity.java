@@ -72,6 +72,7 @@ public final class SettingsActivity extends Activity {
     private android.animation.ValueAnimator revealAnim;
     private View revealTarget;
     private android.graphics.drawable.Drawable revealRestoreBg;
+    private android.widget.Switch rebuildIcons;
     private Boolean padZoomShown;
     private String lastMacDisplayDesc = "";
     private ImageView back;
@@ -88,6 +89,8 @@ public final class SettingsActivity extends Activity {
     private android.content.SharedPreferences panelPrefs;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener panelPrefListener =
             (prefs, key) -> {
+                if (rebuildIcons != null && (IconCache.REBUILD + Device.current(this).model).equals(key)
+                        && rebuildIcons.isChecked() != prefs.getBoolean(key, false)) render();
                 if (MacTouchMode.changed(key)) refreshMacTouchIfVisible();
 
 
@@ -145,6 +148,8 @@ public final class SettingsActivity extends Activity {
             recreate();
             return;
         }
+        if (rebuildIcons != null && rebuildIcons.isChecked() != panelPrefs.getBoolean(
+                IconCache.REBUILD + Device.current(this).model, false)) render();
         if (resumedOnce && page == Page.HARDWARE && Device.current(this) == Device.PHONE
                 && micEnabled != MicLink.enabled(this)) render();
 
@@ -387,6 +392,7 @@ public final class SettingsActivity extends Activity {
         if (back != null) back.setVisibility(page == Page.MAIN ? View.INVISIBLE : View.VISIBLE);
         locationDetail = lanDetail = null;
         updateDetail = logsDetail = desktopDetail = macTouchDetail = null;
+        rebuildIcons = null;
         padZoomShown = null;
         switch (page) {
             case MAIN: main(); break;
@@ -990,7 +996,18 @@ public final class SettingsActivity extends Activity {
                     indexSetting(R.string.settings_status_room,
                             "status bar room gesture top 状态栏 顶部 留白 手势", Page.CONTROLS,
                             R.drawable.ic_ui_home_controls, purple);
+                    if (!getSharedPreferences("panel", MODE_PRIVATE).getBoolean(MainActivity.NAV_BAR, false)) {
+                        indexSetting(R.string.settings_bottom_room,
+                                "bottom gesture room home bar 底部 手势 留白", Page.CONTROLS,
+                                R.drawable.ic_ui_home_controls, purple);
+                    }
                 }
+                indexSetting(R.string.settings_right_edge_home,
+                        "right edge back gesture home 右边缘 返回 手势 主屏幕", Page.CONTROLS,
+                        R.drawable.ic_ui_home_controls, purple);
+                indexSetting(R.string.settings_pin_screen,
+                        "pin screen lock task block gestures 固定屏幕 屏蔽手势", Page.CONTROLS,
+                        R.drawable.ic_ui_home_controls, purple);
                 indexSetting(R.string.stop_on_remove,
                         "recent tasks swipe close 最近任务 划掉 关闭", Page.CONTROLS,
                         R.drawable.ic_ui_home_controls, purple);
@@ -1115,6 +1132,9 @@ public final class SettingsActivity extends Activity {
                 "text logs preview 文本 日志 预览", Page.SUPPORT,
                 R.drawable.ic_ui_home_diagnostics, cyan);
         if (ios) {
+            indexSetting(R.string.rebuild_icons,
+                    "rebuild repair icons cache wrong placeholders 重建 修复 图标 缓存", Page.SUPPORT,
+                    R.drawable.ic_ui_home_diagnostics, cyan);
             indexSetting(R.string.net_check,
                     "network check connectivity 网络 检查 联网", Page.SUPPORT,
                     R.drawable.ic_ui_home_diagnostics, cyan);
@@ -1516,6 +1536,32 @@ public final class SettingsActivity extends Activity {
                         prefs.edit().putBoolean(MainActivity.STATUS_ROOM, checked).apply();
                         button.post(this::render);
                     });
+            if (!on) {
+                boolean bottomRoom = prefs.getBoolean(MainActivity.BOTTOM_ROOM, false);
+                ui.switchRow(g, getString(R.string.settings_bottom_room),
+                        getString(bottomRoom ? R.string.settings_bottom_room_on : R.string.settings_bottom_room_off),
+                        bottomRoom, (button, checked) -> {
+                            prefs.edit().putBoolean(MainActivity.BOTTOM_ROOM, checked).apply();
+                            button.post(this::render);
+                        });
+            }
+        }
+        if (current == Device.PHONE) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            boolean rightHome = prefs.getBoolean(MainActivity.RIGHT_EDGE_HOME, false);
+            ui.switchRow(g, getString(R.string.settings_right_edge_home),
+                    getString(rightHome ? R.string.settings_right_edge_home_on : R.string.settings_right_edge_home_off),
+                    rightHome, (button, checked) -> {
+                        prefs.edit().putBoolean(MainActivity.RIGHT_EDGE_HOME, checked).apply();
+                        button.post(this::render);
+                    });
+            boolean pinScreen = prefs.getBoolean(MainActivity.PIN_SCREEN, false);
+            ui.switchRow(g, getString(R.string.settings_pin_screen),
+                    getString(pinScreen ? R.string.settings_pin_screen_on : R.string.settings_pin_screen_off),
+                    pinScreen, (button, checked) -> {
+                        prefs.edit().putBoolean(MainActivity.PIN_SCREEN, checked).apply();
+                        button.post(this::render);
+                    });
         }
         if (current == Device.PHONE) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
@@ -1641,9 +1687,15 @@ public final class SettingsActivity extends Activity {
         row(g, getString(R.string.logs_text), getString(R.string.logs_text_detail), v -> previewLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);
         g = group(getString(R.string.settings_developer_diagnostics));
-        if (current.ios())
+        if (current.ios()) {
             row(g, getString(R.string.net_check), getString(R.string.net_check_detail),
                     v -> NetworkCheck.show(this, current));
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            String key = IconCache.REBUILD + current.model;
+            rebuildIcons = ui.switchRow(g, getString(R.string.rebuild_icons), getString(R.string.rebuild_icons_detail),
+                    prefs.getBoolean(key, false),
+                    (button, checked) -> prefs.edit().putBoolean(key, checked).apply());
+        }
         row(g, getString(R.string.diag_title), null, v -> diagnostics.show(this));
         row(g, getString(R.string.exit_title), getString(R.string.exit_detail), v -> ExitReport.preview(this));
         if (Device.current(this).ios())
@@ -3159,6 +3211,8 @@ public final class SettingsActivity extends Activity {
                 .append(cpu.emulated == null ? "" : ", in software: " + cpu.emulated).append('\n');
         s.append("- Setup: ").append(Setup.needed(c) ? "not done" : "done")
                 .append(", firmware ").append(Kernel.hasFirmware(c) ? "installed" : "not installed").append('\n');
+        if (Build.VERSION.SDK_INT >= 31)
+            s.append("- Child process limit: ").append(Setup.phantomSummary(c)).append('\n');
         return s.toString();
     }
 

@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 
 
@@ -34,7 +34,9 @@ bool use_record(const char* host_path);
 bool use_host(const char* socket_path);
 
 bool present();
+
 bool pci_ids(uint32_t* vendor_id, uint32_t* device_id);
+
 bool has_host();
 
 bool is_host_pidfd(int fd);
@@ -68,6 +70,8 @@ void reset_after_fork();
 int32_t method(uint32_t type, uint32_t selector, std::span<const uint64_t> in,
                const std::string& struct_in, uint64_t struct_out_max, std::span<uint64_t> out,
                std::vector<uint8_t>& struct_out);
+
+int32_t trap(uint32_t type, uint32_t index, const uint64_t* args);
 
 
 
@@ -136,13 +140,18 @@ gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t p
 
 
 
-bool surface_ram(int* fd, uint64_t* size);
+bool surface_ram(int* fd, uint64_t* size, bool* polling = nullptr);
 
 
 void surface_lock(uint32_t id, bool read_only);
 
 
 bool surface_gone(uint32_t id);
+
+bool surface_client_gone(uint64_t client);
+
+
+uint32_t released_surfaces(std::span<const uint32_t> ids);
 
 
 

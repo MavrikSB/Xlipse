@@ -404,6 +404,12 @@ void active_list_add(int i) {
     k.active_prev = id;
     k.active_next = id;
     g_kqs[k.kq].active_head = id;
+
+
+    int fd = g_kqs[k.kq].fd;
+    if (fd >= 0) {
+      while (eventfd_write(fd, 1) < 0 && errno == EINTR) {}
+    }
   } else {
     uint16_t tail = g_knotes[head - 1].active_prev;
     k.active_prev = tail;
@@ -421,6 +427,13 @@ void active_list_remove(int i) {
   uint16_t prev = k.active_prev, next = k.active_next;
   if (next == id) {
     g_kqs[k.kq].active_head = 0;
+
+
+    int fd = g_kqs[k.kq].fd;
+    if (fd >= 0) {
+      eventfd_t value;
+      while (eventfd_read(fd, &value) < 0 && errno == EINTR) {}
+    }
   } else {
     g_knotes[prev - 1].active_next = next;
     g_knotes[next - 1].active_prev = prev;
@@ -466,8 +479,6 @@ void signal_kq(int kq) {
   if (q.workq) return;
   q.seq.fetch_add(1, std::memory_order_release);
   if (q.waiters.load(std::memory_order_relaxed) > 0) queue_wake(&q.seq, true);
-  uint64_t one = 1;
-  if (q.fd >= 0) { ssize_t r = write(q.fd, &one, 8); (void)r; }
 }
 
 uint32_t g_hook_gen = 0;
@@ -1685,8 +1696,11 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
     if (k.used && !k.dying && k.enabled && k.active) {
 
 
-      active_list_remove(i);
-      active_list_add(i);
+
+      if (k.active_next != i + 1) {
+        active_list_remove(i);
+        active_list_add(i);
+      }
     } else {
       active_list_remove(i);
     }

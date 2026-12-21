@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -57,6 +57,8 @@ final class GuestFiles {
             return;
         }
         if (!device.ios()) {
+
+
             daemonJobs(c, root, false, null);
             registry(c, root);
             return;
@@ -66,6 +68,8 @@ final class GuestFiles {
         copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
         copyCached(c, "assets/gamepad/", new File(root, "System/Library/HIDPlugins/ServiceFilters"));
         appCryptex(c, root, device);
+
+
         daemonJobs(c, root, enableSileo && SileoBootstrap.isInstalled(root),
                 device == Device.PHONE ? (islandFill ? "yes" : "no") : null);
         shallowFramebuffer(root);
@@ -85,7 +89,7 @@ final class GuestFiles {
         }
     }
 
-
+    
 
 
 
@@ -113,7 +117,7 @@ final class GuestFiles {
         }
     }
 
-
+    
 
 
 
@@ -292,16 +296,12 @@ final class GuestFiles {
         }
     }
 
-    private static void camera(Context c, File root) {
-        File staging = new File(c.getFilesDir(), "camera-provider");
-        if (copyCached(c, "assets/camera/", staging) == 0) return;
-        try {
 
-            org.json.JSONObject lenses = CameraLink.capabilities(c);
-            c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit()
-                    .putBoolean(CameraLink.HAS_WIDE, lenses.has(CameraLink.ULTRA_WIDE)).apply();
-            File inventory = new File(c.getFilesDir(), "camera-capabilities.json");
-            android.util.AtomicFile file = new android.util.AtomicFile(inventory);
+
+    static ProcessBuilder cameraCommand(File fwprep, File root, File provider, File inventory,
+                                        org.json.JSONObject lenses, boolean microphone) throws IOException {
+        android.util.AtomicFile file = new android.util.AtomicFile(inventory);
+        if (lenses != null && lenses.length() != 0) {
             FileOutputStream out = file.startWrite();
             try {
                 out.write(lenses.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -310,24 +310,48 @@ final class GuestFiles {
                 file.failWrite(out);
                 throw e;
             }
-            if (lenses.length() == 0) return;
-            File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
-            Process p = new ProcessBuilder(fwprep.getPath(), "camera", root.getPath(),
-                    new File(staging, "ISP.mediacapture").getPath(), inventory.getPath())
-                    .redirectErrorStream(true)
+        } else if (!new File(root, "System/Library/MediaCapture/ISP.mediacapture").isFile()
+                || !inventory.isFile()) {
+            return null;
+        }
+        ProcessBuilder camera = new ProcessBuilder(fwprep.getPath(), "camera", root.getPath(),
+                provider.getPath(), inventory.getPath());
+        if (microphone) camera.command().add("-microphone");
+        return camera;
+    }
+
+    private static void camera(Context c, File root) {
+        File staging = new File(c.getFilesDir(), "camera-provider");
+        if (copyCached(c, "assets/camera/", staging) == 0) return;
+        org.json.JSONObject lenses = null;
+        try {
+            lenses = CameraLink.capabilities(c);
+            if (lenses.length() != 0) {
+                c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit()
+                        .putBoolean(CameraLink.HAS_WIDE, lenses.has(CameraLink.ULTRA_WIDE)).apply();
+            }
+        } catch (android.hardware.camera2.CameraAccessException | org.json.JSONException | SecurityException e) {
+            Log.w(TAG, "Cannot refresh camera inventory", e);
+        }
+        try {
+            ProcessBuilder camera = cameraCommand(new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so"),
+                    root, new File(staging, "ISP.mediacapture"), new File(c.getFilesDir(), "camera-capabilities.json"),
+                    lenses, MicLink.available(c));
+            if (camera == null) return;
+            Process p = camera.redirectErrorStream(true)
                     .redirectOutput(new File(c.getFilesDir(), "fwprep-camera.log")).start();
             if (!BootWait.exited(p, 30)) {
                 p.destroyForcibly();
                 Log.w(TAG, "Camera preparation timed out");
             } else if (p.exitValue() != 0) Log.w(TAG, "Camera preparation failed (files/fwprep-camera.log)");
-        } catch (IOException | android.hardware.camera2.CameraAccessException | org.json.JSONException | SecurityException e) {
+        } catch (IOException | SecurityException e) {
             Log.w(TAG, "Cannot prepare camera", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
     }
 
-
+    
 
 
 
@@ -366,7 +390,7 @@ final class GuestFiles {
         }
     }
 
-
+    
 
 
 
@@ -392,7 +416,7 @@ final class GuestFiles {
         }
     }
 
-
+    
 
 
 
@@ -421,11 +445,11 @@ final class GuestFiles {
         }
     }
 
-    /**
-     * fwprep owns the job cache, which a firmware install replaces: `fwprep job` decides what
-     * a root needs (an older prune version, a missing stamp, iDroid's jobs, the guest daemons
-     * present) and changes nothing where it is current, so it runs before every boot.
-     */
+    
+
+
+
+
     private static void daemonJobs(Context c, File root, boolean packages, String islandFill) {
         if (!new File(root, "System/Library/xpc/launchd.plist").exists()
                 && !new File(root, "System/Library/xpc/launchd.plist.orig").exists()) return;
@@ -455,7 +479,7 @@ final class GuestFiles {
         }
     }
 
-
+    
 
 
 
@@ -481,7 +505,7 @@ final class GuestFiles {
         }
     }
 
-
+    
     static void chmod(File f, int mode) throws IOException {
         try {
             android.system.Os.chmod(f.getPath(), mode);
@@ -490,7 +514,7 @@ final class GuestFiles {
         }
     }
 
-
+    
 
 
 
@@ -499,7 +523,7 @@ final class GuestFiles {
         return copy(c, prefix, to, false);
     }
 
-
+    
     private static int copyCached(Context c, String prefix, File to) {
         return copy(c, prefix, to, true);
     }

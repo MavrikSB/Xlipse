@@ -18,6 +18,8 @@ import (
 const localeStamp = "private/var/idroid/locale.json"
 
 type localeSettings struct {
+
+	UKPhone   bool     `json:"ukPhone,omitempty"`
 	Locale    string   `json:"locale,omitempty"`
 	Languages []string `json:"languages,omitempty"`
 	Hour24    string   `json:"hour24,omitempty"`
@@ -190,8 +192,101 @@ func applyLocale(root string, want localeSettings) error {
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(stampAfter(last, want))
-	return os.WriteFile(stamp, raw, 0o644)
+
+
+	next := stampAfter(last, want)
+	if uk := ukLocale(want.Locale); want.Locale != "" && (uk || last.UKPhone) {
+		owned, err := syncPhoneRegion(root, uk, next)
+		if err != nil {
+			return fmt.Errorf("phone sales region: %w", err)
+		}
+		next.UKPhone = owned
+	}
+	return writeLocaleStamp(root, next)
+}
+
+func writeLocaleStamp(root string, settings localeSettings) error {
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(root, localeStamp), raw)
+}
+
+
+
+func ukLocale(locale string) bool {
+	base, _, _ := strings.Cut(locale, "@")
+	parts := strings.Split(strings.ReplaceAll(base, "-", "_"), "_")
+	if len(parts) > 2 && len(parts[1]) == 4 {
+		parts = parts[1:]
+	}
+	return len(parts) > 1 && strings.EqualFold(parts[1], "GB")
+}
+
+
+
+
+func syncPhoneRegion(root string, uk bool, next localeSettings) (bool, error) {
+	path := filepath.Join(root, registryDir, registryFile)
+	reg, err := readRegistry(path)
+	if os.IsNotExist(err) {
+		return next.UKPhone, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, nodes, _ := registryNodes(reg)
+	for _, child := range nodes {
+		node, _, _ := registryNodes(child)
+		if name, _ := node.get("name"); name != vStr("device-tree") {
+			continue
+		}
+		raw, _ := node.get("props")
+		props, _ := raw.(vDict)
+		data := func(key string) string {
+			v, _ := props.get(key)
+			b, _ := v.(vData)
+			return string(b)
+		}
+		if data("model") != phoneModel+"\x00" || data("model-number") != string(fills["model-number"]) {
+			return false, nil
+		}
+		from, to := string(fills["region-info"]), "B/A\x00"
+		oldModel, newModel := string(fills["regulatory-model-number"]), "A2882\x00"
+		if !uk {
+			from, to = to, from
+			oldModel, newModel = newModel, oldModel
+		}
+		atTarget := data("region-info") == to && data("regulatory-model-number") == newModel
+		if atTarget && uk {
+			return next.UKPhone, nil
+		}
+		if !atTarget && (data("region-info") != from || data("regulatory-model-number") != oldModel) {
+			return false, nil
+		}
+
+
+
+		next.UKPhone = true
+		if err := writeLocaleStamp(root, next); err != nil {
+			return false, err
+		}
+
+
+
+		cache := filepath.Join(root, "private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist")
+		if err := os.Remove(cache); err != nil && !os.IsNotExist(err) {
+			return false, err
+		}
+		if atTarget {
+			return false, nil
+		}
+		props.set("region-info", vData(to))
+		props.set("regulatory-model-number", vData(newModel))
+		return uk, writeFileAtomic(path, serializeRegistry(reg))
+	}
+	return false, nil
 }
 
 func mergePlist(path string, keys map[string]any) error {

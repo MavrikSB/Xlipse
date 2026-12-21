@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 
@@ -44,10 +44,10 @@ final class PhoneDisplay {
         height = 2 * Math.round(points * ratio / 2) * scale;
     }
 
-
+    
     enum AutoFit { NATIVE, FITS, MIN_WIDTH, FALLBACK }
 
-
+    
 
 
 
@@ -72,17 +72,25 @@ final class PhoneDisplay {
 
     String spec() { return mode() + "@" + scale; }
 
+    
+    static float surfaceScale(int view, int surface) {
+        return view > 0 && surface > 0 && view != surface ? (float) surface / view : 1f;
+    }
 
+    
     static float snapToHostRim(float y, int hostHeight, float top, float bottom, float band) {
         if (y >= hostHeight - band) return bottom;
         if (y <= band) return top;
         return y;
     }
 
-    PhoneDisplay effective(java.util.List<String> args) {
-        boolean panel = false;
-        boolean seen = false;
-        String spec = null;
+    private static final class Args {
+        boolean panel, display;
+        String spec;
+    }
+
+    private static Args scan(java.util.List<String> args) {
+        Args found = new Args();
 
 
         for (int i = 0; i < args.size(); ) {
@@ -99,18 +107,28 @@ final class PhoneDisplay {
                 continue;
             }
             String value = args.get(i++);
-            if ("--panel".equals(option)) panel = true;
+            if ("--panel".equals(option)) found.panel = true;
             else if ("--phone-display".equals(option)) {
-                seen = true;
-                spec = value;
+                found.display = true;
+                found.spec = value;
             }
         }
-        if (!seen) return panel ? null : standard() ? null : this;
+        return found;
+    }
+
+    
+    static boolean overrides(java.util.List<String> args) {
+        return scan(args).display;
+    }
+
+    PhoneDisplay effective(java.util.List<String> args) {
+        Args found = scan(args);
+        if (!found.display) return found.panel ? null : standard() ? null : this;
         for (int w : WIDTHS) for (int s = 2; s <= 3; s++) {
             PhoneDisplay candidate = new PhoneDisplay(w, s);
-            if (candidate.spec().equals(spec)) return candidate;
+            if (candidate.spec().equals(found.spec)) return candidate;
             candidate = new PhoneDisplay(w, s, false, shortSide, longSide);
-            if (candidate.spec().equals(spec)) return candidate;
+            if (candidate.spec().equals(found.spec)) return candidate;
         }
         throw new IllegalArgumentException("Invalid --phone-display");
     }
@@ -126,10 +144,10 @@ final class PhoneDisplay {
 
     boolean standard() { return width == 1170 && height == 2532; }
 
-
+    
     boolean nativeFit() { return shortSide > 0 && width == shortSide && height == longSide; }
 
-
+    
 
 
 

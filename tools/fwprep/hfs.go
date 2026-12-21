@@ -950,6 +950,11 @@ func (u *hfsUnpack) finish(e *hfsEntry, path string) error {
 	return nil
 }
 
+
+
+
+
+
 func finderInfo(b []byte) []byte {
 	if len(b) != 32 {
 		return nil
@@ -957,10 +962,20 @@ func finderInfo(b []byte) []byte {
 	fi := append([]byte(nil), b...)
 	clear(fi[16:24])
 	clear(fi[28:32])
+	clearUnsetFinderLocation(fi)
 	if allZero(fi) {
 		return nil
 	}
 	return fi
+}
+
+
+
+
+func clearUnsetFinderLocation(fi []byte) {
+	if len(fi) == 32 && fi[10] == 0xff && fi[11] == 0xff && fi[12] == 0xff && fi[13] == 0xff {
+		clear(fi[10:14])
+	}
 }
 
 func allZero(b []byte) bool {

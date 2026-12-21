@@ -118,6 +118,9 @@ void on_unmap(uint64_t addr, uint64_t len);
 void note_region(uint64_t addr, uint64_t len);
 
 void forget_region(uint64_t addr, uint64_t len);
+
+
+void note_fresh(uint64_t addr, uint64_t len);
 void on_protect(uint64_t addr, uint64_t len, int new_prot);
 
 

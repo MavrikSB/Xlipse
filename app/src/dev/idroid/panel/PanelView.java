@@ -171,6 +171,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (link != source) return;
             if (fresh || stats != boot) {
                 bootShown = false;
+                splashStart = 0;
+                splashFade = 0;
+                splashFrames = 0;
+                chimeScheduled = false;
+                downSince = SystemClock.uptimeMillis();
+                linkBaseline = linkFrames;
+                ready = false;
                 post(this::keepMoving);
             }
             if (stats != boot) color.set(null);
@@ -1008,6 +1015,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private void draw() {
         synchronized (drawLock) {
             float alpha;
+            long now;
+            float shown;
             boolean byFrame;
             boolean triggerOrientationResync = false;
             SurfaceHolder target;
@@ -1016,7 +1025,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             synchronized (lock) {
                 target = externalHolder != null ? externalHolder : (surfaceReady ? getHolder() : null);
                 if (target == null) return;
-                if (layerOnScreen) frame = null;
+                now = SystemClock.uptimeMillis();
+                shown = iosShown(now);
+                if (layerOnScreen && splashStart == 0) frame = null;
                 showTrackpad = externalHolder != null && surfaceReady;
                 byFrame = frame == null;
             }
@@ -1026,14 +1037,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
             if (byFrame) layoutByFrameSize();
             boolean needCanvas;
-            long now;
-            float shown;
             synchronized (lock) {
                 target = externalHolder != null ? externalHolder : (surfaceReady ? getHolder() : null);
                 if (target == null) return;
                 showTrackpad = externalHolder != null && surfaceReady && !trackpadDrawn;
-                now = SystemClock.uptimeMillis();
-                shown = iosShown(now);
                 boolean empty = !failed && frame == null && splashStart == 0;
                 needCanvas = !empty || !surfaceCleared;
                 alpha = shown(now);
@@ -1368,7 +1375,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             long now = SystemClock.uptimeMillis();
             boolean up = up(now);
             moving = (surfaceReady || externalHolder != null) && (splashStart == 0 ? !up || !bootShown
-                    : splashFade != 0 || up || now - splashStart < (long) (BootAnimation.INTRO * 1000));
+                    : splashFade != 0 || up || splashFrames < BootAnimation.INTRO * 60f);
         }
         if (moving && !ticking) {
             ticking = true;
@@ -1377,8 +1384,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
 
+    private float splashFrames;
+
     private float splashTime(long now) {
-        return Math.min(BootAnimation.INTRO, (now - splashStart) / 1000f);
+        return Math.min(BootAnimation.INTRO, splashFrames / 60f);
     }
 
 
@@ -1390,15 +1399,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             splashFade = 0;
             if (!bootShown && splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
                 splashStart = now;
+                splashFrames = 0;
                 surfaceCleared = false;
                 android.util.Log.i("iDroid", "splash start");
             }
+            if (splashStart != 0) splashFrames++;
         } else if (splashStart != 0) {
-            if (splashFade == 0) {
+            splashFrames++;
+            if (splashFade == 0 && splashTime(now) >= BootAnimation.INTRO) {
                 splashFade = now;
                 android.util.Log.i("iDroid", "splash fade after " + (now - splashStart) + " ms");
             }
-            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) splashStart = splashFade = 0;
+            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) {
+                splashStart = splashFade = 0;
+                bootShown = true;
+                splashFrames = 0;
+            }
         }
         if (!mac && !watch && splashStart == 0 && up(now) && !bootShown) {
             bootShown = true;
@@ -1423,7 +1439,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private boolean up(long now) {
         if (mac) return connected && (DisplayLink.frames() + linkFrames > 0 || now - connectedAt >= readyAtLatest);
-        return connected && (ready || bootShown || linkFrames > 0 || now - connectedAt >= readyAtLatest);
+        return connected && (ready || bootShown || linkFrames > linkBaseline || now - connectedAt >= readyAtLatest);
     }
 
 

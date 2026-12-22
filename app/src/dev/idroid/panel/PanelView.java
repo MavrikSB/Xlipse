@@ -171,10 +171,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (link != source) return;
             if (fresh || stats != boot) {
                 bootShown = false;
-                splashStart = 0;
-                splashFade = 0;
-                chimeScheduled = false;
-                downSince = SystemClock.uptimeMillis();
+                if (stats != boot) {
+                    splashStart = 0;
+                    splashFade = 0;
+                    chimeScheduled = false;
+                    downSince = SystemClock.uptimeMillis();
+                }
                 linkBaseline = linkFrames;
                 ready = false;
                 post(this::keepMoving);
@@ -1391,7 +1393,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private float iosShown(long now) {
         if (!up(now)) {
             splashFade = 0;
-            if (!bootShown && splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
+            if (stats != null && !bootShown && splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
                 splashStart = now;
                 surfaceCleared = false;
                 android.util.Log.i("iDroid", "splash start");

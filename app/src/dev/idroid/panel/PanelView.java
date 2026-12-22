@@ -173,7 +173,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 bootShown = false;
                 splashStart = 0;
                 splashFade = 0;
-                splashFrames = 0;
                 chimeScheduled = false;
                 downSince = SystemClock.uptimeMillis();
                 linkBaseline = linkFrames;
@@ -297,7 +296,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private long downSince = SystemClock.uptimeMillis();
     private long splashStart;
     private long splashFade;
-    private final Runnable bootChime = () -> BootChime.play(getContext());
     private boolean chimeScheduled;
     private boolean orientationSynced;
     private static volatile BootStats orientationSyncedBoot;
@@ -411,7 +409,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (macTouchPrefs != null) macTouchPrefs.unregisterOnSharedPreferenceChangeListener(macTouchChanged);
         if (padZoomPrefs != null) padZoomPrefs.unregisterOnSharedPreferenceChangeListener(padZoomChanged);
         getContext().getContentResolver().unregisterContentObserver(saverObserver);
-        removeCallbacks(bootChime);
         super.onDetachedFromWindow();
     }
 
@@ -1374,8 +1371,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         synchronized (lock) {
             long now = SystemClock.uptimeMillis();
             boolean up = up(now);
-            moving = (surfaceReady || externalHolder != null) && (splashStart == 0 ? !up || !bootShown
-                    : splashFade != 0 || up || splashFrames < BootAnimation.INTRO * 60f);
+            moving = (surfaceReady || externalHolder != null) && (splashStart != 0 || !up || !bootShown);
         }
         if (moving && !ticking) {
             ticking = true;
@@ -1384,10 +1380,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
 
-    private float splashFrames;
-
     private float splashTime(long now) {
-        return Math.min(BootAnimation.INTRO, splashFrames / 60f);
+        return Math.min(BootAnimation.INTRO, (now - splashStart) / 1000f);
     }
 
 
@@ -1399,21 +1393,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             splashFade = 0;
             if (!bootShown && splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) {
                 splashStart = now;
-                splashFrames = 0;
                 surfaceCleared = false;
                 android.util.Log.i("iDroid", "splash start");
             }
-            if (splashStart != 0) splashFrames++;
         } else if (splashStart != 0) {
-            splashFrames++;
-            if (splashFade == 0 && splashTime(now) >= BootAnimation.INTRO) {
+            if (splashFade == 0) {
                 splashFade = now;
                 android.util.Log.i("iDroid", "splash fade after " + (now - splashStart) + " ms");
             }
-            if (splashFade != 0 && now - splashFade >= SPLASH_FADE_MS) {
+            if (now - splashFade >= SPLASH_FADE_MS) {
                 splashStart = splashFade = 0;
                 bootShown = true;
-                splashFrames = 0;
             }
         }
         if (!mac && !watch && splashStart == 0 && up(now) && !bootShown) {
@@ -1455,13 +1445,21 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         float scale = Math.min(screen.width(), screen.height());
         float unit = scale * SPLASH_WIDTH / BootAnimation.WIDTH;
         float cy = screen.centerY() - (BootAnimation.TOP + BootAnimation.BOTTOM) / 2 * unit;
-        if (t < BootAnimation.INTRO) {
+        if (t < BootAnimation.INTRO && splashFade == 0) {
             animation.draw(c, screen.centerX(), cy, unit, t);
         } else {
             animation.drawLogo(c, screen.centerX(), screen.centerY(), scale, 1);
             if (!chimeScheduled) {
                 chimeScheduled = true;
-                postDelayed(bootChime, 2000);
+                android.content.Context app = getContext().getApplicationContext();
+                new Thread(() -> {
+                    try {
+                        Thread.sleep(2000);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    BootChime.play(app);
+                }, "boot-chime").start();
             }
         }
         float told = Math.max(0, Math.min(1, (t - BootAnimation.INTRO + 0.6f) / 0.6f));

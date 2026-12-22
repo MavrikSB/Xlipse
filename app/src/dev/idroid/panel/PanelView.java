@@ -1401,7 +1401,18 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         } else if (splashStart != 0) {
             if (splashFade == 0) {
                 splashFade = now;
-                android.util.Log.i("iDroid", "splash fade after " + (now - splashStart) + " ms");
+                if (!chimeScheduled) {
+                    chimeScheduled = true;
+                    android.content.Context app = getContext().getApplicationContext();
+                    new Thread(() -> {
+                        try {
+                            Thread.sleep(2000);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                        BootChime.play(app);
+                    }, "boot-chime").start();
+                }
             }
             if (now - splashFade >= SPLASH_FADE_MS) {
                 splashStart = splashFade = 0;
@@ -1450,19 +1461,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (t < BootAnimation.INTRO && splashFade == 0) {
             animation.draw(c, screen.centerX(), cy, unit, t);
         } else {
-            animation.drawLogo(c, screen.centerX(), screen.centerY(), scale, 1);
-            if (!chimeScheduled) {
-                chimeScheduled = true;
-                android.content.Context app = getContext().getApplicationContext();
-                new Thread(() -> {
-                    try {
-                        Thread.sleep(2000);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                    BootChime.play(app);
-                }, "boot-chime").start();
-            }
+            animation.draw(c, screen.centerX(), cy, unit, BootAnimation.INTRO);
         }
         float told = Math.max(0, Math.min(1, (t - BootAnimation.INTRO + 0.6f) / 0.6f));
         if (told > 0) {

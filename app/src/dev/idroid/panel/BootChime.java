@@ -23,6 +23,7 @@ final class BootChime {
             try {
                 player.prepare();
                 player.start();
+                android.util.Log.i("iDroid", "boot chime: mp3");
                 int duration = player.getDuration();
                 Thread.sleep(duration > 0 ? duration + 250 : 2000);
             } catch (Exception ignored) {
@@ -51,6 +52,7 @@ final class BootChime {
     }
 
     private static void synthesize() {
+        android.util.Log.i("iDroid", "boot chime: synth");
         final int rate = 44100;
         final int seconds = 2;
         short[] pcm = new short[rate * seconds];

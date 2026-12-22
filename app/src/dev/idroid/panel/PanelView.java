@@ -1450,7 +1450,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (t < BootAnimation.INTRO && splashFade == 0) {
             animation.draw(c, screen.centerX(), cy, unit, t);
         } else {
-            animation.draw(c, screen.centerX(), cy, unit, BootAnimation.INTRO);
+            animation.drawLogo(c, screen.centerX(), screen.centerY(), scale, 1);
             if (!chimeScheduled) {
                 chimeScheduled = true;
                 android.content.Context app = getContext().getApplicationContext();

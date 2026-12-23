@@ -172,6 +172,11 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   and the app code since 31 expected the assistant). The bundle-to-host wire is version 3 in all, and the
   script checks it. `idroid-installd` and `idroid-pkgclient` are built here with Theos in WSL
   (jailbreak, #1442), and `jb.tar.gz` by `scripts/build-sileo.sh`.
+- **Pending, start only when the owner says so:** take the parts that run inside iOS, the phone and
+  iPad's Metal bundle included, from iDroid's newest APK (v0.12.0; downloading it needs the owner's
+  OK) in place of v0.5, v0.7.1 and v0.9. The owner reports that newer bundles no longer make iOS lag.
+  Check the wire version and the feel on the S24 first. v0.12's SIM status, screen mirroring encoder
+  and controller feedback need these parts.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
   and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).

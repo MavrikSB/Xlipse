@@ -1,3 +1,35 @@
+# Xlipse 0.12-xlipse46
+
+The fix for the graphics noise now takes effect on the Galaxy S24, and the boot chime plays 4 seconds after the Apple logo.
+
+**Test build.** Only for Exynos phones with an Xclipse GPU.
+
+## New in 46
+
+- **The noise fix now runs.** The December graphics wanted driver features the Galaxy S24 does not have, and fell back to a method that draws noise on Xclipse. 45's fix was skipped for the same reason. Xlipse now asks only for what the phone has.
+- **The boot chime plays 4 seconds after the Apple logo appears.**
+- **Faster GPU paths** changes little on phones whose driver lacks the feature it needs, the Galaxy S24 among them.
+
+Everything from 45 and earlier is included.
+
+---
+
+# Xlipse 0.12-xlipse46（中文）
+
+花屏修复现在在 Galaxy S24 上真正生效，开机音效在苹果标志出现 4 秒后响起。
+
+**测试版。** 仅适用于搭载 Xclipse GPU 的 Exynos 手机。
+
+## 46 的新内容
+
+- **花屏修复现已生效。** 12 月的图形更新需要 Galaxy S24 没有的驱动功能，因此退回到在 Xclipse 上会花屏的方式，45 的修复也因此被跳过。现在 Xlipse 只要求手机具备的功能。
+- **开机音效在苹果标志出现 4 秒后响起。**
+- **“更快的 GPU 路径”** 在驱动缺少所需功能的手机上（包括 Galaxy S24）作用很小。
+
+包含 45 及更早版本的全部内容。
+
+---
+
 # Xlipse 0.12-xlipse45
 
 iDroid's newest version with its smoother December graphics, a fix aimed at the noisy glass effects, and the Apple logo as soon as iOS draws it.

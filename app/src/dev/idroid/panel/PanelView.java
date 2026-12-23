@@ -137,7 +137,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     };
     private static final float GESTURE_EXCLUSION_HEIGHT_DP = 200f;
     private static final float GESTURE_EXCLUSION_WIDTH_DP = 48f;
-    private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500;
+    private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500,
+            CHIME_AFTER_LOGO_MS = 4000;
 
     private static final float SPLASH_WIDTH = 0.22f;
 
@@ -1511,7 +1512,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
         } else if (splashStart != 0) {
             if (splashFade == 0) splashFade = now;
-            if (stats != null && stats.chime()) BootChime.play(getContext());
+            if (stats != null && stats.chime()) {
+                sideButtonHandler.postDelayed(() -> {
+                    if (isAttachedToWindow()) BootChime.play(getContext());
+                }, CHIME_AFTER_LOGO_MS);
+            }
             if (now - splashFade >= SPLASH_FADE_MS) {
                 splashStart = splashFade = 0;
                 bootShown = true;

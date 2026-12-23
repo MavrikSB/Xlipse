@@ -1106,6 +1106,27 @@ per-draw form for a comparison.
 
 Version 0.12-xlipse45 (570).
 
+## 0.12-xlipse46
+
+45 ran on the S24: the Apple logo came with iOS's first frame, and the noise was still there.
+`gpu-host.log` said why: `feedback_loop=false loop_static=false`. None of 45's change to the loop
+had run.
+
+- The S24's driver (24.3.9) offers `VK_EXT_attachment_feedback_loop_layout`, and neither
+  `VK_EXT_attachment_feedback_loop_dynamic_state` nor `VK_KHR_dynamic_rendering_local_read`. The
+  December series wants all three before it uses the loop. Without them it draws every pass through
+  render pass objects with input attachments, a path the Xclipse had never run: the proven builds
+  log `feedback_loop=true`. This is true of every December build, the earlier test builds included.
+- On Samsung's driver the loop now needs its layout alone, which is all the form marked at the
+  pipeline's make uses. A test holds that decision to the S24's list of extensions. 45's checks ran
+  on an RTX 3050, which offers all three.
+- The barrier inside a pass needs local reads, so Faster GPU paths leaves passes as they are on a
+  driver without them, the S24's among them. There it only changes the priority of the threads that
+  compile pipelines and keeps unused surface shapes longer.
+- The boot chime plays 4 seconds after the Apple logo appears.
+
+Version 0.12-xlipse46 (580).
+
 ## Build
 
 ```

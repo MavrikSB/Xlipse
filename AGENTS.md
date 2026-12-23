@@ -336,7 +336,7 @@ Load only the document that matches your current task:
 | Checking a kernel behavior against real XNU, adding an ABI test, listing a deviation | [tests/abi/README.md](tests/abi/README.md) |
 | License exceptions, DCO sign-off, clean-room policy, trademark rules | [CONTRIBUTING.md](CONTRIBUTING.md), [TRADEMARKS.md](TRADEMARKS.md) |
 
-## GPU series on the Xclipse (45)
+## GPU series on the Xclipse (45, 46)
 
 - The December 21 series is in `gpu/patches`, upstream's files and `series` with Xlipse's own
   patches last. **Do not bisect upstream's patches alone:** the pin itself brings 300 commits, and
@@ -345,14 +345,16 @@ Load only the document that matches your current task:
   (`DriverBug::PipelineLibraries`), the feedback loop's enable as dynamic state
   (`Core::loop_static`), and, unless Faster GPU paths is on, barriers inside a rendering
   (`Core::loop_restarts`). After every pin move check `gpu-host.log` for
-  `pipeline_libraries=false loop_static=true`.
-- Which of the three draws the noise is **not measured yet**. The first boot on the S24 decides:
-  noise over the App Store's bar or the Weather widget with Faster GPU paths off means the cause is
-  elsewhere in the pin (next: storage aliases `d0aea0b6d`, whole-level copies from undefined
+  `feedback_loop=true render_pass_inputs=false pipeline_libraries=false loop_static=true`.
+- The S24 offers the loop's layout extension only, not its dynamic state nor local reads. Every
+  December build before 46 therefore ran with `feedback_loop=false`, on render pass objects, and
+  drew noise. A desktop GPU offers all three: hold such decisions to the phone's own list
+  (`adb shell cmd gpu vkjson`) in a test of `floor::decide`.
+- If 46 still draws noise with that log line right, the cause is elsewhere in the pin (next: storage aliases `d0aea0b6d`, whole-level copies from undefined
   `37a5ea356`). The fallback is `build/wsl-gpu-control` (the libraries of 43).
 - `XLIPSE_STATIC_LOOP=0|1` forces the loop's form, `XLIPSE_GPU_FAST=1` the in-pass barriers.
 - The splash ends at the first frame of either link after `BootStats` began, and the chime plays
-  then, once a `BootStats`. Do not time either from a fixed delay.
+  4 seconds after it (`CHIME_AFTER_LOGO_MS`, the owner's choice), once a `BootStats`.
 - Comment strippers have cut `${x#y}` in shell and `#include` in tests' strings: compare with
   upstream after running one. License lines stay.
 - The GPU libraries build on Windows with `RUSTC_WRAPPER=` set empty. jemalloc's own build fails

@@ -18,26 +18,32 @@ A read through the loop is ordered by ending the rendering, as before the by
 region barrier inside it (dynamicRenderingLocalRead), unless XLIPSE_GPU_FAST=1
 picks that barrier. XLIPSE_STATIC_LOOP=0 or 1 forces the loop's form.
 
+The S24's driver offers the loop's layout and neither its dynamic state nor
+local reads, so the loop asks Samsung's driver for the layout alone. Asking for
+all three left the loop off there, and every pass on render pass objects. The
+in-pass barrier needs local reads and stays off without them.
+
 On Android the runtime takes no driver but Samsung's.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: Recreation7 <104385352+MavrikSB@users.noreply.github.com>
 ---
- crates/metal2vulkan-runtime/src/device.rs     | 28 ++++++++++++++-----
- .../metal2vulkan-runtime/src/driver_bugs.rs   |  6 ++++
- crates/metal2vulkan-runtime/src/floor.rs      |  9 +++++-
- crates/metal2vulkan-runtime/src/lib.rs        | 20 ++++++++-----
- crates/metal2vulkan-runtime/src/render.rs     | 13 ++++++++-
- .../src/render_encoder.rs                     | 14 ++++++++--
+ crates/metal2vulkan-runtime/src/device.rs     | 41 +++++++++++++-----
+ .../metal2vulkan-runtime/src/driver_bugs.rs   |  6 +++
+ crates/metal2vulkan-runtime/src/floor.rs      | 37 ++++++++++++----
+ crates/metal2vulkan-runtime/src/lib.rs        | 20 ++++++---
+ crates/metal2vulkan-runtime/src/render.rs     | 13 +++++-
+ .../src/render_encoder.rs                     | 14 ++++--
  .../src/tests/driver_bugs.rs                  |  3 +-
+ .../metal2vulkan-runtime/src/tests/floor.rs   | 43 +++++++++++++++++--
  crates/metal2vulkan-runtime/src/tests/mod.rs  |  2 +-
- .../src/tests/one_path.rs                     |  4 +--
- .../metal2vulkan-runtime/src/tests/xlipse.rs  | 19 +++++++++----
+ .../src/tests/one_path.rs                     |  4 +-
+ .../metal2vulkan-runtime/src/tests/xlipse.rs  | 19 +++++---
  crates/metal2vulkan/src/cache/mod.rs          |  2 +-
- 11 files changed, 91 insertions(+), 29 deletions(-)
+ 12 files changed, 160 insertions(+), 44 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/device.rs b/crates/metal2vulkan-runtime/src/device.rs
-index 351e0b47f30a233fca4db7f52ef888e8e851e52d..b9d8e2321033fb965f872c138be222956a3dc30b 100644
+index 351e0b47f30a233fca4db7f52ef888e8e851e52d..45849fd4f3a6690c0f5f91066b0d15c683f5aea5 100644
 --- a/crates/metal2vulkan-runtime/src/device.rs
 +++ b/crates/metal2vulkan-runtime/src/device.rs
 @@ -318,6 +318,8 @@ pub(crate) struct Core {
@@ -49,7 +55,25 @@ index 351e0b47f30a233fca4db7f52ef888e8e851e52d..b9d8e2321033fb965f872c138be22295
      /// Device creation enabled the tile image's colour read (`floor::Capabilities::
      /// tile_image_color_read`): eligible render content is lowered under
      /// `VariantKey::tile_image_attachments`, and a draw reads a colour attachment its fragment
-@@ -1243,7 +1245,14 @@ impl Device {
+@@ -996,10 +998,13 @@ impl Device {
+             features = features.push_next(&mut portability);
+         }
+         if capabilities.feedback_loop {
+-            features = features
+-                .push_next(&mut feedback_loop)
+-                .push_next(&mut feedback_loop_dynamic)
+-                .push_next(&mut local_read);
++            features = features.push_next(&mut feedback_loop);
++        }
++        if enabled(ash::ext::attachment_feedback_loop_dynamic_state::NAME) {
++            features = features.push_next(&mut feedback_loop_dynamic);
++        }
++        if enabled(ash::khr::dynamic_rendering_local_read::NAME) {
++            features = features.push_next(&mut local_read);
+         }
+         if capabilities.tile_image_color_read {
+             features = features.push_next(&mut tile_image);
+@@ -1243,7 +1248,16 @@ impl Device {
          let mesh = (capabilities.extensions)
              .contains(&ash::ext::mesh_shader::NAME)
              .then(|| ash::ext::mesh_shader::Device::new(vk_instance, &device));
@@ -59,13 +83,15 @@ index 351e0b47f30a233fca4db7f52ef888e8e851e52d..b9d8e2321033fb965f872c138be22295
 +        crate::set_xlipse_xclipse(xclipse);
 +        let loop_static = capabilities.feedback_loop
 +            && crate::xlipse_static_loop(crate::xlipse_driver(vulkan12.driver_id));
-+        let loop_restarts =
-+            loop_static && !crate::xlipse_fast_bit(crate::XLIPSE_FAST_PASS_BARRIERS);
++        let loop_restarts = loop_static
++            && !(crate::xlipse_fast_bit(crate::XLIPSE_FAST_PASS_BARRIERS)
++                && (capabilities.extensions)
++                    .contains(&ash::khr::dynamic_rendering_local_read::NAME));
 +        let loop_enable = (capabilities.feedback_loop && !loop_static).then(|| {
              ash::ext::attachment_feedback_loop_dynamic_state::Device::new(vk_instance, &device)
          });
          let sample_locations = (capabilities.extensions)
-@@ -1309,12 +1318,9 @@ impl Device {
+@@ -1309,12 +1323,9 @@ impl Device {
          let adreno_two_subpasses = qualcomm;
          let rebinds_arrays = qualcomm;
          let adreno_drain_compute_bda = qualcomm;
@@ -80,7 +106,7 @@ index 351e0b47f30a233fca4db7f52ef888e8e851e52d..b9d8e2321033fb965f872c138be22295
                  driver_id,
                  driver_version,
                  capabilities.feedback_loop,
-@@ -1323,7 +1329,13 @@ impl Device {
+@@ -1323,7 +1334,13 @@ impl Device {
                  capabilities.raster_order,
                  adreno_two_subpasses,
                  capabilities.driver_bugs.len(),
@@ -95,7 +121,7 @@ index 351e0b47f30a233fca4db7f52ef888e8e851e52d..b9d8e2321033fb965f872c138be22295
              );
          }
          // On aarch64 Android with a Mali driver, ARM's proprietary one or Mesa's PanVK, data
-@@ -1393,6 +1405,8 @@ impl Device {
+@@ -1393,6 +1410,8 @@ impl Device {
              feedback_loop: capabilities.feedback_loop,
              render_pass_inputs: capabilities.render_pass_inputs(),
              loop_enable,
@@ -122,7 +148,7 @@ index 04da9702e8dddc51aa5a3e30c8faff33a1ea324c..cb5c5df591ed683c420b92d9a6277d26
      // rows is no multiple of the larger of 64 texels and 256 bytes' texels is taken, laid where
      // asked and read at a larger pitch. On a Radeon RX 550 at Mesa 26.3.2 the repro's 8- and
 diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
-index 9d690e323b1b66a63203295487cac1cbad1701b5..ef40644eb4ff138e98e4392334970661e02a2130 100644
+index 9d690e323b1b66a63203295487cac1cbad1701b5..a661542b11494593975042bb6023b619b776580c 100644
 --- a/crates/metal2vulkan-runtime/src/floor.rs
 +++ b/crates/metal2vulkan-runtime/src/floor.rs
 @@ -1990,6 +1990,12 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
@@ -138,7 +164,40 @@ index 9d690e323b1b66a63203295487cac1cbad1701b5..ef40644eb4ff138e98e4392334970661
      for &extension in DEVICE_EXTENSIONS {
          if !device
              .extensions
-@@ -2162,7 +2168,8 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
+@@ -2075,12 +2081,26 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
+     // The floor's limits hold the sampled-texture array's second elements
+     // (`arrays::SAMPLED_ELEMENTS`): every device that meets it reads attachments.
+     let attachment_reads = true;
+-    let feedback_loop = ATTACHMENT_READ_EXTENSIONS.iter().all(|&name| listed(name))
+-        && (ATTACHMENT_READS.iter()).all(|feature| *(feature.field)(&mut reported) == vk::TRUE);
+-    if feedback_loop {
+-        for feature in ATTACHMENT_READS {
+-            *(feature.field)(&mut features) = vk::TRUE;
+-        }
++    let loop_static =
++        crate::xlipse_static_loop(crate::xlipse_driver(device.vulkan12.driver_id));
++    let mut loop_reads: Vec<(&CStr, &Feature)> = (ATTACHMENT_READ_EXTENSIONS.iter().copied())
++        .zip(ATTACHMENT_READS)
++        .filter(|(name, feature)| {
++            listed(name)
++                && *(feature.field)(&mut reported) == vk::TRUE
++                && !(loop_static && *name == ash::ext::attachment_feedback_loop_dynamic_state::NAME)
++        })
++        .collect();
++    let feedback_loop = match loop_static {
++        true => (loop_reads.iter())
++            .any(|(name, _)| *name == ash::ext::attachment_feedback_loop_layout::NAME),
++        false => loop_reads.len() == ATTACHMENT_READS.len(),
++    };
++    if !feedback_loop {
++        loop_reads.clear();
++    }
++    for (_, feature) in &loop_reads {
++        *(feature.field)(&mut features) = vk::TRUE;
+     }
+     let tile_image_color_read = feedback_loop
+         && TILE_IMAGE_EXTENSIONS.iter().all(|&name| listed(name))
+@@ -2162,7 +2182,8 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
          && (PIPELINE_LIBRARIES.iter()).all(|feature| *(feature.field)(&mut reported) == vk::TRUE)
          && library.graphics_pipeline_library_fast_linking == vk::TRUE
          && library.graphics_pipeline_library_independent_interpolation_decoration == vk::TRUE
@@ -148,6 +207,15 @@ index 9d690e323b1b66a63203295487cac1cbad1701b5..ef40644eb4ff138e98e4392334970661
      if pipeline_libraries {
          for feature in PIPELINE_LIBRARIES {
              *(feature.field)(&mut features) = vk::TRUE;
+@@ -2198,7 +2219,7 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
+                     .iter()
+                     .filter(|&&extension| listed(extension)),
+             )
+-            .chain(ATTACHMENT_READ_EXTENSIONS.iter().filter(|_| feedback_loop))
++            .chain(loop_reads.iter().map(|(name, _)| name))
+             .chain(RASTER_ORDER_EXTENSIONS.iter().filter(|_| raster_order))
+             .chain(BORDER_SWIZZLE_EXTENSIONS.iter().filter(|_| border_swizzle))
+             .chain(BARYCENTRIC_EXTENSIONS.iter().filter(|_| barycentric))
 diff --git a/crates/metal2vulkan-runtime/src/lib.rs b/crates/metal2vulkan-runtime/src/lib.rs
 index e94d02e3046e037d3092920abe1c6c71c4f05105..7354b0fdccb620b1950027836b78fad9210bdd11 100644
 --- a/crates/metal2vulkan-runtime/src/lib.rs
@@ -299,6 +367,67 @@ index 4ef4bb5ca0e7ad9b23b5b2682f8da9bf408e8d5c..dc27fcaae61a52ff7f169bbc1078407e
      ];
      for version in versions {
          for driver in named
+diff --git a/crates/metal2vulkan-runtime/src/tests/floor.rs b/crates/metal2vulkan-runtime/src/tests/floor.rs
+index 47c20c3041701ebdeaa297377306759fddd5455a..49d02069c16da7b09b820d1c662b4b527cffda7d 100644
+--- a/crates/metal2vulkan-runtime/src/tests/floor.rs
++++ b/crates/metal2vulkan-runtime/src/tests/floor.rs
+@@ -2152,6 +2152,38 @@ fn the_attachment_reads_take_the_feedback_loop_where_all_three_are_reported_and_
+     );
+ }
+ 
++#[test]
++fn samsungs_driver_takes_the_feedback_loop_with_its_layout_alone() {
++    let mut device = at_the_floor();
++    device.vulkan12.driver_id = vk::DriverId::SAMSUNG_PROPRIETARY;
++    assert!(!decide(&device).unwrap().feedback_loop);
++    let offer = |device: &mut Queried, i: usize| {
++        (device.extensions).push(ATTACHMENT_READ_EXTENSIONS[i].to_owned());
++        *(ATTACHMENT_READS[i].field)(&mut device.features) = vk::TRUE;
++    };
++    let answer = |device: &Queried| {
++        let capabilities = decide(device).unwrap_or_else(|below| panic!("{below}"));
++        let enabled: Vec<bool> = (ATTACHMENT_READ_EXTENSIONS.iter().zip(ATTACHMENT_READS))
++            .map(|(name, feature)| {
++                let on = capabilities.extensions.contains(name);
++                assert_eq!(on, holds(&capabilities.features, feature));
++                on
++            })
++            .collect();
++        (
++            capabilities.feedback_loop,
++            capabilities.render_pass_inputs(),
++            enabled,
++        )
++    };
++    offer(&mut device, 0);
++    assert_eq!(answer(&device), (true, false, vec![true, false, false]));
++    offer(&mut device, 1);
++    assert_eq!(answer(&device), (true, false, vec![true, false, false]));
++    offer(&mut device, 2);
++    assert_eq!(answer(&device), (true, false, vec![true, false, true]));
++}
++
+ /// Graphics pipeline libraries are the form of every render content's `VkPipeline`s on a device
+ /// that lists both extensions, reports `graphicsPipelineLibrary` and answers fast linking and
+ /// independent interpolation decorations, which device creation then gives both extensions and
+@@ -2796,10 +2828,13 @@ fn every_device_the_loader_lists_is_above_the_floor() {
+             features = features.push_next(&mut portability);
+         }
+         if capabilities.feedback_loop {
+-            features = features
+-                .push_next(&mut feedback_loop)
+-                .push_next(&mut feedback_loop_dynamic)
+-                .push_next(&mut local_read);
++            features = features.push_next(&mut feedback_loop);
++        }
++        if enabled(ash::ext::attachment_feedback_loop_dynamic_state::NAME) {
++            features = features.push_next(&mut feedback_loop_dynamic);
++        }
++        if enabled(ash::khr::dynamic_rendering_local_read::NAME) {
++            features = features.push_next(&mut local_read);
+         }
+         if capabilities.tile_image_color_read {
+             features = features.push_next(&mut tile_image);
 diff --git a/crates/metal2vulkan-runtime/src/tests/mod.rs b/crates/metal2vulkan-runtime/src/tests/mod.rs
 index d0104201ba23967a17d99542d0bbb4ba2fd4b563..8347b0f3d4d4d55c98171f04163c03cc389e990f 100644
 --- a/crates/metal2vulkan-runtime/src/tests/mod.rs
@@ -374,7 +503,7 @@ index bb65db4412dce0525abc018924ecbf9e1c3fc5bf..3ba82f66cd37d834a7a5a5a276cf3219
 +    assert_eq!(xlipse_fast_bit(XLIPSE_FAST_PASS_BARRIERS), on);
  }
 diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
-index 95e589d2ceb6376868b340d848ea1ede6e849fa8..198ee393f2faedb231b40f9f58544284023f9b7d 100644
+index 95e589d2ceb6376868b340d848ea1ede6e849fa8..0789c190400ee932b67c3cad27711c2aff121239 100644
 --- a/crates/metal2vulkan/src/cache/mod.rs
 +++ b/crates/metal2vulkan/src/cache/mod.rs
 @@ -93,7 +93,7 @@ pub const ARTIFACT_FORMAT_VERSION: u32 = 641;
@@ -382,7 +511,7 @@ index 95e589d2ceb6376868b340d848ea1ede6e849fa8..198ee393f2faedb231b40f9f58544284
  /// behaviour and also bumps this version. The commit that bumps it says what changed; this comment
  /// keeps no history.
 -pub const RUNTIME_VERSION: u32 = 2662;
-+pub const RUNTIME_VERSION: u32 = 2663;
++pub const RUNTIME_VERSION: u32 = 2664;
  
  /// Writes a digest as lowercase hex.
  pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, name: &str, hash: &Hash256) -> fmt::Result {

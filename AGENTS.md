@@ -355,5 +355,11 @@ Load only the document that matches your current task:
   then, once a `BootStats`. Do not time either from a fixed delay.
 - Comment strippers have cut `${x#y}` in shell and `#include` in tests' strings: compare with
   upstream after running one. License lines stay.
-- The GPU libraries build on Windows with `RUSTC_WRAPPER=` set empty; jemalloc's configure alone
-  takes about ten minutes there.
+- The GPU libraries build on Windows with `RUSTC_WRAPPER=` set empty. jemalloc's own build fails
+  there: once its configure has run (about ten minutes, in
+  `CARGO_TARGET_DIR/.../tikv-jemalloc-sys/*/out/build`), set `LG_PAGE` to 14 in
+  `jemalloc_internal_defs.h`, compile it with `build/helpers/build_jemalloc.sh DIR` and point
+  `JEMALLOC_OVERRIDE` at the archive (kept in `C:\xlipse-tools\jemalloc81`). It is compiled for
+  ARMv8.1, as every Xclipse phone is: without that it wants outline-atomics helpers no library
+  has, and `libreims_vgpu.so` does not load.
+- `build/chk/apk.py APK` lists each native library's unresolved symbols. Run it before a release.

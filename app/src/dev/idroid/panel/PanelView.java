@@ -1406,7 +1406,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     android.content.Context app = getContext().getApplicationContext();
                     new Thread(() -> {
                         try {
-                            Thread.sleep(2000);
+                            Thread.sleep(1000);
                         } catch (InterruptedException e) {
                             return;
                         }

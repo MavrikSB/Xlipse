@@ -369,3 +369,169 @@ Load only the document that matches your current task:
 | Known user-facing bugs, the phone's requirements, the Xclipse GPU paths switch | [KNOWN-ISSUES.md](KNOWN-ISSUES.md) |
 | Checking a kernel behavior against real XNU, adding an ABI test, listing a deviation | [tests/abi/README.md](tests/abi/README.md) |
 | License exceptions, DCO sign-off, clean-room policy, trademark rules | [CONTRIBUTING.md](CONTRIBUTING.md), [TRADEMARKS.md](TRADEMARKS.md) |
+
+## Handoff (2026-12-23): December GPU artifacts, splash, and repo state
+
+Read this section before touching the GPU series again. The owner is handing
+this work to another agent; the two open problems are (1) rendering artifacts
+with the December GPU series on the Xclipse 940 and (2) a splash/chime design
+the owner keeps rejecting when it changes. Everything below is verified on the
+S24 unless marked untested.
+
+### Splash and boot chime — owner-approved behavior, do not redesign blindly
+
+The owner has approved, rejected, and re-approved several variants; do not flip
+between them without asking the owner which one he wants. Current code on
+`xlipse` (`8f658a15` + `f7964ee2`, plus the no-restart fix `e20efb50`):
+
+- The robot intro (`BootAnimation`, `INTRO` 4.3 s) plays **once, in full**. It
+  must not restart mid-animation: the splash only starts after a boot is
+  observed (`stats != null`), and its state resets only on a genuinely new
+  boot (`stats != boot` in `PanelView.observe`), never on a reconnect within
+  one boot (`e20efb50` fixed a visible cut-and-replay).
+- After the intro the robot's last pose holds (no logo of the splash's own is
+  drawn). When iOS submits its first frame (`up(now)`), the splash fades
+  (500 ms) to the Apple logo **iOS itself** draws — this is commits
+  `70a49e2d`/`9a953417` from Dec 19–20, the design the owner originally
+  praised.
+- The boot chime plays **1 s after that hand-off** (`BootChime.play` on a
+  background thread; owner changed 2 s → 1 s in `f7964ee2`, already built into
+  the installed test APKs).
+
+History the owner reacted to, so the same mistakes are not repeated:
+`0d18a385` added a standing drawn logo after the intro (needed because iOS's
+first frame can take ~15–25 s). Standing alone at 216 px that shape reads as a
+crescent, not an Apple, and the owner rejected it ("DO NOT RECREATE THE APPLE
+LOGO") — but with it removed he also complained the logo "appears too fucking
+late". If the splash is reopened, ask him to pick: (A) current hand-off to
+iOS's logo, or (B) `0d18a385`'s standing logo (fix its shape first). Never
+guess.
+
+Chime verification: capture live with `adb -s RFCY80E9SSZ logcat -s iDroid:*`
+(the buffer rotates fast; a later `-d` usually shows nothing). Healthy boot:
+exactly one `splash start`, then `boot chime` + `boot chime: mp3` (or
+`synth`), and `AudioTrack ... 177152 frames delivered`. The mp3 plays and
+delivers on every captured boot; when the owner reports no chime, check media
+volume/focus before changing code. `BootChime` never blocks the main thread.
+
+### December GPU artifacts — what is proven
+
+Artifact signature: mid-animation (App Store content loading/dragging,
+Weather widget open/close) a large rectangle of dense multicolor noise with
+smeared cyan text — looks like an uninitialized or wrongly-synchronized
+surface — while settled frames can be clean. Sample:
+`build/helpers/mid2.png`.
+
+Proven on the S24:
+
+- Stable `Xlipse-0.11-xlipse44.apk` (pre-merge tree, proven 43-series libs)
+  is artifact-free but slower. It is the fallback ship build.
+- Control `Xlipse-dec-control43.apk` (current merged tree + pre-port
+  gpu-host + proven 43 libs): **clean**. Control `Xlipse-dec-controlB.apk`
+  (same, but current gpu-host with the present-signal port `35997669`):
+  **clean**. So the merged kernel/app and the present-signal port are
+  exonerated; the December GPU series (metal and/or reims December pins +
+  patches) alone is the source. The December series is intact in
+  `gpu/patches/` on `xlipse` (102 metal / 59 reims patches, pins
+  `e57bd01c` / `e343e4c1` in `gpu/sources.lock`) — it was never removed.
+- Device line measured on the S24 (`files/gpu-host.log`, also needs
+  `XLIPSE_GPU_FAST=1` to print): `vendor_id=0x144d device_id=0x02600200
+  feedback_loop=true tile_image_color_read=false raster_order=false
+  adreno_two_subpasses=false xclipse=true`. Consequence: tile-image and
+  own-inputs/two-subpass paths never run here; in-place reads use the bare
+  feedback loop without rasterization order.
+
+Diagnostic rounds already tested by the owner and still dirty (exonerated):
+rounds 9–16 (barrier narrowing, copied-buffer skip cluster, PRs
+#3689/#3822/#3894, v0.9 bundle, render-area hint, fetch/discard knobs, frame
+pacing, jemalloc, shadow reuse `e0455c9e1`, heap-alias trio); round 17
+Memoryless MSAA discard (`e9958c6d2`); round 18 CLEAR/DontCare-from-UNDEFINED
+cluster; round 19 transient allocation + shadow mip reuse; round 20 SYNC_FD
+completion cluster (patch 34 gated by `XLIPSE_NO_SYNC_FD`, 51/60 reverted)
+plus heap-flush narrowing (`67025458a`) and reims escaped-import narrowing
+(`deeeb8ed2`); round 21a reims XR10 IOSurface alpha (`2224dd3ca`); round 22
+metal patch 35 unordered XR10/BGR10_XR shader blends (semantic gate
+`XLIPSE_ORDERED_BLEND_ONLY` in lowering + link); round 23 reims swapchain
+INPUT_ATTACHMENT omission (`730e14d06`).
+
+### Bisect state — where the hunt stands
+
+- Coherent Dec-14 upstream state from iDroid `ca89efbe` (metal pin
+  `88dec0fc` + its 36 patches; reims at the proven pin `abc5591f` + prepare +
+  28 patches) is **dirty** (`Xlipse-dec-bisect88.apk`). With reims held at the
+  proven pin, the culprit is in metal's Dec 7→14 changes. One caveat: that
+  build cherry-picks reims `9b5c5bf43` (`heap_texture_size` export) because
+  current gpu-host links it; assumed innocuous, revisit if the bisect stalls.
+- Truncating the metal series at patch 18 does not compile (proven reims
+  calls metal APIs added by later patches: `is_non_coherent_import`,
+  `host_writes_done`, `announce_host_writes`, `render_area_hint`). Bisect by
+  reverting/gating one patch at a time on the full Dec-14 tree instead.
+- **Immediate next step:** patch 35 (dec88 chain[34] `3f3a8cf23`, "Transition
+  full-extent 2D color Clear attachments from UNDEFINED") is reverted on
+  `work/src/metal2vulkan` branch `dec88`; `Xlipse-dec-bisect88-no35.apk` was
+  built and installed on the phone, but the owner has **not yet reported**
+  its result. Ask/test that build before building anything new.
+- Remaining Dec 7→14 metal candidates (dec88 numbering) after that: 34
+  renderArea narrowing, 32 memoryless colour-scratch store omission, 3
+  clear-begins-cleared, 4/5 in-place-read barrier changes, 8/9
+  extended-range clear-to-zero and XR10 alpha-plane fetch, 17 uncovered
+  XR10/BGR10 shader blends, 11 triangle-split fetch, 24 Shared-copy
+  announcement coherence, 6 own-inputs load subpass. Keep patch 36
+  (fingerprint/SEMANTICS refresh) with any behavior change. If the whole
+  Dec 7→14 range is exonerated, re-examine the caveat above and the Dec
+  15→21 metal patches, especially 0068–0076 and 0090/0095–0097 (XR10/BGRA10
+  feedback-loop blends; note 0095–0097 postdate the dirty Dec-15 pin test,
+  so they cannot be the sole origin).
+- Also noted, not yet tried: upstream reims `99906e1dc` (Dec 22, after our
+  pin) "Bring a short Managed buffer whole where the GPU wrote nothing of
+  it" — a real copy-visibility fix, different signature; consider taking it
+  with the December series once artifacts are resolved.
+
+Once a round is clean on the S24: fold the minimal fix/gate into the
+exported December 21 series (`scripts/gpu-sources.sh save` from the work
+trees on branch `idroid`), rebuild, bump `VERSION_NAME`/`VERSION_CODE`
+(+10), record in `XLIPSE.md`/`RELEASE.md`/this file, copy the APK raw to
+`C:\Users\asser\OneDrive\Desktop\Android projects\Xlipse-<VERSION>.apk`.
+If the owner gives up on December, ship the controlB configuration (current
+merged tree + proven 43 libs) as the release instead. Never ship a December
+build as the release while artifacts remain.
+
+### Repo and machine state at handoff
+
+- Main repo: branch `xlipse` at `f7964ee2` (clean except untracked `.idea/`).
+  Branch `dec88host` = `8f658a15` + `78647b20` (gpu-host present revert) —
+  use it only for builds against Dec-7-pinned reims; cherry-pick `f7964ee2`
+  onto it if rebuilding older-pin tests.
+- `work/src/metal2vulkan`: branch `dec88` at `88f2dd4ab` (Dec-14 series +
+  patch-35 revert), `refs/idroid/applied` = HEAD. `dec21`/`idroid` =
+  `24d288fa0` (pure December 21 + grafts); `control43` =
+  `refs/idroid/proven43` (`e5a4fdb7`); diagnostic branches
+  `dec21-round17/18/19/20/22` exist.
+- `work/src/reims-vgpu`: branch `dec88` at `95acdc107` (prepared Dec-7 pin +
+  28 patches + `heap_texture_size` export), `refs/idroid/applied` = HEAD.
+  `idroid`/`dec21` = `035281a8b`; proven 43 = `backup-32` (`95e312d07`).
+  `build/wsl-gpu/` holds the last-built (bisect88-no35) libs;
+  `build/wsl-gpu-control/` holds the proven 43 libs.
+- Phone `RFCY80E9SSZ` (SM-S921B): last installed
+  `Xlipse-dec-bisect88-no35.apk`, `files/gpu-host.args` cleared (no knobs).
+  It disconnects from adb frequently — check `adb devices` before every
+  command and always pass `-s RFCY80E9SSZ`. The owner does all phone taps;
+  do not tap anything on the phone. Knobs go through
+  `files/gpu-host.args` (`python build/helpers/push_knob.py NAME=VALUE`).
+- WSL: `.wslconfig` is temporarily 6 GB (host had ~7 GB free; the original
+  12 GB is saved as `.wslconfig.bak-xlipse` — restore it when RAM allows).
+  Build GPU libs with `build/helpers/wsl_build.sh` and `CARGO_BUILD_JOBS=5`;
+  prior build logs are in WSL `~/round*_build.log`.
+- Standard diagnostic build: copy+strip WSL libs into `build/wsl-gpu/`,
+  update both `refs/idroid/applied`, then
+  `$env:PATH = "C:\Program Files\Git\usr\bin;" + (Split-Path (Get-Command make).Source) + ";" + $env:PATH`,
+  `$env:XLIPSE_PREBUILT_GPU = "<repo>\build\wsl-gpu"`,
+  `$env:CARGO_TARGET_DIR = "C:\xlipse-target"`, `python scripts/build-xlipse.py`,
+  copy `build/xlipse/xlipse.apk` to the drop folder as `Xlipse-dec-<round>.apk`,
+  verify the APK's `.so` hashes match `build/wsl-gpu/`.
+- Still owed regardless: Mac/Theos rebuilds of the AirPlay encoder and
+  location guest binaries (merged source, old binaries packaged); release
+  records in `XLIPSE.md`/`RELEASE.md` for the December landing; fetch
+  upstream main (Dec 22 commits past `2ec513e1`/`1b53efd8` exist, incl. two
+  new GPU patches `b39c8ec7`/`24a1b5a5` on the same pins — take only after
+  the artifact hunt concludes).

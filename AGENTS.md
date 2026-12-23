@@ -363,3 +363,6 @@ Load only the document that matches your current task:
   ARMv8.1, as every Xclipse phone is: without that it wants outline-atomics helpers no library
   has, and `libreims_vgpu.so` does not load.
 - `build/chk/apk.py APK` lists each native library's unresolved symbols. Run it before a release.
+- `metal2vulkan`'s device tests pass without drawing where `llvm-as` is missing: look for `SKIPPED`
+  and run each in its own process. `build/chk/rtx.py LIST base,safe,fast` does, through the NDK's
+  `llvm-as` with newer keywords translated (`C:\xlipse-tools\as`).

@@ -28,12 +28,13 @@ Signed-off-by: Recreation7 <104385352+MavrikSB@users.noreply.github.com>
  crates/metal2vulkan-runtime/src/floor.rs      |  9 +++++-
  crates/metal2vulkan-runtime/src/lib.rs        | 20 ++++++++-----
  crates/metal2vulkan-runtime/src/render.rs     | 13 ++++++++-
- .../src/render_encoder.rs                     | 12 ++++++--
+ .../src/render_encoder.rs                     | 14 ++++++++--
+ .../src/tests/driver_bugs.rs                  |  3 +-
  crates/metal2vulkan-runtime/src/tests/mod.rs  |  2 +-
  .../src/tests/one_path.rs                     |  4 +--
- .../metal2vulkan-runtime/src/tests/xlipse.rs  | 16 ++++++++---
+ .../metal2vulkan-runtime/src/tests/xlipse.rs  | 19 +++++++++----
  crates/metal2vulkan/src/cache/mod.rs          |  2 +-
- 10 files changed, 86 insertions(+), 26 deletions(-)
+ 11 files changed, 91 insertions(+), 29 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/device.rs b/crates/metal2vulkan-runtime/src/device.rs
 index 351e0b47f30a233fca4db7f52ef888e8e851e52d..b9d8e2321033fb965f872c138be222956a3dc30b 100644
@@ -232,7 +233,7 @@ index 96e7a93a5316a0d98462f1178fe7e7962d2a0411..6992950b0238ee4a116aaf2c4d4055c0
          if !mesh {
              info = (info.vertex_input_state(&vertex_input)).input_assembly_state(&input_assembly);
 diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
-index 70d77d921ca089d166d2bdd1d6d40f9d67514a3a..57a56e9b7ad5439c5a040c57377535ee675e2f18 100644
+index 70d77d921ca089d166d2bdd1d6d40f9d67514a3a..40f0e2d0a8dee96cce399e4638ac2dc088524f3f 100644
 --- a/crates/metal2vulkan-runtime/src/render_encoder.rs
 +++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
 @@ -3471,6 +3471,9 @@ impl RenderCommandEncoder {
@@ -245,6 +246,15 @@ index 70d77d921ca089d166d2bdd1d6d40f9d67514a3a..57a56e9b7ad5439c5a040c57377535ee
          let core = &*self.core;
          let building = (self.building.as_deref_mut())
              .expect("an encoder holds its command buffer's recording until it ends");
+@@ -5616,7 +5619,7 @@ impl RenderCommandEncoder {
+                 decided: looped,
+                 named,
+             });
+-            if core.feedback_loop {
++            if core.loop_enable.is_some() {
+                 let held = building.loop_held();
+                 let bits = held.map(vk::ImageAspectFlags::as_raw);
+                 assert_eq!(
 @@ -7262,7 +7265,11 @@ impl RenderCommandEncoder {
          if self.begun || !self.pass.resolving || self.pass.clears_any() || self.results.open() {
              return false;
@@ -268,6 +278,27 @@ index 70d77d921ca089d166d2bdd1d6d40f9d67514a3a..57a56e9b7ad5439c5a040c57377535ee
              if !src_ok
                  || !dst_ok
                  || src_fmt != Some(t.attachment.format)
+diff --git a/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs b/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
+index 4ef4bb5ca0e7ad9b23b5b2682f8da9bf408e8d5c..dc27fcaae61a52ff7f169bbc1078407efa8dc870 100644
+--- a/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
++++ b/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
+@@ -58,7 +58,7 @@ const MESA_26_3_2: u32 = vk::make_api_version(0, 26, 3, 2);
+ fn rows_of(driver: vk::DriverId) -> &'static [DriverBug] {
+     match driver {
+         vk::DriverId::MESA_LLVMPIPE => &[DriverBug::BlockingSyncFdExport],
+-        vk::DriverId::AMD_OPEN_SOURCE | vk::DriverId::AMD_PROPRIETARY => {
++        vk::DriverId::AMD_OPEN_SOURCE | vk::DriverId::AMD_PROPRIETARY | vk::DriverId::SAMSUNG_PROPRIETARY => {
+             &[DriverBug::PipelineLibraries]
+         }
+         vk::DriverId::MESA_RADV => &[DriverBug::LinearPlanePitch],
+@@ -95,6 +95,7 @@ fn each_row_applies_to_its_own_driver_alone() {
+         vk::DriverId::MESA_RADV,
+         vk::DriverId::AMD_PROPRIETARY,
+         vk::DriverId::MESA_PANVK,
++        vk::DriverId::SAMSUNG_PROPRIETARY,
+     ];
+     for version in versions {
+         for driver in named
 diff --git a/crates/metal2vulkan-runtime/src/tests/mod.rs b/crates/metal2vulkan-runtime/src/tests/mod.rs
 index d0104201ba23967a17d99542d0bbb4ba2fd4b563..8347b0f3d4d4d55c98171f04163c03cc389e990f 100644
 --- a/crates/metal2vulkan-runtime/src/tests/mod.rs
@@ -307,7 +338,7 @@ index ac43ee54c92590a12d3386def5435b1a1ac04ad5..b14bb7a5f1358d995e68b4073b78554b
      ("metal2vulkan-runtime/src/device.rs", "driver_id,"),
      ("metal2vulkan-runtime/src/device.rs", "driver_version,"),
 diff --git a/crates/metal2vulkan-runtime/src/tests/xlipse.rs b/crates/metal2vulkan-runtime/src/tests/xlipse.rs
-index bb65db4412dce0525abc018924ecbf9e1c3fc5bf..2d79488bb286dc5dc8e463131327c4b1d85bcd37 100644
+index bb65db4412dce0525abc018924ecbf9e1c3fc5bf..3ba82f66cd37d834a7a5a5a276cf32192ec6c614 100644
 --- a/crates/metal2vulkan-runtime/src/tests/xlipse.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/xlipse.rs
 @@ -1,4 +1,4 @@
@@ -316,7 +347,7 @@ index bb65db4412dce0525abc018924ecbf9e1c3fc5bf..2d79488bb286dc5dc8e463131327c4b1
  use ash::vk;
  
  #[test]
-@@ -9,12 +9,20 @@ fn xclipse_920_and_newer_match_on_the_samsung_driver_only() {
+@@ -9,12 +9,21 @@ fn xclipse_920_and_newer_match_on_the_samsung_driver_only() {
      assert!(xlipse_xclipse(0x144d, 0x0360_0200, samsung));
      assert!(xlipse_xclipse(0x144d, 0x0460_0200, samsung));
      assert!(!xlipse_xclipse(0x144d, 0x0160_0200, samsung));
@@ -336,9 +367,11 @@ index bb65db4412dce0525abc018924ecbf9e1c3fc5bf..2d79488bb286dc5dc8e463131327c4b1
  }
  
  #[test]
- fn fast_bits_follow_the_mask_in_tests() {
+-fn fast_bits_follow_the_mask_in_tests() {
 -    assert!(xlipse_fast_bit(XLIPSE_FAST_BARRIERS));
-+    assert!(xlipse_fast_bit(XLIPSE_FAST_PASS_BARRIERS));
++fn fast_bits_follow_the_switch_in_tests() {
++    let on = std::env::var_os("XLIPSE_GPU_FAST").is_none_or(|v| v != "0");
++    assert_eq!(xlipse_fast_bit(XLIPSE_FAST_PASS_BARRIERS), on);
  }
 diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
 index 95e589d2ceb6376868b340d848ea1ede6e849fa8..198ee393f2faedb231b40f9f58544284023f9b7d 100644

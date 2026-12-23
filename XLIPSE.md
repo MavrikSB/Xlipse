@@ -1086,6 +1086,10 @@ Which of the three draws the noise is a reasoned guess until the S24 runs it. Th
 is the safe one. `XLIPSE_STATIC_LOOP=0` in `files/gpu-host.args` (`--env`) goes back to the pin's
 per-draw form for a comparison.
 
+- Checked on an RTX 3050 with `XLIPSE_STATIC_LOOP=1`, Faster GPU paths off and on: the 91 drawing
+  tests that read their own pass draw what upstream's form draws. Ten of upstream's tests also
+  count barriers and enables and expect the pin's; those counts differ on purpose. This says the
+  recording is right, not how Samsung's driver takes it.
 - On Android the GPU library takes Samsung's Xclipse driver and no other.
 - Faster GPU paths did nothing on the December series: no code read it any more. It has a use again.
 - gpu-host is upstream's now. Xlipse's copy had fallen behind the kernel it talks to, and lacked

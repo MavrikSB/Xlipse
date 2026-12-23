@@ -1,6 +1,4 @@
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <ApplicationServices/ApplicationServices.h>
 #include <Carbon/Carbon.h>
 #include <CoreFoundation/CoreFoundation.h>

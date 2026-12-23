@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.idroid.panel">
-    <!-- No versionCode or versionName here: scripts/build-apk.sh takes them from git. -->
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -9,33 +8,29 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
-    <!-- Optional foreground Bluetooth discovery on Android 12 and later. -->
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <!-- The panel link is a TCP socket on the loopback interface. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Optional guest LAN access, requested from Settings on Android 17+. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
-    <!-- The first-run guide: the firmware's download (DownloadService) and the checks. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- iOS's haptics (HapticLink). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Where the phone is, for iOS's Location Services (LocationLink), while iDroid is in
-         front: asked at the first start, never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <queries>
@@ -62,11 +57,8 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- A long press on the app's icon: the settings. -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
-        <!-- The settings, in a task of their own: opening them from the launcher's shortcut
-             (which clears the task it starts in) leaves iOS's task as it is. -->
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
@@ -87,7 +79,6 @@
             android:name=".UnsupportedActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />
-        <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
             android:name=".LogProvider"
             android:authorities="dev.idroid.panel.logs"
@@ -111,11 +102,10 @@
         <meta-data
             android:name="moe.shizuku.client.V3_SUPPORT"
             android:value="true" />
-        <!-- iOS kept running while the app is elsewhere (BackgroundService). -->
         <service
             android:name=".BackgroundService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|mediaPlayback">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keep the user-started guest OS running while its display is in the background, until shutdown." />
         </service>
@@ -123,9 +113,6 @@
             android:name=".DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <!-- IPA files shared to iDroid or opened with it: installed in iOS (Installer).
-             File managers give IPA files whatever type they like; these are the ones seen,
-             and the activity looks at the name (Installer at the contents). -->
         <activity
             android:name=".InstallActivity"
             android:exported="true"
@@ -158,7 +145,6 @@
                 <data android:mimeType="application/vnd.iphone" />
             </intent-filter>
         </activity>
-        <!-- Files shared to On My iPhone in iOS's Files app (SendActivity). -->
         <activity
             android:name=".SendActivity"
             android:exported="true"
@@ -175,7 +161,6 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
-        <!-- iOS's files in Android's Files app and file pickers (IosFiles). -->
         <provider
             android:name=".IosFiles"
             android:authorities="dev.idroid.panel.files"

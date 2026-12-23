@@ -1,4 +1,4 @@
-
+# SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
 import os
@@ -39,6 +39,7 @@ EXPECTED_HOST_ORDER = [
     "wifitest",
     "fileporttest",
     "sensorstest",
+    "cellulartest",
     "msgtest",
     "psettest",
     "memobjtest",
@@ -50,6 +51,7 @@ EXPECTED_HOST_ORDER = [
     "iokittest",
     "scalertest",
     "signtest",
+    "sigpendingtest",
     "semtest",
     "codesigntest",
     "vmforktest",
@@ -74,6 +76,7 @@ EXPECTED_HOST_ORDER = [
     "carplaytouchtest",
     "videosurfacetest",
     "plainformtest",
+    "rcpc2test",
     "panelreadtest",
     "displaysockettest",
     "regiontest",
@@ -93,6 +96,9 @@ EXPECTED_HOST_ORDER = [
     "displayrefreshtest",
     "displaygatetest",
     "displayeventstest",
+    "displaygeometrytest",
+    "displayreleasetest",
+    "scalertransfertest",
     "clipboardrestoretest",
     "coalitionpolicytest",
     "systemeventtest",

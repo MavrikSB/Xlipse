@@ -1,8 +1,4 @@
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "abi.h"
 #include <mach/mach.h>
 #include <stdio.h>

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Actions-only regression of the real display drain, import, wait and swap.
 
 The device/ring and peer watcher are fixtures, not a GPU benchmark. Compile the
@@ -28,6 +29,27 @@ def function(source, signature):
 
 
 PREAMBLE = r'''
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <future>
+#include <map>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+#include "reims_graphics_wire.h"
+#include "RgfxSharedEventPorts.hpp"
+#include "gpu/host/display_events.hpp"
+#include "kernel/gpu_link.h"
 using idroid::DisplayEvents;
 using idroid::EventPort;
 namespace gpulink = idroid::gpulink;
@@ -39,6 +61,7 @@ constexpr uint64_t kDisplayRing = 0x4000, kRingAt = 64,
                    kConsumer = offsetof(RgfxRingHeader, consumer),
                    kArmed = offsetof(RgfxRingHeader, armed);
 bool g_early_frame_hint = false, g_frame_hint = false;
+#define VERBOSE(...) ((void)0)
 template<class... Args> void say(const char*, Args...) {}
 struct PeerWatcher { struct Watch { std::atomic<bool> gone{false}, fallback{false}; }; };
 bool peer_gone(int) { return false; }
@@ -98,7 +121,11 @@ class Host {
   uint32_t import_status = RGFX_STATUS_OK;
   uint64_t import_value = 0;
   std::function<void()> import_hook;
-  struct Output { bool showing(bool) { return true; } } output, *display_out_ = &output;
+  struct Output {
+    bool showing(bool) { return true; }
+    void begin_unname(uint64_t) {}
+    void end_unname(uint64_t) {}
+  } output, *display_out_ = &output;
   struct Hint { template<class F> void before_wait(F f) { (void)f(); } } frame_hint_;
   bool display_start() { return start_ok; }
   void post(Bytes, uint32_t expected = 0, std::vector<uint8_t>* reply = nullptr) {

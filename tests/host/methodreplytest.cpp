@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Compare the direct IOConnect output with the old MIG vector layout, including
-// embedded zeroes, unaligned 64-bit fields, padding and a short destination.
 #include "../../kernel/method_reply.h"
 
 #include <algorithm>

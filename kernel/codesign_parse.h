@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
 #pragma once
 
 #include <unistd.h>
@@ -24,7 +22,6 @@ inline uint32_t le32(const uint8_t* p) {
   memcpy(&v, p, 4);
   return v;
 }
-
 
 inline void sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
   static constexpr uint32_t kK[64] = {
@@ -141,9 +138,6 @@ enum class CdhashResult {
   kIoError,
 };
 
-
-
-
 inline CdhashResult ensure_cdhash_status(ParsedSig* s, int fd = -1) {
   if (!s) return CdhashResult::kAbsent;
   if (s->has_cdhash) return CdhashResult::kOk;
@@ -186,8 +180,6 @@ inline CdhashResult ensure_cdhash_status(ParsedSig* s, int fd = -1) {
 inline bool ensure_cdhash(ParsedSig* s, int fd = -1) {
   return ensure_cdhash_status(s, fd) == CdhashResult::kOk;
 }
-
-
 
 inline bool read_superblob(int fd, const ParsedSig& s, uint8_t** out, int* io_err = nullptr) {
   if (!out) return false;
@@ -237,8 +229,6 @@ inline void replace_blob(uint8_t** dst, uint32_t* dst_len, const uint8_t* src, u
   *dst_len = len;
 }
 
-
-
 inline bool parse_cdhash_at(int fd, uint64_t sig_file_offset, uint32_t sig_size,
                             uint8_t cdhash_out[20]) {
   if (!cdhash_out || sig_size < 12 || sig_size > kMaxSigBytes) return false;
@@ -274,10 +264,6 @@ inline bool parse_cdhash_at(int fd, uint64_t sig_file_offset, uint32_t sig_size,
   free(blob);
   return has_cdhash;
 }
-
-
-
-
 
 inline bool parse_macho_signature(int fd, ParsedSig* s, bool eager_cdhash = true,
                                   bool keep_superblob = true) {
@@ -379,8 +365,62 @@ inline bool parse_macho_signature(int fd, ParsedSig* s, bool eager_cdhash = true
   return ok;
 }
 
-
-
+inline bool read_superblob_code_limit(int fd, uint64_t blob_off, uint64_t blob_size,
+                                      uint32_t* out_end) {
+  if (blob_size < 12 || blob_size > kMaxSigBytes) return false;
+  uint8_t hdr[12];
+  if (!pread_all(fd, hdr, sizeof hdr, blob_off)) return false;
+  if (be32(hdr) != 0xfade0cc0) return false;
+  const uint32_t len = be32(hdr + 4);
+  if (len < 12 || len > blob_size) return false;
+  const uint32_t count = be32(hdr + 8);
+  if (count > (len - 12) / 8) return false;
+  uint8_t* blob = static_cast<uint8_t*>(malloc(len));
+  if (!blob) return false;
+  bool ok = pread_all(fd, blob, len, blob_off);
+  uint32_t end = 0;
+  bool found = false;
+  for (uint32_t k = 0; ok && k < count; ++k) {
+    const uint32_t type = be32(blob + 12 + k * 8), off = be32(blob + 16 + k * 8);
+    if (type != 0 && (type < 0x1000 || type >= 0x1005)) continue;
+    if (off > len || len - off < 8) {
+      ok = false;
+      break;
+    }
+    const uint8_t* b = blob + off;
+    const uint32_t blen = be32(b + 4);
+    if (be32(b) != 0xfade0c02 || blen < 88 || blen > len - off) {
+      ok = false;
+      break;
+    }
+    const uint32_t hash_off = be32(b + 16), special = be32(b + 24), code_slots = be32(b + 28);
+    const uint32_t limit = be32(b + 32);
+    const uint8_t hash_size = b[36], hash_type = b[37], page_shift = b[39];
+    const uint8_t want = hash_type == 1 || hash_type == 3 ? 20
+                         : hash_type == 2               ? 32
+                         : hash_type == 4               ? 48
+                                                        : 0;
+    if (want == 0 || hash_size != want || (page_shift != 12 && page_shift != 14) ||
+        hash_off > blen || special > hash_off / hash_size ||
+        code_slots > (blen - hash_off) / hash_size || limit == 0 ||
+        static_cast<uint64_t>(code_slots) << page_shift < limit) {
+      ok = false;
+      break;
+    }
+    const uint64_t page_mask = (1ULL << page_shift) - 1;
+    const uint64_t rounded = (static_cast<uint64_t>(limit) + page_mask) & ~page_mask;
+    if (rounded > UINT32_MAX || (found && rounded != end)) {
+      ok = false;
+      break;
+    }
+    end = static_cast<uint32_t>(rounded);
+    found = true;
+  }
+  free(blob);
+  if (!ok || !found) return false;
+  *out_end = end;
+  return true;
+}
 
 inline constexpr uint32_t kCsBaseFlags =
     0x1u |
@@ -395,13 +435,9 @@ inline constexpr uint32_t kCsBaseFlags =
 inline constexpr uint32_t kCsPlatformBinary = 0x4000000u;
 inline constexpr uint32_t kCsAdhocFlag = 0x2u;
 
-
-
 inline constexpr uint32_t kValidationCategoryPlatform = 1u;
 inline constexpr uint32_t kValidationCategoryDevelopment = 3u;
 inline constexpr uint32_t kValidationCategoryAppStore = 4u;
-
-
 
 inline bool is_system_binary_path(const char* guest_path) {
   if (!guest_path || guest_path[0] != '/') return false;
@@ -412,9 +448,6 @@ inline bool is_system_binary_path(const char* guest_path) {
   if (has_dir("/usr", 4)) return !has_dir("/usr/local", 10);
   return has_dir("/bin", 4) || has_dir("/sbin", 5);
 }
-
-
-
 
 inline bool is_platform_binary(const char* guest_path, const ParsedSig& sig) {
   if (is_system_binary_path(guest_path)) return true;
@@ -429,9 +462,6 @@ inline bool is_platform_binary(const char* guest_path, const ParsedSig& sig) {
 inline uint32_t status_flags_for(const char* guest_path, const ParsedSig& sig) {
   return is_platform_binary(guest_path, sig) ? (kCsBaseFlags | kCsPlatformBinary) : kCsBaseFlags;
 }
-
-
-
 
 inline uint32_t validation_category_for(const char* guest_path, const ParsedSig& sig) {
   if (is_platform_binary(guest_path, sig)) return kValidationCategoryPlatform;

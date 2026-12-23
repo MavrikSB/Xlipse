@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="net_lan">Локальная сеть</string>
     <string name="net_lan_on">Разрешено · Управление доступом в настройках Android</string>

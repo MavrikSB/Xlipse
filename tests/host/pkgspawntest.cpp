@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "../../guest/installer/pkg_spawn.h"
 
 #include <cstdio>

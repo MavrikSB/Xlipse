@@ -1,12 +1,4 @@
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -102,8 +94,7 @@ int replace_guest_slot(int from, int to, int flags);
 void init_ino_cache();
 
 bool set_casefold_volume(const char* guest);
-
-void init_boot_session_uuid();
+void init_boot_session();
 void record_inode_path(int32_t fsid, uint64_t ino, const char* guest_path, bool listed = false);
 void note_inode_path(int32_t fsid, uint64_t ino, const char* guest_path);
 bool lookup_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);

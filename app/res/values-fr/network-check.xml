@@ -13,7 +13,7 @@
     <string name="net_consent">Réseau de l’invité pas encore testé. Lancer un test dans %1$s ? Il vérifiera l’interface, résoudra example.com et enverra une requête HTTPS HEAD à https://example.com/ sans cookies, identifiants ni fichiers. Le site peut voir ton adresse IP publique.</string>
     <string name="net_run">Lancer le test</string>
     <string name="net_not_running">Invité non testé. Démarre le système sélectionné et réessaie.</string>
-    <string name="net_unavailable">Aucun résultat de l’invité. Vérifie que l’invité exécute la version actuelle de l’assistant iDroid.</string>
+    <string name="net_unavailable">Aucun résultat de l’invité. Vérifie que l’invité exécute la version actuelle de l’assistant Xlipse.</string>
     <string name="net_in_progress">Vérification de %s…</string>
     <string name="net_busy">Un test précédent est encore en cours dans %s. Réessaie plus tard.</string>
     <string name="net_previous">Test précédent\n\n%s</string>

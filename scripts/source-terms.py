@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 """The terms of the sources named on standard input, one path a line, that name no license
 (no SPDX identifier) but carry their own: the comment their first copyright line is in, from that

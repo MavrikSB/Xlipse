@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="mac_desktop_title">Рабочий стол на компьютере</string>
     <string name="mac_desktop_summary_off">Использовать macOS в полноэкранном режиме на компьютере через scrcpy или внешний дисплей</string>

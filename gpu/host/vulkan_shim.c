@@ -1,27 +1,4 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <dlfcn.h>
 #include <pthread.h>
@@ -145,9 +122,6 @@ static void open_loader(void) {
     if (loader) target = (PFN_vkGetInstanceProcAddr)dlsym(loader, "vkGetInstanceProcAddr");
     if (target) target = vulkan_adapt(target);
 }
-
-
-
 
 static VkResult VKAPI_CALL verify_panvk_create_device(VkPhysicalDevice phys,
                                                       const VkDeviceCreateInfo* info,

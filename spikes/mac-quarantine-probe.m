@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Exercise the download and copy paths in an ordinary Mac user session.
-// xcrun clang -fobjc-arc -framework Foundation -framework CoreServices mac-quarantine-probe.m -o mac-quarantine-probe
 #import <CoreServices/CoreServices.h>
 #import <Foundation/Foundation.h>
 #include <errno.h>
@@ -11,7 +9,6 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
-// macOS 26B131 Quarantine path calls, as used by libquarantine.
 extern int __mac_syscall(const char*, int, void*);
 static BOOL boundaries(NSString *path) {
   const char* file = path.fileSystemRepresentation;
@@ -33,7 +30,6 @@ static BOOL boundaries(NSString *path) {
 }
 
 static BOOL check(NSString *path) {
-  // A new URL each time to avoid reading a value cached by the setter.
   NSURL *file = [NSURL fileURLWithPath:path];
   NSDictionary *readBack = nil;
   NSError *error = nil;

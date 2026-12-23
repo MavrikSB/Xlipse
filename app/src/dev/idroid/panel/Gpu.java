@@ -212,7 +212,9 @@ final class Gpu {
             Device device = policy.device;
             File bundleDst = new File(home, "root/System/Library/Extensions/reims-graphics.bundle");
             String bundleAsset = device == Device.WATCH ? WATCH_BUNDLE : device == Device.MAC ? MAC_BUNDLE : BUNDLE;
-            if (!installBundle(c, bundleAsset, bundleDst)) {
+            if (device.tvos()) {
+                if (!installTvBundle(c, new File(dir, "watch.bundle"), bundleDst)) return Collections.emptyList();
+            } else if (!installBundle(c, bundleAsset, bundleDst)) {
                 boolean hasMacBundle = device == Device.MAC
                         && new File(bundleDst, "Contents/MacOS/reims-graphics").exists();
                 if (!hasMacBundle) return Collections.emptyList();
@@ -690,6 +692,28 @@ final class Gpu {
         return o;
     }
 
+    static String driverSummary(Context c, File home) {
+        DriverMode mode = DriverMode.current(c);
+        File file = new File(home, DRIVER);
+        String prefix = "preference " + mode.name() + ", cached ";
+        if (!file.isFile()) return prefix + "none";
+        if (file.length() > 4096) return prefix + "invalid";
+        return prefix + cachedDriver(Kernel.lines(file), stamp(c, mode));
+    }
+
+    static String cachedDriver(List<String> saved, String currentStamp) {
+        if (saved.isEmpty()) return "none";
+        if (saved.size() < 2 || saved.size() > 3) return "invalid";
+        String mode = saved.size() == 3 ? saved.get(2) : "";
+        if (!mode.isEmpty() && !mode.equals("small") && !mode.equals("adapt")) return "invalid";
+        for (Driver driver : Driver.values()) {
+            if (driver.id.equals(saved.get(0)))
+                return driver.id + (mode.isEmpty() ? "" : "/" + mode)
+                        + (currentStamp.equals(saved.get(1)) ? " (stamp matches)" : " (stale)");
+        }
+        return "invalid";
+    }
+
     static String formatRecord(Attempt a, String stamp, boolean persistMode) {
         String mode = persistMode ? a.mode() : "";
         return a.driver.id + "\n" + stamp + "\n" + (mode.isEmpty() ? "" : mode + "\n");
@@ -919,7 +943,7 @@ final class Gpu {
     }
 
     private static float allowedRate(Context c, Device device, boolean saver) {
-        Display d = device == Device.MAC ? MacExternalDisplay.pickDisplay(c) : null;
+        Display d = device == Device.MAC || device == Device.TV ? ExternalDisplay.pickDisplay(c) : null;
         boolean external = d != null;
         if (d == null) {
             DisplayManager dm = c.getSystemService(DisplayManager.class);
@@ -1007,7 +1031,20 @@ final class Gpu {
                 new File(c.getApplicationInfo().sourceDir), from, to, false, GuestFiles::chmod, stamp) > 0;
     }
 
-    
+    private static boolean installTvBundle(Context c, File watch, File to) throws IOException, InterruptedException {
+        if (!installBundle(c, WATCH_BUNDLE, watch)) return false;
+        File output = new File(watch.getParentFile(), "tv-graphics.log");
+        Process p = new ProcessBuilder(c.getApplicationInfo().nativeLibraryDir + "/libfwprep.so", "tv-graphics",
+                watch.getPath(), to.getPath())
+                .redirectErrorStream(true)
+                .redirectOutput(output)
+                .start();
+        if (BootWait.exited(p, 30) && p.exitValue() == 0) return true;
+        p.destroy();
+        Log.w(TAG, "cannot make tvOS's Metal bundle (see " + output + ")");
+        return false;
+    }
+
     private static boolean says(File log, long from, String what) {
         try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
             r.seek(Math.min(from, r.length()));

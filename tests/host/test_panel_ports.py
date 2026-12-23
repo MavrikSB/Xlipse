@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Check the panel CLI's TCP destinations without opening a connection."""
 import os
 import sys

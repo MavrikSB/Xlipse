@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.content.BroadcastReceiver;
@@ -205,7 +204,7 @@ final class BatteryLink {
                 boolean ios = device.ios() && Device.current(app).ios();
                 for (java.util.Map.Entry<Integer, byte[]> e : last.entrySet()) {
                     if (!fresh.contains(e.getKey())) continue;
-                    if (e.getKey() == LocationLink.MAGIC && !ios) continue;
+                    if (e.getKey() != MAGIC && !ios) continue;
                     byte[] record = e.getValue();
                     if (e.getKey() == MAGIC && device == Device.WATCH && !watchOnCharger(app)) {
 

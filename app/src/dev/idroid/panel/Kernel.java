@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -45,6 +44,7 @@ final class Kernel {
     private static VideoDecoderLink video;
     private static boolean shuttingDown;
     private static volatile int generation;
+    private static volatile int carPlayBluetoothBoot = -1;
     private static final Object bootLock = new Object();
     private static final Object exitLock = new Object();
     private static int analyzedBoot;
@@ -147,6 +147,8 @@ final class Kernel {
         File home = home(c);
         Device device = Device.current(c);
         java.util.List<String> extra = safe ? java.util.Collections.emptyList() : lines(new File(home, "ikernel.args"));
+        boolean carPlay = BootStats.takeCarPlay(extra);
+        boolean wirelessIap = BootStats.takeCarPlayBluetooth(extra);
         if (device != Device.PHONE) extra = BootStats.withoutPhonePackageFlags(extra);
         java.util.List<String> decoders = takeDecoderOptions(extra, device == Device.MAC);
         String customSerial = serial(c);
@@ -177,8 +179,10 @@ final class Kernel {
         cmd.add(BatteryLink.socketPath(c).getPath());
         cmd.add("--torch-socket");
         cmd.add(TorchLink.socketPath(c).getPath());
-
-        if (device == Device.PHONE && !safe && BluetoothLink.supported(c)) {
+        boolean bluetooth = device == Device.PHONE && !safe && BluetoothLink.supported(c);
+        boolean regularPhone = bluetooth && android.os.Build.VERSION.SDK_INT >= 36 && program.isEmpty();
+        CarPlay.configure(c, regularPhone && carPlay);
+        if (bluetooth) {
             cmd.add("--bluetooth-socket");
             cmd.add(BluetoothLink.path(c).getPath());
         }
@@ -223,7 +227,9 @@ final class Kernel {
                 : "off";
         boolean islandFill = "always".equals(islandMode);
         Runnable guestPrep = () -> {
-            GuestFiles.install(c, root, camera, sileoSetting, islandFill);
+            boolean lockScreen = device == Device.PHONE && !safe
+                    && panelPrefs.getBoolean(LockScreen.LOCK_PREF, false);
+            GuestFiles.install(c, root, camera, sileoSetting, islandFill, lockScreen);
             syncAppliedSerial(home, bootSerial);
             if (device.ios()) Locales.apply(c, root);
         };
@@ -241,6 +247,9 @@ final class Kernel {
                 awaitPrep.run();
             }
         }
+        boolean displayReady = CarPlay.enabled(c);
+        boolean enableIap = regularPhone && (wirelessIap || displayReady);
+        if (enableIap) cmd.add(displayReady ? "--carplay" : "--carplay-bluetooth");
         boolean sileo = sileoSetting && SileoBootstrap.isInstalled(root);
         boolean tweaks = sileo && panelPrefs.getBoolean(SileoBootstrap.TWEAKS_ENABLED + device.model, false);
         if (sileo && !extra.contains("--sileo")) cmd.add("--sileo");
@@ -343,6 +352,7 @@ final class Kernel {
                     .redirectErrorStream(true)
                     .redirectOutput(new File(home, "ikernel.log"))
                     .start();
+            if (enableIap) carPlayBluetoothBoot = thisBoot;
             synchronized (boot) {
                 boot.launched = android.os.SystemClock.elapsedRealtime();
                 boot.child = process;
@@ -418,6 +428,9 @@ final class Kernel {
         return generation;
     }
 
+    static boolean carPlayBluetooth() {
+        return carPlayBluetoothBoot == generation && started() && !ended();
+    }
 
     static void report(int boot, Runnable report) {
         synchronized (bootLock) {
@@ -827,6 +840,7 @@ final class Kernel {
         }
         if (end == End.UNKNOWN) {
             if (child != null) closeVideo();
+            BackgroundService.dropAudio();
             WifiLink.stop();
             return child != null ? status : -1;
         }
@@ -980,6 +994,8 @@ final class Kernel {
         String persisted = readDeviceIdentitySerial(new File(home(c), "root"));
         if (persisted != null) return persisted;
         Device d = Device.current(c);
+        if (d == Device.HOMEVIEW) return "H0MEV1EWJ490";
+        if (d == Device.TV) return "F2LXJ0NNJ255";
         if (d == Device.PAD) return DEFAULT_PAD_SERIAL;
         if (d == Device.MAC) return DEFAULT_MAC_SERIAL;
         return DEFAULT_SERIAL;

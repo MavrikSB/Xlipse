@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="update_rate_limited">GitHub odpověděl na maximální počet kontrol z této sítě povolených za hodinu (sdíleno mnoha zařízeními za jednou adresou, například při použití VPN). Zkuste to později.</string>
+</resources>

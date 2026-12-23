@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #import "../../guest/installer/install_transaction.h"
 #import "../../guest/installer/install_registration.h"
 static BOOL failBackup;

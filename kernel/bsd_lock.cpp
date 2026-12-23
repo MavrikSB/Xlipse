@@ -1,9 +1,4 @@
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "bsd_lock.h"
 
 #include <fcntl.h>
@@ -15,24 +10,15 @@
 #include "darwin.h"
 #include "proc.h"
 #include "threads.h"
-#include "vm.h"
 
 namespace idroid::trap {
 
 namespace d = idroid::darwin;
 
-namespace {
-
-template <typename T>
-T* gp(uint64_t addr) { return reinterpret_cast<T*>(addr); }
-
-}
-
 Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
 
   struct DFlock { int64_t start, len; int32_t pid; int16_t type, whence; } df;
-  if (!vm::range_in_guest(arg, sizeof df)) return Sys::fail(d::EFAULT_);
-  memcpy(&df, gp<uint8_t>(arg), sizeof df);
+  if (!copy_in(&df, arg, sizeof df)) return Sys::fail(d::EFAULT_);
   struct flock64 lf {};
 
 
@@ -54,9 +40,8 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
 
 
     struct { int64_t sec, nsec; } to;
-    if (!vm::range_in_guest(arg + sizeof df, sizeof to)) return Sys::fail(d::EFAULT_);
-    memcpy(&to, gp<uint8_t>(arg + sizeof df), sizeof to);
-
+    if (arg > UINT64_MAX - sizeof df || !copy_in(&to, arg + sizeof df, sizeof to))
+      return Sys::fail(d::EFAULT_);
     const auto timeout_ns = static_cast<__int128>(to.sec) * 1000000000 + to.nsec;
     int64_t start_ns = -1;
     lcmd = cmd == 10 ? F_SETLK64 : F_OFD_SETLK;
@@ -91,7 +76,7 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
 
 
     df.pid = lf.l_pid > 0 ? proc::guest_pid_of(lf.l_pid) : lf.l_pid;
-    memcpy(gp<uint8_t>(arg), &df, sizeof df);
+    if (!copy_out(arg, &df, sizeof df)) return Sys::fail(d::EFAULT_);
   }
   return Sys::ok();
 }

@@ -1,13 +1,4 @@
-
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <CoreFoundation/CoreFoundation.h>
 #include <arpa/inet.h>
 #include <dispatch/dispatch.h>

@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// xcrun -sdk macosx clang -arch arm64 spikes/mac-casefold-probe.c -o casefold-probe
-// Supply a normal directory followed by the --casefold-volume directory and
-// optionally files below it (including a spelling with the wrong case).
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/attr.h>
@@ -17,7 +14,7 @@ int main(int argc, char** argv) {
     struct attrlist vol = {.bitmapcount = ATTR_BIT_MAP_COUNT,
                            .volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES};
     struct attrlist common = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_FSID};
-    unsigned id[3], a[9], b[9];  // length followed by fsid_t or vol_capabilities_attr_t
+    unsigned id[3], a[9], b[9];
     const unsigned mask = VOL_CAP_FMT_CASE_SENSITIVE | VOL_CAP_FMT_CASE_PRESERVING;
     const unsigned expected = VOL_CAP_FMT_CASE_PRESERVING | (sensitive ? VOL_CAP_FMT_CASE_SENSITIVE : 0);
     if (fd < 0 || pathconf(path, _PC_CASE_SENSITIVE) != sensitive ||

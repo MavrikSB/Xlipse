@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="settings_advanced_graphics">Расширенная графика</string>
     <string name="settings_developer_diagnostics">Диагностика разработчика</string>

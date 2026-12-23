@@ -1,14 +1,4 @@
-
-
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "bluetooth_audio.h"
 
 #include <fcntl.h>

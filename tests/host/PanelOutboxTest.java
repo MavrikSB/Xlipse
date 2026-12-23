@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import java.io.ByteArrayOutputStream;
@@ -73,7 +73,7 @@ public final class PanelOutboxTest {
             out.sensor(300 + i, MOTION).put(new byte[44]);
         }
         if (!out.full()) throw new AssertionError("unbounded sensors");
-        out.reading(309, 1, 0, 0, 0);  // continuous samples still drop
+        out.reading(309, 1, 0, 0, 0);
         out.reading(310, 6, 95, 100, 109);
         ByteBuffer light = drain(out);
         time(light, 310);

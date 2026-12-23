@@ -1,12 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <!-- The panel, while iOS is not on it yet. -->
     <string name="status_first_boot">Iniciando iOS por primera vez</string>
     <string name="status_first_boot_detail">Tarda cerca de un minuto. Los próximos inicios serán más rápidos.</string>
     <string name="status_failed">iOS no se inició</string>
     <string name="status_failed_detail">Su registro está en files/ikernel.log</string>
 
-    <!-- The first-run guide (SetupActivity). -->
     <string name="setup_step">Paso %1$d de %2$d</string>
     <string name="next">Siguiente</string>
     <string name="back">Atrás</string>
@@ -144,7 +142,6 @@
 
     <string name="notification_channel">Descarga del firmware</string>
     <string name="notification_title">Descargando el firmware de iOS</string>
-    <!-- Installing an IPA file shared to Xlipse or opened with it (InstallActivity, Installer). -->
     <string name="ipa_pick">Instalar IPA</string>
     <string name="ipa_pick_detail">Elige un archivo .ipa o .tipa local para instalarlo en %1$s</string>
     <string name="share_install">Asistente de Xlipse</string>
@@ -191,7 +188,6 @@
     <string name="local_cancel">Cancelar la preparación</string>
     <string name="local_hint">Selecciona el IPSW original del iPhone 14 en el almacenamiento local. Es posible que aún se necesiten pequeñas solicitudes de claves a Apple.</string>
 
-    <!-- The settings (SettingsActivity), from a long press on the app's icon. -->
     <string name="settings_title">Ajustes</string>
     <string name="settings_search_hint">Buscar en Ajustes</string>
     <string name="settings_search_empty">No hay ajustes que coincidan</string>
@@ -334,7 +330,6 @@
     <string name="licenses_robot">El robot de Android (Google)</string>
     <string name="licenses_missing">Esta compilación no incluye %1$s.</string>
 
-    <!-- New versions (UpdateCheck). -->
     <string name="update_title">Xlipse %1$s está disponible (tienes la %2$s)</string>
     <string name="update_title_beta">La compilación beta %1$s está disponible (tienes la %2$s)</string>
     <string name="update_no_notes">Esta versión no tiene notas.</string>

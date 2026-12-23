@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "sandbox.h"
 
 #include <fcntl.h>

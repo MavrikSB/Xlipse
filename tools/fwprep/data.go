@@ -20,18 +20,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-
-
-
-
-
 func prepareData(root, ikernel string, lockscreen bool, islandFill string) error {
 	v := filepath.Join(root, "private/var")
 	devID, err := ensureDeviceIdentity(root)
 	if err != nil {
 		return fmt.Errorf("device identity: %w", err)
 	}
-
 	if err := os.MkdirAll(filepath.Join(root, "private/xarts"), 0o755); err != nil {
 		return err
 	}
@@ -62,8 +56,6 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 		return err
 	}
 
-
-
 	persona := filepath.Join(v, "keybags/persona.kb")
 	if _, err := os.Lstat(persona); os.IsNotExist(err) {
 		if err := writePlist(persona, map[string]any{
@@ -71,34 +63,28 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 			return err
 		}
 	}
-
-
-
-
 	if err := writePlist(filepath.Join(v, "mobile/Library/Preferences/com.apple.purplebuddy.plist"), map[string]any{
 		"SetupDone": true, "SetupFinishedAllSteps": true, "SetupState": "SetupUsingAssistant", "SetupVersion": 11,
 		"ForceNoBuddy": true, "SetupLastExit": time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), "setupMigratorVersion": 13,
 		"HSA2UpgradeMiniBuddy3Ran": true, "PaymentMiniBuddy4Ran": true, "Language": "en-US", "Locale": "en_US"}); err != nil {
 		return err
 	}
-
-
-
-
 	if isWatch(root) {
 		if err := writePlist(filepath.Join(v, "mobile/Library/Preferences/com.apple.nanobuddy.plist"), map[string]any{
 			"ForceNoBuddy": true, "SetupDone": true}); err != nil {
 			return err
 		}
 	}
-	if !isWatch(root) {
+	if isTV(root) {
+		if _, err := os.Stat(filepath.Join(root, "System/Library/CoreServices/BreadBoard.app")); os.IsNotExist(err) {
+			if err := writePlistIfMissing(filepath.Join(v, "mobile/Library/Preferences/com.apple.PineBoardServices.plist"),
+				map[string]any{"WatchListButtonEnabled": false}); err != nil {
+				return err
+			}
+		}
+	} else if !isWatch(root) {
 		seedScreenRecording(root)
 	}
-
-
-
-
-
 	managed := filepath.Join(v, "Managed Preferences/mobile")
 	if err := os.MkdirAll(managed, 0o755); err != nil {
 		return err
@@ -108,10 +94,10 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "fwprep: cannot stat SpringBoard managed preferences: %v\n", err)
 			}
-		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, false); err != nil {
+		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(false)); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 		}
-	} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, islandFill == "yes" && !isWatch(root)); err != nil {
+	} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(islandFill == "yes" && !isWatch(root))); err != nil {
 		fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 	}
 	if err := seedManagedGlobalPrefs(root, isWatch(root)); err != nil {
@@ -145,21 +131,6 @@ const (
 
 var errMalformedManagedGlobalPrefs = errors.New("malformed managed global preferences")
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 func seedManagedGlobalPrefs(root string, watch bool) error {
 	path := filepath.Join(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist")
 	want := map[string]any{deepFramebufferKey: false}
@@ -191,9 +162,6 @@ func seedManagedGlobalPrefs(root string, watch bool) error {
 	}
 	return mergePlist(path, missing)
 }
-
-
-
 
 var prunedPosterApps = map[string]bool{
 	"AegirProxyApp.app":         true,
@@ -244,8 +212,6 @@ func appBundleID(appDir string) (string, error) {
 	}
 	return id, nil
 }
-
-
 
 func existingBundleContainers(bundlesDir string) map[string]string {
 	existing := map[string]string{}
@@ -382,19 +348,6 @@ func clearLaunchServicesCaches(root string) error {
 	return nil
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 func stageSystemApps(root string) error {
 	staged := filepath.Join(root, "private/var/staged_system_apps")
 	pruned := filepath.Join(staged, ".pruned")
@@ -410,8 +363,6 @@ func stageSystemApps(root string) error {
 		if err != nil {
 			return fmt.Errorf("read %s Info.plist: %w", filepath.Base(src), err)
 		}
-
-
 		if !replace && !indexChecked {
 			if err := clearLaunchServicesCaches(root); err != nil {
 				indexErr = fmt.Errorf("%w: %w", errLaunchIndex, err)
@@ -476,11 +427,6 @@ func stageSystemApps(root string) error {
 	return indexErr
 }
 
-
-
-
-
-
 func markMigrated(root, v string) error {
 	path := filepath.Join(v, "mobile/Library/Preferences/com.apple.migration.plist")
 	if _, err := os.Lstat(path); err == nil {
@@ -515,12 +461,6 @@ func markMigrated(root, v string) error {
 	})
 }
 
-
-
-
-
-
-
 func makeDisk(root, ikernel string) error {
 	disks := filepath.Join(filepath.Dir(root), "disks")
 	image := filepath.Join(disks, "disk0s1")
@@ -539,8 +479,6 @@ func makeDisk(root, ikernel string) error {
 	if err != nil {
 		return err
 	}
-
-
 	scratch := filepath.Join(filepath.Dir(root), "fwprep-scratch")
 	os.RemoveAll(scratch)
 	if err := os.MkdirAll(scratch, 0o755); err != nil {
@@ -563,14 +501,7 @@ func makeDisk(root, ikernel string) error {
 	return nil
 }
 
-
-
-
-
-
 func disableDaemons(dir string, watch bool) error { return disableDaemonsBut(dir, watch, nil) }
-
-
 
 func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -587,7 +518,6 @@ func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-
 	for _, label := range launchdReenabledLabels {
 		delete(disabled, label)
 	}
@@ -603,7 +533,6 @@ func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
 		return err
 	}
 	migrated := filepath.Join(dir, "disabled.migrated")
-
 	if old != nil && bytes.Equal(old, b) {
 		if _, err := os.Stat(migrated); err == nil {
 			return nil
@@ -615,7 +544,6 @@ func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
 	return touch(migrated)
 }
 
-
 func touch(path string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -626,18 +554,10 @@ func touch(path string) error {
 	return os.Chtimes(path, now, now)
 }
 
-
-
-
-
-
-
-
 func clearSetAside(root string) {
 	var errs []error
 	for _, d := range []string{"private/var/dirs_cleaner", "private/var/mobile/dirs_cleaner"} {
 		dir := filepath.Join(root, d)
-
 		if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
 			continue
 		}
@@ -679,19 +599,13 @@ func readGuestMetaXattrs(fd int) map[string][]byte {
 	return saved
 }
 
-
 func syncSpringBoardIslandFill(root string, fill bool) error {
-	return syncSpringBoardManagedPrefs(root, false, false, fill)
+	return syncSpringBoardManagedPrefs(root, false, false, &fill)
 }
 
+func boolPtr(b bool) *bool { return &b }
 
-
-
-
-
-
-
-func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen, fill bool) error {
+func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen bool, fill *bool) error {
 	path := filepath.Join(root, springBoardManagedRelPath)
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -702,7 +616,7 @@ func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen, fill bo
 		if !setLockscreen || !lockscreen {
 			doc["SBDontLockEver"] = true
 		}
-		if fill {
+		if fill != nil && *fill {
 			doc[islandFillKey] = true
 		}
 		if len(doc) == 0 {
@@ -761,16 +675,15 @@ func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen, fill bo
 			changed = true
 		}
 	} else if len(doc) == 0 || (len(doc) == 1 && hasFill) {
-
 		doc["SBDontLockEver"] = true
 		changed = true
 	}
-	if fill {
+	if fill != nil && *fill {
 		if v, ok := doc[islandFillKey].(bool); !ok || !v {
 			doc[islandFillKey] = true
 			changed = true
 		}
-	} else if hasFill {
+	} else if fill != nil && hasFill {
 		delete(doc, islandFillKey)
 		changed = true
 	}
@@ -827,9 +740,6 @@ func dataCmd(args []string) error {
 	clearSetAside(*root)
 	return nil
 }
-
-
-
 
 func seedScreenRecording(root string) {
 	if err := seedRecordingCodec(root); err != nil {

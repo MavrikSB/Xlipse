@@ -67,10 +67,6 @@ if [ "${IDROID_TARGET:-shell}" = local ]; then
   }
 fi
 
-# Scans ikernel CLI options up to the guest executable and sets:
-#   IDROID_ISLAND_FILL     "1" when the last --dynamic-island is "always", else ""
-#   IDROID_ISLAND_SCRATCH  "1" when --scratch is given (leave shared root plist alone)
-#   IDROID_ISLAND_SILEO    "1" when --sileo is given
 resolve_island_fill() {
   IDROID_ISLAND_FILL=""
   IDROID_ISLAND_SCRATCH=""

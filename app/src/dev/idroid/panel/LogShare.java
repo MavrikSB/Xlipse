@@ -1,17 +1,19 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
+import android.os.PowerManager;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
+import java.nio.file.attribute.FileTime;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -32,9 +34,13 @@ final class LogShare {
 
     static File collect(Context c) throws IOException {
         return archive(LogProvider.dir(c), out -> {
-            File home = Kernel.home(c);
+            Device guest = Device.current(c);
+            File home = guest.home(c);
             text(out, "device.txt", "Collected " + new Date() + "\n\n" + SettingsActivity.device(c)
+                    + ThermalSnapshot.describe(new File("/sys"), thermalStatus(c)) + "\n"
                     + "- Saved IPv4 default route: " + NetworkSummary.ipv4(new File(home, "network-v4"))
+                    + "\n- GPU driver: " + Gpu.driverSummary(c, home)
+                    + ExitReport.archiveDetail(c, guest.system)
                     + "\n\n" + listing(home));
             for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
@@ -44,6 +50,16 @@ final class LogShare {
         });
     }
 
+    private static int thermalStatus(Context c) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                PowerManager power = c.getSystemService(PowerManager.class);
+                if (power != null) return power.getCurrentThermalStatus();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return -1;
+    }
 
     static String excerpt(Context c) {
         File home = Kernel.home(c);
@@ -158,12 +174,22 @@ final class LogShare {
         out.closeEntry();
     }
 
+    private static long modified(RandomAccessFile file) {
+        try {
+            return android.system.Os.fstat(file.getFD()).st_mtime * 1000L;
+        } catch (android.system.ErrnoException | IOException ignored) {
+            return 0;
+        }
+    }
 
     static void tail(ZipOutputStream out, String name, File f, long max) throws IOException {
         if (!f.isFile()) return;
         try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
             long len = r.length(), from = Math.max(0, len - max);
-            out.putNextEntry(new ZipEntry(name));
+            ZipEntry entry = new ZipEntry(name);
+            long time = modified(r);
+            if (time > 0) entry.setLastModifiedTime(FileTime.fromMillis(time));
+            out.putNextEntry(entry);
             if (from > 0) out.write(("[the first " + from + " of " + len + " bytes are left out]\n").getBytes("UTF-8"));
 
 
@@ -195,6 +221,7 @@ final class LogShare {
         File previous = new File(home, PREVIOUS);
         File tmp = null;
         try (RandomAccessFile in = new RandomAccessFile(new File(home, "ikernel.log"), "r")) {
+            long time = modified(in);
             long end = in.length();
             long start = Math.max(0, end - PREVIOUS_BYTES);
             in.seek(start == 0 ? 0 : start - 1);
@@ -213,6 +240,7 @@ final class LogShare {
             try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(data, offset, data.length - offset);
             }
+            if (time > 0) tmp.setLastModified(time);
             if (!tmp.renameTo(previous)) previous.delete();
             else tmp = null;
         } catch (IOException ignored) {
@@ -228,31 +256,75 @@ final class LogShare {
         Process p;
         try {
             p = new ProcessBuilder("logcat", "-d", "-v", "threadtime").redirectErrorStream(true).start();
-        } catch (IOException e) {
+        } catch (IOException | SecurityException e) {
             text(out, "logcat.txt", "logcat did not start: " + e + "\n");
             return;
         }
-        byte[] ring = new byte[(int) LOGCAT_TAIL];
+        try {
+            writeLogcat(out, p.getInputStream(), (int) LOGCAT_TAIL);
+        } finally {
+            p.destroy();
+        }
+    }
+
+    static void writeLogcat(ZipOutputStream out, InputStream source, int limit) throws IOException {
+        byte[] ring = new byte[limit];
         long total = 0;
-        try (InputStream in = p.getInputStream()) {
+        boolean complete = true, startsLine = true;
+        try (InputStream in = source) {
             byte[] buf = new byte[64 << 10];
             for (int n; (n = in.read(buf)) > 0; total += n)
                 for (int i = 0; i < n; ) {
                     int at = (int) ((total + i) % ring.length), k = Math.min(n - i, ring.length - at);
+                    if (total + i >= limit) startsLine = ring[at + k - 1] == '\n';
                     System.arraycopy(buf, i, ring, at, k);
                     i += k;
                 }
-        } finally {
-            p.destroy();
+        } catch (IOException ignored) {
+            complete = false;
         }
+        int size = (int) Math.min(total, limit);
+        int start = total > limit ? (int) (total % limit) : 0;
         out.putNextEntry(new ZipEntry("logcat.txt"));
-        if (total <= ring.length) out.write(ring, 0, (int) total);
-        else {
-            int at = (int) (total % ring.length);
-            out.write(ring, at, ring.length - at);
-            out.write(ring, 0, at);
-        }
+        out.write(ring, start, size - start);
+        if (start > 0) out.write(ring, 0, start);
         out.closeEntry();
+
+        String range;
+        try {
+            range = logcatRange(ring, start, size, startsLine);
+        } catch (RuntimeException ignored) {
+            range = "unavailable";
+        }
+        text(out, "logcat-coverage.txt", "Bytes omitted by iDroid: " + (total - size)
+                + "\nRead completed: " + complete + "\nFirst and last threadtime (device local): " + range
+                + "\nAndroid may already have discarded earlier entries.\n");
+    }
+
+    private static String logcatRange(byte[] ring, int start, int size, boolean startsLine) {
+        String mask = "##-## ##:##:##.### ";
+        byte[] stamp = new byte[mask.length()];
+        byte[] first = null, last = new byte[mask.length() - 1];
+        int length = startsLine ? 0 : -1;
+        int at = start;
+        for (int i = 0; i < size; i++) {
+            byte b = ring[at++];
+            if (at == ring.length) at = 0;
+            if (b == '\n') {
+                if (length == stamp.length) {
+                    System.arraycopy(stamp, 0, last, 0, last.length);
+                    if (first == null) first = last.clone();
+                }
+                length = 0;
+            } else if (length >= 0 && length < stamp.length) {
+                char expected = mask.charAt(length);
+                if (expected == '#' ? b >= '0' && b <= '9' : b == expected) stamp[length++] = b;
+                else length = -1;
+            }
+        }
+        if (first == null) return "unavailable";
+        return new String(first, java.nio.charset.StandardCharsets.US_ASCII) + " to "
+                + new String(last, java.nio.charset.StandardCharsets.US_ASCII);
     }
 
     private static void crashReports(ZipOutputStream out, File dir) throws IOException {

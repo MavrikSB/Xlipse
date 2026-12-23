@@ -1,7 +1,4 @@
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <dirent.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -153,22 +150,6 @@ bool can_inspect(int32_t target, int32_t caller) {
   return proc::cred_of_pid(target, &tc) && tc.euid == proc::cred().euid;
 }
 
-
-
-
-bool can_signal(int32_t target, int32_t caller) {
-  if (target == caller) return true;
-  if (target == 1) return false;
-  const proc::Cred cc = proc::cred();
-  if (cc.euid == 0) return true;
-  proc::Cred tc{};
-  return proc::cred_of_pid(target, &tc) &&
-         (cc.ruid == tc.ruid || cc.ruid == tc.svuid ||
-          cc.euid == tc.ruid || cc.euid == tc.svuid);
-}
-
-
-
 void fill_vinfo_stat(uint8_t* dst, struct stat st, const char* host_path = nullptr) {
   if (host_path) d::sealed_volume_times(host_path, st);
   uint32_t dev = static_cast<uint32_t>(st.st_dev);
@@ -243,6 +224,18 @@ bool is_hidden_fd(int32_t target, int32_t caller, int fd, int self_dir_fd = -1) 
   return fd >= fileport::kPrivate;
 }
 
+bool parse_fd_name(const char* name, int* out) {
+  if (!name || !name[0]) return false;
+  uint64_t val = 0;
+  for (const char* p = name; *p; ++p) {
+    if (*p < '0' || *p > '9') return false;
+    val = val * 10 + static_cast<uint64_t>(*p - '0');
+    if (val > static_cast<uint64_t>(INT32_MAX)) return false;
+  }
+  *out = static_cast<int>(val);
+  return true;
+}
+
 uint32_t visible_fd_count(int32_t target, int32_t caller) {
   if (!can_inspect(target, caller)) return 0;
   int hp = proc::host_pid_of(target);
@@ -254,8 +247,9 @@ uint32_t visible_fd_count(int32_t target, int32_t caller) {
   uint32_t count = 0;
   int skip = target == caller ? dirfd(dir) : -1;
   while (dirent* ent = readdir(dir)) {
-    if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
-    if (!is_hidden_fd(target, caller, atoi(ent->d_name), skip)) ++count;
+    int fd = -1;
+    if (!parse_fd_name(ent->d_name, &fd)) continue;
+    if (!is_hidden_fd(target, caller, fd, skip)) ++count;
   }
   closedir(dir);
   return count;
@@ -372,8 +366,8 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           std::vector<FdEnt> fds;
           const int self_dir_fd = (pid == caller) ? dirfd(dir) : -1;
           while (dirent* ent = readdir(dir)) {
-            if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
-            int fd = atoi(ent->d_name);
+            int fd = -1;
+            if (!parse_fd_name(ent->d_name, &fd)) continue;
             if (is_hidden_fd(pid, caller, fd, self_dir_fd)) continue;
             char fpath[96];
             path::format_proc_pid_fd(fpath, sizeof fpath, hp, fd);
@@ -723,13 +717,14 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       if (pid == caller) return Sys::fail(d::EPERM_);
 
       if (proc::host_pid_of(pid) <= 0) return Sys::fail(d::ESRCH_);
-      if (!can_signal(pid, caller)) return Sys::fail(d::EPERM_);
+      if (!proc::may_signal(pid, 9 )) return Sys::fail(d::EPERM_);
       int error = proc::terminate_process(pid);
       if (error) return Sys::fail(error);
       return Sys::ok(SIGKILL);
     }
-    case 5:
     case 8:
+      return proc::dirty_control(pid, flavor, static_cast<uint32_t>(a[3]));
+    case 5:
     case 0xe:
       return Sys::ok();
     case 0xf:

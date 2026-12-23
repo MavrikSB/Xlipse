@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="status_first_boot">正在首次啟動 iOS</string>
     <string name="status_first_boot_detail">大約需要一分鐘，以後啟動會更快。</string>
@@ -136,7 +135,6 @@
 
     <string name="notification_channel">韌體下載</string>
     <string name="notification_title">正在下載 iOS 韌體</string>
-    <!-- 安裝分享給 Xlipse 或用它開啟的 IPA 檔案（InstallActivity、Installer）。 -->
     <string name="ipa_pick">安裝 IPA</string>
     <string name="ipa_pick_detail">從安卓本地選擇 .ipa 或 .tipa 檔案並安裝到 %1$s</string>
     <string name="share_install">Xlipse 助手</string>
@@ -184,7 +182,6 @@
     <string name="local_hint">請選擇手機本地的原始 iPhone 14 IPSW。首次安裝可能仍需聯網獲取少量 Apple 金鑰資料。</string>
 
 
-    <!-- 設定（SettingsActivity），長按 App 圖示進入。 -->
     <string name="settings_title">設定</string>
     <string name="settings_search_hint">搜尋設定</string>
     <string name="settings_search_empty">找不到符合的設定</string>
@@ -363,6 +360,12 @@
     <string name="settings_audio_effects">系統音效</string>
     <string name="settings_audio_effects_on">讓客體音訊經過一般混音器，使裝置可套用系統音效（例如裝置與耳機支援時的 Dolby Atmos／空間音訊），可能改善音質。若發現觸覺回饋同步異常，請關閉此選項。</string>
     <string name="settings_audio_effects_off">低延遲路徑（預設），讓鈴聲與震動保持同步</string>
+    <string name="settings_background_audio">背景播放</string>
+    <string name="settings_background_audio_detail">離開 Xlipse 或鎖定螢幕後，iOS 會繼續播放聲音，並可用通知與耳機控制。</string>
+    <string name="media_play">播放</string>
+    <string name="media_pause">暫停</string>
+    <string name="media_next">下一首</string>
+    <string name="media_previous">上一首</string>
     <string name="settings_delete_system_installing">正在安裝 App，請在完成後重試。</string>
     <string name="settings_download_connections">韌體下載連線數</string>
     <string name="settings_download_connections_help">Apple 的伺服器對每條連線的速率有限，因此韌體會同時透過多個範圍分段下載。如果網路封鎖或減慢平行下載，請改用一條連線。連線較少時 CPU、記憶體與電池用量較低，但下載可能較慢。變更會在下次開始下載時生效；若正在下載，請先暫停再繼續。</string>
@@ -402,8 +405,8 @@
     <string name="settings_shutdown_all">關閉所有執行個體</string>
     <string name="settings_shutdown_all_action">關閉</string>
     <string name="settings_shutdown_all_confirm">要關閉所有執行個體嗎？</string>
-    <string name="settings_shutdown_all_confirm_detail">所有正在執行的 iDroid 系統都會停止，App 也會關閉。已安裝的 App 與資料會保留。</string>
-    <string name="settings_shutdown_all_detail">停止所有正在執行的 iDroid 系統並關閉 App，以釋放記憶體</string>
+    <string name="settings_shutdown_all_confirm_detail">所有正在執行的 Xlipse 系統都會停止，App 也會關閉。已安裝的 App 與資料會保留。</string>
+    <string name="settings_shutdown_all_detail">停止所有正在執行的 Xlipse 系統並關閉 App，以釋放記憶體</string>
     <string name="settings_status_room">為 Android 狀態列滑動手勢保留空間</string>
     <string name="settings_status_room_off">畫面延伸至頂端邊緣；Android 的狀態列滑動手勢可能會接收該處的滑動與點選</string>
     <string name="settings_status_room_on">頂端保留一條區域給 Android，讓 iOS 頂端邊緣的滑動與點選較少被 Android 接管</string>

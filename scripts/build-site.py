@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Makes idroid.run from site/: what .github/workflows/site.yml publishes.
 
 A page in site/ is an index.html (site/index.html is /, site/devices/index.html is /devices/)
@@ -7,11 +8,12 @@ alone, and an attribute data-zh-NAME gives attribute NAME its Chinese value. The
 the English page at the page's address and the Chinese one under /zh/, each without the other
 language, and puts in what every page shares:
 
-  <!--
+  <!--#head-->    the head: canonical address, hreflang, Open Graph, the redirect of a reader
                   whose browser (or whose earlier choice) asks for the other language
-  <!--
-  <!--
-  <!--
+  <!--#nav-->     site/_partials/nav.html
+  <!--#footer-->  site/_partials/footer.html
+  <!--#crumbs-->  the way back to the home page
+  <!--#docs-->    site/_partials/docs.html, the guides' own menu, with this page marked in it
 
 and the structured data a page's content gives: its WebPage, its breadcrumbs, and an FAQPage
 of its <details> questions, in its language. {{version}} and the like are the latest
@@ -57,11 +59,12 @@ HTML_LANG = {"en": "en", "zh": "zh-Hans"}
 OG_LOCALE = {"en": "en_US", "zh": "zh_CN"}
 OG_IMAGE = {"en": "/og.jpg", "zh": "/og-zh.jpg"}
 OG_ALT = {
-    "en": "iDroid: Run iOS on Android. Open an app, you're in iOS. No flashing, no root, no emulation, open source.",
-    "zh": "iDroid：在安卓上运行 iOS。打开 App，就是 iOS。不刷机、不 root、没有模拟器、开源。",
+    "en": "iDroid: Run iOS on Android, and iPadOS, macOS, watchOS and tvOS too. No flashing, no root, no emulation, open source.",
+    "zh": "iDroid：在安卓上运行 iOS，还有 iPadOS、macOS、watchOS 和 tvOS。不刷机、不 root、没有模拟器、开源。",
 }
 HOME = {"en": "Home", "zh": "首页"}
 RELEASES = {"en": "Releases", "zh": "版本"}
+DOCS = {"en": "Guides", "zh": "使用指南"}
 MARK = ".build-site"
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
           "September", "October", "November", "December")
@@ -277,7 +280,8 @@ PARTIALS = {}
 
 def render(source, lang, page, context, zh_paths):
     t = (source.replace("<!--#nav-->", PARTIALS["nav"]).replace("<!--#footer-->", PARTIALS["footer"])
-         .replace("<!--#crumbs-->", crumbs_html(page, lang)))
+         .replace("<!--#crumbs-->", crumbs_html(page, lang))
+         .replace("<!--#docs-->", PARTIALS["docs"].replace(f'href="{page["path"]}"', f'href="{page["path"]}" aria-current="page"')))
     other = OTHER[lang]
     values = dict(context)
     if other in page["langs"]:
@@ -390,15 +394,15 @@ def release_source(r, lang):
     return f"""<!doctype html>
 <html lang="en">
 <head>
-<!--
+<!--#head-->
 <title>{html.escape(title)}</title>
 <meta name="description" content="{html.escape(desc)}">
 </head>
 <body>
-<!--
+<!--#nav-->
 <main class="page">
   <div class="wrap">
-    <!--
+    <!--#crumbs-->
     <h1>iDroid {html.escape(v)}</h1>
     <p class="relbar">{"".join(f"<span>{b}</span>" for b in bar)}</p>
     <div class="notes">
@@ -406,7 +410,7 @@ def release_source(r, lang):
     </div>
   </div>
 </main>
-<!--
+<!--#footer-->
 </body>
 </html>
 """
@@ -424,15 +428,15 @@ def releases_index_source(rels):
     return f"""<!doctype html>
 <html lang="en">
 <head>
-<!--
+<!--#head-->
 <title><span class="en">iDroid releases: what's new in each version</span><span class="zh">iDroid 各版本更新说明</span></title>
 <meta name="description" content="Every release of iDroid, newest first, with its notes: what is new, what was fixed and what is known not to work." data-zh-content="iDroid 的所有版本，从新到旧，每个版本都有更新说明：新功能、修复和已知问题。">
 </head>
 <body>
-<!--
+<!--#nav-->
 <main class="page">
   <div class="wrap">
-    <!--
+    <!--#crumbs-->
     <h1><span class="en">Releases</span><span class="zh">版本</span></h1>
     <p class="lede"><span class="en">Each version's notes, newest first. A new version installs over the one before and keeps the iOS system. Between releases, every change is built as a <a href="https://github.com/tiann/iDroid/releases/tag/beta">beta</a>, untested; Settings → About and updates offers it.</span><span class="zh">各版本的更新说明，从新到旧。新版本可以覆盖安装在旧版本上，iOS 系统会保留。两个版本之间，每次改动都会构建一个未经测试的<a href="https://github.com/tiann/iDroid/releases/tag/beta">测试版</a>，可以在 设置 → 关于与更新 中开启。</span></p>
     <ul class="relist en">
@@ -443,7 +447,7 @@ def releases_index_source(rels):
     </ul>
   </div>
 </main>
-<!--
+<!--#footer-->
 </body>
 </html>
 """
@@ -490,8 +494,6 @@ def main():
     if args.save_releases:
         Path(args.save_releases).write_text(json.dumps(raw))
     rels = releases(raw)
-
-
     latest = next(r for r in rels if r["apk"])
     apk = latest["apk"]
     digest = apk.get("digest") or ""
@@ -507,7 +509,7 @@ def main():
         "apk_sha256": digest[7:] if digest.startswith("sha256:") else sha256_of(apk["browser_download_url"]),
     }
 
-    for name in ("nav", "footer"):
+    for name in ("nav", "footer", "docs"):
         PARTIALS[name] = (SRC / "_partials" / f"{name}.html").read_text(encoding="utf-8")
     shared = [SRC / "_partials", SRC / "site.css", Path(__file__)]
 
@@ -522,6 +524,8 @@ def main():
         if path != "/":
             h1 = re.search(r"<h1[^>]*>(.*?)</h1>", source, re.S).group(1)
             crumbs = [(HOME, "/"), ({lang: text_of(only(h1, lang)) for lang in LANGS}, path)]
+            if path.startswith("/docs/") and path != "/docs/":
+                crumbs.insert(1, (DOCS, "/docs/"))
         modified = git_date(f, *shared)
         if path == "/download/":
             modified = max(modified, latest["date"])

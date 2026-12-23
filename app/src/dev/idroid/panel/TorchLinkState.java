@@ -59,7 +59,6 @@ final class TorchLinkState {
         settledEpoch = 0;
     }
 
-    /** Android takes the torch away while the camera is open; its session lights the LED instead. */
     void setCamera(boolean ready) {
         cameraReady = ready;
         cameraOn = false;

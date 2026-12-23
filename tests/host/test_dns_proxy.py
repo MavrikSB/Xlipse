@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the iOS daemon's proxy reader against temporary SystemConfiguration plists."""
 from pathlib import Path
 import plistlib

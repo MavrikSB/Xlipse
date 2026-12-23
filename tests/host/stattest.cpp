@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "../../kernel/darwin.h"
+#include "../../kernel/path.h"
 
 namespace idroid {
 uint32_t g_log_mask = 0;
@@ -82,6 +83,25 @@ int main() {
   same("a file's st_rdev", out.rdev, 0);
   close(fd);
   unlink(p);
+
+  darwin::g_macos_ssv = true;
+  {
+    struct stat shared_st{};
+    shared_st.st_mode = S_IFDIR | 0755;
+    darwin::apply_guest_mode(shared_st, "/Users/Shared", -1, true, true, false);
+    same("/Users/Shared uid", shared_st.st_uid, 0);
+
+    struct stat shared_file{};
+    shared_file.st_mode = S_IFREG | 0644;
+    darwin::apply_guest_mode(shared_file, "/Users/Shared/item", -1, true, true, false);
+    same("/Users/Shared/item uid", shared_file.st_uid, 0);
+
+    struct stat shared_user{};
+    shared_user.st_mode = S_IFREG | 0644;
+    darwin::apply_guest_mode(shared_user, "/Users/SharedUser/item", -1, true, true, false);
+    same("/Users/SharedUser/item uid", shared_user.st_uid, 501);
+  }
+  darwin::g_macos_ssv = false;
 
   if (failures) {
     fprintf(stderr, "%d failures\n", failures);

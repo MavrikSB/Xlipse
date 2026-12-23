@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -47,6 +46,12 @@ final class AudioLink {
     
     private static final long FOCUS_RETRY_MS = 1000;
 
+    interface Listener {
+        void onPlaying();
+        void onFocusLost();
+    }
+
+    private volatile Listener listener;
     private volatile boolean running = true;
     private boolean started;
     private File path;
@@ -84,7 +89,7 @@ final class AudioLink {
 
     private boolean focusGranted;
     private boolean focusPending;
-    private boolean focusLostForBurst;
+    private volatile boolean focusLostForBurst;
     private volatile boolean trackWantsFocus;
     private long nextFocusRetryMs;
 
@@ -135,6 +140,8 @@ final class AudioLink {
 
                     focusLostForBurst = true;
                     releaseClaimLocked();
+                    Listener l = listener;
+                    if (l != null) l.onFocusLost();
                     break;
             }
             Log.i(TAG, "audio focus change=" + change + " gain=" + focusGain
@@ -148,6 +155,31 @@ final class AudioLink {
 
     int outputLatencyMs() {
         return latencyMs;
+    }
+
+    synchronized void listen(Listener l) {
+        listener = l;
+        if (l != null && trackWantsFocus && focusLostForBurst) l.onFocusLost();
+    }
+
+    boolean playing() {
+        return trackWantsFocus && !focusLostForBurst;
+    }
+
+    private void setPlaying(boolean on) {
+        if (trackWantsFocus == on) return;
+        if (on) focusLostForBurst = false;
+        trackWantsFocus = on;
+        Listener l = listener;
+        if (l != null) l.onPlaying();
+    }
+
+    void reconnect() {
+        HostSocket s;
+        synchronized (this) { s = socket; }
+        if (s != null) {
+            try { s.close(); } catch (IOException ignored) { }
+        }
     }
 
     private AudioDeviceInfo headset;
@@ -421,6 +453,7 @@ final class AudioLink {
                 byte[] cushion = new byte[target * frame];
 
                 ByteBuffer pcm = ByteBuffer.allocateDirect(Math.max(buf.length, cushion.length));
+                AudioCatchUp catchUp = new AudioCatchUp(rate, channels, bits, buf);
                 int carry = 0;
                 float level = 0;
                 long written = 0;
@@ -448,6 +481,7 @@ final class AudioLink {
                             return;
                         }
                     }
+                    int joined = 0;
                     if (trackActive && carry == 0) {
                         int avail = in.available();
                         int head = track.getPlaybackHeadPosition();
@@ -459,20 +493,16 @@ final class AudioLink {
                         long aheadFrames = written - played;
                         long totalLagBytes = Math.max(0L, aheadFrames) * frame + avail;
                         if (totalLagBytes > maxLagBytes && avail >= frame) {
-                            long skip = Math.min(avail, totalLagBytes - keepBytes);
-                            skip -= skip % frame;
-                            while (skip > 0) {
-                                int drop = (int) Math.min(skip, buf.length);
-                                in.readFully(buf, 0, drop);
-                                skip -= drop;
-                            }
+                            joined = catchUp.readJoin(in, avail, totalLagBytes - keepBytes);
                         }
                     }
-                    int n;
-                    try {
-                        n = in.read(buf, carry, buf.length - carry);
-                    } catch (SocketTimeoutException e) {
-                        n = 0;
+                    int n = joined;
+                    if (n == 0) {
+                        try {
+                            n = in.read(buf, carry, buf.length - carry);
+                        } catch (SocketTimeoutException e) {
+                            n = 0;
+                        }
                     }
 
 
@@ -541,11 +571,7 @@ final class AudioLink {
                             played = 0;
                             realEndFrame = 0;
                             s.setSoTimeout(0);
-
-
-
-
-                            trackWantsFocus = false;
+                            setPlaying(false);
                             abandonFocus();
                         }
                         if (n < 0) break;
@@ -566,11 +592,7 @@ final class AudioLink {
                         if (trackActive) s.setSoTimeout(IDLE_MS);
                     }
                     if (!trackActive) {
-
-
-                        trackWantsFocus = true;
-
-
+                        setPlaying(true);
                         requestFocus();
 
 
@@ -603,6 +625,7 @@ final class AudioLink {
                             lastHead = head;
                         }
                         long ahead = written - played;
+                        if (joined != 0) catchUp.blend(joined, ahead <= 0);
                         if (ahead <= 0) {
 
                             int cw = writeFully(track, pcm, cushion, cushion.length);
@@ -650,11 +673,7 @@ final class AudioLink {
                     active = null;
                 }
                 if (track != null) track.release();
-
-
-
-
-                trackWantsFocus = false;
+                setPlaying(false);
                 abandonFocus();
             }
             try {

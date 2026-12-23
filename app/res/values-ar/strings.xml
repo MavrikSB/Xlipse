@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <!-- The panel, while iOS is not on it yet. -->
     <string name="status_first_boot">جارٍ تشغيل iOS للمرة الأولى</string>
     <string name="status_first_boot_detail">يستغرق هذا نحو دقيقة. التشغيلات اللاحقة أسرع.</string>
     <string name="status_failed">لم يبدأ iOS</string>
     <string name="status_failed_detail">سجله في files/ikernel.log</string>
 
-    <!-- The first-run guide (SetupActivity). -->
     <string name="setup_step">الخطوة %1$d من %2$d</string>
     <string name="next">التالي</string>
     <string name="back">رجوع</string>
@@ -146,7 +143,6 @@
 
     <string name="notification_channel">تنزيل البرامج الثابتة</string>
     <string name="notification_title">جارٍ تنزيل البرامج الثابتة لنظام iOS</string>
-    <!-- Installing an IPA file shared to Xlipse or opened with it (InstallActivity, Installer). -->
     <string name="ipa_pick">تثبيت ملف IPA</string>
     <string name="ipa_pick_detail">اختر ملف ‎.ipa أو ‎.tipa محليًا لتثبيته في %1$s</string>
     <string name="share_install">Xlipse Assistant</string>
@@ -194,7 +190,6 @@
     <string name="local_hint">اختر ملف IPSW الأصلي لجهاز iPhone 14 من التخزين المحلي. قد تظل هناك حاجة إلى طلبات صغيرة لمفاتيح Apple.</string>
 
 
-    <!-- The settings (SettingsActivity), from a long press on the app's icon. -->
     <string name="settings_title">الإعدادات</string>
     <string name="settings_search_hint">البحث في الإعدادات</string>
     <string name="settings_search_empty">لا توجد إعدادات مطابقة</string>
@@ -334,7 +329,6 @@
     <string name="licenses_robot">روبوت Android (Google)</string>
     <string name="licenses_missing">هذا الإصدار لا يتضمن %1$s.</string>
 
-    <!-- New versions (UpdateCheck). -->
     <string name="update_title">Xlipse %1$s متاح (الإصدار الحالي %2$s)</string>
     <string name="update_title_beta">الإصدار التجريبي %1$s متاح (الإصدار الحالي %2$s)</string>
     <string name="update_no_notes">لا توجد ملاحظات لهذا الإصدار.</string>

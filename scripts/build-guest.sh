@@ -4,7 +4,6 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p build/guest
-
 mkdir -p build/guest-shaders
 xcrun -sdk iphoneos metal -mios-version-min=27.0 -c tests/guest/metaltri.metal -o build/guest-shaders/metaltri.air
 xcrun -sdk iphoneos metallib build/guest-shaders/metaltri.air -o build/guest-shaders/metaltri.metallib
@@ -19,14 +18,13 @@ for src in tests/guest/*.c tests/guest/*.m; do
     motionattitude) extra="-framework UIKit -framework CoreMotion -framework CoreLocation" ;;
     surfaceport) extra="-framework CoreFoundation -framework IOSurface" ;;
     postersnapshot) extra="-framework UIKit -framework QuartzCore -framework CoreGraphics" ;;
-    metalxr) extra="$metal_flags" ;;
+    metalxr|metalmoon) extra="$metal_flags" ;;
     metaldev|metalpvrtc) extra="-framework Metal" ;;
     metalrecord) extra="-framework Metal -framework IOSurface -framework CoreVideo" ;;
     tone) extra="-framework AVFAudio" ;;
     surfacetiles) extra="-framework IOSurface" ;;
     atxwrite) extra="-framework CoreGraphics -framework ImageIO -framework IOSurface" ;;
-    metaltri|metalsurf|metalblur|metalfetch|metalroute)
-
+    metaltri|metalsurf|metalblur|metalfetch|metalroute|metalphoto)
       extra="$metal_flags" ;;
   esac
   xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -g \

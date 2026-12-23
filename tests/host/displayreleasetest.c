@@ -1,9 +1,4 @@
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "../../app/jni/display.c"
 #include <assert.h>
 #include <stdatomic.h>

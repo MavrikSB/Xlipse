@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="gpu_required">iOS нужен GPU, который может рисовать для неё, а этот не может. Установленное сохраняется.</string>
     <string name="gpu_unsupported">GPU не может рисовать для iOS: это устройство не поддерживается.</string>

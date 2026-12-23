@@ -1,7 +1,5 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Start on the guest Home Screen in portrait. Report GPU host deliveries to
-# the app, excluding the first log interval which includes time before touch.
 set -euo pipefail
 case ${1:-home} in
     home|widgets) ;;

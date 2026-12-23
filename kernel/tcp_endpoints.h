@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// Android does not expose another process's socket endpoints through /proc.
-// Keep the TCP tuples the guest kernel observed. A lookup still needs a live
-// descriptor, validated by proc_info's usual access and file-type checks.
 #include <cerrno>
 #include <cstring>
 #include <linux/tcp.h>
@@ -53,8 +50,6 @@ inline bool lookup(const struct stat& st, Tuple& result) {
 }
 
 inline void disconnected(int fd, const struct stat& st) {
-  // A different thread can replace this descriptor before getpeername.
-  // An alias can still keep the original connection alive.
   struct stat current{};
   if (fstat(fd, &current) || !S_ISSOCK(current.st_mode)) return;
   Bucket& bucket = buckets[st.st_ino % kBuckets];
@@ -74,14 +69,11 @@ inline void connected(int fd) {
   if (fstat(fd, &st) || !S_ISSOCK(st.st_mode) ||
       getsockname(fd, reinterpret_cast<sockaddr*>(&local), &a)) return;
   if (getpeername(fd, reinterpret_cast<sockaddr*>(&remote), &b)) {
-    // A reset leaves the same open socket, so the identity alone cannot
-    // invalidate its previous ESTABLISHED tuple. Keep transient errors out.
     if (errno == ENOTCONN) disconnected(fd, st);
     return;
   }
   if (local.ss_family != remote.ss_family) return;
   Tuple t{};
-  // Linux TCP_INFO states to Darwin's TSI_S_* (bsd/sys/proc_info.h).
   tcp_info info{};
   n = sizeof info;
   if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &n)) return;
@@ -116,4 +108,4 @@ inline void connected(int fd) {
   }
   bucket.entries[bucket.next++ % 4] = snapshot;
 }
-}  // namespace idroid::tcp_endpoints
+}

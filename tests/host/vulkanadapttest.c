@@ -1,6 +1,4 @@
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <assert.h>
 
 #include "../../gpu/host/vulkan_adapt.c"
@@ -476,7 +474,7 @@ int main(void) {
         uint32_t smooth[sizeof module / 4];
         memcpy(smooth, module, sizeof module);
         for (i = 5; i < words; i += smooth[i] >> 16)
-            if (smooth[i] == I(3, 71) && smooth[i + 2] == 13) smooth[i + 2] = 0 /* RelaxedPrecision */;
+            if (smooth[i] == I(3, 71) && smooth[i + 2] == 13) smooth[i + 2] = 0 ;
         assert(lower_np_interpolate_at_offset(smooth, words, &out_n) == NULL);
 
         for (uint32_t dec = 16; dec <= 17; ++dec) {

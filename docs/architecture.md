@@ -55,7 +55,8 @@ preparation step, compiled both as `libfwprep.so` for the Android app and as a h
    downloads the IPSW members it needs (the device tree, the System volume, the OS cryptex
    and the small App cryptex — ~11 GB) from Apple's CDN via HTTP byte ranges, resumable and verified against
    the ZIP's CRCs, into `files/firmware/` (or reads them directly from a local IPSW on the
-   phone).
+   phone). For the Apple TV, which has no IPSW, it downloads the whole OTA update
+   ([tvOS](tvos.md)).
 2. **Unpacking (`fwprep install`).** Reads the APFS images directly out of the AEA archives
    (using the key from the URL Apple embeds in them) and unpacks the System volume and OS
    cryptex into the root directory, and the App cryptex (Safari's settings pane and its
@@ -91,7 +92,10 @@ preparation step, compiled both as `libfwprep.so` for the Android app and as a h
 5. **Data volume (`fwprep data`).** Creates what a restore leaves on an iPhone: Data volume
    directories, persona manifest, finished Setup Assistant state, missing-hardware daemons
    disabled, lock screen switched off (`SBDontLockEver` as a managed preference; keep it
-   with `-lockscreen` / `IDROID_LOCKSCREEN=1`), and the sparse APFS disk image formatted by
+   with `-lockscreen` / `IDROID_LOCKSCREEN=1`, or at boot prep from the app's Lock Screen
+   setting via `fwprep job -lockscreen`, which also presses the guest side button on
+   leaving/returning; there is no guest passcode, so it is not protection), and the
+   sparse APFS disk image formatted by
    the firmware's own `newfs_apfs` (what `/dev/disk0s1` reads as for boot-time `fsck`; the
    files themselves live in the root directory).
 6. **Launchd jobs (`fwprep job`).** Registers iDroid's own guest daemons into the firmware's
@@ -214,7 +218,8 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   every phone, which it does not do with a swipe up from the bottom. Before Android 14 the
   edge is the one the panel saw the touch come down at before Android took it. The whole
   right edge is Android's for this, so an iOS app's own swipe from that edge (Safari's
-  forward) does not reach it.
+  forward) does not reach it, unless **Right-edge back gesture goes Home** is turned off
+  (iPhone only).
   macOS uses native touchscreen input by default, including app-supported multi-finger
   gestures. Choose a mode under **Settings → Navigation and input → macOS touch input**
   or hold the pointer button on the key bar. **Touch as mouse** positions the cursor
@@ -263,8 +268,8 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   the receiver's `displayUUID` and keeps its contacts apart from the built-in panel.
   The supported layout is the two-contact, 12-byte report in
   [carplay_touch.h](../kernel/carplay_touch.h). Reconnecting invalidates the old
-  producer. A late report or close cannot affect the new session. This input path
-  does not start CarPlay services or set up a receiver connection.
+  producer. A late report or close cannot affect the new session. The
+  [wireless display](#wireless-carplay-display) has a separate boot option.
 - **External keyboards.** Only connected keyboards publish HID services. The panel sends
   all eight slots on connection, including empty slots for devices unplugged during boot.
   On removal, held keys are released on the old queue before the service terminates.
@@ -335,6 +340,14 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   `locationd` can use the receiver. It resumes from the latest Android fix two seconds after
   the last receiver disconnects, allowing a short reconnect. Apps still ask `locationd`,
   which answers as the user allowed each of them.
+- **Mobile signal (`CellularLink.java`).** iOS has no baseband here. Where the user turns this on,
+  the phone's SIM cards (signal bars, carrier, network type) go over the battery link while
+  iDroid is in front, and `idroid-cellular` (`guest/cellular`) waits for each report in
+  `net.idroid.cellular` and publishes it as an override of iOS's status bar data
+  (SystemStatus's `STStatusBarOverridesStatusDomainPublisher`). Only the status bar and Control
+  Center's header change: CoreTelephony still reports no SIM card. SpringBoard keeps the
+  overrides in `StatusBarOverrides.archive` over a restart, so `GuestFiles` deletes that before
+  each boot, and installs the daemon only while the setting is on.
 - **Audio (`AudioLink.java`).** Plays speaker audio from the audio link through an Android
   `AudioTrack` while the app is on screen. iOS controls its own volume with the volume keys,
   and Android's media volume scales on top.
@@ -520,6 +533,73 @@ The panel decodes the stream to PCM for an Android `AudioTrack` and checks
 its actual routes before each write. Android controls encoding and
 transmission to the physical headset. This covers media playback only.
 There is no call audio, microphone, AVRCP or LE Audio support.
+
+#### Wireless iAP2 over Bluetooth
+
+On Android 16 or later, add `--carplay-bluetooth` to the phone's
+`ikernel.args` and restart the guest. The option requires the existing
+Nearby devices permission, a regular iPhone boot and a head unit already
+paired with Android. It enables the Bluetooth transport only. Display
+output and the switch to a wireless network require separate support.
+
+1. Open **Settings → Bluetooth** in the guest. A foreground Classic inquiry
+   following panel input opens a secure Wireless iAP service for up to
+   45 seconds. Start a connection from the head unit as the page opens.
+2. The panel watches for that connection alongside ordinary discovery.
+   An active headset keeps its one-interval reporting delay. The accessory
+   can still appear when an existing link prevents radio discovery.
+   Tap its row while the page is in front. The selection must follow a
+   successful report and match the same socket and peer.
+3. Guest confirmation or a saved association still goes through
+   `bluetoothd`. The panel sends a separate `S` marker on the paging socket
+   before the name and class. After the controller's `?` it rechecks the
+   bond and the secure RFCOMM socket and replies with `S` and the observed
+   encryption key size. Android 16 may have established the encrypted
+   link before the panel registered for broadcasts. In that case the
+   panel sends zero for unknown and the controller reports the size
+   query as unsupported.
+
+After an accepted inquiry (`I`), a separate socket (`J`) keeps the
+selection window open past Inquiry Complete. Controller reset or
+power-off closes that socket, the listener and any unselected connection.
+The listener also closes on selection, timeout and loss of focus.
+
+The selected connection advertises only the Wireless iAP accessory service over
+SDP. The guest opens RFCOMM channel 1 with credit-based flow control.
+The panel passes the byte stream through unchanged. A bounded socket
+reader hands data and EOF to the sink thread. Closing the channel,
+losing focus or ending the boot retires the stream. `BluetoothSinkTest`
+exercises the protocol and reader with in-memory packets.
+
+#### Wireless CarPlay display
+
+The [optional display](../guest/carplay/README.md#wireless-setup) adds a Wi-Fi
+handoff to the same Bluetooth transport. When the guest has not opened RFCOMM,
+the serial-only sink can also query the guest's advertised iAP service and
+initiate the channel. The original packets reach the guest unchanged.
+`BluetoothHandoff` reads the selected stream's Wi-Fi parameters. Only a
+complete start-session message with a usable IPv4 peer and port can trigger
+`WifiNetworkSpecifier`. Android retains control of network consent.
+
+`WifiLink` announces a request with a zero peer and a nonzero request
+identifier in the last eight bytes of its status record. Android starts
+association only after the guest approves that identifier. Turning off
+guest Wi-Fi cancels a pending or active request. A usable network adds
+the peer IPv4 address. Both fields are zero for an ordinary connection.
+The kernel checks the link and restricts CarPlay to
+the negotiated peer. The sender passes a single TCP or UDP socket over
+`wifi.sock.bind` with a B byte and the little-endian session identifier.
+The app verifies the UID and session before binding the descriptor to the
+selected Android network. The sender checks the reply before using it.
+The normal default network remains under Android's control. The mDNS
+responder chooses its source per datagram.
+
+The option also restores the phone's CarPlay launch jobs through
+`fwprep job -carplay`. The display's encoder does not depend on it: on any
+iPhone boot the kernel exposes `/dev/idroid-carplay-encoder` to `airplayd`
+and the `H264H7.videoencoder` plug-in registers `ftvc` there, which screen
+mirroring uses too when `airplayd` encodes H.264 itself. The phone's separate
+HEVC mirroring and camera paths continue to use their existing devices.
 
 #### Low energy discovery
 
@@ -709,13 +789,15 @@ and malformed names. A standalone guest does not run the system daemons.
 | `fw/` | `isa_census.py` (which instructions the firmware's cache uses) |
 | `tools/fwprep/` | firmware preparation (Go), on device and host alike: AEA/APFS extraction, shared cache (`cache.go`), IOKit registry (`registry.go`), Data volume (`data.go`), launchd job cache (`launchd.go`); built by `scripts/build-fwprep.sh` |
 | `tools/` | `panel.py` (panel and audio link client), `display-relay.c`, `gen_logo.py`, `gen_mig_names.py`, `gen_trap_names.py` |
-| `guest/airplay/` | hardware HEVC encoder for screen mirroring to an AirPlay receiver ([guest/airplay/README.md](../guest/airplay/README.md), `scripts/build-airplay.sh`) |
+| `guest/airplay/` | VideoToolbox encoder plug-in (`H264H7.videoencoder`) for AirPlay HEVC mirroring and `ftvc` (H.264, AirPlay and CarPlay) ([guest/airplay/README.md](../guest/airplay/README.md), `scripts/build-airplay.sh`) |
 | `guest/audio/` | speaker and actuator driver loaded by iOS's audio server (built with the iOS SDK, `arm64e`) |
 | `guest/dns/` | IPv4 DNS bridge (`idroid-dns`) for libc and `Network.framework` (`scripts/build-dns.sh`) |
 | `guest/gamepad/` | GameController HID feedback plugin (haptics, lights, sensors) (`scripts/build-gamepad.sh`) |
 | `guest/installer/` | IPA installer daemon inside iOS (`scripts/build-installer.sh`) |
+| `guest/carplay/` | [Wireless CarPlay](../guest/carplay/README.md) `ftvc` display encoder helpers (built into `H264H7.videoencoder` by `scripts/build-airplay.sh`) |
 | `guest/camera/` | Camera2 capture provider for the D27 guest (`scripts/build-camera.sh`) |
 | `guest/clipboard/` | on-demand plain-text clipboard helper between Android and iOS |
+| `guest/cellular/` | the phone's signal in iOS's status bar, as overrides of its data (`scripts/build-cellular.sh`) |
 | `guest/location/` | location daemon: the host's fixes to `locationd` as a simulated location (`scripts/build-location.sh`) |
 | `guest/maps/` | Maps widget snapshot adapter: MapKit draws in-process so Home Screen widgets are not a black surface (`scripts/build-installer.sh`) |
 | `guest/panel/` | Core Motion plugin that publishes Android sensor samples to iOS (`idroid-sensors.dylib`, `scripts/build-installer.sh`) |

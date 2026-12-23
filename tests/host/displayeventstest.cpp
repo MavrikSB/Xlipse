@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "../../gpu/host/display_events.hpp"
 
 #include <cassert>

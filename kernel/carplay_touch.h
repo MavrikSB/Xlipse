@@ -35,8 +35,6 @@ inline bool accepts_display(std::string_view executable, std::string_view transp
   return nonzero;
 }
 
-
-
 struct TouchFrame {
   Contact finger[2];
   uint64_t time_ns;
@@ -47,27 +45,31 @@ struct TouchQueue {
   TouchFrame frames[capacity];
   unsigned head, count;
   int source, last_source;
+  int32_t producer_pid;
 
-
-
-  int attach() {
+  int attach(int32_t pid) {
+    producer_pid = pid;
     last_source = last_source == INT32_MAX ? 1 : last_source + 1;
     source = last_source;
     head = count = 0;
     return source;
   }
 
-  bool detach(int owner) {
-    if (!owner || owner != source) return false;
+  bool release_process(int32_t pid, auto wake) {
+    if (pid <= 0 || pid != producer_pid) return false;
     source = 0;
     head = count = 0;
+    wake();
+    producer_pid = 0;
     return true;
+  }
+
+  bool detach(int owner, auto wake) {
+    return owner && owner == source && release_process(producer_pid, wake);
   }
 
   bool push(int owner, const TouchFrame& frame) {
     if (!owner || owner != source) return false;
-
-
     if (count < capacity) ++count;
     frames[(head + count - 1) % capacity] = frame;
     return true;
@@ -85,9 +87,6 @@ struct TouchQueue {
 inline uint16_t read_le16(const char* p) {
   return static_cast<uint8_t>(p[0]) | (static_cast<uint8_t>(p[1]) << 8);
 }
-
-
-
 
 inline bool parse_descriptor(std::string_view descriptor, TouchLayout* out) {
   if (!out || descriptor.size() != 109) return false;
@@ -122,8 +121,6 @@ inline bool parse_descriptor(std::string_view descriptor, TouchLayout* out) {
   *out = layout;
   return true;
 }
-
-
 
 inline bool decode_report(const TouchLayout& layout, std::string_view report, Contact (&contacts)[2]) {
   if (!layout.width || !layout.height || report.size() != 12) return false;

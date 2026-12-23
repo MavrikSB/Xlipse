@@ -1,8 +1,4 @@
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -108,7 +104,7 @@ uint64_t eventlink_wait(uint32_t name, uint64_t* count, bool signal, int64_t tim
 
 
 uint32_t kobject_port(mig::Kobj kind, uint64_t data);
-
+uint32_t io_main_port();
 bool audit_session_has_port(int32_t asid);
 
 
@@ -221,7 +217,7 @@ int port_receive_waiters(int task, uint32_t name);
 
 int port_send_waiters(int task, uint32_t name);
 
-
+inline constexpr uint32_t kMaxSendSize = 48u * 1024 * 1024 - 68;
 
 struct MsgArgs {
   uint64_t options;

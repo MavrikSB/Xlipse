@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <mach/mach_time.h>
 #include <signal.h>
 #include <stdint.h>

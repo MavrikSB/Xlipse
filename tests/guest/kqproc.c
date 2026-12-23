@@ -1,6 +1,4 @@
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <signal.h>
 #include <stdio.h>
 #include <sys/event.h>

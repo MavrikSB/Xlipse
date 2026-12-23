@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import java.nio.charset.StandardCharsets;
@@ -13,8 +12,31 @@ import java.util.function.BooleanSupplier;
 final class BluetoothDiscovery {
     static final int SCAN_MS = 10_000;
 
+    static int accessoryWait(long requested, long now) {
+        return (int) Math.max(0, Math.min(160, SCAN_MS - (now - requested)));
+    }
 
+    static final class Incoming<T> {
+        private T pending;
+        private long reportedAt;
 
+        synchronized T pending() { return pending; }
+
+        synchronized T replace(T next) {
+            T old = pending;
+            pending = next;
+            reportedAt = 0;
+            return old;
+        }
+
+        synchronized void reported(T candidate, long now) {
+            if (candidate == pending) reportedAt = now;
+        }
+
+        synchronized T selected(AudioPeers<?> taps, byte[] request, long now) {
+            return taps.after(request, now, reportedAt) ? pending : null;
+        }
+    }
 
     private long interaction, sequence, consumed;
 
@@ -207,8 +229,11 @@ final class BluetoothDiscovery {
         }
 
         synchronized boolean routed(byte[] request, long now) {
-            return recent(request, now) && address(request, 1) == routed && routedAt > 0
-                    && input > routedAt && now - routedAt < 45_000;
+            return after(request, now, routedAt) && address(request, 1) == routed;
+        }
+
+        private synchronized boolean after(byte[] request, long now, long shown) {
+            return recent(request, now) && shown > 0 && input > shown && now - shown < 45_000;
         }
 
         synchronized void report(byte[] record, T device, long now) {

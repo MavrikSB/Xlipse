@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.os.Process;
@@ -267,10 +266,20 @@ final class PanelLink {
 
 
     void keyPair(int page, int first, boolean firstDown, int second, boolean secondDown) {
+        send(keys(page, first, firstDown, second, secondDown));
+    }
+
+    private static ByteBuffer keys(int page, int first, boolean firstDown, int second, boolean secondDown) {
         ByteBuffer pair = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
         pair.putInt(KEY).putInt(page).putInt(first).putInt(firstDown ? 1 : 0).putInt(0);
         pair.putInt(KEY).putInt(page).putInt(second).putInt(secondDown ? 1 : 0).putInt(0);
-        send(pair);
+        return pair;
+    }
+
+    static void tap(File path, int usage) throws IOException {
+        try (HostSocket s = HostSocket.connect(path)) {
+            s.getOutputStream().write(keys(PAGE_CONSUMER, usage, true, usage, false).array());
+        }
     }
 
     void tapReturn() {

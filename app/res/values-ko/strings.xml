@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <!-- The panel, while iOS is not on it yet. -->
     <string name="status_first_boot">iOS를 처음으로 시작하는 중</string>
     <string name="status_first_boot_detail">약 1분 걸립니다. 이후 시작은 더 빠릅니다.</string>
     <string name="status_failed">iOS를 시작하지 못했습니다</string>
     <string name="status_failed_detail">로그 위치: files/ikernel.log</string>
 
-    <!-- The first-run guide (SetupActivity). -->
     <string name="setup_step">%1$d / %2$d 단계</string>
     <string name="next">다음</string>
     <string name="back">이전</string>
@@ -115,7 +112,6 @@
 
     <string name="notification_channel">펌웨어 내려받기</string>
     <string name="notification_title">iOS 펌웨어를 내려받는 중</string>
-    <!-- Installing an IPA file shared to Xlipse or opened with it (InstallActivity, Installer). -->
     <string name="ipa_target">iOS에 설치</string>
     <string name="ipa_not_ipa">IPA 또는 TIPA 파일을 선택하세요: %1$s</string>
     <string name="ipa_not_zip">%1$s은(는) IPA 파일이 아닙니다(ZIP 압축 파일이 아님).</string>
@@ -124,7 +120,6 @@
     <string name="ipa_no_space">저장공간이 부족합니다: %1$s 필요, 여유 %2$s.</string>
     <string name="ipa_read_failed">%1$s을(를) 읽을 수 없습니다.</string>
 
-    <!-- Settings, about, licenses, updates (upstream 0.2+). -->
     <string name="settings_title">설정</string>
     <string name="settings_search_hint">설정 검색</string>
     <string name="settings_search_empty">검색 결과가 없습니다</string>
@@ -163,13 +158,11 @@
     <string name="update_latest">버전 %1$s이(가) 최신입니다</string>
     <string name="update_available">버전 %1$s을(를) 사용할 수 있습니다</string>
     <string name="update_failed">확인할 수 없습니다: %1$s</string>
-    <!-- Installing from a local IPSW (upstream 0.2+). -->
     <string name="local_open">로컬 IPSW 열기</string>
     <string name="local_install">로컬 IPSW로 준비하는 중</string>
     <string name="local_cancel">준비 취소</string>
     <string name="local_hint">저장공간에서 원본 iPhone 14 IPSW를 선택하세요. 이 경우에도 Apple에 작은 키 요청이 필요할 수 있습니다.</string>
 
-    <!-- The guide's choice of system, device support and the GPU. -->
     <string name="welcome_note">펌웨어는 Apple 서버에서 내려받아 한 번만 준비합니다. 그동안 앱을 나가도 됩니다. 펌웨어는 Apple의 소프트웨어이며, 내려받으면 Apple의 라이선스에 따라 사용하는 데 동의하게 됩니다.</string>
     <string name="welcome_choose">실행할 시스템을 선택하세요. 나머지는 나중에 설정에서 추가할 수 있습니다.</string>
     <string name="welcome_download">내려받을 용량 %1$s</string>
@@ -187,17 +180,14 @@
     <string name="gpu_detail_missing">GPU 검사의 세부 정보가 기록되지 않았습니다.</string>
     <string name="gpu_copy">복사</string>
 
-    <!-- Downloading and preparing the firmware. -->
     <string name="firmware_cancel">내려받기 취소</string>
     <string name="firmware_cancel_detail">지금까지 내려받은 %1$s 분량을 삭제하며, 다음에는 처음부터 다시 내려받습니다.</string>
     <string name="firmware_cancel_confirm">삭제</string>
     <string name="install_corrupt_download">내려받은 펌웨어 파일이 무결성 검사에 실패하여 삭제했습니다. 내려받기를 계속하면 다시 받습니다.</string>
     <string name="install_corrupt_local">로컬 IPSW가 무결성 검사에 실패했습니다. 새 IPSW를 선택하거나 펌웨어를 내려받으세요.</string>
 
-    <!-- The notice about a slow device, and macOS's first start. -->
     <string name="first_boot_body_mac">macOS를 처음 시작하면 LoginWindow로 부팅하고 데스크톱 세션을 만듭니다. <b>약 1분</b> 걸립니다. 이후 시작은 더 빠릅니다.\n\n• LoginWindow에서 계정 <b>darwin</b>, 초기 암호 <b>darwin</b>으로 로그인하세요.\n• 기본적으로 화면을 직접 터치해 조작합니다. 화면 상단 중앙의 작은 손잡이를 아래로 당기거나 탭해 Mac 제어 막대를 열면 직접 터치와 <b>트랙패드</b> 모드 간에 전환할 수 있습니다. 트랙패드에서는 한 손가락으로 포인터를 움직이고, 탭하여 클릭하거나 0.5초간 누른 뒤 움직여 드래그합니다. 두 손가락으로 탭하면 오른쪽 클릭, 밀면 스크롤이 됩니다.\n• 상단 막대나 오른쪽 아래의 떠 있는 <b>⌨</b> 버튼으로 Android 키보드와 Mac 보조 키를 열 수 있습니다. 떠 있는 버튼은 설정에서 숨길 수 있습니다.\n• Xlipse를 열어 두고 화면을 켜 두세요. 프로세서를 많이 사용하므로 충전기에 연결하는 것이 좋습니다.</string>
 
-    <!-- IPA files and Xlipse Assistant. -->
     <string name="ipa_pick">IPA 설치</string>
     <string name="ipa_pick_detail">%1$s에 설치할 로컬 .ipa 또는 .tipa 파일 선택</string>
     <string name="share_install">Xlipse Assistant</string>
@@ -224,7 +214,6 @@
     <string name="settings_pad_zoom_on">두 손가락으로 iPad 화면을 확대/축소하고 이동합니다. 끄면 핀치가 iPadOS로 전달됩니다</string>
     <string name="settings_pad_zoom_off">두 손가락이 핀치로 iPadOS에 전달됩니다. 켜면 iPad 화면을 확대/축소하고 이동할 수 있습니다</string>
 
-    <!-- Settings. -->
     <string name="settings_beta">베타 빌드</string>
     <string name="settings_beta_detail">코드가 바뀔 때마다 만들어지는 최신 빌드도 안내받기</string>
     <string name="settings_beta_note">베타 빌드는 테스트 없이 게시됩니다. 이 옵션을 꺼도 다음 릴리스까지는 설치된 베타가 그대로 유지됩니다. Android는 새 버전 위에 이전 버전을 설치하지 않습니다.</string>
@@ -286,7 +275,6 @@
     <string name="settings_turnip_sysmem">Sysmem 대체 모드</string>
     <string name="update_title_beta">베타 빌드 %1$s을(를) 사용할 수 있습니다 (현재 %2$s)</string>
 
-    <!-- Diagnostics, crashes and the running notification. -->
     <string name="diag_title">부팅 및 화면 진단</string>
     <string name="diag_none">이번 앱 세션에 기록된 로컬 부팅이 없습니다.</string>
     <string name="diag_ended">종료됨</string>
@@ -417,4 +405,18 @@
     <string name="settings_priv_status_shizuku_root">사용 중(Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">사용 중(Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · 탭하여 연결하거나 모드 변경</string>
+    <string name="status_failed_phantom">Android의 하위 프로세스 32개 제한 때문에 중지되었을 가능성이 있습니다. 개발자 옵션 또는 ADB에서 제한을 해제하세요.</string>
+    <string name="phantom_step_skip">이미 보이면 건너뛰기</string>
+    <string name="settings_bottom_room">Android 하단 제스처 여백</string>
+    <string name="settings_bottom_room_on">Android 바가 숨겨진 동안 하단의 검은 띠를 Android용으로 남겨 두어, iOS 하단 가장자리에서 위로 스와이프해도 Android 홈으로 이동하지 않습니다</string>
+    <string name="settings_bottom_room_off">화면이 하단 가장자리까지 표시됩니다. 이곳에서 위로 스와이프하면 Android 홈 스와이프로 처리될 수 있습니다</string>
+    <string name="settings_right_edge_home">오른쪽 가장자리 뒤로 가기 제스처로 홈 이동</string>
+    <string name="settings_right_edge_home_on">Android 오른쪽 가장자리에서 안쪽으로 스와이프하면 iOS에 전달하는 대신 iOS 홈을 누릅니다</string>
+    <string name="settings_right_edge_home_off">오른쪽 가장자리 스와이프는 Android 뒤로 가기에서 제외되어 iOS로 전달됩니다</string>
+    <string name="settings_pin_screen">Android 제스처를 차단하도록 화면 고정</string>
+    <string name="settings_pin_screen_on">열 때 Android 화면 고정을 요청하여 Android 홈, 최근 앱, 알림 창 스와이프를 차단합니다</string>
+    <string name="settings_pin_screen_off">상단 및 하단 가장자리에서 Android 시스템 제스처가 계속 작동합니다</string>
+    <string name="settings_mac_resolution">디스플레이 해상도</string>
+    <string name="settings_mac_resolution_auto_detail">자동(%1$s)</string>
+    <string name="settings_mac_resolution_desktop_override">컴퓨터에서 데스크톱 사용 설정이 우선 적용됩니다</string>
 </resources>

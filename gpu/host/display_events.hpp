@@ -1,12 +1,10 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include <cstdint>
 #include <map>
 
 namespace idroid {
-
-
 
 struct EventPort {
   bool exporting = false;
@@ -20,9 +18,6 @@ struct EventPort {
     display_ready = true;
   }
 };
-
-
-
 
 class DisplayEvents {
  public:

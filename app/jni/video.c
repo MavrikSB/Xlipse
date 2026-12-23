@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <arm_neon.h>
 #include <jni.h>
 #include <stdint.h>

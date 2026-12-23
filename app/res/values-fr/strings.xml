@@ -1,20 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <!-- The panel, while iOS is not on it yet. -->
     <string name="status_first_boot">Premier démarrage d’iOS</string>
     <string name="status_first_boot_detail">Cela prend environ une minute. Les démarrages suivants sont plus rapides.</string>
     <string name="status_failed">iOS n’a pas démarré</string>
     <string name="status_failed_detail">Son journal est files/ikernel.log</string>
 
-    <!-- The first-run guide (SetupActivity). -->
     <string name="setup_step">Étape %1$d sur %2$d</string>
     <string name="next">Suivant</string>
     <string name="back">Retour</string>
     <string name="retry">Vérifier à nouveau</string>
 
-    <string name="welcome_title">Bienvenue dans iDroid</string>
-    <string name="welcome_body">iDroid exécute iOS, le système d’exploitation de l’iPhone, dans cette app.</string>
+    <string name="welcome_title">Bienvenue dans Xlipse</string>
+    <string name="welcome_body">Xlipse exécute iOS, le système d’exploitation de l’iPhone, dans cette app.</string>
     <string name="welcome_note">Le firmware est téléchargé depuis les serveurs d’Apple et préparé une fois ; tu peux quitter l’app pendant ce temps. C’est le logiciel d’Apple : en le téléchargeant, tu acceptes de l’utiliser sous la licence d’Apple.</string>
     <string name="welcome_start">Commencer</string>
     <string name="welcome_choose">Choisis ce que tu veux exécuter. Les autres peuvent être ajoutés plus tard, dans les paramètres.</string>
@@ -80,13 +77,13 @@
     <string name="phantom_adb_xiaomi">Sur les téléphones Xiaomi, Redmi et POCO, active d’abord <b>Débogage USB (paramètres de sécurité)</b> dans les options pour les développeurs : sans cela, la dernière commande est refusée.</string>
     <string name="phantom_adb_note">L’app ne peut pas lire la limite définie par ADB. Un redémarrage de l’appareil peut l’annuler ; si iOS s’arrête après un redémarrage, exécute les commandes à nouveau.</string>
     <string name="battery_item">Optimisation de la batterie</string>
-    <string name="battery_off">Désactivée pour iDroid</string>
+    <string name="battery_off">Désactivée pour Xlipse</string>
     <string name="battery_on">Activée : Android peut arrêter le téléchargement ou iOS en arrière-plan</string>
     <string name="battery_allow">Autoriser l’exécution en arrière-plan</string>
-    <string name="vendor_hint">Sur certains téléphones (Xiaomi, Huawei, OPPO, vivo…), autorise aussi iDroid à démarrer automatiquement et à s’exécuter en arrière-plan dans les paramètres d’app du système.</string>
+    <string name="vendor_hint">Sur certains téléphones (Xiaomi, Huawei, OPPO, vivo…), autorise aussi Xlipse à démarrer automatiquement et à s’exécuter en arrière-plan dans les paramètres d’app du système.</string>
 
     <string name="firmware_title">Firmware iOS</string>
-    <string name="firmware_body">%5$s %1$s (%2$s) pour %3$s, depuis les serveurs d’Apple : %4$s à télécharger, uniquement les parties qu’iDroid utilise.</string>
+    <string name="firmware_body">%5$s %1$s (%2$s) pour %3$s, depuis les serveurs d’Apple : %4$s à télécharger, uniquement les parties qu’Xlipse utilise.</string>
     <string name="firmware_installed">Le firmware est installé.</string>
     <string name="firmware_metered">Ceci est une connexion limitée (données mobiles ?). Le téléchargement fait %1$s.</string>
     <string name="firmware_download">Télécharger</string>
@@ -129,8 +126,8 @@
 
 
     <string name="first_boot_title">Le premier démarrage</string>
-    <string name="first_boot_body">Le premier démarrage d’iOS construit son registre d’apps et son écran d’accueil. Cela prend <b>environ une minute</b>. Les démarrages suivants sont plus rapides.\n\n• Garde iDroid ouvert et l’écran allumé. Ne le balaye pas hors des apps récentes : cela peut interrompre la configuration.\n• Mieux vaut le brancher : il sollicite fort le processeur.\n• Le geste Retour d’Android depuis le bord gauche est le Retour d’iOS. Les touches de volume sont celles de l’iPhone.</string>
-    <string name="first_boot_body_mac">Le premier démarrage de macOS démarre jusqu’à LoginWindow et construit la session de bureau. Cela prend <b>environ une minute</b>. Les démarrages suivants sont plus rapides.\n\n• Connecte-toi à LoginWindow avec le compte <b>darwin</b> et le mot de passe initial <b>darwin</b>.\n• Le toucher fonctionne directement sur l’écran par défaut. Tire vers le bas (ou appuie sur) la petite languette d’encoche en haut au centre pour ouvrir la barre Mac et basculer en direct entre le toucher natif et le mode <b>Pavé tactile</b> (un doigt déplace le pointeur, appuie pour cliquer, maintiens une demi-seconde puis fais glisser pour déplacer, deux doigts pour un clic droit ou défiler).\n• Ouvre le clavier Android et les touches de modification Mac depuis la barre supérieure ou le bouton flottant <b>⌨</b> en bas à droite (qui peut être masqué dans les paramètres).\n• Garde iDroid ouvert et l’écran allumé. Mieux vaut le brancher : il sollicite fort le processeur.</string>
+    <string name="first_boot_body">Le premier démarrage d’iOS construit son registre d’apps et son écran d’accueil. Cela prend <b>environ une minute</b>. Les démarrages suivants sont plus rapides.\n\n• Garde Xlipse ouvert et l’écran allumé. Ne le balaye pas hors des apps récentes : cela peut interrompre la configuration.\n• Mieux vaut le brancher : il sollicite fort le processeur.\n• Le geste Retour d’Android depuis le bord gauche est le Retour d’iOS. Les touches de volume sont celles de l’iPhone.</string>
+    <string name="first_boot_body_mac">Le premier démarrage de macOS démarre jusqu’à LoginWindow et construit la session de bureau. Cela prend <b>environ une minute</b>. Les démarrages suivants sont plus rapides.\n\n• Connecte-toi à LoginWindow avec le compte <b>darwin</b> et le mot de passe initial <b>darwin</b>.\n• Le toucher fonctionne directement sur l’écran par défaut. Tire vers le bas (ou appuie sur) la petite languette d’encoche en haut au centre pour ouvrir la barre Mac et basculer en direct entre le toucher natif et le mode <b>Pavé tactile</b> (un doigt déplace le pointeur, appuie pour cliquer, maintiens une demi-seconde puis fais glisser pour déplacer, deux doigts pour un clic droit ou défiler).\n• Ouvre le clavier Android et les touches de modification Mac depuis la barre supérieure ou le bouton flottant <b>⌨</b> en bas à droite (qui peut être masqué dans les paramètres).\n• Garde Xlipse ouvert et l’écran allumé. Mieux vaut le brancher : il sollicite fort le processeur.</string>
     <string name="first_boot_start">Démarrer iOS</string>
     <string name="first_boot_no_firmware">Le firmware n’est pas encore installé.</string>
 
@@ -140,37 +137,36 @@
 
     <string name="notification_channel">Téléchargement du firmware</string>
     <string name="notification_title">Téléchargement du firmware iOS</string>
-    <!-- Installing an IPA file shared to iDroid or opened with it (InstallActivity, Installer). -->
     <string name="ipa_pick">Installer une IPA</string>
     <string name="ipa_pick_detail">Choisis un fichier .ipa ou .tipa local à installer dans %1$s</string>
-    <string name="share_install">iDroid Assistant</string>
+    <string name="share_install">Xlipse Assistant</string>
     <string name="folder_title">Dossier Android partagé</string>
-    <string name="folder_detail">Choisis un dossier pour un accès en lecture seule par les apps iOS, puis connecte-toi dans iDroid Assistant. Les copies téléchargées restent dans iOS.</string>
+    <string name="folder_detail">Choisis un dossier pour un accès en lecture seule par les apps iOS, puis connecte-toi dans Xlipse Assistant. Les copies téléchargées restent dans iOS.</string>
     <string name="folder_selected">Partage de %1$s. Les copies téléchargées restent dans iOS à la fin du partage.</string>
     <string name="folder_choose">Choisir un dossier</string>
     <string name="folder_stop">Arrêter le partage</string>
-    <string name="folder_ready">Dossier approuvé. Connecte-toi dans iDroid Assistant dans iOS.</string>
+    <string name="folder_ready">Dossier approuvé. Connecte-toi dans Xlipse Assistant dans iOS.</string>
     <string name="folder_failed">Impossible de conserver l’accès en lecture à ce dossier</string>
     <string name="share_detail">Gère l’app iOS pour les fichiers IPA et TIPA partagés et les transferts de presse-papiers</string>
     <string name="share_detail_pad">Gère l’app iPad pour installer les fichiers IPA et TIPA partagés</string>
-    <string name="helper_install_pad">Installer iDroid Assistant pour ouvrir les fichiers IPA et TIPA partagés sur iPad ?</string>
-    <string name="helper_remove_pad">Désinstaller iDroid Assistant et son extension de partage iPad ?</string>
-    <string name="helper_unavailable">Cette version n’inclut pas iDroid Assistant.</string>
-    <string name="helper_install_confirm">Installer iDroid Assistant dans iOS ? Il remplace iDroid Clip.</string>
-    <string name="helper_remove_confirm">Désinstaller iDroid Assistant ? Cela supprime les transferts de presse-papiers et l’extension de partage iOS.</string>
+    <string name="helper_install_pad">Installer Xlipse Assistant pour ouvrir les fichiers IPA et TIPA partagés sur iPad ?</string>
+    <string name="helper_remove_pad">Désinstaller Xlipse Assistant et son extension de partage iPad ?</string>
+    <string name="helper_unavailable">Cette version n’inclut pas Xlipse Assistant.</string>
+    <string name="helper_install_confirm">Installer Xlipse Assistant dans iOS ? Il remplace Xlipse Clip.</string>
+    <string name="helper_remove_confirm">Désinstaller Xlipse Assistant ? Cela supprime les transferts de presse-papiers et l’extension de partage iOS.</string>
     <string name="helper_install">Installer</string>
     <string name="helper_update">Mettre à jour l’assistant</string>
     <string name="helper_remove">Désinstaller</string>
     <string name="helper_offline">Démarre iOS avant de désinstaller l’assistant</string>
-    <string name="share_pending">Installation dans iOS. Attends l’icône iDroid.</string>
-    <string name="share_failed">Impossible de charger iDroid Assistant</string>
+    <string name="share_pending">Installation dans iOS. Attends l’icône Xlipse.</string>
+    <string name="share_failed">Impossible de charger Xlipse Assistant</string>
     <string name="ipa_no_picker">Aucun sélecteur de fichiers disponible.</string>
     <string name="ipa_invalid_selection">Impossible de lire la sélection. Choisis un fichier IPA local.</string>
     <string name="ipa_target">Installer dans iOS</string>
     <string name="ipa_not_ipa">Sélectionne un fichier IPA ou TIPA : %1$s</string>
     <string name="ipa_not_zip">%1$s n’est pas un fichier IPA (pas une archive ZIP).</string>
     <string name="ipa_no_payload">%1$s ne contient aucune app (pas de dossier Payload).</string>
-    <string name="ipa_no_ios">Configure d’abord iOS dans iDroid.</string>
+    <string name="ipa_no_ios">Configure d’abord iOS dans Xlipse.</string>
     <string name="ipa_storage_full">Le stockage est plein pendant la décompression de l’IPA. Libère de l’espace et réessaie.</string>
     <string name="ipa_no_space">Pas assez de stockage : %1$s nécessaires, %2$s libres.</string>
     <string name="ipa_phone_only">Les apps s’installent sur l’iPhone ou l’iPad : passe d’abord à l’un d’eux dans les paramètres.</string>
@@ -188,7 +184,6 @@
     <string name="local_hint">Sélectionne l’IPSW original de l’iPhone 14 depuis le stockage local. De petites requêtes de clés Apple peuvent encore être nécessaires.</string>
 
 
-    <!-- The settings (SettingsActivity), from a long press on the app's icon. -->
     <string name="settings_title">Paramètres</string>
 <string name="settings_search_hint">Rechercher dans les paramètres</string>
 <string name="settings_search_empty">Aucun paramètre correspondant</string>
@@ -200,7 +195,7 @@
     <string name="settings_language">Langue</string>
     <string name="settings_language_app">Langue de l’app</string>
     <string name="settings_language_system">Langue par défaut du système</string>
-    <string name="settings_language_note">L’interface d’iDroid utilise cette langue.</string>
+    <string name="settings_language_note">L’interface d’Xlipse utilise cette langue.</string>
     <string name="settings_language_guest">Langue du système invité</string>
     <string name="settings_language_guest_system">Suivre Android</string>
     <string name="settings_language_guest_note">Le système invité utilise cette langue au prochain démarrage.</string>
@@ -232,14 +227,14 @@
     <string name="settings_status_room_off">L’image va jusqu’au bord supérieur ; le balayage de la barre d’état Android peut y prendre les balayages et appuis</string>
     <string name="location_access">Autorisation de localisation Android</string>
     <string name="location_allowed">Autorisée. Chaque app a aussi besoin de l’autorisation dans l’invité.</string>
-    <string name="location_denied">Désactivée. Pour utiliser ta position dans Plans, ouvre Autorisations → Localisation et autorise l’accès pendant l’utilisation d’iDroid.</string>
+    <string name="location_denied">Désactivée. Pour utiliser ta position dans Plans, ouvre Autorisations → Localisation et autorise l’accès pendant l’utilisation d’Xlipse.</string>
     <string name="settings_audio_effects">Effets audio du système</string>
     <string name="settings_audio_effects_on">Achemine l’audio de l’invité par le mixeur normal pour que l’appareil applique les effets du système (par ex. Dolby Atmos / audio spatial, si ton appareil et tes écouteurs le prennent en charge), ce qui peut améliorer la qualité du son. Désactive si tu remarques des problèmes de synchronisation haptique.</string>
     <string name="settings_audio_effects_off">Chemin à faible latence (par défaut), garde la sonnerie et la vibration synchronisées</string>
     <string name="settings_camera">Caméra de l’iPhone</string>
     <string name="settings_camera_detail">Désactive pour réduire l’usage de mémoire et de GPU quand tu n’as pas besoin de la caméra. Prend effet au prochain démarrage d’iOS.</string>
-    <string name="bluetooth_permission_off">Pour découvrir des appareils Bluetooth dans iOS, autorise Appareils à proximité dans les autorisations d’app Android pour iDroid, puis réactive Bluetooth dans iOS.</string>
-    <string name="camera_permission_off">Autorise l’accès à la caméra dans les paramètres d’app Android d’iDroid.</string>
+    <string name="bluetooth_permission_off">Pour découvrir des appareils Bluetooth dans iOS, autorise Appareils à proximité dans les autorisations d’app Android pour Xlipse, puis réactive Bluetooth dans iOS.</string>
+    <string name="camera_permission_off">Autorise l’accès à la caméra dans les paramètres d’app Android d’Xlipse.</string>
     <string name="camera_wide">Préférer l’ultra grand-angle</string>
     <string name="camera_wide_detail">Utilise la vue la plus large au prochain démarrage de la caméra arrière de l’iPhone. Les libellés de zoom dans iOS restent les mêmes.</string>
     <string name="settings_pip">Picture-in-picture</string>
@@ -272,9 +267,9 @@
     <string name="settings_delete_system_failed">Le système n’a pas pu être supprimé entièrement.</string>
     <string name="settings_delete_system_installing">Une app est en cours d’installation. Réessaie quand c’est terminé.</string>
     <string name="settings_shutdown_all">Éteindre toutes les instances</string>
-    <string name="settings_shutdown_all_detail">Arrêter tous les systèmes iDroid en cours et fermer l’app pour libérer sa mémoire</string>
+    <string name="settings_shutdown_all_detail">Arrêter tous les systèmes Xlipse en cours et fermer l’app pour libérer sa mémoire</string>
     <string name="settings_shutdown_all_confirm">Éteindre toutes les instances ?</string>
-    <string name="settings_shutdown_all_confirm_detail">Tous les systèmes iDroid en cours s’arrêtent et l’app se ferme. Les apps et données installées sont conservées.</string>
+    <string name="settings_shutdown_all_confirm_detail">Tous les systèmes Xlipse en cours s’arrêtent et l’app se ferme. Les apps et données installées sont conservées.</string>
     <string name="settings_shutdown_all_action">Éteindre</string>
     <string name="settings_mac_touch">Entrée tactile de macOS</string>
     <string name="settings_mac_touchscreen">Écran tactile natif</string>
@@ -319,21 +314,20 @@
     <string name="logs_collecting">Collecte des journaux…</string>
     <string name="logs_failed">Impossible de collecter les journaux : %1$s</string>
     <string name="settings_licenses">Licences</string>
-    <string name="about_body">iDroid exécute le système d’un iPhone, iOS, dans une app Android, directement sur le processeur de cet appareil.</string>
+    <string name="about_body">Xlipse exécute le système d’un iPhone, iOS, dans une app Android, directement sur le processeur de cet appareil.</string>
     <string name="about_site">Site web</string>
     <string name="about_source">Code source</string>
     <string name="about_releases">Toutes les versions</string>
-    <string name="about_firmware">Le firmware iOS est le logiciel d’Apple, téléchargé depuis les serveurs d’Apple et utilisé sous la licence d’Apple ; iDroid n’en contient aucune partie. iDroid n’est affilié ni à Apple ni à Google.</string>
-    <string name="about_trademark">Le nom iDroid et son image appartiennent au projet : la licence du code n’accorde aucun droit sur eux (TRADEMARKS.md dans les sources).</string>
-    <string name="licenses_body">iDroid est un logiciel libre : tu peux le redistribuer et le modifier sous la GNU General Public License, version 3 ou (à ton choix) toute version ultérieure. Il est fourni sans garantie.</string>
+    <string name="about_firmware">Le firmware iOS est le logiciel d’Apple, téléchargé depuis les serveurs d’Apple et utilisé sous la licence d’Apple ; Xlipse n’en contient aucune partie. Xlipse n’est affilié ni à Apple ni à Google.</string>
+    <string name="about_trademark">Le nom Xlipse et son image appartiennent au projet : la licence du code n’accorde aucun droit sur eux (TRADEMARKS.md dans les sources).</string>
+    <string name="licenses_body">Xlipse est un logiciel libre : tu peux le redistribuer et le modifier sous la GNU General Public License, version 3 ou (à ton choix) toute version ultérieure. Il est fourni sans garantie.</string>
     <string name="licenses_gpl">GNU General Public License</string>
     <string name="licenses_notices">Mentions des composants</string>
     <string name="licenses_components">Parties d’autres projets</string>
     <string name="licenses_robot">Le robot Android (Google)</string>
     <string name="licenses_missing">Cette version n’a pas %1$s.</string>
 
-    <!-- New versions (UpdateCheck). -->
-    <string name="update_title">iDroid %1$s est disponible (ceci est %2$s)</string>
+    <string name="update_title">Xlipse %1$s est disponible (ceci est %2$s)</string>
     <string name="update_title_beta">Le build bêta %1$s est disponible (ceci est %2$s)</string>
     <string name="update_no_notes">Cette version n’a pas de notes.</string>
     <string name="update_download">Télécharger</string>
@@ -385,14 +379,14 @@
     <string name="settings_sileo_detail">Télécharger et installer les outils CLI Procursus, dpkg/apt et Sileo sous /var/jb</string>
     <string name="settings_sileo_confirm">Activer Sileo ?</string>
     <string name="settings_sileo_enable">Activer</string>
-    <string name="settings_sileo_warning">Pour usage éducatif uniquement. Sileo est désactivé par défaut. Sileo et le bootstrap Procursus ne font pas partie d’iDroid : l’activation les télécharge (environ 23 Mo) depuis leurs projets (github.com/Sileo et apt.procurs.us), sous leurs propres licences, et le prochain démarrage les installe. Une nouvelle activation utilise l’environnement existant sans restaurer les paquets supprimés. N’installe que des paquets de confiance. Ils peuvent exécuter des scripts et modifier des fichiers de l’invité.\n\nL’injection de tweaks nécessite son propre interrupteur d’activation et un injecteur installé. Désactiver Sileo conserve les paquets et les icônes installés.</string>
+    <string name="settings_sileo_warning">Pour usage éducatif uniquement. Sileo est désactivé par défaut. Sileo et le bootstrap Procursus ne font pas partie d’Xlipse : l’activation les télécharge (environ 23 Mo) depuis leurs projets (github.com/Sileo et apt.procurs.us), sous leurs propres licences, et le prochain démarrage les installe. Une nouvelle activation utilise l’environnement existant sans restaurer les paquets supprimés. N’installe que des paquets de confiance. Ils peuvent exécuter des scripts et modifier des fichiers de l’invité.\n\nL’injection de tweaks nécessite son propre interrupteur d’activation et un injecteur installé. Désactiver Sileo conserve les paquets et les icônes installés.</string>
     <string name="settings_sileo_downloading">Téléchargement de Sileo et du bootstrap Procursus… %1$d%%</string>
     <string name="settings_sileo_download_failed">Impossible de télécharger Sileo et le bootstrap Procursus. Sileo reste désactivé.\n\n%1$s</string>
     <string name="settings_tweaks">Activer l’injection de tweaks</string>
     <string name="settings_tweaks_detail">Charger les tweaks installés dans SpringBoard, les apps de l’invité et les démons système qu’ils nomment au prochain démarrage</string>
     <string name="settings_tweaks_confirm">Activer l’injection de tweaks ?</string>
     <string name="settings_tweaks_enable">Activer l’injection</string>
-    <string name="settings_tweaks_warning">Désactivé par défaut. Ce réglage prend effet au prochain démarrage et ne charge des tweaks que si un injecteur compatible et des tweaks sont installés. Les tweaks s’exécutent dans SpringBoard, les apps de l’invité et les démons système qu’ils nomment. Ils peuvent lire ou modifier des données de l’invité, provoquer des plantages ou empêcher le système invité de démarrer. N’installe que des tweaks de confiance compatibles avec cette version d’iOS.\n\nAprès des plantages répétés de SpringBoard, iDroid essaie de le démarrer sans tweaks et affiche un avis de mode sans échec ; cela ne récupère pas toutes les pannes. Pour récupérer, désactive cet interrupteur et redémarre le système invité, puis retire le tweak fautif dans Sileo. Désactiver l’interrupteur ne désinstalle pas les paquets et n’annule pas leurs modifications.</string>
+    <string name="settings_tweaks_warning">Désactivé par défaut. Ce réglage prend effet au prochain démarrage et ne charge des tweaks que si un injecteur compatible et des tweaks sont installés. Les tweaks s’exécutent dans SpringBoard, les apps de l’invité et les démons système qu’ils nomment. Ils peuvent lire ou modifier des données de l’invité, provoquer des plantages ou empêcher le système invité de démarrer. N’installe que des tweaks de confiance compatibles avec cette version d’iOS.\n\nAprès des plantages répétés de SpringBoard, Xlipse essaie de le démarrer sans tweaks et affiche un avis de mode sans échec ; cela ne récupère pas toutes les pannes. Pour récupérer, désactive cet interrupteur et redémarre le système invité, puis retire le tweak fautif dans Sileo. Désactiver l’interrupteur ne désinstalle pas les paquets et n’annule pas leurs modifications.</string>
     <string name="safemode_channel">Alertes du mode sans échec</string>
     <string name="safemode_title">Démarré en mode sans échec</string>
     <string name="safemode_body_culprit">SpringBoard a planté à plusieurs reprises avec les tweaks activés, les tweaks ont donc été désactivés temporairement.\n\nTweak suspect : %1$s\n\nOuvre Sileo pour retirer ce tweak.</string>

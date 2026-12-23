@@ -10,26 +10,18 @@ import android.os.Handler;
 import android.os.SystemClock;
 import android.util.Log;
 
-/**
- * This phone's ambient light as the iPhone's colour light sensor (kernel/hostlink.h kAmbientLight):
- * the light's CIE XYZ, Y in lux, on while iOS wants its samples. Android's light sensor gives the
- * lux; the colour temperature comes from the phone's own colour sensor where it has one Android
- * names (Xiaomi's front one), and is daylight's otherwise, which True Tone leaves as it is.
- */
 final class AmbientLight implements SensorEventListener {
     private static final String TAG = "iDroidLight";
     private static final int FASTEST_US = 50_000;
     private static final float DAYLIGHT_K = 6504;
-    // Colour sensors by their vendor's type names, the first the phone has. Xiaomi's stream
-    // reports every 100 ms; its on-change twin can stay silent for minutes while the light moves.
     private static final String[] CCT_TYPES = {"xiaomi.sensor.front_cct_strm", "xiaomi.sensor.front_cct"};
 
     private final SensorManager manager;
     private final PanelLink link;
     private final Handler handler;
     private final Sensor lux, cct;
-    private int micros;  // what it is on at; 0: off (guarded by this)
-    private float lastLux = -1, lastKelvin = DAYLIGHT_K;  // on `handler`
+    private int micros;
+    private float lastLux = -1, lastKelvin = DAYLIGHT_K;
 
     AmbientLight(SensorManager manager, PanelLink link, Handler handler) {
         this.manager = manager;
@@ -51,7 +43,6 @@ final class AmbientLight implements SensorEventListener {
                 + (cct != null ? cct.getName() + " (" + cct.getStringType() + ")" : "none"));
     }
 
-    /** iOS wants a sample every `us` microseconds; 0: none. */
     synchronized void rate(int us) {
         if (lux == null || micros == us) return;
         if (micros != 0) manager.unregisterListener(this);
@@ -70,7 +61,6 @@ final class AmbientLight implements SensorEventListener {
     @Override
     public void onSensorChanged(SensorEvent e) {
         if (e.sensor == cct) {
-            // Xiaomi's front sensor: the temperature in kelvin first (then its raw channels).
             if (e.values[0] >= 1000 && e.values[0] <= 25000) lastKelvin = e.values[0];
             if (lastLux < 0) return;
         } else {
@@ -86,12 +76,6 @@ final class AmbientLight implements SensorEventListener {
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
     }
 
-    /**
-     * CIE 1931 xy of light at `kelvin`: a black body's below 4000 K (Kim et al.'s cubic fit),
-     * daylight's above (CIE's daylight locus), where daylight and white LEDs lie. The black
-     * body's line there is on the magenta side of them, and True Tone took green out of the
-     * screen to make up for it.
-     */
     static float[] chromaticity(float kelvin) {
         double t = Math.max(1667, Math.min(25000, kelvin));
         double t2 = t * t, t3 = t2 * t;

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Actual swap reply/IOKit ownership and Host hide-epoch negative controls."""
 import os
 from pathlib import Path
@@ -30,8 +31,18 @@ def kernel_program(iokit):
 
 
 KERNEL_SETUP = r"""
+#include <atomic>
+#include <cassert>
+#include <cstdint>
+#include <functional>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <vector>
+#include "kernel/gpu_link.h"
 namespace gpulink=idroid::gpulink;
 constexpr int32_t kIOReturnUnsupported=-1,kIOReturnBadArgument=-3;
+#define logf(...) ((void)0)
 bool frame_info_untold(){return false;}
 void frame_info_tell(uint32_t,uint64_t,uint64_t){}
 constexpr unsigned kSwapWaitMs=100;
@@ -78,6 +89,7 @@ bool prepare_picture(uint32_t,uint32_t surface,hostlink::Picture* picture){
  ++iosurface::holds[surface];picture->surface=surface;return true;
 }
 void wait_failed(uint32_t,const SwapEvent&){}
+#define ILOG(...) ((void)0)
 """
 KERNEL_TESTS = r"""
 int main(){
@@ -126,6 +138,11 @@ int main(){
 }
 """
 HOST_SETUP = r"""
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdint>
+#include <mutex>
 constexpr int32_t kIOReturnUnsupported=-1,kIOReturnSuccess=0;
 constexpr unsigned kHiddenPresentWaitMs=100;
 static unsigned posts=0,shows=0;

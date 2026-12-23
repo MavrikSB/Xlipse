@@ -235,6 +235,14 @@ func writePackageServices(path string, want []byte) error {
 	return writeFileAtomic(path, want)
 }
 
+func restoredOnDemand(job map[string]any) bool {
+	before := len(job)
+	delete(job, "RunAtLoad")
+	delete(job, "KeepAlive")
+	delete(job, "LaunchEvents")
+	return len(job) != before
+}
+
 func syncRestoredJobs(root string, restored map[string]bool) error {
 	cachePath := filepath.Join(root, "System/Library/xpc/launchd.plist")
 	raw, err := os.ReadFile(cachePath)
@@ -273,6 +281,12 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 			continue
 		}
 		if restored[label] {
+			if isPackageJobKey(key) {
+				continue
+			}
+			if restoredOnDemand(job) {
+				changed = true
+			}
 			have[label] = true
 		} else {
 			delete(lds, key)
@@ -299,16 +313,14 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 			if !restored[label] || have[label] {
 				continue
 			}
-			delete(job, "RunAtLoad")
-			delete(job, "KeepAlive")
-			delete(job, "LaunchEvents")
+			restoredOnDemand(job)
 			lds[key] = job
 			have[label] = true
 			changed = true
 		}
 		for label := range restored {
 			if !have[label] {
-				fmt.Printf("package services: the firmware has no job %s to bring back\n", label)
+				fmt.Printf("launchd: the firmware has no job %s to bring back\n", label)
 			}
 		}
 	}
@@ -319,5 +331,5 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 	if err != nil {
 		return fmt.Errorf("marshal launchd.plist: %w", err)
 	}
-	return writeFileAtomic(cachePath, out)
+	return writeLaunchdCache(cachePath, out)
 }

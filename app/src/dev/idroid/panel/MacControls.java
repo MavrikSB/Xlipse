@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -17,6 +16,7 @@ import android.util.TypedValue;
 import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -81,7 +81,9 @@ final class MacControls extends FrameLayout {
                     updateOverlayVisibility();
                 }
             };
+    private static final long EXTERNAL_BLACKOUT_MS = 15_000L;
     private final InputSink inputSink;
+    private final View blackoutView;
     private final View topHandle;
     private final View keyBar;
     private final HorizontalScrollView shortcuts;
@@ -93,8 +95,9 @@ final class MacControls extends FrameLayout {
     private boolean unicode;
     private final SparseArray<TextView> latched = new SparseArray<>(4);
     private boolean swapAltCmd;
-    private boolean showKeyboardButton, showTopHandle, externalDisplayActive;
+    private boolean showKeyboardButton, showTopHandle, externalDisplayAvailable, externalDisplayActive;
     private boolean barOpen, keyboardOpen, imeVisible;
+    private boolean blackedOut, phoneTouchActive, wakingFromBlackout;
     private int topInset;
     private final java.util.BitSet pressedKeys = new java.util.BitSet();
     private boolean hideOverlay, hardwareKeyboard;
@@ -103,6 +106,7 @@ final class MacControls extends FrameLayout {
     private final Runnable autoCloseBar = () -> {
         if (barOpen && !keyboardOpen) setBarOpen(false);
     };
+    private final Runnable enterBlackout = () -> setBlackout(true);
 
     MacControls(Context context, Supplier<PanelLink> linkSupplier, Runnable clipboard) {
         super(context);
@@ -117,6 +121,13 @@ final class MacControls extends FrameLayout {
         inputSink = new InputSink(context);
         addView(inputSink, new LayoutParams(1, 1, Gravity.TOP | Gravity.START));
 
+        blackoutView = new View(context);
+        blackoutView.setBackgroundColor(Color.BLACK);
+        blackoutView.setClickable(false);
+        blackoutView.setFocusable(false);
+        blackoutView.setAlpha(0f);
+        blackoutView.setVisibility(GONE);
+        addView(blackoutView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         FrameLayout handleZone = new FrameLayout(context);
         handleZone.setContentDescription(context.getString(R.string.mac_bar_handle_desc));
@@ -321,22 +332,34 @@ final class MacControls extends FrameLayout {
     }
 
     void setExternalDisplay(boolean available, boolean active, String label) {
+        boolean wasActive = externalDisplayActive;
+        externalDisplayAvailable = available;
         externalDisplayActive = available && active;
         updateTrackpadChip();
-        if (!available) {
-            externalBtn.setVisibility(GONE);
-            return;
+        if (available) {
+            if (active) {
+                externalBtn.setText(label != null && !label.isEmpty() ? label : "External");
+                externalBtn.setTextColor(0xFFF5F5F7);
+                externalBtn.setBackground(pill(0x991C1C1E, dp(18)));
+            } else {
+                externalBtn.setText("Use external");
+                externalBtn.setTextColor(0xFFAEAEB2);
+                externalBtn.setBackground(pill(0x992C2C2E, dp(18)));
+            }
         }
-        externalBtn.setVisibility(VISIBLE);
-        if (active) {
-            externalBtn.setText(label != null && !label.isEmpty() ? label : "External");
-            externalBtn.setTextColor(0xFFF5F5F7);
-            externalBtn.setBackground(pill(0x991C1C1E, dp(18)));
+        if (externalDisplayActive) {
+            if (!wasActive) scheduleBlackout();
         } else {
-            externalBtn.setText("Use external");
-            externalBtn.setTextColor(0xFFAEAEB2);
-            externalBtn.setBackground(pill(0x992C2C2E, dp(18)));
+            phoneTouchActive = false;
+            wakingFromBlackout = false;
+            removeCallbacks(enterBlackout);
+            setBlackout(false);
         }
+        updateOverlayVisibility();
+    }
+
+    boolean isBlackedOut() {
+        return blackedOut;
     }
 
     boolean isBarOpen() {
@@ -359,6 +382,8 @@ final class MacControls extends FrameLayout {
         }
         boolean wasOpen = isBarOpen();
         barOpen = true;
+        removeCallbacks(enterBlackout);
+        setBlackout(false);
         keyBar.setVisibility(VISIBLE);
         updateOverlayVisibility();
         if (!wasOpen && onBarChange != null) onBarChange.run();
@@ -376,6 +401,7 @@ final class MacControls extends FrameLayout {
         keyBar.setVisibility(GONE);
         releaseLatchedModifiers();
         updateOverlayVisibility();
+        scheduleBlackout();
         if (wasOpen && onBarChange != null) onBarChange.run();
     }
 
@@ -384,6 +410,10 @@ final class MacControls extends FrameLayout {
         keyboardOpen = open;
         if (!open) finishUnicode();
         barOpen = open;
+        if (open) {
+            removeCallbacks(enterBlackout);
+            setBlackout(false);
+        }
         keyBar.setVisibility(open ? VISIBLE : GONE);
         styleChip(barKeyboardBtn, open);
         updateOverlayVisibility();
@@ -399,6 +429,7 @@ final class MacControls extends FrameLayout {
             inputSink.clearFocus();
             inputSink.setFocusable(false);
             inputSink.setFocusableInTouchMode(false);
+            scheduleBlackout();
         }
         if (onBarChange != null) onBarChange.run();
     }
@@ -481,13 +512,49 @@ final class MacControls extends FrameLayout {
         showTopHandle = panelPrefs.getBoolean(PREF_TOP_HANDLE, true);
         updateTrackpadChip();
         updateOverlayVisibility();
+        scheduleBlackout();
         requestApplyInsets();
+    }
+
+    boolean onPhoneTouchBeforeDispatch(MotionEvent ev) {
+        if (!externalDisplayActive || !ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false;
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            phoneTouchActive = true;
+            removeCallbacks(enterBlackout);
+            if (blackedOut) {
+                wakingFromBlackout = true;
+                return true;
+            }
+            return false;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            phoneTouchActive = false;
+            if (wakingFromBlackout) {
+                wakingFromBlackout = false;
+                updateOverlayVisibility();
+            }
+            scheduleBlackout();
+        }
+        return false;
+    }
+
+    void wakeFromBlackout() {
+        setBlackout(false);
     }
 
     @Override
     public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible);
-        if (visible) requestApplyInsets();
+        if (visible) {
+            requestApplyInsets();
+            scheduleBlackout();
+        } else {
+            phoneTouchActive = false;
+            wakingFromBlackout = false;
+            removeCallbacks(enterBlackout);
+            setBlackout(false);
+        }
     }
 
     @Override
@@ -531,6 +598,10 @@ final class MacControls extends FrameLayout {
         releaseAllKeys();
         panelPrefs.unregisterOnSharedPreferenceChangeListener(panelPrefChanged);
         removeCallbacks(autoCloseBar);
+        phoneTouchActive = false;
+        wakingFromBlackout = false;
+        removeCallbacks(enterBlackout);
+        setBlackout(false);
         super.onDetachedFromWindow();
     }
 
@@ -552,11 +623,43 @@ final class MacControls extends FrameLayout {
         updateOverlayVisibility();
     }
 
+    private void scheduleBlackout() {
+        removeCallbacks(enterBlackout);
+        if (externalDisplayActive && !barOpen && !keyboardOpen && !phoneTouchActive && isAttachedToWindow()) {
+            postDelayed(enterBlackout, EXTERNAL_BLACKOUT_MS);
+        }
+    }
+
+    private void setBlackout(boolean active) {
+        if (active && (!externalDisplayActive || barOpen || keyboardOpen || phoneTouchActive)) active = false;
+        if (blackedOut == active) return;
+        blackedOut = active;
+        blackoutView.animate().cancel();
+        if (active) {
+            blackoutView.setVisibility(VISIBLE);
+            blackoutView.animate().alpha(1f).setDuration(350).start();
+        } else {
+            blackoutView.animate().alpha(0f).setDuration(150)
+                    .withEndAction(() -> {
+                        if (!blackedOut) blackoutView.setVisibility(GONE);
+                    }).start();
+        }
+        updateOverlayVisibility();
+        if (getContext() instanceof Activity) {
+            WindowBrightness.setBlackout((Activity) getContext(), active);
+        }
+        if (onBarChange != null) onBarChange.run();
+    }
+
     private void updateOverlayVisibility() {
         boolean desktopHidden = hideOverlay && hardwareKeyboard;
         boolean open = barOpen || keyboardOpen;
-        topHandle.setVisibility(open || desktopHidden || !showTopHandle ? GONE : VISIBLE);
-        toggleBtn.setVisibility(open || desktopHidden || !showKeyboardButton ? GONE : VISIBLE);
+        boolean controlsHidden = blackedOut || wakingFromBlackout;
+        topHandle.setVisibility(controlsHidden || open || desktopHidden || !showTopHandle ? GONE : VISIBLE);
+        toggleBtn.setVisibility(controlsHidden || open || desktopHidden || !showKeyboardButton ? GONE : VISIBLE);
+        if (externalBtn != null) {
+            externalBtn.setVisibility(controlsHidden || !externalDisplayAvailable ? GONE : VISIBLE);
+        }
     }
 
     private void toggleTrackpadMode() {

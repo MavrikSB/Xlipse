@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "signals.h"
 #include "ipc.h"
 
@@ -266,7 +265,7 @@ struct Ipc {
   uint32_t port_free_head;
   uint32_t port_free_tail;
   uint32_t task_hi;
-  uint32_t host_port, host_priv_port, clock_port;
+  uint32_t host_port, host_priv_port, clock_port, io_main_port;
   uint32_t host_special[64];
   ExcAction host_exc[kExcSlots];
   uint32_t io_object[kMaxIoObjects];
@@ -919,9 +918,9 @@ bool handle_object(mig::Kobj k) {
     case mig::Kobj::kThread:
     case mig::Kobj::kClock:
     case mig::Kobj::kSemaphore:
+    case mig::Kobj::kIoMain:
     case mig::Kobj::kCount:
       return false;
-    case mig::Kobj::kIoMain:
     case mig::Kobj::kMemEntry:
     case mig::Kobj::kIoObject:
     case mig::Kobj::kIoIterator:
@@ -1044,6 +1043,7 @@ static __attribute__((noinline)) void log_message_strings(const Msg* m) {
 
   if (!m->body || !m->body_len) return;
   char out[4200];
+  constexpr int kCap = static_cast<int>(sizeof out) - 1;
   int n = 0;
   uint32_t run = 0;
   const int kStop = getenv("IDROID_LONG_STRINGS") ? 4100 : 180;
@@ -1055,16 +1055,18 @@ static __attribute__((noinline)) void log_message_strings(const Msg* m) {
       uint32_t end = pr ? i + 1 : i;
       if (run >= 5) {
         uint32_t len = run < 60 ? run : 60;
-        n += snprintf(out + n, sizeof out - n, "%s%.*s", n ? "|" : "", static_cast<int>(len),
-                      reinterpret_cast<const char*>(m->body + end - run));
-
-
+        int wrote = snprintf(out + n, sizeof out - n, "%s%.*s", n ? "|" : "", static_cast<int>(len),
+                             reinterpret_cast<const char*>(m->body + end - run));
+        if (wrote < 0) break;
+        n = wrote >= kCap - n ? kCap : n + wrote;
         uint32_t v = (end + 4) & ~3u, type = 0;
         if (v + 12 <= m->body_len) memcpy(&type, m->body + v, 4);
         if ((type == 0x3000 || type == 0x4000) && n < kStop) {
           int64_t val;
           memcpy(&val, m->body + v + 4, 8);
-          n += snprintf(out + n, sizeof out - n, "=%lld", static_cast<long long>(val));
+          wrote = snprintf(out + n, sizeof out - n, "=%lld", static_cast<long long>(val));
+          if (wrote < 0) break;
+          n = wrote >= kCap - n ? kCap : n + wrote;
         }
       }
       run = 0;
@@ -1416,11 +1418,6 @@ uint32_t trailer_size(uint64_t options) {
 
 uint32_t desc_size(uint8_t type) { return type == 0 ? 12 : 16; }
 
-
-
-constexpr uint32_t kMaxSendSize = 48u * 1024 * 1024 - 68;
-
-
 constexpr uint64_t kMaxMsgPorts = 16383;
 
 uint32_t msg_size(const Msg* m) {
@@ -1570,8 +1567,24 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
         d.copy = raw[9];
         d.size = sz;
         if (sz) {
-          d.data = static_cast<uint8_t*>(shm::alloc_raw(sz));
-          memcpy(d.data, reinterpret_cast<void*>(addr), sz);
+          if (sender == Sender::kTask) {
+            if (!vm::range_in_guest(addr, sz)) {
+              m->ndesc = i;
+              destroy_msg(m);
+              return 0x1000000c;
+            }
+            d.data = static_cast<uint8_t*>(shm::alloc_raw(sz));
+            if (!trap::copy_in(d.data, addr, sz)) {
+              shm::free(d.data);
+              d.data = nullptr;
+              m->ndesc = i;
+              destroy_msg(m);
+              return 0x1000000c;
+            }
+          } else {
+            d.data = static_cast<uint8_t*>(shm::alloc_raw(sz));
+            memcpy(d.data, reinterpret_cast<void*>(addr), sz);
+          }
           if (d.dealloc) {
             if (deallocs) deallocs->add(addr, sz);
             else vm::deallocate(addr, sz);
@@ -1584,9 +1597,25 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
         memcpy(&cnt, raw + 12, 4);
         d.dealloc = raw[8];
         d.count = cnt;
+        std::vector<uint32_t> staged_names;
+        const uint32_t* nm = reinterpret_cast<const uint32_t*>(addr);
+        if (sender == Sender::kTask && cnt) {
+          const uint64_t bytes = uint64_t{cnt} * 4;
+          if (!vm::range_in_guest(addr, bytes)) {
+            m->ndesc = i;
+            destroy_msg(m);
+            return 0x1000000c;
+          }
+          staged_names.resize(cnt);
+          if (!trap::copy_in(staged_names.data(), addr, bytes)) {
+            m->ndesc = i;
+            destroy_msg(m);
+            return 0x1000000c;
+          }
+          nm = staged_names.data();
+        }
         d.ports = shm::make<uint32_t>(cnt ? cnt : 1);
         d.rights = shm::make<uint8_t>(cnt ? cnt : 1);
-        const uint32_t* nm = reinterpret_cast<const uint32_t*>(addr);
         for (uint32_t k = 0; k < cnt; ++k) {
           if (!copyin(nm[k], raw[10], &d.ports[k], &d.rights[k])) {
 
@@ -1902,7 +1931,12 @@ uint64_t finish_copyout_msg(Msg* m, const CopyoutMeta& meta, uint8_t* out, uint6
         while (j < 40 && q[j] >= 0x20 && q[j] < 0x7f) h[k++] = static_cast<char>(q[j++]);
         h[k++] = ' ';
         j = (j + 4) & ~3u;
-        for (uint32_t z = 0; z < 16 && i + j + z < m->body_len; ++z) k += snprintf(h + k, sizeof h - k, "%02x", q[j + z]);
+        constexpr int kHCap = static_cast<int>(sizeof h) - 1;
+        for (uint32_t z = 0; z < 16 && i + j + z < m->body_len && k < kHCap; ++z) {
+          int wrote = snprintf(h + k, sizeof h - k, "%02x", q[j + z]);
+          if (wrote < 0) break;
+          k = wrote >= kHCap - k ? kHCap : k + wrote;
+        }
         h[k] = 0;
         logf("    xpc %s", h);
         i += 5;
@@ -2054,7 +2088,8 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
         return MACH_RCV_TIMED_OUT;
       }
     }
-    shm::wait(&waitp_ptr->seq, seq, left);
+    if (!shm::spin_for_change(shm::SpinSite::kMachRcv, slept_on, &waitp_ptr->seq, seq, &left))
+      shm::wait(&waitp_ptr->seq, seq, left);
     waitp_ptr->waiters.fetch_sub(1, std::memory_order_relaxed);
   }
 }
@@ -2286,7 +2321,7 @@ void init(int32_t pid) {
   g->port_free_tail = 0;
   struct { uint32_t* slot; mig::Kobj kind; } globals[] = {
       {&g->host_port, mig::Kobj::kHost}, {&g->host_priv_port, mig::Kobj::kHostPriv},
-      {&g->clock_port, mig::Kobj::kClock}};
+      {&g->clock_port, mig::Kobj::kClock}, {&g->io_main_port, mig::Kobj::kIoMain}};
   for (auto& x : globals) {
     *x.slot = alloc_port(Kind::kKobj);
     g->ports[*x.slot].kobj = x.kind;
@@ -2774,6 +2809,12 @@ bool audit_session_has_port(int32_t asid) {
       return true;
   }
   return false;
+}
+
+uint32_t io_main_port() {
+  IpcHold h;
+  g->ports[g->io_main_port].srights++;
+  return insert(g->io_main_port, R_SEND);
 }
 
 uint32_t kobject_port(mig::Kobj kind, uint64_t data) {
@@ -3311,8 +3352,14 @@ uint32_t port_construct(uint64_t options_ptr, uint64_t context, int* kr_out) {
   uint32_t flags = 0;
   uint32_t qlimit = kDefaultQlimit;
   if (options_ptr) {
-    memcpy(&flags, reinterpret_cast<void*>(options_ptr), 4);
-    if (flags & 0x02 ) memcpy(&qlimit, reinterpret_cast<void*>(options_ptr + 4), 4);
+    if (!trap::copy_in(&flags, options_ptr, 4)) {
+      if (kr_out) *kr_out = 1;
+      return 0;
+    }
+    if ((flags & 0x02 ) && !trap::copy_in(&qlimit, options_ptr + 4, 4)) {
+      if (kr_out) *kr_out = 1;
+      return 0;
+    }
   }
   if ((flags & 0x02) && qlimit > kMaxQlimit) {
     if (kr_out) *kr_out = 18;
@@ -3879,27 +3926,29 @@ int port_request_notification_task(uint32_t task, uint32_t name, int32_t msgid, 
 }
 
 int port_get_attributes(uint32_t name, int32_t flavor, uint64_t info, uint64_t count_ptr) {
-  IpcHold h;
-  Entry* e = entry(name);
-  if (!e) return 15;
-  uint32_t cnt;
-  memcpy(&cnt, reinterpret_cast<void*>(count_ptr), 4);
+  uint32_t cnt = 0;
+  if (!trap::copy_in(&cnt, count_ptr, 4)) return 1;
   int32_t out[10] = {};
   uint32_t n = 1;
-  Port& p = g->ports[e->port == kDead ? 0 : e->port];
-  const int32_t ql = static_cast<int32_t>(e->port == kDead ? kDefaultQlimit : p.qlimit);
-  switch (flavor) {
-    case 1: out[0] = ql; break;
-    case 2:
-      out[0] = p.nsets > 0;
-      out[1] = static_cast<int32_t>(p.seqno);
-      out[2] = static_cast<int32_t>(p.mscount); out[3] = ql; out[4] = static_cast<int32_t>(p.count);
-      out[6] = p.srights > 0; out[8] = static_cast<bool>(p.ns_notify); n = 10; break;
-    default: break;
+  {
+    IpcHold h;
+    Entry* e = entry(name);
+    if (!e) return 15;
+    Port& p = g->ports[e->port == kDead ? 0 : e->port];
+    const int32_t ql = static_cast<int32_t>(e->port == kDead ? kDefaultQlimit : p.qlimit);
+    switch (flavor) {
+      case 1: out[0] = ql; break;
+      case 2:
+        out[0] = p.nsets > 0;
+        out[1] = static_cast<int32_t>(p.seqno);
+        out[2] = static_cast<int32_t>(p.mscount); out[3] = ql; out[4] = static_cast<int32_t>(p.count);
+        out[6] = p.srights > 0; out[8] = static_cast<bool>(p.ns_notify); n = 10; break;
+      default: break;
+    }
   }
   if (n > cnt) n = cnt;
-  memcpy(reinterpret_cast<void*>(info), out, n * 4);
-  memcpy(reinterpret_cast<void*>(count_ptr), &n, 4);
+  if (n && !trap::copy_out(info, out, uint64_t{n} * 4)) return 1;
+  if (!trap::copy_out(count_ptr, &n, 4)) return 1;
   return 0;
 }
 

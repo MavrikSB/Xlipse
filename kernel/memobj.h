@@ -1,13 +1,4 @@
-
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -17,6 +8,8 @@ namespace idroid::memobj {
 
 
 void init();
+void start_collector();
+void stop_collector();
 
 
 
@@ -59,7 +52,7 @@ int remap_remote(int target_task, uint64_t* addr, uint64_t size, uint64_t mask, 
                  uint64_t src, bool copy, int* cur, int* max, bool prot_inout = false);
 
 bool on_remote_fault(uint64_t addr);
-
+bool remote_pending(uint64_t addr);
 void task_gone(int task);
 
 

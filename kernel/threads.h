@@ -1,7 +1,4 @@
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <fcntl.h>
 #include <cstdint>
@@ -34,7 +31,8 @@ struct GuestState {
 };
 static_assert(sizeof(GuestState) == 68 * 4, "ARM_THREAD_STATE64_COUNT words");
 
-int spawn(const GuestRegs& r, uint32_t thread_port, bool suspended = false, uint32_t initial_qos = 0);
+int spawn(const GuestRegs& r, uint32_t thread_port, bool suspended = false,
+          uint32_t initial_policy_state = 0);
 int spawn_state(const GuestState& st, uint32_t thread_port);
 
 trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a);
@@ -50,7 +48,7 @@ void registered();
 
 extern bool g_qos_nice;
 void qos_nice_init();
-void qos_nice_reset_self();
+void qos_nice_reset_self(uint32_t initial_qos = 0);
 void qos_nice_apply(uint32_t qos);
 void qos_nice_background(bool background);
 void qos_nice_set_self(qos_nice::SetSelfAction act);

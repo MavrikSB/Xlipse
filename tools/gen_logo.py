@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# /// script
-# requires-python = ">=3.11"
-# ///
 import math
 import os
 import re

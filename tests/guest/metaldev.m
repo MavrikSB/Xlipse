@@ -4,6 +4,10 @@
 #import <Metal/Metal.h>
 #include <stdio.h>
 
+@protocol IOGPUDeviceRole <MTLDevice>
+- (BOOL)supportsBackgroundAppRole;
+@end
+
 int main(void) {
   @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
@@ -22,6 +26,11 @@ int main(void) {
     printf("metaldev: families apple7 %d, apple8 %d, common3 %d, metal3 %d\n",
            [device supportsFamily:MTLGPUFamilyApple7], [device supportsFamily:MTLGPUFamilyApple8],
            [device supportsFamily:MTLGPUFamilyCommon3], [device supportsFamily:MTLGPUFamilyMetal3]);
+    if (![device respondsToSelector:@selector(supportsBackgroundAppRole)] ||
+        ![(id<IOGPUDeviceRole>)device supportsBackgroundAppRole]) {
+      printf("metaldev: background app role unavailable\n");
+      return 2;
+    }
   }
   printf("metaldev: done\n");
   return 0;

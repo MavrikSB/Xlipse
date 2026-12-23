@@ -223,7 +223,8 @@ final class Setup {
         }
         if (v == null || v.isEmpty()) v = property("persist.sys.fflag.override." + flag);
         if (!flagOn(v)) return Phantom.OFF;
-        return prefs(c).getBoolean(PHANTOM_ADB, false) ? Phantom.ADB : Phantom.ON;
+        return PhantomGuide.computerOnly(Build.VERSION.SDK_INT) && prefs(c).getBoolean(PHANTOM_ADB, false)
+                ? Phantom.ADB : Phantom.ON;
     }
 
     private static boolean flagOn(String v) {

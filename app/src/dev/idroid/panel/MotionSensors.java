@@ -17,30 +17,11 @@ import android.view.Display;
 import android.view.Surface;
 import android.view.WindowManager;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 final class MotionSensors implements SensorEventListener {
     static final int ACCELEROMETER = 1, GYRO = 2, MAGNETOMETER = 3, DEVICE_MOTION = 4,
             ORIENTATION = PanelOutbox.ORIENTATION, AMBIENT_LIGHT = PanelOutbox.AMBIENT_LIGHT,
             COMPASS_MOTION = PanelOutbox.COMPASS_MOTION;
-
     private static final int FASTEST_US = 5000;
-
-
     private static final long RATE_STEPDOWN_DEBOUNCE_MS = 300L;
     private static final float G = SensorManager.GRAVITY_EARTH;
 
@@ -59,7 +40,6 @@ final class MotionSensors implements SensorEventListener {
     private boolean closed;
     private final DisplayManager.DisplayListener displayListener;
     private final Runnable applyCompassRate = () -> applyCompassMotionRate(micros[COMPASS_MOTION]);
-
     private int cachedPortraitRotation = Surface.ROTATION_0;
 
     MotionSensors(Context context, PanelLink link) {
@@ -108,7 +88,6 @@ final class MotionSensors implements SensorEventListener {
         }
     }
 
-    
     void rate(int sensor, int us) {
         post(() -> rateOnHandler(sensor, us));
     }
@@ -122,13 +101,34 @@ final class MotionSensors implements SensorEventListener {
         if (us != 0) cachedPortraitRotation = readPortraitSensorRotation();
         if (sensor == DEVICE_MOTION) {
             if (rotation == null) return;
-            if (motion != null) {
-                manager.unregisterListener(motion);
-                motion.stop();
+            if (us == 0) {
+                if (motion != null) {
+                    manager.unregisterListener(motion);
+                    motion.stop();
+                    motion = null;
+                }
+                micros[sensor] = 0;
+            } else {
+                DeviceMotion prev = motion;
+                DeviceMotion next = new DeviceMotion(Math.max(us, FASTEST_US), prev);
+                if (next.start()) {
+                    motion = next;
+                    micros[sensor] = us;
+                    if (prev != null) {
+                        manager.unregisterListener(prev);
+                        prev.stop();
+                    }
+                } else {
+                    manager.unregisterListener(next);
+                    next.stop();
+                    if (prev != null) {
+                        manager.unregisterListener(prev);
+                        prev.stop();
+                        motion = null;
+                    }
+                    micros[sensor] = 0;
+                }
             }
-            micros[sensor] = us;
-            motion = us == 0 ? null : new DeviceMotion(Math.max(us, FASTEST_US));
-            if (motion != null) motion.start();
         } else if (sensor == COMPASS_MOTION) {
             if (compassRotation == null || compassMag == null) return;
             micros[sensor] = us;
@@ -146,17 +146,12 @@ final class MotionSensors implements SensorEventListener {
             handler.removeCallbacks(pulseFollowup);
             reportOrientation = false;
             if (us != 0) {
-
                 if (gravity != null)
                     manager.registerListener(orientation, gravity, Math.max(us, MotionAxes.IDLE_US), handler);
                 if (pendingResync && displayOrientation != 1) {
-
-
                     pendingResync = false;
                     pulseOrientation();
                 } else {
-
-
                     int cur = effectiveOrientation();
                     held = cur;
                     link.sensor(System.nanoTime(), ORIENTATION, held, 0, 0);
@@ -199,12 +194,10 @@ final class MotionSensors implements SensorEventListener {
         compassRotationAccuracy = SensorManager.SENSOR_STATUS_NO_CONTACT;
     }
 
-    
     void refreshDisplayRotation() {
         post(() -> cachedPortraitRotation = readPortraitSensorRotation());
     }
 
-    
     void off() {
         post(this::offOnHandler);
     }
@@ -246,7 +239,6 @@ final class MotionSensors implements SensorEventListener {
             try {
                 d = context.getDisplay();
             } catch (UnsupportedOperationException ignored) {
-
             }
         }
         if (d == null) {
@@ -255,12 +247,6 @@ final class MotionSensors implements SensorEventListener {
         }
         return d;
     }
-
-    
-
-
-
-
 
     private int readPortraitSensorRotation() {
         return portraitSensorRotation(currentDisplay(context));
@@ -278,8 +264,6 @@ final class MotionSensors implements SensorEventListener {
                 e.sensor == sensors[GYRO] ? GYRO : MAGNETOMETER;
         if (gates[kind] == null || !gates[kind].accept(e.timestamp, micros[kind])) return;
         float[] v = e.values;
-
-
         long nanos = e.timestamp - (SystemClock.elapsedRealtimeNanos() - System.nanoTime());
         int rot = cachedPortraitRotation;
         float sx = MotionAxes.remapX(rot, v[0], v[1]);
@@ -295,9 +279,10 @@ final class MotionSensors implements SensorEventListener {
     private final Sensor rotation, rate, userAcceleration;
     private DeviceMotion motion;
 
-
     private final class DeviceMotion implements SensorEventListener {
         private final int us, rateLatency, accelerationLatency;
+        private final boolean coldStart;
+        private final long seedAttitudeNs;
         private final float[] lastRate = new float[3], lastAcceleration = new float[3];
         private final float[] quaternion = new float[4], motionSample = new float[10];
         private long rateTime, accelerationTime = -1;
@@ -316,10 +301,21 @@ final class MotionSensors implements SensorEventListener {
             @Override public void cancelCoalesce() { handler.removeCallbacks(coalesceTimeout); }
         };
 
-        DeviceMotion(int us) {
+        DeviceMotion(int us, DeviceMotion prev) {
             this.us = us;
             rateLatency = latency(rate);
             accelerationLatency = latency(userAcceleration);
+            if (prev != null) {
+                System.arraycopy(prev.lastRate, 0, lastRate, 0, 3);
+                rateTime = prev.rateTime;
+                System.arraycopy(prev.lastAcceleration, 0, lastAcceleration, 0, 3);
+                accelerationTime = prev.accelerationTime;
+                seedAttitudeNs = prev.pacer != null ? prev.pacer.lastAttitudeNs() : -1L;
+                coldStart = prev.pacer == null || prev.pacer.isDroppingInitialIdentity();
+            } else {
+                seedAttitudeNs = -1L;
+                coldStart = true;
+            }
         }
 
         private int latency(Sensor sensor) {
@@ -327,9 +323,9 @@ final class MotionSensors implements SensorEventListener {
                     MotionAxes.batchLatencyUs(us, sensor.getMaxDelay(), sensor.getFifoMaxEventCount());
         }
 
-        void start() {
+        boolean start() {
             Sensor accel = sensors[ACCELEROMETER];
-            if (!manager.registerListener(this, rotation, us, handler)) return;
+            if (!manager.registerListener(this, rotation, us, handler)) return false;
             if (rate != null) manager.registerListener(this, rate, us, rateLatency, handler);
             MotionAxes.RawAcceleration raw = null;
             if (userAcceleration != null && accel != null && userAcceleration.getFifoMaxEventCount() == 0
@@ -337,10 +333,12 @@ final class MotionSensors implements SensorEventListener {
                     && manager.registerListener(this, accel, us, handler)) {
                 raw = new MotionAxes.RawAcceleration();
             }
-            pacer = new MotionAxes.MotionPacer(us, raw, pacerCallback);
+            pacer = new MotionAxes.MotionPacer(us, raw, pacerCallback, coldStart);
+            if (seedAttitudeNs >= 0) pacer.seedLastAttitudeNs(seedAttitudeNs);
             if (raw == null && userAcceleration != null) {
                 manager.registerListener(this, userAcceleration, us, accelerationLatency, handler);
             }
+            return true;
         }
 
         void stop() {
@@ -355,16 +353,12 @@ final class MotionSensors implements SensorEventListener {
 
         @Override
         public void onSensorChanged(SensorEvent e) {
-
-
-
             if (e.sensor == rate) {
                 System.arraycopy(e.values, 0, lastRate, 0, 3);
                 rateTime = e.timestamp;
                 return;
             }
             if (e.sensor == userAcceleration) {
-
                 for (int i = 0; i < 3; ++i) lastAcceleration[i] = -e.values[i] / G;
                 accelerationTime = e.timestamp;
                 return;
@@ -404,9 +398,6 @@ final class MotionSensors implements SensorEventListener {
         public void onAccuracyChanged(Sensor sensor, int accuracy) {
         }
     }
-
-
-
 
     private final Sensor compassRotation, compassCalMag, compassMag;
     private final float[] compassRate = new float[3], compassAccel = new float[3];
@@ -519,10 +510,6 @@ final class MotionSensors implements SensorEventListener {
         });
     }
 
-
-
-
-
     private final Sensor gravity;
     private int displayOrientation = 1;
     private int flatOrientation;
@@ -533,9 +520,6 @@ final class MotionSensors implements SensorEventListener {
 
     private void completeOrientationPulse() {
         if (micros[ORIENTATION] == 0) return;
-
-
-
         int target = displayOrientation;
         held = target;
         link.sensor(System.nanoTime(), ORIENTATION, target, 0, 0);
@@ -545,12 +529,10 @@ final class MotionSensors implements SensorEventListener {
         return flatOrientation != 0 ? flatOrientation : displayOrientation;
     }
 
-    
     void seedHostOrientation() {
         post(() -> link.sensor(0, ORIENTATION, effectiveOrientation(), 0, 1));
     }
 
-    
     void setDisplayQuarterTurns(int q) {
         post(() -> setDisplayQuarterTurnsOnHandler(q));
     }
@@ -563,8 +545,6 @@ final class MotionSensors implements SensorEventListener {
             case 3:  orient = 4; break;
             default: orient = 1; break;
         }
-
-
         if (orient == displayOrientation) return;
         displayOrientation = orient;
         if (micros[ORIENTATION] != 0 && held != orient) {
@@ -574,12 +554,6 @@ final class MotionSensors implements SensorEventListener {
             link.sensor(0, ORIENTATION, orient, 0, 1);
         }
     }
-
-    
-
-
-
-
 
     void resyncOrientation() {
         resyncOrientation(null);
@@ -603,8 +577,6 @@ final class MotionSensors implements SensorEventListener {
     }
 
     private void pulseOrientation() {
-
-
         handler.removeCallbacks(pulseFollowup);
         link.sensor(0, ORIENTATION, displayOrientation, 0, 1);
         held = 1;
@@ -615,8 +587,6 @@ final class MotionSensors implements SensorEventListener {
     private final SensorEventListener orientation = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent e) {
-
-
             if (micros[ORIENTATION] == 0) return;
             int nextFlat = MotionAxes.flatFromGravity(e.values, G, flatOrientation);
             boolean unchanged = nextFlat == flatOrientation;
@@ -624,7 +594,6 @@ final class MotionSensors implements SensorEventListener {
             if (unchanged && !forced) return;
             reportOrientation = false;
             flatOrientation = nextFlat;
-
             int cur = unchanged && held == displayOrientation ? held : effectiveOrientation();
             if (micros[ORIENTATION] != 0 && (cur != held || forced)) {
                 held = cur;

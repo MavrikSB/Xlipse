@@ -13,7 +13,7 @@
     <string name="net_consent">Gastnetzwerk noch nicht getestet. Einen Test in %1$s ausführen? Er prüft die Schnittstelle, löst example.com auf und sendet eine HTTPS-HEAD-Anfrage an https://example.com/ ohne Cookies, Anmeldedaten oder Dateien. Die Website kann deine öffentliche IP-Adresse sehen.</string>
     <string name="net_run">Test ausführen</string>
     <string name="net_not_running">Gast nicht getestet. Starte das gewählte System und versuche es erneut.</string>
-    <string name="net_unavailable">Kein Gast-Ergebnis. Prüfe, ob der Gast die aktuelle Version des iDroid-Helfers ausführt.</string>
+    <string name="net_unavailable">Kein Gast-Ergebnis. Prüfe, ob der Gast die aktuelle Version des Xlipse-Helfers ausführt.</string>
     <string name="net_in_progress">%s wird geprüft…</string>
     <string name="net_busy">In %s läuft noch ein vorheriger Test. Versuche es später erneut.</string>
     <string name="net_previous">Vorheriger Test\n\n%s</string>

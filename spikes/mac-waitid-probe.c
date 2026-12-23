@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// xcrun -sdk macosx clang -arch arm64 spikes/mac-waitid-probe.c -o waitid-probe
-// Run as a standalone Mac guest in its own process group.
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>

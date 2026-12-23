@@ -2,25 +2,13 @@
 
 package dev.idroid.panel;
 
-
-
-
-
-
-
-
-
-
-
 final class MotionAxes {
     static final int ROTATION_0 = 0, ROTATION_90 = 1, ROTATION_180 = 2, ROTATION_270 = 3;
     private static final float INV_SQRT2 = 0.70710678f;
 
     static final int IDLE_US = 200_000;
     private static final long FRESH_NS = 250_000_000L;
-
     private static final long FRESH_LIMIT_NS = FRESH_NS - 20_000_000L;
-
     static final long COALESCE_NS = 20_000_000L;
 
     private MotionAxes() { }
@@ -29,7 +17,6 @@ final class MotionAxes {
         return physicalWidth > physicalHeight ? ROTATION_270 : ROTATION_0;
     }
 
-    
     static float remapX(int rotation, float x, float y) {
         switch (rotation) {
             case ROTATION_90:  return -y;
@@ -39,7 +26,6 @@ final class MotionAxes {
         }
     }
 
-    
     static float remapY(int rotation, float x, float y) {
         switch (rotation) {
             case ROTATION_90:  return x;
@@ -49,10 +35,9 @@ final class MotionAxes {
         }
     }
 
-    
-
-
-
+    static boolean isExactIdentityQuaternion(float[] q) {
+        return q[1] == 0f && q[2] == 0f && q[3] == 0f && (q[0] == 1f || q[0] == -1f);
+    }
 
     static void remapQuaternion(int rotation, float[] q, float[] out) {
         float w = q[0], x = q[1], y = q[2], z = q[3];
@@ -84,7 +69,6 @@ final class MotionAxes {
         }
     }
 
-
     static int flatFromGravity(float[] v, float g, int held) {
         float xy2 = v[0] * v[0] + v[1] * v[1], z2 = v[2] * v[2];
         float total = xy2 + z2;
@@ -94,11 +78,6 @@ final class MotionAxes {
         return held;
     }
 
-    
-
-
-
-
     static void enuToNwuQuaternion(float[] enu, float[] nwu) {
         float x = enu[0], y = enu[1], z = enu[2], w = enu[3];
         nwu[0] = (x + y) * INV_SQRT2;
@@ -107,19 +86,11 @@ final class MotionAxes {
         nwu[3] = (w + z) * INV_SQRT2;
     }
 
-    
-
-
-
-
-
     static float headingFromEnuQuaternion(float[] enu) {
         float x = enu[0], y = enu[1], z = enu[2], w = enu[3];
-
         float ry0 = 2f * (x * y - w * z);
         float ry1 = 1f - 2f * (x * x + z * z);
         float ry2 = 2f * (y * z + w * x);
-
         float rz0 = 2f * (x * z + w * y);
         float rz1 = 2f * (y * z - w * x);
 
@@ -142,14 +113,12 @@ final class MotionAxes {
         return us >= IDLE_US && us * 1000L < FRESH_NS;
     }
 
-
     static boolean useRaw(int us, int linearMaxUs, int accelMaxUs) {
         return keepFresh(us) && linearMaxUs > 0
                 && linearMaxUs <= us / 2 && accelMaxUs >= us;
     }
 
     static int batchLatencyUs(int us, int maxDelayUs, int fifo) {
-
         return us >= IDLE_US && fifo > 1 && maxDelayUs > 0 && maxDelayUs <= 100_000 ? 100_000 : 0;
     }
 
@@ -163,7 +132,6 @@ final class MotionAxes {
             previous = ns;
             long period = us * 1000L;
             if (sent >= 0 && step >= 0) {
-
                 boolean fresh = period >= FRESH_NS;
                 if (!fresh) {
                     long capped = Math.min(step, period);
@@ -192,7 +160,6 @@ final class MotionAxes {
     static final class RawAcceleration {
         private static final int RAW_SLOTS = 16;
         private final float[] previous = new float[4], result = new float[3];
-
         private final float[][] raws = new float[RAW_SLOTS][3];
         private final long[] rawTimes = new long[RAW_SLOTS];
         private long previousTime = -1, lastConsumedTime = -1;
@@ -264,11 +231,6 @@ final class MotionAxes {
         }
     }
 
-    
-
-
-
-
     static final class MotionPacer {
         interface Callback {
             void emit(long ns, float[] quaternion, float[] rawAcceleration);
@@ -285,13 +247,30 @@ final class MotionAxes {
         private final RateGate gate = new RateGate();
         private final float[] suppressedQ = new float[4], deferredQ = new float[4];
         private long lastAttitudeNs = -1, lastSentNs = -1, suppressedNs, deferredNs;
-        private boolean hasSuppressed, flushArmed, hasDeferred, coalesceArmed;
+        private boolean hasSuppressed, flushArmed, hasDeferred, coalesceArmed, dropInitialIdentity;
 
         MotionPacer(int us, RawAcceleration raw, Callback callback) {
+            this(us, raw, callback, false);
+        }
+
+        MotionPacer(int us, RawAcceleration raw, Callback callback, boolean dropInitialIdentity) {
             this.us = us;
             this.keepFresh = keepFresh(us);
             this.raw = raw;
             this.callback = callback;
+            this.dropInitialIdentity = dropInitialIdentity;
+        }
+
+        long lastAttitudeNs() {
+            return lastAttitudeNs;
+        }
+
+        boolean isDroppingInitialIdentity() {
+            return dropInitialIdentity;
+        }
+
+        void seedLastAttitudeNs(long ns) {
+            if (ns >= 0 && ns > lastAttitudeNs) lastAttitudeNs = ns;
         }
 
         boolean usesRaw() {
@@ -301,6 +280,10 @@ final class MotionAxes {
         void onAttitude(long ns, long nowNs, float[] quaternion, float g) {
             if (us == 0 || ns < 0 || (lastAttitudeNs >= 0 && ns <= lastAttitudeNs)) return;
             lastAttitudeNs = ns;
+            if (dropInitialIdentity) {
+                dropInitialIdentity = false;
+                if (isExactIdentityQuaternion(quaternion)) return;
+            }
             if (!gate.accept(ns, us)) {
                 if (!keepFresh || gate.sentTime() < 0 || ns + FRESH_NS <= nowNs) return;
                 suppressedNs = ns;
@@ -397,8 +380,6 @@ final class MotionAxes {
         }
     }
 
-
-
     static boolean userAcceleration(float[] before, float[] after, float fraction,
                                     float[] raw, float g, float[] out) {
         float dot = 0;
@@ -406,7 +387,6 @@ final class MotionAxes {
         float a = 1 - fraction, b = dot < 0 ? -fraction : fraction;
         float w = a * before[0] + b * after[0], x = a * before[1] + b * after[1];
         float y = a * before[2] + b * after[2], z = a * before[3] + b * after[3];
-
         float scale = 2 / (w * w + x * x + y * y + z * z);
         if (!Float.isFinite(scale)) return false;
         out[0] = scale * (x * z - w * y) - raw[0] / g;
@@ -415,20 +395,10 @@ final class MotionAxes {
         return true;
     }
 
-    
-
-
-
     static float filterSpeed(boolean hasSpeed, float speedMetersPerSec) {
         if (!hasSpeed || !(speedMetersPerSec >= 0f) || !Float.isFinite(speedMetersPerSec)) return -1f;
         return speedMetersPerSec;
     }
-
-    
-
-
-
-
 
     static float filterCourse(boolean hasBearing, float bearingDeg, boolean hasSpeed, float speedMetersPerSec) {
         if (!hasBearing || !hasSpeed || !(speedMetersPerSec >= 1.0f) || !Float.isFinite(bearingDeg)) {
@@ -437,12 +407,6 @@ final class MotionAxes {
         float c = bearingDeg % 360f;
         return c < 0f ? c + 360f : (c >= 360f ? 0f : c);
     }
-
-    
-
-
-
-
 
     static int compassCalibration(int magAccuracy, boolean fromCalibratedMag,
                                   int rotationAccuracy, float headingAccuracyRad,
@@ -461,13 +425,6 @@ final class MotionAxes {
         outAccDeg[0] = calLevel == 5 ? 10f : (calLevel == 4 ? 15f : 25f);
         return calLevel;
     }
-
-    
-
-
-
-
-
 
     static int compassCalibration(int magAccuracy, boolean fromCalibratedMag,
                                   int rotationAccuracy, float headingAccuracyRad,

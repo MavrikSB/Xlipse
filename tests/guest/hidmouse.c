@@ -1,6 +1,4 @@
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IODataQueueClient.h>

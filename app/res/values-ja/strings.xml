@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <!-- The panel, while iOS is not on it yet. -->
     <string name="status_first_boot">iOS を初回起動しています</string>
     <string name="status_first_boot_detail">約 1 分かかります。次回以降はより速く起動します。</string>
     <string name="status_failed">iOS を起動できませんでした</string>
     <string name="status_failed_detail">ログは files/ikernel.log にあります</string>
 
-    <!-- The first-run guide (SetupActivity). -->
     <string name="setup_step">ステップ %1$d / %2$d</string>
     <string name="next">次へ</string>
     <string name="back">戻る</string>
@@ -146,7 +143,6 @@
 
     <string name="notification_channel">ファームウェアのダウンロード</string>
     <string name="notification_title">iOS ファームウェアをダウンロード中</string>
-    <!-- Installing an IPA file shared to Xlipse or opened with it (InstallActivity, Installer). -->
     <string name="ipa_pick">IPA をインストール</string>
     <string name="ipa_pick_detail">%1$s にインストールするローカルの .ipa または .tipa ファイルを選択</string>
     <string name="folder_title">Android の共有フォルダ</string>
@@ -193,7 +189,6 @@
     <string name="local_cancel">準備をキャンセル</string>
     <string name="local_hint">ローカルストレージからオリジナルの iPhone 14 IPSW を選択してください。Apple への小さなキー取得リクエストが必要になる場合があります。</string>
 
-    <!-- The settings (SettingsActivity), from a long press on the app's icon. -->
     <string name="settings_title">設定</string>
 <string name="settings_search_hint">設定を検索</string>
 <string name="settings_search_empty">一致する設定がありません</string>
@@ -333,7 +328,6 @@
     <string name="licenses_robot">Android ロボット（Google）</string>
     <string name="licenses_missing">このビルドには %1$s が含まれていません。</string>
 
-    <!-- New versions (UpdateCheck). -->
     <string name="update_title">Xlipse %1$s が利用可能です（現在 %2$s）</string>
     <string name="update_title_beta">ベータ版 %1$s が利用可能です（現在 %2$s）</string>
     <string name="update_no_notes">このリリースにはリリースノートがありません。</string>

@@ -1,7 +1,4 @@
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <poll.h>
 #include <pthread.h>
 #include <sys/mman.h>

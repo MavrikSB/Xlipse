@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
-
 final class PhoneDisplay {
     static final String PREFS = "phone-display", WIDTH = "points", SCALE = "scale";
-    static final String PIXEL_PERFECT = "pixel-perfect";
-    static final int AUTO = -1;
-
-
-
+    static final String PIXEL_PERFECT = "pixel-perfect", IMMERSIVE = "immersive";
+    static final float TALL_MAX = 5f / 2;
+    static final int AUTO = -1, IPHONE_14 = -2;
     static final int[] WIDTHS = {320, 346, 360, 390, 406, 460, 520};
-    private final int shortSide, longSide;
+    private final int shortSide, longSide, usableHeight;
+    private final boolean fillTall;
     final int requestedWidth, points, quality, scale, width, height;
 
     PhoneDisplay(int requested, int quality) {
@@ -22,13 +20,28 @@ final class PhoneDisplay {
     }
 
     PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide) {
+        this(requested, quality, saving, shortSide, longSide, 0);
+    }
+
+    PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide, int navigation) {
+        this(requested, quality, saving, shortSide, longSide, navigation, false);
+    }
+
+    PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide,
+                 int navigation, boolean fillTall) {
         this.shortSide = shortSide;
         this.longSide = longSide;
+        this.fillTall = fillTall;
+        usableHeight = navigationRoom(shortSide, longSide, navigation, fillTall)
+                ? longSide - navigation : longSide;
         this.quality = quality == AUTO || quality == 2 ? quality : 3;
         scale = this.quality == AUTO ? (saving ? 2 : 3) : this.quality;
-        if (requested == AUTO) {
+        if (requested == IPHONE_14) {
+            requestedWidth = IPHONE_14;
+            points = 390;
+        } else if (requested == AUTO) {
             requestedWidth = AUTO;
-            points = autoPoints(shortSide, longSide, scale);
+            points = autoPoints(shortSide, longSide, scale, fillTall);
         } else {
             int valid = 390;
             for (int w : WIDTHS) if (w == requested) valid = w;
@@ -36,27 +49,20 @@ final class PhoneDisplay {
             points = valid;
         }
         width = points * scale;
-
-
-
-        float ratio = shortSide > 0 ? (float) longSide / shortSide : 0;
-        if (ratio < 844f / 390 || ratio > 21f / 9) ratio = 844f / 390;
-        height = 2 * Math.round(points * ratio / 2) * scale;
+        float ratio = shortSide > 0 ? (float) usableHeight / shortSide : 0;
+        if (fillTall && ratio > 21f / 9) ratio = Math.min(ratio, TALL_MAX);
+        else if (ratio < 844f / 390 || ratio > 21f / 9) ratio = 844f / 390;
+        height = (requested == IPHONE_14 ? 844 : 2 * Math.round(points * ratio / 2)) * scale;
     }
 
-    
     enum AutoFit { NATIVE, FITS, MIN_WIDTH, FALLBACK }
 
-    
-
-
-
-
-
-
-
     static int autoPoints(int shortSide, int longSide, int scale) {
-        if (!phoneAspect(shortSide, longSide) || scale <= 0) return 390;
+        return autoPoints(shortSide, longSide, scale, false);
+    }
+
+    static int autoPoints(int shortSide, int longSide, int scale, boolean fillTall) {
+        if (!phoneAspect(shortSide, longSide, fillTall) || scale <= 0) return 390;
         int best = WIDTHS[0];
         for (int w : WIDTHS) {
             if (w <= 390 && w * scale <= shortSide) best = w;
@@ -64,20 +70,30 @@ final class PhoneDisplay {
         return best;
     }
 
-    private static boolean phoneAspect(int shortSide, int longSide) {
+    private static boolean phoneAspect(int shortSide, int longSide, boolean fillTall) {
         if (shortSide <= 0 || longSide <= 0) return false;
         float ratio = (float) longSide / shortSide;
-        return ratio >= 844f / 390 && ratio <= 21f / 9;
+        return ratio >= 844f / 390 && ratio <= (fillTall ? TALL_MAX : 21f / 9);
+    }
+
+    private static boolean navigationRoom(int shortSide, int longSide, int navigation, boolean fillTall) {
+        if (shortSide <= 0 || navigation <= 0 || navigation >= longSide) return false;
+        float ratio = (float) longSide / shortSide;
+        if (ratio < 844f / 390) return false;
+        return fillTall || ratio <= 21f / 9;
     }
 
     String spec() { return mode() + "@" + scale; }
 
-    
+    static boolean navigationSeam(int width, int height, float fittedWidth) {
+        return width > 0 && height > width && height < width * (844f / 390)
+                && fittedWidth < width && (width - fittedWidth) * 0.5f <= width / 390f;
+    }
+
     static float surfaceScale(int view, int surface) {
         return view > 0 && surface > 0 && view != surface ? (float) surface / view : 1f;
     }
 
-    
     static float snapToHostRim(float y, int hostHeight, float top, float bottom, float band) {
         if (y >= hostHeight - band) return bottom;
         if (y <= band) return top;
@@ -91,8 +107,6 @@ final class PhoneDisplay {
 
     private static Args scan(java.util.List<String> args) {
         Args found = new Args();
-
-
         for (int i = 0; i < args.size(); ) {
             String option = args.get(i++);
             if (option == null || !option.startsWith("-")) break;
@@ -116,7 +130,6 @@ final class PhoneDisplay {
         return found;
     }
 
-    
     static boolean overrides(java.util.List<String> args) {
         return scan(args).display;
     }
@@ -129,11 +142,22 @@ final class PhoneDisplay {
             if (candidate.spec().equals(found.spec)) return candidate;
             candidate = new PhoneDisplay(w, s, false, shortSide, longSide);
             if (candidate.spec().equals(found.spec)) return candidate;
+            if (fillTall) {
+                candidate = new PhoneDisplay(w, s, false, shortSide, longSide, 0, true);
+                if (candidate.spec().equals(found.spec)) return candidate;
+            }
+            if (usableHeight != longSide) {
+                candidate = new PhoneDisplay(w, s, false, shortSide, longSide, longSide - usableHeight);
+                if (candidate.spec().equals(found.spec)) return candidate;
+                if (fillTall) {
+                    candidate = new PhoneDisplay(w, s, false, shortSide, longSide,
+                            longSide - usableHeight, true);
+                    if (candidate.spec().equals(found.spec)) return candidate;
+                }
+            }
         }
         throw new IllegalArgumentException("Invalid --phone-display");
     }
-
-
 
     static boolean refreshScale(java.io.File root, int previous, int scale) {
         if (previous == scale) return true;
@@ -144,23 +168,15 @@ final class PhoneDisplay {
 
     boolean standard() { return width == 1170 && height == 2532; }
 
-    
-    boolean nativeFit() { return shortSide > 0 && width == shortSide && height == longSide; }
-
-    
-
-
-
-
+    boolean nativeFit() { return shortSide > 0 && width == shortSide && height == usableHeight; }
 
     AutoFit autoFit() {
+        if (!phoneAspect(shortSide, longSide, fillTall)) return AutoFit.FALLBACK;
         if (nativeFit()) return AutoFit.NATIVE;
-        if (shortSide > 0 && longSide > 0 && width <= shortSide && height <= longSide) {
+        if (shortSide > 0 && usableHeight > 0 && width <= shortSide && height <= usableHeight) {
             return AutoFit.FITS;
         }
-        if (phoneAspect(shortSide, longSide) && points == WIDTHS[0]) {
-            return AutoFit.MIN_WIDTH;
-        }
+        if (points == WIDTHS[0]) return AutoFit.MIN_WIDTH;
         return AutoFit.FALLBACK;
     }
     String mode() { return width + "x" + height; }

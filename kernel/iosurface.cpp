@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "iosurface.h"
 
 #include <mutex>
@@ -29,6 +28,7 @@
 #include "memobj.h"
 #include "path.h"
 #include "shm.h"
+#include "trap.h"
 #include "vm.h"
 
 namespace idroid { extern char g_exe_path[1024]; }
@@ -109,6 +109,7 @@ struct Local {
   uint32_t busy;
   bool in_ram;
   uint64_t ram_at;
+  uint32_t writers = 0;
 };
 struct OrphanMapping {
   uint64_t addr, len;
@@ -121,6 +122,7 @@ void collect_fork_orphans_locked() {
   for (size_t i = g_local.size(); i > 0; --i) {
     Local& l = g_local[i - 1];
     l.busy = 0;
+    l.writers = 0;
     if (l.refs <= 0) {
       g_fork_orphans.push_back({l.addr, l.len});
       g_local.erase(g_local.begin() + static_cast<long>(i - 1));
@@ -391,10 +393,14 @@ bool write_all_fd(int fd, const uint8_t* data, size_t len) {
 bool write_file_atomic(const char* dst, const uint8_t* data, size_t len) {
   static std::atomic<uint64_t> tmp_seq{0};
   char tmp[path::kMax + 128];
-  const int n = snprintf(tmp, sizeof tmp, "%s.tmp.%d.%llu", dst, static_cast<int>(getpid()),
-                         static_cast<unsigned long long>(tmp_seq.fetch_add(1, std::memory_order_relaxed)));
-  if (n < 0 || static_cast<size_t>(n) >= sizeof tmp) return false;
-  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  int fd = -1;
+  for (int attempt = 0; attempt < 64; ++attempt) {
+    const int n = snprintf(tmp, sizeof tmp, "%s.tmp.%d.%llu", dst, static_cast<int>(getpid()),
+                           static_cast<unsigned long long>(tmp_seq.fetch_add(1, std::memory_order_relaxed)));
+    if (n < 0 || static_cast<size_t>(n) >= sizeof tmp) return false;
+    fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd >= 0 || errno != EEXIST) break;
+  }
   if (fd < 0) return false;
   bool ok = write_all_fd(fd, data, len);
   if (close(fd) != 0) ok = false;
@@ -731,10 +737,15 @@ bool detach(uint32_t id) {
   return false;
 }
 
-uint64_t pin_local(uint32_t id) {
+enum class Access { Attachment, Read, LockWrite, UnlockWrite };
+
+uint64_t pin_local(uint32_t id, Access access) {
   std::lock_guard<std::mutex> hold(g_local_lock);
   for (auto& l : g_local) {
     if (l.id != id) continue;
+    if (access != Access::Attachment && l.refs <= 0) return 0;
+    if (access == Access::LockWrite && l.writers != UINT32_MAX) ++l.writers;
+    if (access == Access::UnlockWrite && l.writers) --l.writers;
     ++l.busy;
     return l.addr;
   }
@@ -754,6 +765,14 @@ void unpin_local(uint32_t id) {
   }
 }
 
+void undo_lock_write(uint32_t id) {
+  std::lock_guard<std::mutex> hold(g_local_lock);
+  for (auto& l : g_local) {
+    if (l.id != id) continue;
+    if (l.writers) --l.writers;
+    return;
+  }
+}
 
 bool clear_ram(int fd, const Surface& s) {
   int rc;
@@ -997,7 +1016,7 @@ struct SurfacePin {
   uint64_t state_addr;
   void* temp_state;
 
-  explicit SurfacePin(uint32_t id_)
+  explicit SurfacePin(uint32_t id_, Access access = Access::Attachment)
       : id(id_), pinned(false), local_pinned(false), state_addr(0), temp_state(nullptr) {
     bool in_ram = false;
     uint64_t ram_at = 0;
@@ -1012,10 +1031,10 @@ struct SurfacePin {
       }
     }
     if (!pinned) return;
-    state_addr = pin_local(id);
+    state_addr = pin_local(id, access);
     if (state_addr) {
       local_pinned = true;
-    } else {
+    } else if (access == Access::Attachment) {
       temp_state = map_state_page(id, in_ram, ram_at);
       state_addr = reinterpret_cast<uint64_t>(temp_state);
     }
@@ -1450,12 +1469,16 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
     case 35: {
       if (in.empty()) return kIOReturnBadArgument;
       const uint32_t id = static_cast<uint32_t>(in[0]);
+      bool on_gpu;
       {
         shm::Hold h(g->lock);
         Surface* s = find(id);
         if (!s) return kIOReturnNotFound;
+        on_gpu = s->on_gpu;
         s->refs++;
       }
+      Local l;
+      if (on_gpu && local(id, &l) && l.writers) gpu::surface_publish(id);
       const uint32_t port = ipc::kobject_port(mig::Kobj::kIoSurface, id);
       if (!port) {
         drop_global(id);
@@ -1606,14 +1629,21 @@ uint64_t trap(uint32_t index, const uint64_t* p) {
       return 0;
     }
     case 2: case 3: {
-      Local l;
-      if (!local(id, &l)) return static_cast<uint32_t>(kIOReturnNotFound);
+      if (p[2] && !vm::range_in_guest(p[2], 4)) return static_cast<uint32_t>(kIOReturnBadArgument);
       bool read_only = p[1] & 1;
-
-
-      if (index == 2 && word(l, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, read_only);
-      uint32_t seed = (index == 3 && !read_only) ? word(l, kStSeed)->fetch_add(1) + 1 : word(l, kStSeed)->load();
-      if (p[2]) memcpy(reinterpret_cast<void*>(p[2]), &seed, 4);
+      const Access access = read_only ? Access::Read : (index == 2 ? Access::LockWrite : Access::UnlockWrite);
+      uint32_t seed = 0;
+      {
+        SurfacePin pin(id, access);
+        const uint64_t addr = pin.state_addr;
+        if (!addr) return static_cast<uint32_t>(kIOReturnNotFound);
+        if (index == 2 && word(addr, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, read_only);
+        seed = (index == 3 && !read_only) ? word(addr, kStSeed)->fetch_add(1) + 1 : word(addr, kStSeed)->load();
+      }
+      if (p[2] && !trap::copy_out(p[2], &seed, 4)) {
+        if (index == 2 && !read_only) undo_lock_write(id);
+        return static_cast<uint32_t>(kIOReturnBadArgument);
+      }
       return 0;
     }
     case 4: {

@@ -1,6 +1,4 @@
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
 #include <cstdint>
@@ -44,10 +42,6 @@ class FrameTrace {
   uint64_t swap_ns_, wait_name_, wait_value_, release_name_, release_value_;
   uint64_t stamps_[Count]{};
 };
-
-
-
-
 
 class PresentStage {
  public:

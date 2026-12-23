@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Tests of scripts/build-site.py: a page's languages, and the release notes' halves."""
 
 from __future__ import annotations

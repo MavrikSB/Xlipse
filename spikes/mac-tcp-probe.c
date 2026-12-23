@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// xcrun -sdk macosx clang -arch arm64 spikes/mac-tcp-probe.c -o tcp-probe
-// The child's lsof must see both of the parent's established endpoints.
-// Compare its two loopback rows to the parent PID and ports printed below.
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <sys/socket.h>

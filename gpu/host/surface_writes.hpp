@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include <algorithm>
@@ -11,14 +11,9 @@
 
 namespace idroid {
 
-
-
 class SurfaceWrites {
  public:
   using List = std::vector<std::pair<uint64_t, uint64_t>>;
-
-
-
 
   class Targets {
     using Write = List::value_type;
@@ -36,7 +31,6 @@ class SurfaceWrites {
       auto& through = first_->first == write.first ? first_->second : rest_[write.first];
       through = std::max(through, write.second);
     }
-
 
     template <class Runs>
     std::optional<Write> pending(Runs runs) const {
@@ -78,8 +72,6 @@ class SurfaceWrites {
     list.clear();
   }
 
-
-
   void downloaded(List& list, const List& snapshot) {
     if (snapshot.empty() || list.empty()) return;
     if (list == snapshot) return forget(list);
@@ -93,8 +85,6 @@ class SurfaceWrites {
   }
 
  private:
-
-
   struct Entry { uint64_t queue; List* list; };
   std::array<std::vector<Entry>, 64> buckets_;
 

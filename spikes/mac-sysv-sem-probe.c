@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// xcrun -sdk macosx clang -arch arm64 spikes/mac-sysv-sem-probe.c -o sysv-sem-probe
-// Run in a standalone Mac guest. Use a private scratch arena for each run.
 #include <errno.h>
 #include <stdio.h>
 #include <signal.h>
@@ -30,7 +28,6 @@ int main(void) {
   CHECK(semctl(s, 0, GETPID) == getpid());
   CHECK(semctl(s, 0, GETVAL) == 2);
 
-  // The second operation would block. The first must not change the set.
   struct sembuf batch[] = {{0, -1, 0}, {1, -1, IPC_NOWAIT}};
   CHECK(semop(s, batch, 2) == -1 && errno == EAGAIN);
   CHECK(semctl(s, 0, GETVAL) == 2);
@@ -48,7 +45,6 @@ int main(void) {
   CHECK(waitpid(p, &status, 0) == p && status == 0);
   CHECK(semctl(s, 0, GETVAL) == 2);
   CHECK(semctl(s, 1, GETVAL) == 0);
-  // A killed lock holder cannot run the normal on_exit cleanup.
   p = fork();
   CHECK(p >= 0);
   if (!p) {
@@ -61,7 +57,6 @@ int main(void) {
   for (int i = 0; i < 200 && !(waiting = semctl(s, 1, GETNCNT)); ++i) usleep(5000);
   CHECK(kill(p, SIGKILL) == 0 && waitpid(p, &status, 0) == p);
   CHECK(waiting == 1 && semctl(s, 1, GETNCNT) == 0 && semctl(s, 0, GETVAL) == 2);
-  // Exit with another thread blocked on the value that undo will restore.
   p = fork();
   CHECK(p >= 0);
   if (!p) {

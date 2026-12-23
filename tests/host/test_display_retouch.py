@@ -20,13 +20,13 @@ def block(source, signature):
 
 
 NATIVE = r'''
-
-
-
-
-
-
-
+#include <assert.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 typedef void ASurfaceTransactionStats;
 static pthread_mutex_t g_pace=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_committed=PTHREAD_COND_INITIALIZER;

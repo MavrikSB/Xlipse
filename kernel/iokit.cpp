@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "identity.h"
 #include "iokit.h"
 
@@ -8,6 +7,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/xattr.h>
 #include <ctime>
 #include <fcntl.h>
 #include <unistd.h>
@@ -220,7 +220,8 @@ class BinParser {
     pos_ += 4;
     return true;
   }
-  bool one(Value* v, bool* end) {
+  bool one(Value* v, bool* end, int depth = 0) {
+    if (depth > 64) return false;
     uint32_t key;
     if (!word(&key)) return false;
     uint32_t type = key & 0x7F000000u, len = key & 0x00FFFFFFu;
@@ -236,15 +237,15 @@ class BinParser {
           if (v->t == Value::kDict) {
             Value k;
             bool ke;
-            if (!one(&k, &ke)) return false;
+            if (!one(&k, &ke, depth + 1)) return false;
             Value val;
-            if (!one(&val, &e)) return false;
+            if (!one(&val, &e, depth + 1)) return false;
             std::string ks = k.s;
             if (k.t == Value::kString && !ks.empty() && ks.back() == 0) ks.pop_back();
             v->dict.emplace_back(ks, std::move(val));
           } else {
             Value val;
-            if (!one(&val, &e)) return false;
+            if (!one(&val, &e, depth + 1)) return false;
             v->arr.push_back(std::move(val));
           }
         }
@@ -516,6 +517,7 @@ std::vector<Node> g_nodes;
 int g_dt_root = -1;
 int g_battery = -1;
 std::atomic<bool> g_loaded{false};
+bool g_native_island = false;
 Lock g_load_lock;
 
 constexpr uint32_t kUsagePageGenericDesktop = 0x01, kUsageGamepad = 0x05, kUsageKeyboard = 0x06;
@@ -1213,8 +1215,15 @@ void sync_display_timing() {
   }
 }
 
-
-
+bool formatted_container() {
+  std::string disk = std::string(path::root()) + "/../disks/disk0s1";
+  int fd = open(disk.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) return false;
+  char magic[4];
+  bool formatted = pread(fd, magic, sizeof magic, 32) == sizeof magic && !memcmp(magic, "NXSB", 4);
+  close(fd);
+  return formatted;
+}
 
 void size_disk() {
   char hp[path::kMax];
@@ -1227,7 +1236,9 @@ void size_disk() {
   for (size_t i = 0; i < g_nodes.size(); ++i) {
     auto& n = g_nodes[i];
     if (n.id > top) top = n.id;
-    if (n.cls != "IOMedia" && n.cls != "AppleAPFSVolume") continue;
+    if (n.cls != "IOMedia" && n.cls != "AppleAPFSMedia" && n.cls != "AppleAPFSVolume") continue;
+    if (n.cls == "IOMedia" && conforms(n, "AppleAPFSMedia") && identity::homeview() && !formatted_container())
+      std::erase(n.chain, "AppleAPFSMedia");
     for (auto& kv : n.props.dict)
       if (kv.first == "Size") kv.second.num = size;
     if (whole_disk < 0 && n.cls == "IOMedia") {
@@ -1455,15 +1466,11 @@ void load() {
   Node* product = nullptr;
   for (auto& n : g_nodes)
     if (n.name == "product") product = &n;
-  bool native_island = false;
+  g_native_island = false;
   if (product)
     if (const Value* v = product->props.get("island-notch-location"))
-      native_island = v->s.find_first_not_of('\0') != std::string::npos;
-  if (product && identity::phone() && (g_dynamic_island || native_island)) {
-
-
-
-
+      g_native_island = v->s.find_first_not_of('\0') != std::string::npos;
+  if (product && identity::phone() && (g_dynamic_island || g_native_island)) {
     const unsigned scale = identity::display_scale();
     const int w = static_cast<int>(kPanelWidth / scale), h = static_cast<int>(kPanelHeight / scale);
     auto distance = [w, h](const gen::IslandPhone& m) {
@@ -1479,7 +1486,7 @@ void load() {
       d.s.assign(reinterpret_cast<const char*>(&v), 4);
       return d;
     };
-    if (!native_island) set_prop(product->props, "island-notch-location", u32(1));
+    if (!g_native_island) set_prop(product->props, "island-notch-location", u32(1));
     set_prop(product->props, "artwork-device-subtype", u32(model->subtype));
 
     Value corner = u32(model->corner * scale);
@@ -1733,44 +1740,77 @@ bool motion_sensor_is_fastpath(int node);
 
 struct GpuBusyCache {
   shm::Lock lock;
-  uint64_t last_ns;
-  uint64_t last_util;
+  GpuBusyState state;
 };
 GpuBusyCache* g_gpu_busy;
 
+uint64_t cached_gpu_utilization(const GpuBusyState& state, uint64_t now_ns) {
+  static constexpr uint64_t kStaleSampleExpiryNs = 1'000'000'000ULL;
+  if (!state.has_valid) return 0;
+  if (now_ns >= state.last_valid_ns && now_ns - state.last_valid_ns >= kStaleSampleExpiryNs) {
+    return 0;
+  }
+  return state.last_util;
+}
+
+bool read_kgsl_gpubusy(char* buf, size_t size, void*) {
+  if (!buf || size < 2) return false;
+  int fd = ::open("/sys/class/kgsl/kgsl-3d0/gpubusy", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  ssize_t n = ::read(fd, buf, size - 1);
+  ::close(fd);
+  if (n <= 0) return false;
+  buf[n] = '\0';
+  return true;
+}
+
 uint64_t read_gpu_utilization(bool allow_sample) {
-  static constexpr uint64_t kMinSampleIntervalNs = 200'000'000ULL;
   if (!g_gpu_busy) return 0;
   shm::Hold hold(g_gpu_busy->lock);
-  if (!allow_sample) return g_gpu_busy->last_util;
   timespec ts{};
   clock_gettime(CLOCK_MONOTONIC, &ts);
   const uint64_t now_ns =
       static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000ULL + static_cast<uint64_t>(ts.tv_nsec);
-  if (g_gpu_busy->last_ns != 0 && now_ns >= g_gpu_busy->last_ns &&
-      now_ns - g_gpu_busy->last_ns < kMinSampleIntervalNs) {
-    return g_gpu_busy->last_util;
-  }
-  if (int fd = ::open("/sys/class/kgsl/kgsl-3d0/gpubusy", O_RDONLY | O_CLOEXEC); fd >= 0) {
-    char buf[64] = {};
-    ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
-    ::close(fd);
-    if (n > 0) {
-      unsigned long long busy = 0, total = 0;
-      if (sscanf(buf, "%llu %llu", &busy, &total) == 2 && total > 0) {
-        uint64_t util = static_cast<uint64_t>((busy * 100ULL + total / 2ULL) / total);
-        if (util > 100) util = 100;
-        g_gpu_busy->last_util = util;
-      }
+  return iokit::sample_gpu_utilization(g_gpu_busy->state, now_ns, allow_sample, read_kgsl_gpubusy,
+                                       nullptr);
+}
+
+constexpr char kUserLabel[] = "user.idroid.apfs-guest";
+constexpr uint32_t kUserVolume = 7;
+
+bool persona_label(const char* s) {
+  for (int i = 0; i < 36; ++i) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (s[i] != '-') return false;
+    } else if (!s[i] || !strchr("0123456789ABCDEFabcdef", s[i])) {
+      return false;
     }
   }
-  g_gpu_busy->last_ns = now_ns;
-  return g_gpu_busy->last_util;
+  return true;
+}
+
+std::string user_label() {
+  char label[36];
+  if (lgetxattr(path::root(), kUserLabel, label, sizeof label) != 36 || !persona_label(label)) return {};
+  return std::string(label, sizeof label);
+}
+
+std::string volume_label(const Node& n) {
+  if (n.cls != "AppleAPFSVolume" || n.name != "Guest" || !identity::homeview()) return {};
+  return user_label();
 }
 
 const Value& node_properties(int node, Value& snapshot, const uint32_t* generation = nullptr,
                              bool sample_gpu = true) {
   const Value& props = g_nodes[node].props;
+  if (auto label = volume_label(g_nodes[node]); !label.empty()) {
+    snapshot = props;
+    Value name;
+    name.t = Value::kString;
+    name.s = label;
+    set_prop(snapshot, "FullName", name);
+    return snapshot;
+  }
   uint32_t rate_us = 0;
   const bool has_rate = motion_sensor_rate_override(node, &rate_us);
   const bool is_fastpath = motion_sensor_is_fastpath(node);
@@ -1845,11 +1885,17 @@ std::vector<int> children_in(int i, int bit) {
   return r;
 }
 
-bool name_matches(const Node& n, const std::string& want) {
-  if (n.name == want) return true;
+const std::string& effective_name(const Node& n, std::string& storage) {
+  storage = volume_label(n);
+  return storage.empty() ? n.name : storage;
+}
 
+bool name_matches(const Node& n, const std::string& want) {
+  std::string storage;
+  const auto& name = effective_name(n, storage);
+  if (name == want) return true;
   size_t at = want.find('@');
-  if (at != std::string::npos && n.name == want.substr(0, at)) return true;
+  if (at != std::string::npos && name == want.substr(0, at)) return true;
   if (const Value* c = n.props.get("compatible")) {
     const std::string& s = c->s;
     for (size_t p = 0; p < s.size();) {
@@ -1879,8 +1925,9 @@ int from_path(const std::string& path) {
 
 
     std::string last = rest.substr(rest.rfind('/') + 1);
+    std::string storage;
     for (size_t k = 0; k < g_nodes.size(); ++k)
-      if ((g_nodes[k].planes & 1) && (g_nodes[k].name == last || g_nodes[k].cls == last) && published(g_nodes[k]))
+      if ((g_nodes[k].planes & 1) && (effective_name(g_nodes[k], storage) == last || g_nodes[k].cls == last) && published(g_nodes[k]))
         return static_cast<int>(k);
     return -1;
   }
@@ -1921,7 +1968,8 @@ std::string path_of(int i, const std::string& plane) {
   int bit = plane_bit(plane);
   std::vector<std::string> comps;
   int stop = bit == 2 ? g_dt_root : 0;
-  for (int c = i; c >= 0 && c != stop; c = g_nodes[c].parent) comps.push_back(g_nodes[c].name);
+  std::string storage;
+  for (int c = i; c >= 0 && c != stop; c = g_nodes[c].parent) comps.push_back(effective_name(g_nodes[c], storage));
   std::string r = plane + ":";
   if (comps.empty()) return r + "/";
   for (auto it = comps.rbegin(); it != comps.rend(); ++it) r += "/" + *it;
@@ -2089,6 +2137,7 @@ struct Connection {
   int package_fd = -1;
 };
 ObjectList<Connection> g_conns;
+std::mutex g_user_device_lock;
 
 
 std::mutex g_package_locks[16];
@@ -2130,17 +2179,23 @@ class Reader {
   uint32_t u32() { uint32_t v; memcpy(&v, p_, 4); p_ += 4; return v; }
   uint64_t u64() { uint64_t v; memcpy(&v, p_, 8); p_ += 8; return v; }
   std::string cstr() {
+    if (end_ - p_ < 8) { p_ = end_; return {}; }
     u32();
     uint32_t n = u32();
+    const uint64_t padded = (uint64_t{n} + 3) & ~uint64_t{3};
+    if (static_cast<uint64_t>(end_ - p_) < n) { p_ = end_; return {}; }
     std::string s(reinterpret_cast<const char*>(p_), n);
-    p_ += (n + 3) & ~3u;
+    p_ += padded <= static_cast<uint64_t>(end_ - p_) ? padded : static_cast<uint64_t>(end_ - p_);
     while (!s.empty() && s.back() == 0) s.pop_back();
     return s;
   }
   std::string inband() {
+    if (end_ - p_ < 4) { p_ = end_; return {}; }
     uint32_t n = u32();
+    const uint64_t padded = (uint64_t{n} + 3) & ~uint64_t{3};
+    if (static_cast<uint64_t>(end_ - p_) < n) { p_ = end_; return {}; }
     std::string s(reinterpret_cast<const char*>(p_), n);
-    p_ += (n + 3) & ~3u;
+    p_ += padded <= static_cast<uint64_t>(end_ - p_) ? padded : static_cast<uint64_t>(end_ - p_);
     return s;
   }
   void scalars(std::span<uint64_t> values) {
@@ -2198,8 +2253,7 @@ bool prop_bytes(const Value& v, std::string* out) {
   }
 }
 
-
-std::vector<uint8_t> g_ool;
+thread_local std::vector<uint8_t> g_ool;
 
 void ool_reply(ReplySpec& out, const std::vector<uint8_t>& bytes) {
   g_ool = bytes;
@@ -2833,10 +2887,14 @@ void frames_note(uint64_t taken_ms, uint64_t queued_ms) {
   queued += taken_ms - queued_ms;
   waited += now - taken_ms;
   if (now - taken_ms > longest) longest = now - taken_ms;
-  if (each_len < 880)
-    each_len += snprintf(each + each_len, sizeof each - each_len, " %s%llu+%llu", queued_ms < last_shown ? "<" : "",
+  if (each_len < 880) {
+    constexpr int kEachCap = static_cast<int>(sizeof each) - 1;
+    int wrote = snprintf(each + each_len, sizeof each - each_len, " %s%llu+%llu",
+                         queued_ms < last_shown ? "<" : "",
                          (unsigned long long)(last_queued ? queued_ms - last_queued : 0),
                          (unsigned long long)(now - queued_ms));
+    if (wrote > 0) each_len = wrote >= kEachCap - each_len ? kEachCap : each_len + wrote;
+  }
   last_queued = queued_ms, last_shown = now;
   if (now - since < 1000) return;
   logf("frames: %llu swaps in %llu ms; behind others %llu ms, for the picture %llu ms each (longest %llu);%s",
@@ -3093,11 +3151,10 @@ struct CursorImage {
 };
 CursorImage g_cursor_image;
 
-void update_cursor_layer(const std::string& inband, uint32_t sid) {
+void update_cursor_layer(const std::string& inband, uint32_t sid, size_t delta) {
   const uint32_t panel_w = static_cast<uint32_t>(kPanelWidth);
   const uint32_t panel_h = static_cast<uint32_t>(kPanelHeight);
   int32_t dst[4] = {};
-  const size_t delta = (inband.size() >= 0x830) ? 0x40 : 0;
   if (inband.size() >= 0x11c + delta + sizeof dst)
     memcpy(dst, inband.data() + 0x11c + delta, sizeof dst);
   if (!sid || dst[2] <= 0 || dst[3] <= 0) {
@@ -3129,8 +3186,7 @@ namespace { void reset_hid_after_fork(); }
 void reset_after_fork() {
   g_iters.reset_after_fork();
   g_conns.reset_after_fork();
-
-
+  new (&g_user_device_lock) std::mutex();
   for (std::mutex& m : g_package_locks) new (&m) std::mutex();
   for (uint64_t i = 0; Connection* c = g_conns.at(i); ++i) close_package(*c);
   new (&g_load_lock) Lock();
@@ -4112,15 +4168,18 @@ const MotionSensor* motion_sensor_of(int node) {
 
 
 void service_properties(int node, uint32_t generation, const Request& rq) {
+  if (!(rq.bits & 0x80000000u ) || rq.size < 24 + 4 + 16) return;
   uint32_t count = 0;
-  if (rq.bits & 0x80000000u ) memcpy(&count, rq.body, 4);
-  if (!count || rq.size < 24 + 4 + 16 || rq.body[4 + 11] != 1 ) return;
+  memcpy(&count, rq.body, 4);
+  if (!count || rq.body[4 + 11] != 1 ) return;
   uint64_t addr;
   uint32_t size;
   memcpy(&addr, rq.body + 4, 8);
   memcpy(&size, rq.body + 4 + 12, 4);
+  if (!size || size > (1u << 20) || !vm::range_in_guest(addr, size)) return;
+  std::string raw(size, '\0');
   Value v;
-  if (!vm::range_in_guest(addr, size) || !parse_matching(std::string(reinterpret_cast<const char*>(addr), size), &v))
+  if (!trap::copy_in(raw.data(), addr, size) || !parse_matching(raw, &v))
     return;
   if (int slot = g_nodes[node].gamepad; slot >= 0) {
     std::lock_guard<std::mutex> hold(g_hid_lock);
@@ -4923,7 +4982,7 @@ void* deliver_buttons(void*) {
 
   const char* base = strrchr(g_exe_path, '/');
   const bool display_owner = g_car_touch.node >= 0 && !strcmp(base ? base + 1 : g_exe_path, "backboardd");
-  int source = 0;
+  int source = -1;
   for (;;) {
     ButtonReport report{};
     hostlink::DeviceInfo display{};
@@ -4951,7 +5010,7 @@ void* deliver_buttons(void*) {
     }
     std::lock_guard<std::mutex> hold(g_hid_lock);
     if (action == Display) {
-      if (g_car_touch.source >= 0) hotplug_device(g_car_touch, g_car_touch.source, nullptr);
+      if (!source || g_car_touch.source >= 0) hotplug_device(g_car_touch, g_car_touch.source, nullptr);
       if (source) hotplug_device(g_car_touch, source, &display);
     } else if (action == Touch) {
       hostlink::Input touch{};
@@ -4992,7 +5051,7 @@ int32_t create_car_touch(Connection& cn, const Value& props, const Value& descri
   if (auto* v = props.get("VendorID"); v && v->t == Value::kNumber) display.vendor = v->num;
   if (auto* v = props.get("ProductID"); v && v->t == Value::kNumber) display.product = v->num;
   shm::Hold hold(g_buttons->lock);
-  cn.car_source = g_buttons->touches.attach();
+  cn.car_source = g_buttons->touches.attach(proc::self_pid());
   g_buttons->display = display;
   shm::wake_all(&g_buttons->changed);
   return 0;
@@ -5002,7 +5061,7 @@ void close_user_device(Connection& cn) {
   cn.home_button = false;
   if (!cn.car_source) return;
   shm::Hold hold(g_buttons->lock);
-  if (g_buttons->touches.detach(cn.car_source)) shm::wake_all(&g_buttons->changed);
+  g_buttons->touches.detach(cn.car_source, [] { shm::wake_all(&g_buttons->changed); });
   cn.car_source = 0;
 }
 
@@ -5058,7 +5117,7 @@ int32_t button_method(Connection& cn, uint32_t selector, const std::vector<uint6
 bool accepting(const std::string& cls) {
   return cls == "AppleMobileFileIntegrity" || cls == "IOKitDiagnostics" || cls == "AppleSEPManager" ||
          cls == "AppleKeyStore" || cls == "IOPMrootDomain" || cls == "IOMobileFramebufferShim" ||
-         cls == "IOHIDSystem";
+         cls == "IOHIDSystem" || cls == "com_apple_filesystems_lifs";
 }
 
 
@@ -5131,6 +5190,12 @@ bool surface_props(const std::string& ser, iosurface::Props* p) {
 
 }
 
+void release_process(int32_t pid) {
+  if (!g_buttons || pid <= 0) return;
+  shm::Hold hold(g_buttons->lock);
+  g_buttons->touches.release_process(pid, [] { shm::wake_all(&g_buttons->changed); });
+}
+
 void init_input() {
   g_buttons = shm::make<ButtonReports>();
   g_inputs = shm::make<InputRegistry>();
@@ -5140,6 +5205,37 @@ void init_input() {
   std::copy_n(hostlink::boot_mice, hostlink::kMice, g_inputs->mice);
   std::copy_n(hostlink::boot_gamepads, hostlink::kGamepads, g_inputs->gamepads);
   std::copy_n(hostlink::boot_keyboards, hostlink::kKeyboards, g_inputs->keyboards);
+}
+
+bool has_dynamic_island() {
+  if (g_dynamic_island) return true;
+  load();
+  return g_native_island;
+}
+
+uint64_t sample_gpu_utilization(GpuBusyState& state, uint64_t now_ns, bool allow_sample,
+                                bool (*read_sample)(char* buf, size_t size, void* ctx),
+                                void* ctx) {
+  static constexpr uint64_t kMinSampleIntervalNs = 200'000'000ULL;
+  if (!allow_sample) return cached_gpu_utilization(state, now_ns);
+  if (state.has_sample && now_ns >= state.last_ns &&
+      now_ns - state.last_ns < kMinSampleIntervalNs) {
+    return cached_gpu_utilization(state, now_ns);
+  }
+  char buf[64] = {};
+  if (read_sample && read_sample(buf, sizeof(buf), ctx)) {
+    unsigned long long busy = 0, total = 0;
+    if (sscanf(buf, "%llu %llu", &busy, &total) == 2 && total > 0) {
+      uint64_t util = static_cast<uint64_t>((busy * 100ULL + total / 2ULL) / total);
+      if (util > 100) util = 100;
+      state.last_util = util;
+      state.last_valid_ns = now_ns;
+      state.has_valid = 1;
+    }
+  }
+  state.last_ns = now_ns;
+  state.has_sample = 1;
+  return cached_gpu_utilization(state, now_ns);
 }
 
 bool disk_node(const char* name, bool* raw, uint32_t* rdev) {
@@ -5169,6 +5265,21 @@ const char* boot_volume_uuid() {
   return nullptr;
 }
 
+bool apfs_volume(const char* bsd, std::string* name, std::string* uuid) {
+  load();
+  for (const Node& n : g_nodes) {
+    if (n.cls != "AppleAPFSVolume") continue;
+    const Value* b = n.props.get("BSD Name");
+    if (!b || b->t != Value::kString || b->s != bsd) continue;
+    const Value* u = n.props.get("UUID");
+    std::string storage;
+    if (name) *name = effective_name(n, storage);
+    if (uuid) *uuid = u && u->t == Value::kString ? u->s : "";
+    return true;
+  }
+  return false;
+}
+
 uint64_t user_client_trap(const uint64_t* a) {
   load();
   uint64_t data = 0;
@@ -5191,6 +5302,9 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
   const uint32_t object_generation = rq.kobj_data >> 32;
   if (node >= static_cast<int>(g_nodes.size())) node = -1;
   Connection* const conn = kind == Kobj::kIoConnect ? g_conns.at(rq.kobj_data) : nullptr;
+  std::unique_lock<std::mutex> user_device;
+  if (conn && g_nodes[conn->node].cls == "IOHIDResource")
+    user_device = std::unique_lock(g_user_device_lock);
   Iterator* const iter = kind == Kobj::kIoIterator ? g_iters.at(rq.kobj_data) : nullptr;
   auto need_node = [&]() {
     if (node < 0) { out.ret = kIOReturnBadArgument; return false; }
@@ -5352,7 +5466,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
     }
     case 2810: case 2843: {
       if (!need_node()) return true;
-      const std::string& nm = g_nodes[node].name;
+      std::string storage;
+      const auto& nm = effective_name(g_nodes[node], storage);
       out.cstr(nm.c_str(), nm.size() + 1);
       return true;
     }
@@ -5489,7 +5604,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (rq.id == 2889) {
         uint64_t buf = rd.u64(), bufsize = rd.u64();
         if (buf && bufsize >= bytes.size()) {
-          memcpy(reinterpret_cast<void*>(buf), bytes.data(), bytes.size());
+          if (!vm::range_in_guest(buf, bytes.size()) ||
+              (!bytes.empty() && !trap::copy_out(buf, bytes.data(), bytes.size()))) {
+            out.ret = kIOReturnBadArgument;
+            return true;
+          }
           ool_reply(out, {});
           out.u64(bytes.size());
           out.u32(0);
@@ -5521,7 +5640,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (rq.id == 2888) {
         uint64_t buf = rd.u64(), bufsize = rd.u64();
         if (buf && bufsize >= bytes.size()) {
-          memcpy(reinterpret_cast<void*>(buf), bytes.data(), bytes.size());
+          if (!vm::range_in_guest(buf, bytes.size()) ||
+              (!bytes.empty() && !trap::copy_out(buf, bytes.data(), bytes.size()))) {
+            out.ret = kIOReturnBadArgument;
+            return true;
+          }
           ool_reply(out, {});
           out.u64(bytes.size());
           out.u32(0);
@@ -5793,6 +5916,54 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       } else out.ret = kIOReturnBadArgument;
       return true;
     }
+    case 2872: {
+      if (!conn) { out.ret = kIOReturnBadArgument; return true; }
+      const uint32_t selector = rd.u32();
+      std::vector<uint64_t> scalars(std::min(rd.u32(), 16u));
+      rd.scalars(scalars);
+      const Node& n = g_nodes[conn->node];
+      if (n.cls != "AppleAPFSContainer" || selector != 8 || n.parent < 0) {
+        ILOG(kMissing, "io_connect_method_var_output %s selector %u", n.cls.c_str(), selector);
+        out.ret = kIOReturnUnsupported;
+        return true;
+      }
+      const Value* disk = g_nodes[n.parent].props.get("BSD Name");
+      char hp[path::kMax];
+      path::resolve("/private/var", true, hp);
+      struct statfs hs{};
+      statfs(hp, &hs);
+      const uint64_t size = uint64_t{hs.f_blocks} * hs.f_bsize, free = uint64_t{hs.f_bavail} * hs.f_bsize;
+      Value info, cont;
+      info.t = cont.t = Value::kDict;
+      uint64_t volumes = 0;
+      for (int c : n.children) {
+        const Node& v = g_nodes[c];
+        const Value* bsd = v.props.get("BSD Name");
+        const Value* role = v.props.get("RoleValue");
+        if (v.cls != "AppleAPFSVolume" || !bsd) continue;
+        ++volumes;
+        const bool data = role && role->num == 0x40;
+        Value d;
+        d.t = Value::kDict;
+        d.dict = {{"Role", make_num(role ? role->num : 0, 32)}, {"fs_free", make_num(free)},
+                  {"fs_quota", make_num(0)}, {"fs_reserve", make_num(0)}, {"fs_size", make_num(size)},
+                  {"fs_used", make_num(data ? size - free : 0)}};
+        info.dict.push_back({bsd->s, std::move(d)});
+      }
+      cont.dict = {{"Max volume count", make_num(100, 32)}, {"Volume count", make_num(volumes, 32)},
+                   {"blksize", make_num(4096, 32)}, {"free", make_num(free)}, {"reserve", make_num(0)},
+                   {"size", make_num(size)}, {"used", make_num(size - free)}};
+      info.dict.insert(info.dict.begin(), {disk ? disk->s : std::string(), std::move(cont)});
+      std::string x;
+      xml(x, info);
+      std::vector<uint8_t> bytes(x.begin(), x.end());
+      bytes.push_back(0);
+      ool_reply(out, bytes);
+      out.inband(nullptr, 0);
+      out.u32(0);
+      out.u32(static_cast<uint32_t>(g_ool.size()));
+      return true;
+    }
     case 2865: case 2866: {
 
       const bool event_port = kind == Kobj::kIoConnect && (rq.kobj_data & gpu::kEventPortTag);
@@ -5896,11 +6067,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           return true;
         }
         if (ool_addr && ool_out) {
-          if (so.size() > ool_out || !vm::range_in_guest(ool_addr, so.size())) {
+          if (so.size() > ool_out || !vm::range_in_guest(ool_addr, so.size()) ||
+              (!so.empty() && !trap::copy_out(ool_addr, so.data(), so.size()))) {
             out.ret = kIOReturnBadArgument;
             return true;
           }
-          memcpy(reinterpret_cast<void*>(ool_addr), so.data(), so.size());
           ool_written = so.size();
           inband_out = 0;
         } else {
@@ -5934,11 +6105,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         if (out.ret) return true;
         oscal.resize(scalar_out);
         if (ool) {
-          if (so.size() > ool_out || !vm::range_in_guest(ool_addr, so.size())) {
+          if (so.size() > ool_out || !vm::range_in_guest(ool_addr, so.size()) ||
+              (!so.empty() && !trap::copy_out(ool_addr, so.data(), so.size()))) {
             out.ret = kIOReturnBadArgument;
             return true;
           }
-          memcpy(reinterpret_cast<void*>(ool_addr), so.data(), so.size());
           ool_written = so.size();
           inband_out = 0;
         } else {
@@ -5948,12 +6119,28 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       } else if (cls == "IOHIDResource") {
         out.ret = async ? kIOReturnUnsupported : button_method(*conn, selector, scalars, inband);
         if (out.ret) return true;
+      } else if (cls == "AppleAPFSContainer" && selector == 0 && inband.size() == 504 && inband_out == 4 &&
+                 identity::homeview()) {
+        const char* label = inband.data() + 56;
+        if (memcmp(inband.data(), "apfsuuid", 8) || label[36] || !persona_label(label)) {
+          out.ret = kIOReturnBadArgument;
+          return true;
+        }
+        if (lsetxattr(path::root(), kUserLabel, label, 36, XATTR_CREATE) != 0 &&
+            (errno != EEXIST || user_label() != label)) {
+          out.ret = kIOReturnNoSpace;
+          return true;
+        }
+        memcpy(obytes.data(), &kUserVolume, 4);
       } else if (cls == "AppleAPFSContainer" && selector == 9 && inband.size() >= 4 && inband_out >= 2) {
 
         uint32_t idx;
         memcpy(&idx, inband.data(), 4);
-        static const uint16_t kRoles[] = {0x1, 0x40, 0x10, 0x8, 0xC0, 0x100, 0x140};
-        if (idx >= 7) { out.ret = kIOReturnNotFound; return true; }
+        static const uint16_t kRoles[] = {0x1, 0x40, 0x10, 0x8, 0xC0, 0x100, 0x140, 0x2};
+        if (idx >= std::size(kRoles) || (idx == kUserVolume && !identity::homeview())) {
+          out.ret = kIOReturnNotFound;
+          return true;
+        }
         memcpy(obytes.data(), &kRoles[idx], 2);
       } else if (cn.type == kHidFastPathClientType) {
 
@@ -6135,7 +6322,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           static uint32_t swap_id = 0;
           oscal[0] = ++swap_id;
           home_cores::end();
-        } else if (selector == 5 && inband.size() >= 0xac) {
+        } else if (selector == 5 && inband.size() >= (identity::tv() ? 0xecu : 0xacu)) {
           static thread_local bool frame_thread = false;
           if (!frame_thread) {
             frame_thread = true;
@@ -6144,26 +6331,21 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           if (log_on(Log::kMissing)) {
 
             char line[1024];
+            constexpr int kLineCap = static_cast<int>(sizeof line) - 1;
             int n = 0;
             for (size_t o = 0; o + 4 <= inband.size() && n < 980; o += 4) {
               uint32_t v;
               memcpy(&v, inband.data() + o, 4);
-              if (v) n += snprintf(line + n, sizeof line - n, "%zx:%x ", o, v);
+              if (v) {
+                int wrote = snprintf(line + n, sizeof line - n, "%zx:%x ", o, v);
+                if (wrote < 0) break;
+                n = wrote >= kLineCap - n ? kLineCap : n + wrote;
+              }
             }
+            line[n] = 0;
             logf("  SwapEnd state: %s", line);
           }
-
-
-
-
-
-
-
-          const size_t delta = (inband.size() >= 0x830) ? 0x40 : 0;
-
-
-
-
+          const size_t delta = (identity::tv() || inband.size() >= 0x830) ? 0x40 : 0;
           uint32_t ids[5];
           memcpy(ids, inband.data() + 0x98 + delta, sizeof ids);
           uint64_t stamps[7];
@@ -6171,10 +6353,15 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           if (log_on(Log::kFrames)) {
             const long long now = static_cast<long long>(commpage::absolute_time());
             char line[200];
+            constexpr int kLineCap = static_cast<int>(sizeof line) - 1;
             int n = 0;
-            for (uint64_t t : stamps)
-              n += snprintf(line + n, sizeof line - n, " %lld",
-                            t ? (static_cast<long long>(t) - now) * 1000000 / static_cast<long long>(commpage::kFrequency) : 0);
+            for (uint64_t t : stamps) {
+              int wrote = snprintf(line + n, sizeof line - n, " %lld",
+                                   t ? (static_cast<long long>(t) - now) * 1000000 / static_cast<long long>(commpage::kFrequency) : 0);
+              if (wrote < 0) break;
+              n = wrote >= kLineCap - n ? kLineCap : n + wrote;
+            }
+            line[n] = 0;
             logf("frame info: swap %u given with timestamps (us from now):%s", ids[0], line);
           }
           const bool mac = identity::mac();
@@ -6240,7 +6427,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
               if (uint64_t name = swap_event_name(ports[1])) swap.signals.push_back({name, values[1]});
             }
           }
-          if (active_mask & kCursorLayer) update_cursor_layer(inband, ids[2]);
+          if (active_mask & kCursorLayer) update_cursor_layer(inband, ids[2], delta);
           if (!mac || swap.surface || Composer::composes(swap) || !swap.waits.empty() || !swap.signals.empty()) {
             swap_end(std::move(swap));
           }
@@ -6398,8 +6585,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             if (cur_orient < 1 || cur_orient > 6) cur_orient = 1;
             oq.e.usage = 100 + cur_orient;
             if (ool_addr && ool_out) {
-              if (ool_out < sizeof oq || !vm::range_in_guest(ool_addr, sizeof oq)) { out.ret = kIOReturnBadArgument; return true; }
-              memcpy(reinterpret_cast<void*>(ool_addr), &oq, sizeof oq);
+              if (ool_out < sizeof oq || !trap::copy_out(ool_addr, &oq, sizeof oq)) {
+                out.ret = kIOReturnBadArgument;
+                return true;
+              }
               ool_written = sizeof oq;
               inband_out = 0;
             } else {
@@ -6434,8 +6623,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
               q.e.down = g_ringer_on;
             }
             if (ool_addr && ool_out) {
-              if (ool_out < sizeof q || !vm::range_in_guest(ool_addr, sizeof q)) { out.ret = kIOReturnBadArgument; return true; }
-              memcpy(reinterpret_cast<void*>(ool_addr), &q, sizeof q);
+              if (ool_out < sizeof q || !trap::copy_out(ool_addr, &q, sizeof q)) {
+                out.ret = kIOReturnBadArgument;
+                return true;
+              }
               ool_written = sizeof q;
               inband_out = 0;
             } else {
@@ -6485,6 +6676,24 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             case 0x02: case 0x05: case 0x06: case 0x09: case 0x13:
               inband_out = 0;
               break;
+            case 0x12: case 0x25: {
+              bool non_zero = false;
+              if (!acm::external_form_request(inband.data(), inband.size(), non_zero)) {
+                out.ret = kIOReturnBadArgument;
+                return true;
+              }
+              const uint32_t need = static_cast<uint8_t>(inband[4]) == 0x25 ? 9u : 5u;
+              if (inband_out < need) { out.ret = kIOReturnNoSpace; return true; }
+              inband_out = need;
+              obytes.assign(inband_out, 0);
+              const uint32_t valid = non_zero ? 1u : 0u;
+              memcpy(obytes.data(), &valid, 4);
+              if (need == 9u && non_zero) {
+                const uint32_t tracking = 1u;
+                memcpy(obytes.data() + 5, &tracking, 4);
+              }
+              break;
+            }
             case 0x19:
               if (acm::absent_env_variable(inband.data(), inband.size())) {
                 out.ret = kIOReturnNotFound;
@@ -6505,6 +6714,29 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
               inband_out = sizeof acm::kUnsatisfiedPasscode;
               obytes.assign(inband_out, 0);
               memcpy(obytes.data(), acm::kUnsatisfiedPasscode, inband_out);
+              break;
+            }
+            case 0x0b: case 0x20: {
+              const uint8_t cmd = static_cast<uint8_t>(inband[4]);
+              const auto verdict = acm::verify_acl_constraint(inband.data(), inband.size(), cmd == 0x20);
+              if (verdict == acm::AclVerdict::kInvalid) {
+                ILOG(kMissing, "ACM command %#x: invalid ACL request (%zu bytes)", cmd, inband.size());
+                out.ret = kIOReturnBadArgument;
+                return true;
+              }
+              const uint32_t* words = acm::kUnsatisfiedPasscode;
+              uint32_t bytes = static_cast<uint32_t>(sizeof acm::kUnsatisfiedPasscode);
+              if (verdict == acm::AclVerdict::kSatisfied) {
+                words = acm::kSatisfiedEmpty;
+                bytes = static_cast<uint32_t>(sizeof acm::kSatisfiedEmpty);
+              } else if (verdict == acm::AclVerdict::kUnsatisfiedDenied) {
+                words = acm::kUnsatisfiedEmpty;
+                bytes = static_cast<uint32_t>(sizeof acm::kUnsatisfiedEmpty);
+              }
+              if (inband_out < bytes) { out.ret = kIOReturnNoSpace; return true; }
+              inband_out = bytes;
+              obytes.assign(inband_out, 0);
+              memcpy(obytes.data(), words, inband_out);
               break;
             }
             case 0x33: {

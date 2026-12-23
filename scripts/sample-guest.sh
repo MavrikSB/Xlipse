@@ -1,16 +1,13 @@
 #!/system/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
 name=${1:?usage: sample-guest.sh NAME [TICKS] [WAIT_SECONDS]}; ticks=${2:-500}; wait=${3:-120}
 guest_ps=$(dirname "$0")/guest-ps.sh
 i=0
 while [ $i -lt $wait ]; do
   line=$(sh "$guest_ps" "$name" | head -1)
   if [ -n "$line" ]; then
-    cpu=${line% thr *}; cpu=${cpu
+    cpu=${line% thr *}; cpu=${cpu##* cpu }
     if [ "$cpu" -gt "$ticks" ]; then
       p=${line%% *}
       echo "sampling $line"

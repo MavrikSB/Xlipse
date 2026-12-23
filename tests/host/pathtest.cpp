@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
 #include <fcntl.h>
 #include <atomic>
 #include <cerrno>
@@ -42,9 +38,6 @@ void logf(const char* fmt, ...) {
 using namespace idroid;
 
 static int failures;
-
-
-
 
 static void lookup_race(const char* name, const struct stat& expected) {
   const int source = open("/dev/null", O_RDONLY);
@@ -97,7 +90,6 @@ static void lookup_race(const char* name, const struct stat& expected) {
   }
 }
 
-
 static void expect(const char* path, int want, const char* host_want = nullptr, bool follow = true,
                    bool no_link_anywhere = false) {
   char host[path::kMax];
@@ -112,8 +104,6 @@ static void expect(const char* path, int want, const char* host_want = nullptr, 
     printf("ok %s\n", path);
   }
 }
-
-
 
 static bool cache_links(const char* base_guest, bool nested_records) {
   std::string cache = std::string(path::root()) + base_guest;
@@ -138,7 +128,17 @@ static bool cache_links(const char* base_guest, bool nested_records) {
   std::string source = std::string(base_guest) + "/Blobs/hash";
   std::string rec_guest = std::string(base_guest) + (nested_records ? "/Records/part/Resource/key-blob" : "/Records/key-blob");
   bool ok = path::link_fallback(hash.c_str(), record.c_str(), EACCES) == 0 && check(source.c_str(), 2);
-  if (ok) ok = path::link_fallback(body, other.c_str(), EPERM) == 0 && check(source.c_str(), 3);
+  char alias[path::kMax];
+  if (ok) ok = path::blob_alias(hash.c_str(), alias) && !strcmp(alias, body);
+  std::string guest_link = blobs + "/guest-link";
+  if (ok && symlink("hash", guest_link.c_str())) ok = false;
+  if (ok && path::blob_alias(guest_link.c_str(), alias)) {
+    fprintf(stderr, "FAIL a guest link to the hash alias taken for one\n");
+    ok = false;
+  }
+  unlink(guest_link.c_str());
+  if (ok) ok = path::link_fallback(alias, other.c_str(), EPERM) == 0 && check(source.c_str(), 3);
+  if (ok) ok = check((std::string(base_guest) + (nested_records ? "/Records/part/Resource/other-blob" : "/Records/other-blob")).c_str(), 3);
   if (ok) ok = check(rec_guest.c_str(), 3);
   if (path::unlink_file(record.c_str()) || !check(source.c_str(), 2)) ok = false;
   if (path::unlink_file(other.c_str()) || !check(source.c_str(), 1)) ok = false;
@@ -179,7 +179,6 @@ int main() {
     fprintf(stderr, "FAIL WebKitCache blob links\n");
     ++failures;
   }
-
   std::string unrelated_src = std::string(root) + "/dir/file";
   std::string unrelated_dst = std::string(root) + "/other/key-blob";
   if (path::link_fallback(unrelated_src.c_str(), unrelated_dst.c_str(), EACCES) != EACCES) {
@@ -193,7 +192,26 @@ int main() {
     ++failures;
   }
   at("/WebKitCache", p); rmdir(p);
-
+  char alias[path::kMax];
+  at("/link", p);
+  if (path::blob_alias(p, alias)) {
+    fprintf(stderr, "FAIL an ordinary link taken for a blob alias\n");
+    ++failures;
+  }
+  at("/NetworkCache", p); mkdir(p, 0700);
+  at("/NetworkCache/Blobs", p); mkdir(p, 0700);
+  at("/NetworkCache/Blobs/real", p); if (FILE* f = fopen(p, "w")) fclose(f);
+  at("/NetworkCache/Blobs/guest-link", p); symlink("real", p);
+  if (path::blob_alias(p, alias)) {
+    fprintf(stderr, "FAIL a guest link in Blobs taken for a blob alias\n");
+    ++failures;
+  } else {
+    printf("ok blob aliases are publish_blob's links only\n");
+  }
+  unlink(p);
+  at("/NetworkCache/Blobs/real", p); unlink(p);
+  at("/NetworkCache/Blobs", p); rmdir(p);
+  at("/NetworkCache", p); rmdir(p);
 
   at("/dir/file", want);
   expect("/dir/sub/../file", 0, want);
@@ -208,22 +226,17 @@ int main() {
   at("/dir", want);
   expect("/dir/../dir", 0, want);
   expect("/dir/sub/../../dir", 0, want);
-
   snprintf(want, sizeof want, "%s/", root);
   expect("/..", 0, want);
   expect("/.", 0, want);
-
-
 
   expect("/dir/file/..", darwin::ENOTDIR_);
   expect("/dir/file/.", darwin::ENOTDIR_);
   expect("/dir/file/.", darwin::ENOTDIR_, nullptr, false);
   expect("/missing/../dir", darwin::ENOENT_);
 
-
   at("/dir/file", want);
   expect("/link/../dir/file", 0, want);
-
 
   if (path::chdir("/dir")) {
     fprintf(stderr, "FAIL chdir /dir\n");
@@ -234,10 +247,6 @@ int main() {
     snprintf(want, sizeof want, "%s/", root);
     expect("..", 0, want);
   }
-
-
-
-
 
   at("/dir/file", want);
   expect("/.nofollow/dir/file", 0, want);
@@ -251,8 +260,6 @@ int main() {
   at("/dir/file", want);
   expect("/.nofollow/dir/../dir/file", 0, want);
   expect("/.nofollow/missing", 0, nullptr);
-
-
   at("/dir/file", want);
   expect("/link/file", 0, want, true, false);
   expect("/link/file", darwin::ELOOP_, nullptr, true, true);
@@ -261,14 +268,10 @@ int main() {
   expect("/link", 0, want, false, true);
   at("/dir/file", want);
   expect("/dir/sub/../file", 0, want, true, true);
-
   snprintf(want, sizeof want, "%s/.nofollow", root);
   expect("/.nofollow", 0, want);
-
   snprintf(want, sizeof want, "%s/", root);
   expect("/.nofollow/", 0, want);
-
-
 
   {
     at("/Users", p); mkdir(p, 0755);
@@ -276,7 +279,6 @@ int main() {
     at("/Users/app/cache", p); mkdir(p, 0755);
     at("/Users/app/cache/.file", p); if (FILE* f = fopen(p, "w")) fclose(f);
     darwin::g_macos_ssv = true;
-
 #ifdef __ANDROID__
     path::g_direct_lookup = getenv("IDROID_TEST_DIRECT_LOOKUP") != nullptr;
 #else
@@ -317,9 +319,6 @@ int main() {
     darwin::g_macos_ssv = false;
   }
 
-
-
-
   {
     auto mk = [&](const char* rel) {
       at(rel, p);
@@ -349,7 +348,6 @@ int main() {
     at("/usr/local/link", p);
     symlink("a", p);
 
-
     darwin::g_macos_ssv = false;
     at("/usr/lib/a", want);
     expect("/usr/lib/link", 0, want);
@@ -358,7 +356,6 @@ int main() {
     symlink("b", p);
     at("/usr/lib/b", want);
     expect("/usr/lib/link", 0, want);
-
 
     darwin::g_macos_ssv = true;
     struct stat rst{};
@@ -371,8 +368,6 @@ int main() {
     } else {
       printf("ok resolve_stat metadata reuse\n");
     }
-
-
     for (const char* dir : {"/usr/lib", "/usr/local", "/System/Library/Caches", "/System/Volumes/Data"}) {
       const std::string old = path::process_cwd();
       at(dir, p);
@@ -400,7 +395,13 @@ int main() {
       if (fd >= 0) close(fd);
     }
 
-
+    if (!darwin::is_macos_sealed_guest_path("/usr/lib/a") || darwin::is_macos_sealed_guest_path("/usr/local/share") ||
+        darwin::is_macos_sealed_guest_path("/usr/local") || !darwin::is_macos_sealed_guest_path("/usr/localx")) {
+      fprintf(stderr, "FAIL /usr/local writable on a sealed system\n");
+      ++failures;
+    } else {
+      printf("ok /usr/local writable on a sealed system\n");
+    }
     at("/usr/local/a", want);
     expect("/usr/local/link", 0, want);
     at("/usr/local/link", p);
@@ -409,12 +410,8 @@ int main() {
     at("/usr/local/b", want);
     expect("/usr/local/link", 0, want);
 
-
-
-
     {
       char through[path::kMax];
-
       at("/usr/lib/b", want);
       if (path::resolve("/usr/lib/link", true, through) != 0 || strcmp(through, want) != 0) {
         fprintf(stderr, "FAIL /usr/lib/link before the cached-link checks\n");
@@ -452,7 +449,6 @@ int main() {
       unlink(p);
     }
 
-
     auto fnv1a_test = [](const char* s, size_t n) {
       uint64_t h = 14695981039346656037ull;
       for (size_t i = 0; i < n; ++i) {
@@ -466,7 +462,6 @@ int main() {
       std::string host;
     };
     std::vector<Entry> entries;
-
     const uint64_t target_slot = fnv1a_test("/usr/lib/c0", 11) & 1023;
     for (int i = 0; entries.size() < 8 && i < 100000; ++i) {
       std::string g = "/usr/lib/c" + std::to_string(i);
@@ -505,7 +500,6 @@ int main() {
       printf("ok concurrent path cache collision stress\n");
     }
 
-
     darwin::g_macos_ssv = false;
     for (size_t i = 0; i < entries.size(); ++i) {
       unlink((std::string(root) + entries[i].guest).c_str());
@@ -523,7 +517,6 @@ int main() {
       rmdir(p);
     }
   }
-
 
   {
     char jb1[path::kMax], jb2[path::kMax], jbsym[path::kMax], jbsym2[path::kMax];
@@ -580,7 +573,6 @@ int main() {
       printf("ok path::strip_root root-boundary check\n");
     }
   }
-
 
   at("/dir/file", p); unlink(p);
   at("/dir/sub", p); rmdir(p);

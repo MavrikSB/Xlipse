@@ -5,10 +5,8 @@
 
 namespace idroid::trap {
 
-
-
-
 inline Lock g_open_lock;
 inline bool g_execing = false;
+inline int g_collector_fd = -1;
 
 }

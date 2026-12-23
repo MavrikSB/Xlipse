@@ -85,12 +85,6 @@ int open_flags_to_linux(int d, const char* host_path) {
   if (d & O_DSYNC_) l |= O_DSYNC;
   if (d & O_CLOEXEC_) l |= O_CLOEXEC;
   if (d & O_SYMLINK_) {
-
-
-
-
-
-
     l |= O_NOFOLLOW;
     struct stat st;
     if (!host_path || lstat(host_path, &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) l |= O_PATH;
@@ -99,10 +93,8 @@ int open_flags_to_linux(int d, const char* host_path) {
 }
 
 int32_t dev_from_linux(uint64_t dev) {
-
   uint32_t major = static_cast<uint32_t>((dev >> 8) & 0xfff);
   uint32_t minor = static_cast<uint32_t>((dev & 0xff) | ((dev >> 12) & 0xfff00));
-
   return static_cast<int32_t>(((major & 0xff) << 24) | (minor & 0xffffff));
 }
 
@@ -119,7 +111,6 @@ void stat_from_linux(const struct ::stat& s, stat64_* o) {
   o->mode = static_cast<uint16_t>(s.st_mode);
   o->nlink = static_cast<uint16_t>(s.st_nlink);
   o->ino = s.st_ino;
-
   o->uid = s.st_uid;
   o->gid = s.st_gid;
   o->rdev = dev_from_linux(s.st_rdev);
@@ -158,10 +149,6 @@ constexpr const char* kOwnerAttr = "user.idroid.owner";
 constexpr const char* kFlagsAttr = "user.idroid.flags";
 constexpr const char* kDocumentAttr = "user.idroid.docid";
 
-
-
-
-
 bool is_immutable_system_path(const char* host_path) {
   if (!host_path) return false;
   if (strncmp(host_path, "/dev/", 5) == 0 || strcmp(host_path, "/dev") == 0) return true;
@@ -173,26 +160,17 @@ bool is_immutable_system_path(const char* host_path) {
   auto match = [&](const char* prefix, size_t n) {
     return strncmp(rel, prefix, n) == 0 && (rel[n] == 0 || rel[n] == '/');
   };
-
-
   if (match("/usr/local", 10)) return false;
-
-
   if (g_macos_ssv) return is_macos_sealed_guest_path(rel);
   return match("/System", 7) || match("/Applications", 13) || match("/usr", 4) ||
          match("/bin", 4) || match("/sbin", 5);
 }
-
-
-
-
 
 static int new_document_id(uint32_t* document) {
   constexpr const char* last = "user.idroid.lastdocid";
   int root = open(path::root(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
   if (root < 0) return err(errno);
   int e = 0;
-
   for (int tries = 0; flock(root, LOCK_EX | LOCK_NB); ++tries) {
     if (errno != EWOULDBLOCK || tries == 16) { e = err(errno); break; }
     usleep(1000);
@@ -213,14 +191,9 @@ static int new_document_id(uint32_t* document) {
   return e;
 }
 
-
-
 struct FileFlags {
   uint32_t flags, id;
 };
-
-
-
 
 struct SaveFlags {
   FileFlags before, after;
@@ -298,13 +271,9 @@ namespace {
 constexpr const char* kCrtimeAttr = "user.idroid.crtime";
 }
 
-
-
 static bool crtime_never_kept(const char* host_path) {
   return g_macos_ssv ? is_macos_sealed_host_path(host_path) : is_immutable_system_path(host_path);
 }
-
-
 
 static const char* crtime_policy_path(const char* host_path, int fd, char* buf, size_t len) {
   char proc[32];
@@ -324,13 +293,11 @@ static const char* crtime_policy_path(const char* host_path, int fd, char* buf, 
 
 int set_guest_crtime(const char* host_path, int fd, int64_t sec, int64_t nsec, bool follow) {
   if (host_path ? is_macos_sealed_host_path(host_path) : is_macos_sealed_fd(fd)) return EROFS_;
-
   char name[4096];
   if (const char* p = crtime_policy_path(host_path, fd, name, sizeof name); p && crtime_never_kept(p)) return 0;
   struct ::stat st;
   int r = fd >= 0 ? fstat(fd, &st) : (follow ? stat(host_path, &st) : lstat(host_path, &st));
   if (r != 0) return err(errno);
-
   if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return 0;
   int64_t v[2] = {sec, nsec};
   r = fd >= 0 ? fsetxattr(fd, kCrtimeAttr, v, sizeof v, 0)
@@ -341,8 +308,6 @@ int set_guest_crtime(const char* host_path, int fd, int64_t sec, int64_t nsec, b
 }
 
 bool get_guest_crtime(const char* host_path, int fd, bool follow, int64_t* sec, int64_t* nsec) {
-
-
   char name[4096];
   const char* p = crtime_policy_path(host_path, fd, name, sizeof name);
   if (!p && fd < 0) return false;
@@ -351,9 +316,6 @@ bool get_guest_crtime(const char* host_path, int fd, bool follow, int64_t* sec, 
   ssize_t n;
   if (fd >= 0) {
     n = fgetxattr(fd, kCrtimeAttr, v, sizeof v);
-
-
-
     struct ::stat st;
     if (n < 0 && errno == EBADF && fstat(fd, &st) == 0 && !S_ISLNK(st.st_mode)) {
       char proc[32];
@@ -391,7 +353,7 @@ bool is_macos_sealed_guest_path(const char* guest_path) {
   };
   return (pfx("/System", 7) && !pfx("/System/Volumes/Data", 20) &&
           !pfx("/System/Volumes/Hardware", 24)) ||
-         pfx("/usr", 4) || pfx("/bin", 4) || pfx("/sbin", 5);
+         (pfx("/usr", 4) && !pfx("/usr/local", 10)) || pfx("/bin", 4) || pfx("/sbin", 5);
 }
 
 bool is_macos_sealed_host_path(const char* host_path) {
@@ -432,9 +394,6 @@ bool is_read_only_host_path(const char* host_path) {
 }
 
 namespace {
-
-
-
 [[gnu::noinline]] bool fd_on_attached_volume(int fd) {
   char proc[32], buf[4096];
   snprintf(proc, sizeof proc, "/proc/self/fd/%d", fd);
@@ -448,7 +407,6 @@ namespace {
 bool is_read_only_fd(int fd) {
   if (fd < 0) return false;
   if (is_macos_sealed_fd(fd)) return true;
-
   if (!g_read_only_folders || !g_on_attached_volume || !g_read_only_folders()) return false;
   return fd_on_attached_volume(fd);
 }
@@ -479,7 +437,6 @@ int read_guest_flags(const char* host_path, int fd, bool follow, uint32_t* flags
     if (fd < 0) return follow ? getxattr(host_path, key, data, size) : lgetxattr(host_path, key, data, size);
     ssize_t n = fgetxattr(fd, key, data, size);
     if (n >= 0 || errno != EBADF) return n;
-
     struct ::stat st;
     if (fstat(fd, &st)) return -1;
     if (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) return getxattr(proc, key, data, size);
@@ -489,22 +446,17 @@ int read_guest_flags(const char* host_path, int fd, bool follow, uint32_t* flags
   SaveFlags record;
   ssize_t n = read(kFlagsAttr, &record, sizeof record);
   if (n < 0 && errno == EACCES && finish && fd >= 0) {
-
-
-
     char names[4096];
     ssize_t bytes = listxattr(proc, names, sizeof names);
     if (bytes < 0) return err(errno);
     for (const char* key = names; key < names + bytes; key += strlen(key) + 1)
       if (!strcmp(key, kFlagsAttr)) return EACCES_;
-
     if (readable) *readable = false;
     return 0;
   }
   if (n < 0) return errno == ENODATA ? 0 : err(errno);
   if (n == sizeof(uint32_t)) {
     *flags = record.before.flags;
-
     if (!document || !g_macos_ssv || !(*flags & UF_TRACKED_)) return 0;
     uint32_t old;
     n = read(kDocumentAttr, &old, sizeof old);
@@ -517,7 +469,6 @@ int read_guest_flags(const char* host_path, int fd, bool follow, uint32_t* flags
   if (!staged && n != sizeof(FileFlags)) return EIO_;
   FileFlags value = record.before;
   if (staged) {
-
     if (fd < 0) {
       int pin = open(host_path, O_PATH | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
       if (pin < 0) return err(errno);
@@ -535,7 +486,6 @@ int read_guest_flags(const char* host_path, int fd, bool follow, uint32_t* flags
         strncmp(now.name, record.name, sizeof now.name)) value = record.after;
   }
   if (!!(value.flags & UF_TRACKED_) != !!value.id) return EIO_;
-
   if (staged && finish) {
     if (int e = write_flags(proc, -1, true, value)) return e;
   }
@@ -550,14 +500,10 @@ uint32_t get_guest_flags(const char* host_path, int fd, bool follow, uint32_t* d
   return flags;
 }
 
-
-
-
 Owner default_owner(const char* host_path, int fd) {
   constexpr uint32_t kUser = 501, kStaff = 20;
   const Owner user{kUser, g_macos_ssv ? kStaff : kUser};
   char buf[4096];
-
   const bool through_fd = host_path && strncmp(host_path, "/proc/self/fd/", 14) == 0;
   if (!host_path || through_fd) {
     char link[64];
@@ -568,8 +514,10 @@ Owner default_owner(const char* host_path, int fd) {
     host_path = buf;
   }
   const size_t rl = path::root_len();
-  const char* p = (rl > 1 && strncmp(host_path, path::root(), rl) == 0) ? host_path + rl : host_path;
-
+  const char* p = (rl > 1 && strncmp(host_path, path::root(), rl) == 0 &&
+                   (host_path[rl] == '/' || !host_path[rl]))
+                      ? host_path + rl
+                      : host_path;
   constexpr uint32_t kAdmin = 80;
   if (g_macos_ssv && (!strcmp(p, "/Applications") || !strcmp(p, "/Applications/")))
     return {0, kAdmin};
@@ -578,17 +526,12 @@ Owner default_owner(const char* host_path, int fd) {
       if (strncmp(s + 13, "mobile", 6) == 0 && (s[19] == 0 || s[19] == '/')) return user;
       if (strncmp(s + 13, "jb/var/mobile", 13) == 0 && (s[26] == 0 || s[26] == '/')) return user;
     } else if (s[1] == 'U' && strncmp(s, "/Users/", 7) == 0 && s[7] != 0 &&
-               strncmp(s + 7, "Shared", 6) != 0) {
+               !(strncmp(s + 7, "Shared", 6) == 0 && (s[13] == 0 || s[13] == '/'))) {
       return user;
     }
   }
   return {0, 0};
 }
-
-
-
-
-
 
 static Owner link_owner(const char* host_path, int fd) {
   char buf[path::kMax];
@@ -613,16 +556,11 @@ static Owner link_owner(const char* host_path, int fd) {
   return default_owner(parent, -1);
 }
 
-
-
 static bool in_app_bundles(const char* host_path) {
   static constexpr char kApps[] = "/private/var/containers/Bundle/Application/";
   const size_t root = path::root_len() > 1 ? path::root_len() : 0;
   return !strncmp(host_path, path::root(), root) && !strncmp(host_path + root, kApps, sizeof kApps - 1);
 }
-
-
-
 
 int app_bundle_denies(const char* host_path, uint32_t euid, uint32_t egid, bool existing) {
   constexpr uint32_t kMobile = 501;
@@ -643,7 +581,6 @@ int app_bundle_denies(const char* host_path, uint32_t euid, uint32_t egid, bool 
 int app_bundle_denies_rename(const char* from, const char* to, uint32_t euid, uint32_t egid) {
   if (!in_app_bundles(from) && !in_app_bundles(to)) return 0;
   struct ::stat st;
-
   if (lstat(from, &st) != 0) return 0;
   if (int e = app_bundle_denies(from, euid, egid, true)) return e;
   return app_bundle_denies(to, euid, egid, false);
@@ -652,11 +589,6 @@ int app_bundle_denies_rename(const char* from, const char* to, uint32_t euid, ui
 int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool follow, bool is_new) {
   if (host_path ? is_read_only_host_path(host_path) : is_read_only_fd(fd)) return EROFS_;
   uint32_t v[2] = {uid, gid};
-
-
-
-
-
   const Owner def = default_owner(host_path, fd);
   int r;
   if (uid == def.uid && gid == def.gid && (uid == 0 || !g_macos_ssv)) {
@@ -668,17 +600,12 @@ int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool fo
     r = fd >= 0 ? fsetxattr(fd, kOwnerAttr, v, 8, 0)
                 : (follow ? setxattr(host_path, kOwnerAttr, v, 8, 0) : lsetxattr(host_path, kOwnerAttr, v, 8, 0));
   }
-
-
-
-
   if (r != 0 && errno == EPERM) {
     struct ::stat st;
     int sr = fd >= 0 ? fstat(fd, &st) : (follow ? stat(host_path, &st) : lstat(host_path, &st));
     if (sr == 0 && !S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return 0;
     errno = EPERM;
   }
-
   if (r != 0 && errno != ENOTSUP && errno != EOPNOTSUPP) return err(errno);
   return 0;
 }
@@ -686,8 +613,6 @@ int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool fo
 }
 
 namespace idroid::proc {
-
-
 uint32_t pty_owner(unsigned n) __attribute__((weak));
 }
 
@@ -696,12 +621,14 @@ namespace idroid::darwin {
 void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool follow,
                       bool need_owner, bool need_mode) {
   const bool immutable = host_path && is_immutable_system_path(host_path);
-
   if (!immutable && host_path && st.st_nlink && S_ISREG(st.st_mode)) {
     const size_t rl = path::root_len();
-    const char* rel = (rl > 1 && strncmp(host_path, path::root(), rl) == 0) ? host_path + rl : host_path;
+    const char* rel = (rl > 1 && strncmp(host_path, path::root(), rl) == 0 &&
+                       (host_path[rl] == '/' || !host_path[rl]))
+                          ? host_path + rl
+                          : host_path;
     for (const char* b = strchr(rel, 'B'); b; b = strchr(b + 1, 'B')) {
-      if (b > host_path && b[-1] == '/' && strncmp(b, "Blobs/.idroid/", 14) == 0) {
+      if (b > rel && b[-1] == '/' && strncmp(b, "Blobs/.idroid/", 14) == 0) {
         uint32_t links;
         ssize_t n = fd >= 0 ? fgetxattr(fd, kBlobLinks, &links, sizeof links)
                             : lgetxattr(host_path, kBlobLinks, &links, sizeof links);
@@ -712,9 +639,6 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
   }
   if (!need_owner && !need_mode) return;
   if (need_owner && proc::pty_owner && S_ISCHR(st.st_mode) && major(st.st_rdev) == 136) {
-
-
-
     st.st_uid = proc::pty_owner(minor(st.st_rdev));
     st.st_gid = 4;
     return;

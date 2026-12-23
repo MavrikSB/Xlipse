@@ -1,5 +1,4 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Tệp của iOS trong ứng dụng Tệp của Android (IosFiles), và gửi tệp hai chiều (SendActivity, SendToAndroid). -->
 <resources>
     <string name="files_root_files">Trên iPhone của tôi</string>
     <string name="files_mac_downloads">Tệp tải về trên Mac</string>

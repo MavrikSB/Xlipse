@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="mic_input">Микрофон</string>
     <string name="mic_disabled">Выкл. · Микрофон будет скрыт при следующем запуске iOS.</string>

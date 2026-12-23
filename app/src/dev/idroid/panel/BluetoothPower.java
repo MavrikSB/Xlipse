@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.Manifest;
@@ -59,6 +58,7 @@ final class BluetoothPower {
 
     void stop() {
         focused = false;
+        pairing.stopCarInquiry();
         pairing.audio.clear();
         pairing.stop();
         closeLink();

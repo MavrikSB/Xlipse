@@ -10,10 +10,6 @@
 #include <charconv>
 #include <vector>
 
-// A guest main thread can spend most of a refresh preparing a frame even
-// when the host copies the final picture in well under a millisecond. Keep
-// the busiest participating app's CPU time as a lower bound for the guest
-// session. Never add overlapping work or count time asleep as work.
 class GuestWork {
  public:
   using Read = bool (*)(int32_t, uint64_t*, int*);
@@ -23,8 +19,6 @@ class GuestWork {
   GuestWork& operator=(const GuestWork&) = delete;
   ~GuestWork() { select(0); }
 
-  // Only the first field counts time executing. The other two count time on
-  // the run queue and scheduling events. Require the separator even on a short read.
   static bool parse_runtime(const char* buf, size_t n, uint64_t* ns) {
     uint64_t value;
     const auto result = std::from_chars(buf, buf + n, value);
@@ -33,8 +27,6 @@ class GuestWork {
     return true;
   }
 
-  // Keep just the active thread's descriptor. Steady-state measurement
-  // takes one pread and never walks /proc or opens a file per frame.
   static bool runtime(int32_t tid, uint64_t* ns, int* cache = nullptr) {
     int fd = cache ? *cache : -1;
     if (fd < 0) {
@@ -55,10 +47,7 @@ class GuestWork {
     return valid;
   }
 
-  // Only threads actually in the accepted guest session are eligible.
   void members(const std::vector<int32_t>& ids) {
-    // Refreshing the roster must not restart a round. At low frame rates
-    // the last apps could otherwise wait longer than kStaleNs every time.
     if (std::equal(ids.begin(), ids.end(), apps_.begin(), apps_.end(),
                    [](int32_t id, const Counter& c) { return id == c.id; })) return;
     size_t resume = 0;
@@ -86,8 +75,6 @@ class GuestWork {
     if (active_ == id) select(0);
   }
 
-  // Sample at most one other candidate per report, even after an app
-  // switch. A changed thread, missing count or long gap needs a fresh pair.
   int64_t sample(int64_t now, int64_t period, Read read_ns) {
     if (apps_.empty()) return 0;
     Counter& scan = apps_[cursor_];
@@ -106,7 +93,7 @@ class GuestWork {
       scan.ns = count;
       scan.at = now;
       scan.valid = valid;
-      int best = 127;  // Ignore apps using less than an eighth of one CPU.
+      int best = 127;
       int32_t selected = 0;
       for (const Counter& c : apps_) {
         if (c.load > best && now - c.at <= kStaleNs) {
@@ -121,8 +108,6 @@ class GuestWork {
       return 0;
     }
     if ((!due || active_ != scan.id) && !read_ns(active_, &count, &fd_)) {
-      // An exited task can still be on the roster until the next rescan.
-      // Retry at the candidate scan rate instead of reopening it every frame.
       forget(active_);
       return 0;
     }
@@ -135,8 +120,6 @@ class GuestWork {
     previous_ns_ = count;
     previous_at_ = now;
     previous_period_ = period;
-    // A counter reset or a delayed accounting update must not request
-    // more time than could have been spent by one thread in this interval.
     return pair && delta <= uint64_t(gap) ? static_cast<int64_t>(delta) : 0;
   }
 

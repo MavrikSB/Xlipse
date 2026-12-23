@@ -22,18 +22,138 @@ plain() {
         GIT_COMMITTER_NAME=iDroid GIT_COMMITTER_EMAIL=idroid@localhost git "$@"
 }
 hunks() { sed 's/^\(@@ -[0-9,]* +[0-9,]* @@\).*/\1/'; }
-same() {
-    [ "$(cd "$1" && ls | grep '\.patch$')" = "$(cd "$2" && ls | grep '\.patch$')" ] || return 1
+has_patches() {
     local f
-    for f in "$1"/*.patch; do
-        [ -e "$f" ] || continue
-        cmp -s <(hunks < "$f") <(hunks < "$2/${f##*/}") || return 1
+    for f in "$1"/*.patch "$1"/.*.patch "$1"/.patch; do
+        if [ -e "$f" ] || [ -L "$f" ]; then return 0; fi
     done
+    return 1
+}
+disk_patches() {
+    local f LC_ALL=C
+    for f in "$1"/*.patch "$1"/.*.patch "$1"/.patch; do
+        if [ -e "$f" ] || [ -L "$f" ]; then
+            printf '%s\n' "${f##*/}"
+        fi
+    done | LC_ALL=C sort -u
+}
+parse_series() {
+    awk '{
+        sub(/\r$/, "")
+        sub(/^[ \t]+/, "")
+        sub(/[ \t]+$/, "")
+        if ($0 == "" || substr($0, 1, 1) == "#") next
+        print
+    }' "$1"
+}
+validate_series() {
+    local dir=$1 label=$2 out=$3 bad=0 entry dup orphan
+    : > "$out"
+    if [ ! -e "$dir/series" ] && [ ! -L "$dir/series" ]; then
+        if has_patches "$dir"; then
+            [ -z "$label" ] || echo "$label: gpu/patches/$label has .patch files without a series file (add series, or run scripts/gpu-sources.sh save from an existing working copy)" >&2
+            return 1
+        fi
+        return 0
+    fi
+    if [ -L "$dir/series" ] || [ ! -f "$dir/series" ]; then
+        [ -z "$label" ] || echo "$label: gpu/patches/$label/series must be a regular file" >&2
+        return 1
+    fi
+    parse_series "$dir/series" > "$out" || return 1
+    if [ ! -s "$out" ] && ! has_patches "$dir"; then
+        [ -z "$label" ] || echo "$label: gpu/patches/$label/series is an empty series manifest (remove series or run scripts/gpu-sources.sh save)" >&2
+        return 1
+    fi
+    while IFS= read -r entry || [ -n "$entry" ]; do
+        if [ "x${entry#*/}" != "x$entry" ] || [ "x${entry#*\\}" != "x$entry" ] ||
+            [ "x${entry#.}" != "x$entry" ] || [ "x${entry#-}" != "x$entry" ] ||
+            [ "x${entry%.patch}" = "x$entry" ] || [ "$entry" = ".patch" ] ||
+            printf '%s\n' "$entry" | LC_ALL=C grep -q '[[:space:][:cntrl:]]'; then
+            [ -z "$label" ] || echo "$label: gpu/patches/$label/series has invalid patch entry: $entry" >&2
+            bad=1
+            continue
+        fi
+        if [ -L "$dir/$entry" ]; then
+            [ -z "$label" ] || echo "$label: gpu/patches/$label/series entry must not be a symlink: $entry" >&2
+            bad=1
+        elif [ ! -f "$dir/$entry" ]; then
+            [ -z "$label" ] || echo "$label: gpu/patches/$label/series lists missing patch: $entry" >&2
+            bad=1
+        fi
+    done < "$out"
+    LC_ALL=C sort "$out" | LC_ALL=C uniq -d > "$out.dups"
+    while IFS= read -r dup || [ -n "$dup" ]; do
+        [ -n "$dup" ] || continue
+        [ -z "$label" ] || echo "$label: gpu/patches/$label/series lists duplicate patch: $dup" >&2
+        bad=1
+    done < "$out.dups"
+    LC_ALL=C sort -u "$out" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sort | LC_ALL=C uniq -d > "$out.cidups"
+    while IFS= read -r dup || [ -n "$dup" ]; do
+        [ -n "$dup" ] || continue
+        [ -z "$label" ] || echo "$label: gpu/patches/$label/series has case-colliding patch entries: $dup" >&2
+        bad=1
+    done < "$out.cidups"
+    disk_patches "$dir" > "$out.disk"
+    LC_ALL=C sort -u "$out" > "$out.listed"
+    LC_ALL=C comm -23 "$out.disk" "$out.listed" > "$out.orphans"
+    while IFS= read -r orphan || [ -n "$orphan" ]; do
+        [ -n "$orphan" ] || continue
+        [ -z "$label" ] || echo "$label: gpu/patches/$label has orphan .patch file not listed in series: $orphan" >&2
+        bad=1
+    done < "$out.orphans"
+    rm -f "$out.dups" "$out.cidups" "$out.disk" "$out.listed" "$out.orphans"
+    return $bad
+}
+same() {
+    local a=$1 b=$2 f
+    validate_series "$a" "" "$tmp/same-a" || return 1
+    validate_series "$b" "" "$tmp/same-b" || return 1
+    if [ -e "$a/series" ]; then
+        [ -e "$b/series" ] || return 1
+    else
+        [ ! -e "$b/series" ] || return 1
+    fi
+    cmp -s "$tmp/same-a" "$tmp/same-b" || return 1
+    while IFS= read -r f || [ -n "$f" ]; do
+        [ -n "$f" ] || continue
+        cmp -s <(hunks < "$a/$f") <(hunks < "$b/$f") || return 1
+    done < "$tmp/same-a"
+    return 0
 }
 series() {
-    mkdir "$2"
-    plain -C "$1" format-patch -q --zero-commit --no-signature --full-index -N \
-        -o "$2" refs/idroid/base..HEAD
+    local dir=$1 out=$2 raw=$2/.raw used=$2/.used f base slug cand lower n LC_ALL=C
+    rm -rf "$out"
+    mkdir -p "$out" "$raw"
+    : > "$used"
+    plain -C "$dir" format-patch -q --zero-commit --no-signature --full-index -N \
+        -o "$raw" refs/idroid/base..HEAD || { rm -rf "$raw" "$used"; return 1; }
+    for f in "$raw"/*.patch; do
+        [ -e "$f" ] || continue
+        base=${f##*/}
+        slug=${base#[0-9][0-9][0-9][0-9]-}
+        slug=${slug%.patch}
+        while [ "x${slug#.}" != "x$slug" ] || [ "x${slug#-}" != "x$slug" ]; do
+            slug=${slug#.}
+            slug=${slug#-}
+        done
+        [ -n "$slug" ] || slug=patch
+        if [ "x${slug#[0-9][0-9][0-9][0-9]-}" != "x$slug" ]; then
+            slug="p-$slug"
+        fi
+        cand="$slug.patch"
+        lower=$(printf '%s\n' "$cand" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+        n=2
+        while grep -Fqx -- "$lower" "$used"; do
+            cand="$slug-$n.patch"
+            lower=$(printf '%s\n' "$cand" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+            n=$((n + 1))
+        done
+        printf '%s\n' "$lower" >> "$used"
+        mv "$f" "$out/$cand" || { rm -rf "$raw" "$used"; return 1; }
+        printf '%s\n' "$cand" >> "$out/series"
+    done
+    rm -rf "$raw" "$used"
 }
 note() {
     local p=$REPO/gpu/patches/$1 id
@@ -44,7 +164,9 @@ note() {
 prepare_files() {
     local f LC_ALL=C
     for f in "$1"/*; do
-        if [ -f "$f" ] && [ "${f%.patch}" = "$f" ] && [ "${f##*/}" != series ]; then cat "$f" || return 1; fi
+        if [ -f "$f" ] && [ "${f%.patch}" = "$f" ] && [ "${f##*/}" != series ]; then
+            cat "$f" || return 1
+        fi
     done
 }
 pinned() {
@@ -66,7 +188,15 @@ linear() {
 on_idroid() { [ "$(git -C "$1" symbolic-ref -q --short HEAD)" = idroid ]; }
 clean() { [ -z "$(git -C "$1" status --porcelain)" ]; }
 apply() {
-    local name=$1 dir=$2 rev=$3 p=$REPO/gpu/patches/$1
+    local name=$1 dir=$2 rev=$3 p=$REPO/gpu/patches/$1 entry
+    local patches=()
+    if ! validate_series "$p" "$name" "$tmp/apply-series"; then
+        return 1
+    fi
+    while IFS= read -r entry || [ -n "$entry" ]; do
+        [ -n "$entry" ] || continue
+        patches+=("$p/$entry")
+    done < "$tmp/apply-series"
     git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null ||
         git -C "$dir" fetch -q --depth 1 origin "$rev" || return 1
     git -C "$dir" checkout -q -B idroid "$rev" || return 1
@@ -83,9 +213,9 @@ apply() {
             plain -C "$dir" commit -q --allow-empty -m "$said" || return 1
     fi
     git -C "$dir" update-ref refs/idroid/base HEAD || return 1
-    if ls "$p"/*.patch > /dev/null 2>&1; then
+    if [ "${#patches[@]}" -gt 0 ]; then
         if ! plain -C "$dir" am -q -3 --keep-cr --committer-date-is-author-date \
-            --whitespace=nowarn "$p"/*.patch; then
+            --whitespace=nowarn -- "${patches[@]}"; then
             echo "$name: a patch of gpu/patches/$name does not apply to ${rev:0:7} (above). In $dir:"
             if [ -n "$(git -C "$dir" diff --name-only --diff-filter=U)" ]; then
                 echo "  resolve it and git am --continue, until the series is through; then gpu-sources.sh save"
@@ -131,19 +261,44 @@ while read -r name url rev; do
             status=1
         else
             series "$dir" "$tmp/$name"
-            for f in "$p"/*.patch; do
-                [ -e "$f" ] || continue
+            for f in "$p"/*.patch "$p"/.*.patch "$p"/.patch; do
+                [ -e "$f" ] || [ -L "$f" ] || continue
                 new=$tmp/$name/${f##*/}
-                if [ -e "$new" ] && cmp -s <(hunks < "$new") <(hunks < "$f"); then cp "$f" "$new"; fi
-                rm "$f"
+                if [ -f "$f" ] && [ ! -L "$f" ] && [ -e "$new" ] && cmp -s <(hunks < "$new") <(hunks < "$f"); then
+                    cp "$f" "$new"
+                fi
+                rm -f "$f"
             done
-            for f in "$tmp/$name"/*.patch; do [ -e "$f" ] && cp "$f" "$p/"; done
+            keep_series=
+            if [ -f "$p/series" ] && [ ! -L "$p/series" ] && [ -f "$tmp/$name/series" ] &&
+                ! awk '/\r/ { found = 1; exit } END { exit !found }' "$p/series" &&
+                cmp -s <(parse_series "$p/series") "$tmp/$name/series"; then
+                keep_series=1
+            fi
+            if [ -z "$keep_series" ]; then
+                rm -f "$p/series"
+            fi
+            count=0
+            if [ -f "$tmp/$name/series" ]; then
+                for f in "$tmp/$name"/*.patch; do
+                    [ -e "$f" ] || continue
+                    cp "$f" "$p/"
+                    count=$((count + 1))
+                done
+                if [ -z "$keep_series" ]; then
+                    cp "$tmp/$name/series" "$p/series"
+                fi
+            fi
             git -C "$dir" update-ref refs/idroid/applied HEAD
-            echo "$name: $(ls "$p" | grep -c '\.patch$') patches saved to gpu/patches/$name"
+            echo "$name: $count patches saved to gpu/patches/$name"
         fi
         continue
     fi
     if [ ! -d "$dir/.git" ]; then
+        if [ -d "$p" ] && ! validate_series "$p" "$name" "$tmp/pre-series"; then
+            status=1
+            continue
+        fi
         mkdir -p "$dir"
         git -C "$dir" init -q
         git -C "$dir" remote add origin "$url"
@@ -217,10 +372,22 @@ while read -r name url rev; do
         clean "$dir" || echo "  it has changes no commit holds"
         linear "$dir" || echo "  it is not a line of commits after refs/idroid/base (a merge, or HEAD elsewhere)"
         on_idroid "$dir" || echo "  the branch idroid is not the one checked out"
-        diff -q <(cd "$tmp/$name" && ls) <(cd "$p" && ls | grep '\.patch$') > /dev/null ||
-            diff <(cd "$tmp/$name" && ls) <(cd "$p" && ls | grep '\.patch$') | sed -n 's/^</  only there:/p; s/^>/  only in gpu\/patches:/p'
+        if validate_series "$p" "$name" "$tmp/$name.have"; then
+            : > "$tmp/$name.want"
+            if [ -f "$tmp/$name/series" ]; then
+                cp "$tmp/$name/series" "$tmp/$name.want"
+            fi
+            if ! cmp -s "$tmp/$name.want" "$tmp/$name.have"; then
+                echo "  series differs:"
+                diff "$tmp/$name.want" "$tmp/$name.have" | sed -n 's/^</    only there:/p; s/^>/    only in gpu\/patches:/p' || true
+            elif [ -e "$tmp/$name/series" ] && [ ! -e "$p/series" ]; then
+                echo "  only there: series"
+            elif [ ! -e "$tmp/$name/series" ] && [ -e "$p/series" ]; then
+                echo "  only in gpu/patches: series"
+            fi
+        fi
         for f in "$tmp/$name"/*.patch; do
-            [ -e "$f" ] && [ -e "$p/${f##*/}" ] || continue
+            [ -e "$f" ] && [ -f "$p/${f##*/}" ] && [ ! -L "$p/${f##*/}" ] || continue
             cmp -s <(hunks < "$f") <(hunks < "$p/${f##*/}") || echo "  differs: ${f##*/}"
         done
         status=1

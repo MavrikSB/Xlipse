@@ -1,7 +1,4 @@
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>

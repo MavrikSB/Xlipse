@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Actions-only test of the real event lookup, unname and display signal methods.
 
 Gate after the real lookup returns, or during its control-ring publication. The
@@ -27,10 +28,29 @@ def function(source, signature):
 
 
 PREAMBLE = r'''
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <future>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+#include "reims_graphics_wire.h"
+#include "RgfxSharedEventPorts.hpp"
+#include "gpu/host/display_events.hpp"
 using idroid::EventPort;
 using idroid::DisplayEvents;
 using namespace std::chrono_literals;
 constexpr int32_t kIOReturnSuccess = 0, kIOReturnNotReady = -3;
+#define VERBOSE(...) ((void)0)
 template<class... Args> void say(const char*, Args...) {}
 struct Bytes { const void* data; size_t size; };
 template<class T> Bytes bytes_of(const T& value) { return {&value, sizeof value}; }
@@ -80,6 +100,10 @@ class Host {
   std::vector<uint32_t> operations;
   unsigned sets = 0, stale_sets = 0, imports = 0;
   std::function<void()> after_lookup, before_set, before_start, before_import_reply;
+  struct Output {
+    void begin_unname(uint64_t) {}
+    void end_unname(uint64_t) {}
+  } output, *display_out_ = &output;
   bool display_start() { if (before_start) before_start(); return true; }
   void ready(uint64_t name, uint64_t object, uint64_t value = 0) {
     std::lock_guard<std::mutex> hold(lock_);

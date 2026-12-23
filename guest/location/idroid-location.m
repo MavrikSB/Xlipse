@@ -1,26 +1,4 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #import <CoreLocation/CoreLocation.h>
 #import <ExternalAccessory/ExternalAccessory.h>
 #import <Foundation/Foundation.h>

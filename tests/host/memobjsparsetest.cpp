@@ -1,6 +1,4 @@
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #define main existing_memobjtest_main
 #include "memobjtest.cpp"
 #undef main

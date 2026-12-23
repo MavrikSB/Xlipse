@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// --home-cores: an opt-in experiment for the work SpringBoard does before the
-// compositor has a frame to report. Only the deadline crosses process boundaries.
 #pragma once
 
 #include <sched.h>
@@ -17,7 +15,7 @@
 
 namespace idroid::home_cores {
 
-inline std::atomic<uint32_t>* until;  // in the shared arena, null unless requested
+inline std::atomic<uint32_t>* until;
 constexpr uint32_t kLimitMs = 80;
 
 inline uint32_t now_ms() {
@@ -26,7 +24,7 @@ inline uint32_t now_ms() {
 }
 
 inline uint32_t remaining(uint32_t end, uint32_t now) {
-  const uint32_t left = end - now;  // monotonic milliseconds wrap
+  const uint32_t left = end - now;
   return end && left <= kLimitMs ? left : 0;
 }
 
@@ -55,10 +53,8 @@ struct Placement {
   void restore() {
     if (!placed) return;
     cpu_set_t current{};
-    // Leave an intervening change of cpuset or affinity alone.
     if ((sched_getaffinity(main, sizeof current, &current) || CPU_EQUAL(&current, &fast)) &&
         sched_setaffinity(main, sizeof saved, &saved) != 0) {
-      // Do not overwrite the original mask on the next touch.
       logf("home-cores: cannot restore affinity (errno %d)", errno);
       return;
     }
@@ -66,8 +62,6 @@ struct Placement {
   }
 };
 
-// Process lifetime, like the watcher. An exec in the same Linux process can
-// leave host threads running, so disable the old placement on an image change.
 inline std::atomic<Placement*> owner;
 inline bool needs_watcher(bool selected) {
   auto* p = owner.load();
@@ -78,8 +72,6 @@ inline bool needs_watcher(bool selected) {
   return false;
 }
 
-// A child inherits its creator's affinity. End the placement before cloning
-// a thread or process and keep the watcher out until creation has finished.
 inline std::unique_lock<std::mutex> before_clone() {
   auto* p = owner.load();
   if (!p || p->main != gettid()) return {};
@@ -88,8 +80,6 @@ inline std::unique_lock<std::mutex> before_clone() {
   return guard;
 }
 
-// Sleep in SpringBoard itself. No foreign TID to look up or reuse, no polling,
-// and a bounded wait even on a long press that never produces a swap.
 inline void* watch(void* arg) {
   auto& p = *static_cast<Placement*>(arg);
   for (;;) {
@@ -116,4 +106,4 @@ inline void* watch(void* arg) {
   }
 }
 
-}  // namespace idroid::home_cores
+}

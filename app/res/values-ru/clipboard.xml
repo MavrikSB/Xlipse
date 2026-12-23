@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="clip_send">Отправить текст в iOS</string>
     <string name="clip_get">Скопировать текст из iOS</string>

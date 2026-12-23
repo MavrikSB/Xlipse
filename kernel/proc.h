@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -16,53 +14,26 @@ struct rusage;
 
 namespace idroid::proc {
 
-
 void init_first(int32_t pid);
 int32_t self_pid();
-
-
 
 int clone_helper(int (*fn)(void*), void* stack, int flags, void* arg);
 int wait_helper(int pid, int* status, bool nohang = false);
 
-
-
 void* shared_slot(const char* name, size_t size);
-
-
-
 inline constexpr unsigned kMaxPtys = 1024;
 void set_pty_owner(unsigned n, uint32_t uid);
-
-
 void forget_pty_owner(unsigned n);
 uint32_t pty_owner(unsigned n);
-
-
-
-
-
 
 std::atomic<uint32_t>* events_word();
 struct ExitWatch;
 void unwatch_exit(ExitWatch* watch);
-
-
-
 bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status,
                  ExitWatch** watch = nullptr);
-
-
-
 bool watch_proc(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status,
                 ExitWatch** watch);
-
-
 void unwatch_proc(int32_t pid);
-
-
-
-
 struct EventState {
   int32_t pid;
   ExitWatch* watch;
@@ -72,104 +43,75 @@ struct EventState {
 };
 void event_states(EventState* st, int n);
 
-
-
-
-
 void post_signal(int32_t pid, int dsig);
 uint32_t signal_posts(int32_t pid, int dsig);
-
 void signal_posts_all(int32_t pid, uint32_t (&out)[32]);
-
 void set_signal_watched(bool on);
-
-
 uint32_t watch_signal(int32_t dsig);
-
-
-
-
 
 void record_exec_image(const char* guest_path, char* canonical_out, size_t canonical_cap,
                        int argc = 0, const char* const* argv = nullptr);
 
-
-
 int read_spawn_attr(uint64_t attr, uint64_t attr_size, uint8_t out[16], uint32_t& proc_type);
-
-
-
-
-
 
 int resolve_spawn_path(const char* gpath, uint64_t fa, uint64_t fa_size,
                        char* host_out, char* canonical_out,
                        std::vector<uint8_t>* actions_out = nullptr,
                        char* base_out = nullptr);
 
-
-
-
 [[noreturn]] void exec_image(const char* path, const char* invoked_path, const char* const* argv,
                              const char* const* envp);
 
-
 void on_exit(int status);
-
-
 void note_tweak_culprit(const char* dylib_name, bool from_backtrace);
 
-
 bool ending();
-
 void stay_if_ending();
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a);
-
-
-
-
 bool spawned_as_app();
 trap::Sys execve(trap::Ctx& c, const uint64_t* a);
-
-
-
 [[noreturn]] void exec_replace(const char* path, const char* const* argv);
 trap::Sys fork();
 trap::Sys wait4(trap::Ctx& c, const uint64_t* a);
 trap::Sys wait_id(trap::Ctx& c, const uint64_t* a);
 trap::Sys kill(trap::Ctx& c, const uint64_t* a);
-
-
-
+bool may_signal(int32_t pid, int dsig);
 int terminate_process(int32_t pid);
+struct DirtyState {
+  enum Flavor : int { kTrack = 1, kSet = 2, kGet = 3, kClear = 4 };
+  static constexpr uint32_t kTracked = 1, kIdleExit = 2, kDefer = 4, kLaunching = 8, kDeferAlways = 0x10;
+  static constexpr uint32_t kIsDirty = 4, kIsLaunching = 8;
+  static constexpr int64_t kIdleAfterNs = 10000000000LL;
+
+  uint32_t flags;
+  bool by_self;
+  bool by_other;
+  int64_t clean_at_ns;
+
+  bool dirty() const { return by_self || by_other; }
+  bool busy(int64_t now_ns) const {
+    return (flags & kTracked) && (dirty() || now_ns - clean_at_ns < kIdleAfterNs);
+  }
+  int track(uint32_t want, int64_t now_ns);
+  int set(bool self, bool on, int64_t now_ns);
+  int clear(uint32_t what);
+  uint32_t get() const;
+};
+trap::Sys dirty_control(int32_t pid, int flavor, uint32_t arg);
 trap::Sys getppid();
-
 bool path_of(int32_t pid, char* out, size_t cap);
-
-
-
 bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out, size_t cap,
              size_t* len);
-
-
-
-
-
-
 struct ExecImage {
   uint64_t dev, ino, size;
   int64_t mtime_ns;
   int32_t host_pid;
   int32_t fd;
 };
-
 bool image_of(int32_t pid, char* path, size_t cap, ExecImage* out);
-
-
 bool is_image_fd(int fd);
 int32_t ppid_of(int32_t pid);
-
 inline constexpr int32_t kProcessGroup = 1;
 trap::Sys setsid();
 trap::Sys getsid(int32_t pid);
@@ -178,15 +120,12 @@ trap::Sys getpgid(int32_t pid);
 int32_t pgid_of(int32_t pid);
 int32_t host_pgid_of_guest(int32_t guest_pgid);
 int32_t guest_pgid_of_host(int32_t host_pgid);
-
 int task_of_pid(int32_t pid);
 int32_t host_pid_of(int32_t pid);
 int32_t guest_pid_of(int32_t host_pid);
 int32_t guest_pid_of_signal_safe(int32_t host_pid);
 void reap_auto_reaped_children();
 bool take_child_exited();
-
-
 struct MemoryPressure {
   int16_t level;
   bool incomplete;
@@ -199,50 +138,26 @@ struct MemoryPressure {
 MemoryPressure memory_pressure();
 inline int32_t memorystatus_level() { return memory_pressure().level; }
 bool host_mem_available_bytes(uint64_t* out);
-
 bool is_protected_daemon(const char* path);
-
-
-
 bool is_early_shed_appex(const char* path);
-
-
-
-
-
 struct ShedLevels {
   long ondemand_pct;
-
   long interactive_pct;
   long severe_pct;
-
+  long critical_pct;
 };
 ShedLevels shed_levels(long total_kb);
-
-
-int shed_tier(const char* path, long pct, const ShedLevels& levels);
-
-
+int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy = false);
 int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                 int early_appex);
-
-
-
-
-
-
-
 class ShedHistory {
  public:
   static constexpr int64_t kBaseNs = 20000000000LL;
   static constexpr int kMaxDoublings = 5;
-
   static constexpr int64_t wait_ns(int again) {
     return kBaseNs << (again < 0 ? 0 : again > kMaxDoublings ? kMaxDoublings : again);
   }
-
   bool may_shed(const char* path, int64_t now_ns, bool severe) const;
-
   void shed(const char* path, int64_t now_ns);
 
  private:
@@ -255,26 +170,21 @@ class ShedHistory {
   static uint64_t hash(const char* path);
   Entry entries_[kCap] = {};
 };
-
 int host_pids(int32_t* out, int cap);
 inline constexpr int kMaxProcs = 512;
-
 int guest_pids(int32_t (&out)[kMaxProcs]);
-
 int filter_pids(int type, uint32_t arg, int32_t (&out)[kMaxProcs]);
 
 struct Memory {
   uint64_t size, resident, peak, anon, file, swap, locked, csw;
   uint64_t footprint() const { return anon + swap; }
 };
-
 uint64_t guest_vsize(int host_pid);
 bool memory(int host_pid, Memory& out, bool want_vsize = false);
 struct DiskIO {
   uint64_t read, written;
 };
 DiskIO disk_io(int host_pid);
-
 
 void set_cwd(const char* guest_cwd);
 bool cwd_of(int32_t pid, char* out, size_t cap);
@@ -288,9 +198,6 @@ struct CoalitionEntry {
 int list_coalitions(int type, bool own_only, uint32_t euid, CoalitionEntry* out, int max_out);
 int coalition_pids(uint64_t cid, bool own_only, uint32_t euid, int32_t* out, int max_out, bool* exists_any = nullptr);
 
-
-
-
 enum : uint32_t {
   kCoalitionResource = 0,
   kCoalitionJetsam = 1,
@@ -298,10 +205,7 @@ enum : uint32_t {
   kCoalitionPolicySuppressNone = 0,
   kCoalitionPolicySuppressDarwinBg = 1,
 };
-
-
 int coalition_type_of(uint64_t cid);
-
 int coalition_policy_set(uint64_t cid, uint32_t flavor, uint32_t value);
 
 struct Transfers {
@@ -310,7 +214,6 @@ struct Transfers {
   std::atomic<uint64_t> lo_received, lo_sent, lo_packets_in, lo_packets_out;
 };
 Transfers& transfers();
-
 
 void record_net(bool tcp, bool send, bool loopback, uint64_t bytes, uint64_t packets);
 
@@ -323,26 +226,15 @@ struct NetSnapshot {
 };
 int snapshot_net(NetSnapshot* out, int max_out);
 uint64_t start_abstime_of(int32_t pid);
-
-
-
 bool start_time_of(int32_t pid, int64_t* sec, int32_t* usec);
-
 
 struct Cred {
   uint32_t ruid, euid, svuid, rgid, egid, svgid;
   bool sugid = false;
-
-
   uint32_t ngroups = 0;
   uint32_t groups[16] = {};
-
-
   uint32_t groups_seq = 0;
 };
-
-
-
 inline uint32_t group_list(const Cred& cr, uint32_t out[16]) {
   for (;;) {
     const uint32_t seq = __atomic_load_n(&cr.groups_seq, __ATOMIC_ACQUIRE);
@@ -364,8 +256,6 @@ inline uint32_t group_list(const Cred& cr, uint32_t out[16]) {
     return k;
   }
 }
-
-
 inline bool in_group(const Cred& cr, uint32_t gid, uint32_t primary) {
   if (gid == primary) return true;
   uint32_t list[16];
@@ -374,82 +264,43 @@ inline bool in_group(const Cred& cr, uint32_t gid, uint32_t primary) {
     if (list[i] == gid) return true;
   return false;
 }
-
-
 Cred& cred();
-
-
-
 int set_groups(const uint32_t* gids, uint32_t n);
-
 bool set_ids(bool gid, idroid::cred::Which which, uint32_t a, uint32_t b, Cred* result);
 inline constexpr uint32_t kAuthIdNone = UINT32_MAX - 100;
-
-
 int assume_identity(uint32_t uid, uint32_t gid);
-
 bool assumed_identity();
-
-
-
-
 extern const char* g_guest_env[16];
 extern bool g_guest_env_all[16];
 extern int g_nguest_env;
+extern const char* g_p_core_programs;
+extern const char* g_e_core_programs;
 extern bool g_sileo_enabled;
 extern bool g_tweaks_enabled;
-
-
 extern const char* g_panel_env;
-
-
-
-
-
 inline constexpr uint32_t kNoPersona = 0xffffffffu;
 inline constexpr uint32_t kSystemPersona = 99;
 uint32_t persona_of_pid(int32_t pid);
-
 int32_t asid();
 void set_asid(int32_t id);
 int32_t asid_of_pid(int32_t pid);
-
 bool audit_session_in_use(int32_t asid);
-
 void set_sandboxed();
 bool sandboxed(int32_t pid);
-
-
-
 void set_sandbox_bypass(bool bypass);
 bool sandbox_bypass_of_pid(int32_t pid);
-
 bool tweak_injected(int32_t pid);
-
-
 void load_tweak_daemons();
-
 bool set_container(int32_t pid, const char* path);
 bool container_of_pid(int32_t pid, char* out, size_t cap);
-
-
 bool self_container(char* out, size_t cap);
-
 bool has_container();
-
 bool update_dyld_info(uint64_t addr, uint64_t size);
 bool dyld_info_of_pid(int32_t pid, uint64_t* addr, uint64_t* size);
-
 void issue_container(int32_t pid, const char* path);
-
 bool consume_container(const char* path);
-
 bool cred_of_pid(int32_t pid, Cred* out);
-
-
 void children_usage(struct rusage* out);
-
-
 struct Info {
   int32_t pid;
   char comm[17];
@@ -459,12 +310,7 @@ struct Info {
   bool exited;
 };
 bool info_of_pid(int32_t pid, Info* out);
-
-
-
-
 int procs_matching(int type, uint32_t arg, Info* out, int cap);
-
 trap::Sys set_darwin_role(int32_t pid, int32_t darwin_role);
 trap::Sys get_darwin_role(int32_t pid);
 bool task_role_of_pid(int32_t pid, int32_t* role);
@@ -481,7 +327,6 @@ struct TaskSuppressionPolicy {
 bool task_suppression_of_pid(int32_t pid, TaskSuppressionPolicy* out);
 bool set_task_suppression_of_pid(int32_t pid, const TaskSuppressionPolicy& policy);
 trap::Sys suspend_resume(int32_t pid, bool suspend);
-
 int task_suspend_resume(int task, bool suspend);
 
 int darwin_signal_to_linux(int sig);

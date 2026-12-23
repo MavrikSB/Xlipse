@@ -1,8 +1,4 @@
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -15,6 +11,7 @@
 #include <cstring>
 #include <new>
 
+#include "codesign_der.h"
 #include "codesign_parse.h"
 #include "darwin.h"
 #include "lock.h"
@@ -282,6 +279,7 @@ Sig* sig_of(const char* guest_path, const proc::ExecImage* img = nullptr, int* e
   codesign_parse::parse_macho_signature(sfd.fd, &tmp, false,
                                         false);
   const size_t path_len = strlen(guest_path) + 1;
+  codesign_parse::add_der_entitlements(&tmp, align8(path_len) < kPoolCap ? kPoolCap - align8(path_len) : 0);
   const size_t need = align8(path_len) + align8(tmp.ents_len) + align8(tmp.der_len);
   const size_t used = cache->pool_used ? align8(cache->pool_used) : 8u;
   if (need <= kPoolCap && used > kPoolCap - need) {

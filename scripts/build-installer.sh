@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 set -e
 cd "$(dirname "$0")/.."
@@ -57,6 +58,11 @@ xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=17.0 -Os -fobjc-ar
   -dynamiclib -install_name /usr/libexec/idroid-sensors.dylib -framework Foundation -framework CoreLocation \
   -framework UIKit -framework CoreMotion guest/panel/Motion.m -o "$O/idroid-sensors.dylib"
 codesign -f -s - "$O/idroid-sensors.dylib"
+
+xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=16.0 -Os -Wall \
+  -dynamiclib -install_name /usr/libexec/idroid-status-bar.dylib -framework Foundation \
+  guest/panel/StatusBar.m -o "$O/idroid-status-bar.dylib"
+codesign -f -s - "$O/idroid-status-bar.dylib"
 
 xcrun -sdk macosx clang -arch arm64 -mmacosx-version-min=14.0 -Os -Wall \
   -framework Carbon -framework CoreFoundation -framework ApplicationServices -framework CoreGraphics \

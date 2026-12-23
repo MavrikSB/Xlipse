@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Replay the production multi-network publisher with synthetic Android services."""
 from pathlib import Path
 import subprocess

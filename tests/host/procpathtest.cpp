@@ -1,9 +1,4 @@
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the real writer-wait method at completion/peer-loss and timeout exits."""
 import os
 from pathlib import Path
@@ -20,7 +21,18 @@ def method(source):
 
 
 PREAMBLE = r"""
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <vector>
+#include "gpu/host/surface_writes.hpp"
 using idroid::SurfaceWrites;
+#define VERBOSE(...) ((void)0)
 constexpr unsigned RGFX_CONTEXT_OBJ_ID_SHIFT = 8;
 struct Client { unsigned context = 1; uint64_t id = 7; std::atomic<bool> closed{false}; };
 struct TrackedMutex {

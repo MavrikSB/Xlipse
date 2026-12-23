@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 PORT=${PANEL_PORT:-27142}

@@ -1,11 +1,7 @@
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <pthread.h>
+#include <sys/mman.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -80,6 +76,18 @@ int32_t asid() { return 100000; }
 }
 namespace trap {
 int32_t audit_auid_of(int32_t) { return -1; }
+bool copy_in(void* dst, uint64_t src, size_t n) {
+  if (!n) return true;
+  if (!vm::range_in_guest(src, n)) return false;
+  iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
+  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
+bool copy_out(uint64_t dst, const void* src, size_t n) {
+  if (!n) return true;
+  if (!vm::range_in_guest(dst, n)) return false;
+  iovec local{const_cast<void*>(src), n}, remote{reinterpret_cast<void*>(dst), n};
+  return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
 }
 namespace gpu {
 void event_port_gone(uint64_t) {}
@@ -153,11 +161,29 @@ static uint64_t recv_one(uint32_t name, uint32_t* out_id = nullptr, uint32_t* ou
 }
 
 static bool port_in_any_set(uint32_t name) {
-  int32_t st[10] = {};
-  uint32_t cnt = 10;
+  static uint8_t* arena = nullptr;
+  if (!arena) {
+    constexpr size_t kCap = 4096;
+    const uint64_t hints[] = {vm::kGuestLo, 0x200000000ull, 0x300000000ull, 0x400000000ull};
+    for (uint64_t hint : hints) {
+      void* p = mmap(reinterpret_cast<void*>(hint), kCap, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (p == MAP_FAILED) continue;
+      if (vm::range_in_guest(reinterpret_cast<uint64_t>(p), kCap)) {
+        arena = static_cast<uint8_t*>(p);
+        break;
+      }
+      munmap(p, kCap);
+    }
+  }
+  if (!arena) return false;
+  auto* st = reinterpret_cast<int32_t*>(arena + 16);
+  auto* cnt = reinterpret_cast<uint32_t*>(arena);
+  memset(st, 0, 10 * sizeof(int32_t));
+  *cnt = 10;
   return ipc::port_get_attributes(name, 2 ,
                                   reinterpret_cast<uint64_t>(st),
-                                  reinterpret_cast<uint64_t>(&cnt)) == 0 &&
+                                  reinterpret_cast<uint64_t>(cnt)) == 0 &&
          st[0] != 0;
 }
 

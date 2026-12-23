@@ -5,9 +5,6 @@
 #import <objc/runtime.h>
 #import "Motion.h"
 
-
-
-
 typedef struct { double w, x, y, z; } AttitudeQuaternion;
 @interface CMAttitude (Panel)
 - (instancetype)initWithQuaternion:(AttitudeQuaternion)q;
@@ -21,8 +18,6 @@ typedef struct { double w, x, y, z; } AttitudeQuaternion;
 @interface CMMagnetometerData (Panel)
 - (instancetype)initWithMagneticField:(Vector3)v andTimestamp:(double)t;
 @end
-
-
 
 static Vector3 inG(Vector3 v) { return (Vector3){-v.x / 9.80665, -v.y / 9.80665, -v.z / 9.80665}; }
 static CMAcceleration acceleration(Vector3 v) {
@@ -39,8 +34,6 @@ static CMAcceleration acceleration(Vector3 v) {
 - (NSTimeInterval)timestamp { return timestamp; }
 - (CMAttitude *)attitude { return orientation; }
 - (double)heading { return sample.heading; }
-
-
 - (int)magneticFieldCalibrationLevel { return self.magneticField.accuracy; }
 - (double)headingAccuracy { return sample.headingError; }
 - (BOOL)isInitialized { return YES; }
@@ -64,7 +57,7 @@ static CMAcceleration acceleration(Vector3 v) {
 @end
 @implementation PanelHeading
 - (CLLocationDirection)magneticHeading { return degrees; }
-- (CLLocationDirection)trueHeading { return -1; }  
+- (CLLocationDirection)trueHeading { return -1; }
 - (CLLocationDirection)headingAccuracy { return sample.headingError; }
 - (NSDate *)timestamp { return date; }
 - (double)x { return sample.field.x; }
@@ -122,8 +115,6 @@ static PanelSubscription *subscription(id owner, int kind) {
       return h;
     }
     default: {
-      
-      
       if (!hasSensor(&s, NorthReference)) {
         if (_frame == CMAttitudeReferenceFrameXMagneticNorthZVertical ||
             _frame == CMAttitudeReferenceFrameXTrueNorthZVertical) return nil;
@@ -137,8 +128,6 @@ static PanelSubscription *subscription(id owner, int kind) {
       if (!hasSensor(&s, Linear)) s.linear = (Vector3){0};
       if (!hasSensor(&s, Gyro)) s.rate = (Vector3){0};
       if (!hasSensor(&s, Magnetometer)) s.field = (Vector3){0};
-      
-      
       if (isnan(_origin)) _origin = (_frame == CMAttitudeReferenceFrameXMagneticNorthZVertical) ? M_PI_2 :
           atan2(2*(s.w*s.z + s.x*s.y), 1 - 2*(s.y*s.y + s.z*s.z));
       double c = cos(_origin / 2), k = sin(_origin / 2);
@@ -155,7 +144,6 @@ static PanelSubscription *subscription(id owner, int kind) {
 }
 - (void)poll {
   if (!self.owner || subscription(self.owner, _kind) != self) return;
-  
   static MotionSample sample;
   static double lastRead;
   double now = NSProcessInfo.processInfo.systemUptime;
@@ -211,15 +199,13 @@ static BOOL headingAvailable(id m, SEL cmd) {
   return readMotion(&s) && hasSensor(&s, NorthReference);
 }
 
-
-
 static void replace(Class cls, SEL op, IMP implementation) {
   Method method = class_getInstanceMethod(cls, op);
   if (method) class_replaceMethod(cls, op, implementation, method_getTypeEncoding(method));
 }
 __attribute__((constructor)) static void installMotion(void) {
   const char *name = getprogname();
-  if (!name || (strcmp(name,"Compass") && strcmp(name,"Measure"))) return;
+  if (!name || strcmp(name, "Compass")) return;
   @autoreleasepool {
     sensors = dispatch_queue_create("idroid.motion", DISPATCH_QUEUE_SERIAL);
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;

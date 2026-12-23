@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -60,6 +61,7 @@ static int carry(int from, int to) {
   }
   for (struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
     if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+    if (c->cmsg_len < CMSG_LEN(0)) continue;
     int count = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
     for (int i = 0; i < count; ++i) {
       int fd;
@@ -75,7 +77,14 @@ int main(int argc, char** argv) {
     fprintf(stderr, "usage: %s FD\n", argv[0]);
     return 2;
   }
-  int host = atoi(argv[1]);
+  char* end = NULL;
+  errno = 0;
+  long parsed_fd = strtol(argv[1], &end, 10);
+  if (errno != 0 || end == argv[1] || *end != '\0' || parsed_fd < 0 || parsed_fd > INT_MAX) {
+    fprintf(stderr, "display relay: invalid fd: %s\n", argv[1]);
+    return 2;
+  }
+  int host = (int)parsed_fd;
   struct sockaddr_un sa = {0};
   sa.sun_family = AF_UNIX;
   const size_t n = strlen(IDROID_DISPLAY_LINK_NAME);
@@ -94,7 +103,10 @@ int main(int argc, char** argv) {
         }
         if (p[1].revents) up = carry(app, host) && !(p[1].revents & (POLLHUP | POLLERR) && !(p[1].revents & POLLIN));
         if (up && p[0].revents) {
-          if (!carry(host, app)) return 0;
+          if (!carry(host, app)) {
+            close(app);
+            return 0;
+          }
         }
       }
       close(app);

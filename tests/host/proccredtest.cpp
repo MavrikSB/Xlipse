@@ -1,9 +1,4 @@
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <unistd.h>
 
 #include <atomic>
@@ -220,7 +215,6 @@ int main() {
   check(proc::set_ids(true, cred::kSetEffective, 20, 0, &snapshot) && snapshot.sugid && proc::cred().sugid,
         "a set-ID call that changes an id taints the process");
 
-  // setgroups: root's list replaces the groups whole, each kept once; anyone else's is refused.
   auto groups_are = [](const proc::Cred& cr, std::initializer_list<uint32_t> want) {
     if (cr.ngroups != want.size()) return false;
     uint32_t i = 0;
@@ -246,7 +240,6 @@ int main() {
   check(proc::set_groups(admin, 5) == darwin::EPERM_ && groups_are(proc::cred(), {20}),
         "setgroups by a non-root credential changes nothing");
 
-  // A setgroups racing fork's snapshot waits for the process lock.
   proc::cred() = {0, 0, 0, 20, 20, 20, false};
   second_reached = second_locked = second_done = false;
   real_lock(process_lock);
@@ -268,8 +261,6 @@ int main() {
   check(!ran_early && unchanged_while_locked && groups_are(proc::cred(), {20, 80, 12}),
         "setgroups commits under the process lock");
 
-  // Membership read without the lock while the list changes: always the old list or the new
-  // one, never an entry cleared in the middle (GID 0, wheel).
   {
     proc::cred() = {0, 0, 0, 20, 20, 20, false};
     const uint32_t two[] = {20, 80}, one[] = {20};
@@ -290,8 +281,6 @@ int main() {
     check(!wheel && !torn, "a membership read during setgroups sees one whole list");
   }
 
-  // Sixteen groups besides the egid: getgroups and membership both keep the egid and the
-  // first fifteen; after the egid changes to one of them, it is listed once.
   {
     proc::cred() = {0, 0, 0, 20, 20, 20, false};
     uint32_t full[16];

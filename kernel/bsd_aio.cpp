@@ -1,14 +1,4 @@
-
-
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "bsd_aio.h"
 
 #include <fcntl.h>

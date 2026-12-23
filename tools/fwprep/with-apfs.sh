@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 set -eu
 cd "$(dirname "$0")"
@@ -20,7 +21,7 @@ if [ -f go-apfs-meta.patch ]; then
 	patch -s -f -F 0 -d "$tmp/apfs" -p1 < go-apfs-meta.patch
 fi
 mkdir "$tmp/fwprep"
-cp -R go.mod go.sum *.go aea "$tmp/fwprep/"
+cp -R go.mod go.sum *.go aea lzraven "$tmp/fwprep/"
 cd "$tmp/fwprep"
 go mod edit -replace="$module=../apfs"
 go "$command" "$@"

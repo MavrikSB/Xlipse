@@ -1,5 +1,4 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- iOS's files in Android's Files app (IosFiles), and files sent each way (SendActivity, SendToAndroid). -->
 <resources>
     <string name="files_root_files">Auf meinem iPhone</string>
     <string name="files_mac_downloads">Mac-Downloads</string>

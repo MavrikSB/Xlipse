@@ -1,15 +1,10 @@
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <poll.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <cerrno>
+#include <sys/mman.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -131,6 +126,18 @@ int32_t audit_auid_of(int32_t asid) {
   ++queries;
   return asid == 100011 ? 71 : -1;
 }
+bool copy_in(void* dst, uint64_t src, size_t n) {
+  if (!n) return true;
+  if (!vm::range_in_guest(src, n)) return false;
+  iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
+  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
+bool copy_out(uint64_t dst, const void* src, size_t n) {
+  if (!n) return true;
+  if (!vm::range_in_guest(dst, n)) return false;
+  iovec local{const_cast<void*>(src), n}, remote{reinterpret_cast<void*>(dst), n};
+  return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
 }
 namespace gpu {
 void event_port_gone(uint64_t) {}
@@ -184,8 +191,62 @@ struct Received {
   uint64_t address;
 };
 
+static uint8_t* guest_arena(size_t need) {
+  static uint8_t* base = nullptr;
+  static size_t used = 0;
+  static constexpr size_t kCap = 1024 * 1024;
+  if (!base) {
+    const uint64_t hints[] = {vm::kGuestLo, 0x200000000ull, 0x300000000ull, 0x400000000ull};
+    for (uint64_t hint : hints) {
+      void* p = mmap(reinterpret_cast<void*>(hint), kCap, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (p == MAP_FAILED) continue;
+      if (vm::range_in_guest(reinterpret_cast<uint64_t>(p), kCap)) {
+        base = static_cast<uint8_t*>(p);
+        break;
+      }
+      munmap(p, kCap);
+    }
+  }
+  if (!base || need > kCap) return nullptr;
+  size_t off = (used + 15) & ~size_t{15};
+  if (off + need > kCap) {
+    used = 0;
+    off = 0;
+  }
+  used = off + need;
+  return base + off;
+}
 
+static uint64_t guest_copy(const void* src, size_t n) {
+  uint8_t* p = guest_arena(n ? n : 1);
+  if (!p) return 0;
+  if (n) memcpy(p, src, n);
+  return reinterpret_cast<uint64_t>(p);
+}
 
+static int guest_port_get_attributes(uint32_t name, int32_t flavor, int32_t* info, uint32_t* count) {
+  uint32_t cnt = *count;
+  uint8_t* g = guest_arena(sizeof(uint32_t) + 16 + static_cast<size_t>(cnt) * 4);
+  if (!g) return 1;
+  auto* gcnt = reinterpret_cast<uint32_t*>(g);
+  auto* ginfo = reinterpret_cast<int32_t*>(g + 16);
+  *gcnt = cnt;
+  if (cnt) memcpy(ginfo, info, static_cast<size_t>(cnt) * 4);
+  int r = ipc::port_get_attributes(name, flavor, reinterpret_cast<uint64_t>(ginfo),
+                                   reinterpret_cast<uint64_t>(gcnt));
+  if (r == 0) {
+    *count = *gcnt;
+    if (*gcnt && *gcnt <= cnt) memcpy(info, ginfo, static_cast<size_t>(*gcnt) * 4);
+  }
+  return r;
+}
+
+static uint32_t guest_port_construct(const void* opts, size_t opts_len, uint64_t context,
+                                     int* kr_out = nullptr) {
+  uint64_t gopts = opts ? guest_copy(opts, opts_len) : 0;
+  return ipc::port_construct(gopts, context, kr_out);
+}
 
 static Received roundtrip(uint32_t port, uint32_t copy, uint32_t payload_size) {
   static uint8_t payload[256];
@@ -194,7 +255,7 @@ static Received roundtrip(uint32_t port, uint32_t copy, uint32_t payload_size) {
   uint8_t msg[24 + 4 + 16 + 8] = {};
   uint32_t bits = 0x80000000u | 20;
   uint32_t size = sizeof msg, remote = port, local = 0, id = 0x4242, ndesc = 1;
-  uint64_t address = reinterpret_cast<uint64_t>(payload);
+  uint64_t address = guest_copy(payload, payload_size);
   memcpy(msg, &bits, 4);
   memcpy(msg + 4, &size, 4);
   memcpy(msg + 8, &remote, 4);
@@ -452,7 +513,7 @@ static void descriptor_validation(uint32_t port) {
       memcpy(big.data() + 24, &ndesc, 4);
       for (uint32_t i = 0; i < inline_ports; ++i) put_desc(big.data() + 28 + 12 * i, 0, 0, 20);
       if (with_array)
-        put_desc(big.data() + 28 + 12 * inline_ports, 2, 1, 20, reinterpret_cast<uint64_t>(zero_name));
+        put_desc(big.data() + 28 + 12 * inline_ports, 2, 1, 20, guest_copy(zero_name, sizeof zero_name));
       return 28 + 12 * inline_ports + (with_array ? 16u : 0u);
     };
     auto drain_big = [&](uint32_t size, uint32_t inline_ports, bool with_array) {
@@ -499,17 +560,23 @@ static void descriptor_validation(uint32_t port) {
 
   uint32_t names[2] = {port, 0x7777};
   fresh(1);
-  put_desc(m + 28, 2, 2, 20, reinterpret_cast<uint64_t>(names));
+  put_desc(m + 28, 2, 2, 20, guest_copy(names, sizeof names));
   check(send_raw(m, 28 + 16, port, true) == kRight, "a bogus name in an out-of-line port array: invalid right");
   uint32_t good[2] = {port, 0};
   fresh(1);
-  put_desc(m + 28, 2, 2, 20, reinterpret_cast<uint64_t>(good));
+  put_desc(m + 28, 2, 2, 20, guest_copy(good, sizeof good));
   m[28 + 9] = 2;
   check(send_raw(m, 28 + 16, port, true) == kType, "invalid copy option on a valid port array");
   m[28 + 9] = 1;
   check(send_raw(m, 28 + 16, port, true) == 0, "a good name and a null name in the array: sent");
   drain(port);
 
+  fresh(1);
+  put_desc(m + 28, 1, 8, 0, 0x1000);
+  check(send_raw(m, 28 + 16, port, true) == 0x1000000c, "out-of-range OOL memory rejected");
+  fresh(1);
+  put_desc(m + 28, 2, 1, 20, 0x1000);
+  check(send_raw(m, 28 + 16, port, true) == 0x1000000c, "out-of-range OOL port array rejected");
   fresh(1);
   put_desc(m + 28, 4, 0x7777, 16);
   check(send_raw(m, 28 + 16, port, true) == kRight, "a guarded port descriptor with a bogus name: invalid right");
@@ -520,8 +587,7 @@ static void descriptor_validation(uint32_t port) {
   auto status = [](uint32_t p, int32_t st[10]) {
     uint32_t cnt = 10;
     memset(st, 0, 10 * sizeof(int32_t));
-    return ipc::port_get_attributes(p, 2 , reinterpret_cast<uint64_t>(st),
-                                    reinterpret_cast<uint64_t>(&cnt)) == 0 && cnt == 10;
+    return guest_port_get_attributes(p, 2 , st, &cnt) == 0 && cnt == 10;
   };
   uint32_t tsz = 0, inuse0 = 0, inuse1 = 0;
   const int self = ipc::current_task();
@@ -544,7 +610,7 @@ static void descriptor_validation(uint32_t port) {
 
   uint32_t arr[2] = {q, 0x7777};
   fresh(1);
-  put_desc(m + 28, 2, 2, 20, reinterpret_cast<uint64_t>(arr));
+  put_desc(m + 28, 2, 2, 20, guest_copy(arr, sizeof arr));
   check(send_raw(m, 28 + 16, port, true) == kRight, "an array of a good name then a bogus one: invalid right");
   check(status(q, q1) && q1[6] == 0 && q1[2] == q0[2] + 2,
         "the send right made for the array's first name was released (made once more, none held)");
@@ -635,12 +701,11 @@ static void receive_copyout_failure() {
   memcpy(m + 20, &mid, 4);
   memcpy(m + 24, &ndesc, 4);
   put_desc(m + 28, 0, q, 20);
-  put_desc(m + 40, 1, sizeof payload, 0, reinterpret_cast<uint64_t>(payload));
+  put_desc(m + 40, 1, sizeof payload, 0, guest_copy(payload, sizeof payload));
   auto status = [](uint32_t p, int32_t st[10]) {
     uint32_t cnt = 10;
     memset(st, 0, 10 * sizeof(int32_t));
-    return ipc::port_get_attributes(p, 2, reinterpret_cast<uint64_t>(st),
-                                    reinterpret_cast<uint64_t>(&cnt)) == 0 && cnt == 10;
+    return guest_port_get_attributes(p, 2, st, &cnt) == 0 && cnt == 10;
   };
   int32_t q0[10], q1[10];
   check(q && status(q, q0) && q0[6] == 0, "copyout fault: q has no send right");
@@ -726,7 +791,7 @@ static void receive_copyout_failure() {
     memcpy(m + 12, &reply, 4);
     memcpy(m + 20, &id2, 4);
     memcpy(m + 24, &ndesc, 4);
-    put_desc(m + 28, 1, sizeof payload, 0, reinterpret_cast<uint64_t>(payload));
+    put_desc(m + 28, 1, sizeof payload, 0, guest_copy(payload, sizeof payload));
     trap::Ctx ctx{};
     ipc::MsgArgs a{};
     a.options = 1;
@@ -1027,8 +1092,7 @@ static void bootstrap_slot_lifecycle() {
     auto has_send = [](uint32_t port) {
       int32_t st[10]{};
       uint32_t count = 10;
-      return !ipc::port_get_attributes(port, 2, reinterpret_cast<uint64_t>(st),
-                                       reinterpret_cast<uint64_t>(&count)) && st[6];
+      return !guest_port_get_attributes(port, 2, st, &count) && st[6];
     };
     check(!ipc::special_port_set(parent, bootstrap, fresh) && has_send(fresh),
           "explicit bootstrap replacement holds a send right");
@@ -1183,8 +1247,13 @@ static void qlimit_and_send_timeout() {
     bad.flags = 0x02;
     bad.qlimit = 1025;
     int kr = 0;
-    uint32_t p = ipc::port_construct(reinterpret_cast<uint64_t>(&bad), 0, &kr);
+    uint32_t p = guest_port_construct(&bad, sizeof bad, 0, &kr);
     check(p == 0 && kr == 18 , "port_construct rejects qlimit > 1024");
+  }
+  {
+    int kr = 0;
+    check(ipc::port_construct(0x1000, 0, &kr) == 0 && kr == 1 ,
+          "port_construct rejects out-of-range options pointer");
   }
 
 
@@ -1192,21 +1261,21 @@ static void qlimit_and_send_timeout() {
   opts.flags = 0x02 | 0x10;
   opts.qlimit = 1;
   int kr = 0;
-  uint32_t p = ipc::port_construct(reinterpret_cast<uint64_t>(&opts), 0x1234, &kr);
+  uint32_t p = guest_port_construct(&opts, sizeof opts, 0x1234, &kr);
   check(p != 0 && kr == 0, "port_construct with MPO_QLIMIT=1");
 
   int32_t limits[1] = {-1};
   uint32_t lcnt = 1;
-  check(ipc::port_get_attributes(p, 1 , reinterpret_cast<uint64_t>(limits),
-                                 reinterpret_cast<uint64_t>(&lcnt)) == 0 &&
+  check(guest_port_get_attributes(p, 1 , limits, &lcnt) == 0 &&
             lcnt == 1 && limits[0] == 1,
         "port_get_attributes(LIMITS_INFO) reports qlimit=1");
   int32_t status[10] = {};
   uint32_t scnt = 10;
-  check(ipc::port_get_attributes(p, 2 , reinterpret_cast<uint64_t>(status),
-                                 reinterpret_cast<uint64_t>(&scnt)) == 0 &&
+  check(guest_port_get_attributes(p, 2 , status, &scnt) == 0 &&
             scnt == 10 && status[3] == 1,
         "port_get_attributes(RECEIVE_STATUS) reports qlimit=1");
+  check(ipc::port_get_attributes(p, 1, 0x1000, 0x1000) == 1 ,
+        "port_get_attributes rejects out-of-range pointers");
 
   check(send_once_or_send(p, 19 , 0x10 , 0) == ipc::MACH_MSG_SUCCESS,
         "qlimit=1: first non-blocking send succeeds");
@@ -1361,8 +1430,7 @@ static void qlimit_and_send_timeout() {
   int32_t ql2 = 2;
   check(ipc::port_set_attributes(p, 1, &ql2, 1) == 0, "port_set_attributes sets qlimit=2");
   lcnt = 1;
-  check(ipc::port_get_attributes(p, 1, reinterpret_cast<uint64_t>(limits),
-                                 reinterpret_cast<uint64_t>(&lcnt)) == 0 &&
+  check(guest_port_get_attributes(p, 1, limits, &lcnt) == 0 &&
             limits[0] == 2,
         "port_get_attributes reflects updated qlimit=2");
   check(send_once_or_send(p, 19 , 0x10 , 0) == ipc::MACH_MSG_SUCCESS,
@@ -2355,7 +2423,7 @@ int main(int argc, char** argv) {
 
     {
       uint32_t flags = 0x10u ;
-      uint32_t gp = ipc::port_construct(reinterpret_cast<uint64_t>(&flags), 0);
+      uint32_t gp = guest_port_construct(&flags, sizeof flags, 0);
       check(gp != 0 && ipc::port_destroy(orig, gp) == 0 && ipc::port_type(gp, &type) == 15,
             "port_destroy constructed unguarded port frees receive and send rights");
       check(ipc::port_space_basic_info(orig, tsz, inuse) && inuse == base_inuse,
@@ -2685,7 +2753,7 @@ int main(int argc, char** argv) {
       uint32_t cflags = 0x10u;
       kr = -1;
       a_ports[ipc::kMaxTaskRecvPorts - 1] =
-          ipc::port_construct(reinterpret_cast<uint64_t>(&cflags), 0x1234ull, &kr);
+          guest_port_construct(&cflags, sizeof cflags, 0x1234ull, &kr);
       if (!a_ports[ipc::kMaxTaskRecvPorts - 1] || kr != 0) fill_a_ok = false;
       check(fill_a_ok, "non-pid-1 task allocates up to kMaxTaskRecvPorts normal receive ports");
       check(ipc::port_space_basic_info(task_a, tsz, inuse) &&
@@ -3174,9 +3242,7 @@ int main(int argc, char** argv) {
     auto recv_status = [](uint32_t p, int32_t out[10]) -> bool {
       uint32_t cnt = 10;
       memset(out, 0, 10 * sizeof(int32_t));
-      return ipc::port_get_attributes(p, 2 ,
-                                      reinterpret_cast<uint64_t>(out),
-                                      reinterpret_cast<uint64_t>(&cnt)) == 0 &&
+      return guest_port_get_attributes(p, 2 , out, &cnt) == 0 &&
              cnt == 10;
     };
     auto send_msg = [](uint32_t dest, uint32_t remote_disp, uint32_t msgid, uint32_t local = 0,
@@ -3856,8 +3922,8 @@ int main(int argc, char** argv) {
           "xset: the broker extracts the member's receive right");
     int32_t attr[10] = {};
     uint32_t cnt = 10;
-    check(ipc::port_get_attributes(out, 2 , reinterpret_cast<uint64_t>(attr),
-                                   reinterpret_cast<uint64_t>(&cnt)) == 0 && attr[0] == 0,
+    check(guest_port_get_attributes(out, 2 , attr, &cnt) == 0 &&
+              attr[0] == 0,
           "xset: the extracted port is in no set");
     check(send_empty(out, 0x7171), "xset: a message to the extracted port");
     ipc::become_task(child);
@@ -4139,6 +4205,87 @@ int main(int argc, char** argv) {
     check(freed > 0 && ipc::port_allocate_task(ctp, 3, &back) == 0 && back != 0, "ports freed: a port again");
     for (uint32_t n : sets) ipc::port_destroy(me, n);
     ipc::task_destroy(child, cpid);
+  }
+
+  {
+    const size_t pg = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    uint8_t* mem = nullptr;
+    for (uint64_t hint : {vm::kGuestLo + (8ull << 20), vm::kGuestLo + (1ull << 32) + (8ull << 20),
+                          vm::kGuestLo + (1ull << 33) + (8ull << 20)}) {
+      void* p = mmap(reinterpret_cast<void*>(hint), 3 * pg, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+      if (p != MAP_FAILED) {
+        mem = static_cast<uint8_t*>(p);
+        break;
+      }
+    }
+    check(mem != nullptr, "ipc fault test pages mapped");
+    if (mem) {
+      uint8_t* noacc = mem;
+      uint8_t* ro = mem + pg;
+      uint8_t* rw = mem + 2 * pg;
+      uint32_t one = 1;
+      memcpy(ro, &one, sizeof one);
+      check(mprotect(noacc, pg, PROT_NONE) == 0 && mprotect(ro, pg, PROT_READ) == 0,
+            "ipc fault test pages protected");
+      const uint64_t kNoAcc = reinterpret_cast<uint64_t>(noacc);
+      const uint64_t kRo = reinterpret_cast<uint64_t>(ro);
+      const uint64_t kRw = reinterpret_cast<uint64_t>(rw);
+
+      int kr = 0;
+      check(ipc::port_construct(kNoAcc, 0, &kr) == 0 && kr == 1,
+            "port_construct PROT_NONE returns KERN_INVALID_ADDRESS");
+      uint32_t* rw_opts = reinterpret_cast<uint32_t*>(rw);
+      rw_opts[0] = 0x02 ;
+      rw_opts[1] = 8;
+      uint32_t p = ipc::port_construct(kRw, 0, &kr);
+      check(p != 0 && kr == 0, "port_construct valid options succeeds");
+
+      if (p) {
+        uint32_t cnt = 1, info[10] = {};
+        check(ipc::port_get_attributes(p, 1, reinterpret_cast<uint64_t>(info), kNoAcc) == 1,
+              "port_get_attributes PROT_NONE count_ptr returns KERN_INVALID_ADDRESS");
+        memset(rw + 64, 0, 40);
+        check(ipc::port_get_attributes(p, 1, kRw + 64, kRo) == 1 &&
+                  *reinterpret_cast<uint32_t*>(rw + 64) == 8,
+              "port_get_attributes PROT_READ count_ptr returns KERN_INVALID_ADDRESS after writing info");
+        memcpy(rw, &cnt, 4);
+        check(ipc::port_get_attributes(p, 1, kRo, kRw) == 1,
+              "port_get_attributes PROT_READ info returns KERN_INVALID_ADDRESS");
+        memcpy(rw, &cnt, 4);
+        check(ipc::port_get_attributes(p, 1, kRw + 64, kRw) == 0 &&
+                  *reinterpret_cast<uint32_t*>(rw + 64) == 8,
+              "port_get_attributes valid guest buffers return qlimit=8");
+
+        uint8_t msg[24 + 4 + 16] = {};
+        uint32_t dcnt = 1, sz = 64;
+        uint64_t bad_addr = kNoAcc;
+        memcpy(msg + 24, &dcnt, 4);
+        memcpy(msg + 28, &bad_addr, 8);
+        msg[28 + 11] = 1;
+        memcpy(msg + 28 + 12, &sz, 4);
+        ipc::MsgArgs a{};
+        a.buf = reinterpret_cast<uint64_t>(msg);
+        a.options = 1;
+        a.bits = 0x80000000u | 20u ;
+        a.send_size = sizeof msg;
+        a.remote = p;
+        trap::Ctx ctx{};
+        check(ipc::mach_msg(ctx, a) == 0x1000000c,
+              "mach_msg OOL memory PROT_NONE returns MACH_SEND_INVALID_MEMORY");
+
+        uint32_t pcnt = 2;
+        msg[28 + 10] = 20;
+        msg[28 + 11] = 2;
+        memcpy(msg + 28 + 12, &pcnt, 4);
+        check(ipc::mach_msg(ctx, a) == 0x1000000c,
+              "mach_msg OOL ports PROT_NONE returns MACH_SEND_INVALID_MEMORY");
+
+        ipc::port_destroy(ipc::current_task(), p);
+      }
+
+      munmap(mem, 3 * pg);
+    }
   }
 
   if (failures) {

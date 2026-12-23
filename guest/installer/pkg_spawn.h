@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef IDROID_PKG_SPAWN_H
 #define IDROID_PKG_SPAWN_H
 

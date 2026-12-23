@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Existing pending-write and target-wakeup fixtures, without GPU or firmware."""
 from pathlib import Path
 import os

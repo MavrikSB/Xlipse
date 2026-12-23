@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-late
 #include <errno.h>
 #include <mach/mach.h>
 #include <stdint.h>

@@ -46,10 +46,13 @@ public class ExitReportTest extends ContextWrapper {
             for (String word : new String[]{"halt", "restart"}) {
                 Kernel.End end = word.equals("halt") ? Kernel.End.HALT : Kernel.End.RESTART;
                 Files.write(marker.toPath(), (word + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-                // No child status after reattaching. A marker belongs to one boot only.
                 if (Kernel.takeEnd(marker, -1) != end || marker.exists()) throw new AssertionError(word);
                 if (Kernel.takeEnd(marker, -1) != Kernel.End.UNKNOWN) throw new AssertionError();
                 if (Kernel.takeEnd(marker, word.equals("halt") ? 'H' : 'R') != end) throw new AssertionError();
+            }
+            for (int code : new int[]{0, 'H', 'R', 1, 134, 137, 139}) {
+                if (ExitReport.storedFailure(code) != (code != 'H' && code != 'R'))
+                    throw new AssertionError("stored code " + code);
             }
             ExitReportTest test = new ExitReportTest(tmp);
             for (int code : new int[]{0, 'H', 'R', 1, 134, 139}) {

@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -94,6 +96,12 @@ var codePatches = []codePatch{
 		words: []uint32{0x1A88C120}},
 	{addr: 0x184407E84, cpuSubcache: ".01", sum: "c77d194655edf3b9173ac47e74a520696b69bb54a0dc9f54d435d1a3eefa5983",
 		words: []uint32{0x14000014}},
+	{addr: 0x222CE8D14, phone: true, sum: "ba7ef13376bccb3cffc875ad6f3ca93a1961eb9d58191c47644edea30b60e4fd",
+		words: []uint32{0xA90403FF}},
+	{addr: 0x222CE8D5C, phone: true, sum: "6cb1199c087fd67b398df7d1a01dc09e044374d3fac276f288a05f135982fc0e",
+		words: []uint32{0xA90303FF, branch(0x222CE8D60, 0x228017650) | 0x80000000, 0xAA0003F4}},
+	{addr: 0x222CE8D74, phone: true, sum: "4016c19e20f56c5571faea667b17d63589fd470b059861d2f56b9a815c1b288f",
+		words: posterInstanceURL()},
 	{addr: posterPC, cpuSubcache: ".36", sum: "b0231dcf2ed0a506533eed70b809c2644cbfa6f3719e1a3270c6dd7bf5f69915",
 		words: posterSnapshot()},
 	{addr: 0x1A88B49DC, phone: true, alsoPad: true, sum: "1e30ca8f9b771c2ac76d416391fe1abe6face628dbea9e76339411707d7e1252",
@@ -143,14 +151,35 @@ var codePatches = []codePatch{
 		words: []uint32{branch(0x229366B38, 0x2300DE040) | 0x80000000, 0x910103E0}},
 	{addr: 0x229366B5C, phone: true, sum: "27b44ae046e4fe6856c456d0d2b573ccbbb3e71ba58c0e4327f5a2fbd26ac7d3",
 		words: []uint32{branch(0x229366B5C, 0x2300DE040) | 0x80000000}},
-
-
-
-
-
-
 	{addr: 0x22C7A5298, phone: true, sum: "5a376905b758f6550042c329a2377c53b247fdc62698ea494096e2a706df4359",
 		words: []uint32{branch(0x22C7A5298, 0x22C7A5314)}},
+	{addr: fullScreenPC, phone: true, sum: "7dd1a1ecdefa542f95b57739ec0c4ff80484e6ac6420cb9f3661f1f22c81fe0f", words: fullScreenApps()},
+}
+
+const fullScreenPC = 0x226A19290
+
+func fullScreenApps() []uint32 {
+	const (
+		ownChoice           = 0x226A192E8
+		usesSplashBoard     = 0x2281192D0
+		typeOfThisScreen    = 0x2280C7630
+		supportsTypeInX2    = 0x2280C7640
+		allScreenIPhoneType = 0x40
+	)
+	at := func(i uint64) uint64 { return fullScreenPC + 4*i }
+	call := func(i, to uint64) uint32 { return branch(at(i), to) | 0x80000000 }
+	return []uint32{
+		0xF9405800,
+		call(1, usesSplashBoard),
+		cbz64(at(2), 0, ownChoice) &^ 0x80000000,
+		0xAA1303E0,
+		call(4, typeOfThisScreen),
+		cbz64(at(5), 0, ownChoice) | 0x01000000,
+		0xAA1303E0,
+		0x52800002 | allScreenIPhoneType<<5,
+		call(8, supportsTypeInX2),
+		cbz64(at(9), 0, ownChoice) &^ 0x80000000,
+	}
 }
 
 const posterPC = 0x222D56470
@@ -183,6 +212,18 @@ func posterSnapshot() []uint32 {
 	call(0x22813F3D0)
 	emit(branch(pc(), 0x222D566B4))
 	return w
+}
+
+func posterInstanceURL() []uint32 {
+	const classRef = 0x268127068
+	page, _ := adrpAdd(0x222CE8D84, 8, classRef)
+	return []uint32{
+		cbz64(0x222CE8D74, 0, 0x222CE903C),
+		0xAA0003F3,
+		0xAA0003E2,
+		0xAA1403E3,
+		page, 0xF9400100 | ((classRef & 4095) / 8 << 10),
+	}
 }
 
 const layeredIconPC = 0x1C2059ED8
@@ -344,36 +385,6 @@ func rewriteTpidrro(b []byte, m mapping) int {
 	}
 	return n
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 const (
 	machMagic64    = 0xFEEDFACF
@@ -605,6 +616,8 @@ var macCodePatches = []codePatch{
 }
 
 var patchesByCache = map[string][]codePatch{
+	"547d8c2fd4093c43925b559e06c4c148": nil,
+	"ea61f97a47773ae1b13f1679d66c1aba": nil,
 	"5d2c3c24243038ad87c8de1e45cab89c": watchCodePatches,
 	"c208f2eb29b03d9eba5645fd90e37b16": macCodePatches,
 }
@@ -1115,7 +1128,7 @@ func patchCache(dir string) error {
 
 const (
 	watchCachePatchVersion = "2\n"
-	phoneCachePatchVersion = "phone-11\n"
+	phoneCachePatchVersion = "phone-13\n"
 )
 
 func refreshCachePatches(root string) error {
@@ -1261,25 +1274,154 @@ func imageAddresses(main string, names []string) ([]uint64, error) {
 
 const macCachePatchVersion = "mac-5\n"
 
-func clearMacIconIndexes(root string) error {
+const macIconIndexRetryFile = "System/Library/Caches/idroid/mac-icon-index-retry.json"
+
+type macIconIndexIdentity struct {
+	Path  string `json:"path"`
+	Dev   uint64 `json:"dev"`
+	Ino   uint64 `json:"ino"`
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"`
+}
+
+func iconIndexIdentity(p string, info os.FileInfo) (macIconIndexIdentity, error) {
+	if !info.Mode().IsRegular() {
+		return macIconIndexIdentity{}, fmt.Errorf("not a regular icon index: %s", p)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return macIconIndexIdentity{}, fmt.Errorf("cannot identify icon index: %s", p)
+	}
+	return macIconIndexIdentity{Path: p, Dev: uint64(st.Dev), Ino: st.Ino,
+		Size: info.Size(), Mtime: info.ModTime().UnixNano()}, nil
+}
+
+func sameMacIconIndex(a, b macIconIndexIdentity) bool {
+	return a.Path == b.Path && a.Dev == b.Dev && a.Ino == b.Ino && a.Size == b.Size && a.Mtime == b.Mtime
+}
+
+func readMacIconIndexRetries(root *os.Root) ([]macIconIndexIdentity, error) {
+	f, err := root.Open(macIconIndexRetryFile)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var pending []macIconIndexIdentity
+	if err := json.NewDecoder(f).Decode(&pending); err != nil {
+		return nil, err
+	}
+	return pending, nil
+}
+
+func writeMacIconIndexRetries(root string, pending []macIconIndexIdentity) error {
+	path := filepath.Join(root, macIconIndexRetryFile)
+	if len(pending) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(pending)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
+func retryMacIconIndexes(root string, pending []macIconIndexIdentity) error {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	indexes, err := fs.Glob(r.FS(), "private/var/folders/??/*/C/com.apple.iconservices/store.index")
-	if err != nil {
-		return err
-	}
+	var remaining []macIconIndexIdentity
 	var failures []error
-	for _, p := range indexes {
-		if st, err := r.Lstat(p); err == nil && st.Mode().IsRegular() {
-			if err := r.Remove(p); err != nil && !os.IsNotExist(err) {
-				failures = append(failures, err)
-			}
+	for _, expected := range pending {
+		valid, err := path.Match("private/var/folders/??/*/C/com.apple.iconservices/store.index", expected.Path)
+		if err != nil || !valid || !fs.ValidPath(expected.Path) {
+			failures = append(failures, fmt.Errorf("invalid icon index path in retry state"))
+			continue
+		}
+		info, err := r.Lstat(expected.Path)
+		if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+			continue
+		}
+		if err != nil {
+			failures = append(failures, err)
+			remaining = append(remaining, expected)
+			continue
+		}
+		actual, err := iconIndexIdentity(expected.Path, info)
+		if err != nil {
+			failures = append(failures, err)
+			remaining = append(remaining, expected)
+			continue
+		}
+		if !sameMacIconIndex(actual, expected) {
+			continue
+		}
+		if err := r.Remove(expected.Path); err != nil && !os.IsNotExist(err) {
+			failures = append(failures, err)
+			remaining = append(remaining, expected)
 		}
 	}
+	if err := writeMacIconIndexRetries(root, remaining); err != nil {
+		failures = append(failures, err)
+	}
 	return errors.Join(failures...)
+}
+
+func refreshMacIconIndexes(root string, discover bool) (bool, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	pending, stateErr := readMacIconIndexRetries(r)
+	byPath := make(map[string]macIconIndexIdentity, len(pending))
+	for _, item := range pending {
+		byPath[item.Path] = item
+	}
+	if discover {
+		indexes, err := fs.Glob(r.FS(), "private/var/folders/??/*/C/com.apple.iconservices/store.index")
+		if err != nil {
+			return false, err
+		}
+		for _, p := range indexes {
+			if _, exists := byPath[p]; exists {
+				continue
+			}
+			info, err := r.Lstat(p)
+			if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			item, err := iconIndexIdentity(p, info)
+			if err != nil {
+				return false, err
+			}
+			byPath[p] = item
+		}
+	}
+	paths := make([]string, 0, len(byPath))
+	for p := range byPath {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	pending = pending[:0]
+	for _, p := range paths {
+		pending = append(pending, byPath[p])
+	}
+	snapshotErr := writeMacIconIndexRetries(root, pending)
+	return true, errors.Join(stateErr, snapshotErr, retryMacIconIndexes(root, pending))
 }
 
 func refreshMacCachePatches(root string) error {
@@ -1303,6 +1445,9 @@ func refreshMacCachePatches(root string) error {
 	stamp := filepath.Join(root, "System/Library/Caches/idroid/cache-patches.version")
 	previous, err := os.ReadFile(stamp)
 	if err == nil && string(previous) == macCachePatchVersion {
+		if _, err := refreshMacIconIndexes(root, false); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot retry macOS icon indexes: %v\n", err)
+		}
 		return nil
 	}
 	if err := patchCache(dir); err != nil {
@@ -1316,8 +1461,12 @@ func refreshMacCachePatches(root string) error {
 	switch string(previous) {
 	case "", "mac-1\n", "mac-2\n", "mac-3\n", "mac-4\n":
 		if slices.ContainsFunc(activePatches, func(p codePatch) bool { return p.addr == macNativeGlyphAddr }) {
-			if err := clearMacIconIndexes(root); err != nil {
+			ready, err := refreshMacIconIndexes(root, true)
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "fwprep: cannot refresh macOS icon indexes: %v\n", err)
+			}
+			if !ready {
+				return nil
 			}
 		}
 	}

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// System V semaphore sets live in the guest arena; never use the host IPC namespace.
-// ABI numbers and wire layouts: Darwin bsd/sys/{ipc,sem,errno}.h (64-bit UNIX03).
 #include "sysv_sem.h"
 
 #include <algorithm>
@@ -49,7 +47,6 @@ struct SemSet {
 struct Adjustment {
   int32_t pid, id, index, delta;
 };
-// Track owners so a dead process cannot leave a permanent GETNCNT/GETZCNT.
 struct Waiter {
   int32_t pid, id, index;
   bool zero;
@@ -84,7 +81,6 @@ void clear_undo(int id, int index = -1) {
     if (u.pid && u.id == id && (index < 0 || index == u.index)) u = {};
 }
 
-// Reserve all undo entries before committing any of the batch.
 int adjust(int32_t pid, int id, const std::array<int, kSems>& deltas) {
   int free = 0, need = 0;
   auto next = deltas;
@@ -110,7 +106,7 @@ int adjust(int32_t pid, int id, const std::array<int, kSems>& deltas) {
   }
   return 0;
 }
-}  // namespace
+}
 
 void init() { table = shm::make<Table>(); }
 
@@ -238,9 +234,6 @@ Sys operate(int id, uint64_t addr, int count) {
     uint32_t seq;
     {
       shm::Hold h(table->lock);
-      // A survivor can release our undo and waiter records after exit_ready
-      // but before quiescence. Check under the same lock, before touching a
-      // possibly reused waiter slot or consuming the restored value.
       if (proc::ending()) return Sys::fail(d::EINTR_);
       s = lookup(id);
       if (waiter) *waiter = {};
@@ -287,8 +280,6 @@ Sys operate(int id, uint64_t addr, int count) {
       }
       seq = s->changed.load();
     }
-    // The set slots are permanent. Publish the wait word before checking
-    // pending signals so a signal in the check-to-sleep gap changes seq.
     if (th) __atomic_store_n(&th->location_wait, &s->changed, __ATOMIC_RELEASE);
     interrupted = thread_ending() || (th && guest_signal_has_pending(th));
     if (!interrupted) shm::wait(&s->changed, seq, -1, &interrupted);
@@ -296,4 +287,4 @@ Sys operate(int id, uint64_t addr, int count) {
     if (th && guest_signal_has_pending(th)) interrupted = true;
   }
 }
-}  // namespace idroid::sysv_sem
+}

@@ -35,7 +35,6 @@ class IsaCensusTest(unittest.TestCase):
 
     @unittest.skipIf(numpy is None, "numpy is not installed")
     def test_scans_a_cache(self):
-        # A cache with one executable mapping of two words: the scan still runs.
         with tempfile.TemporaryDirectory() as cache:
             header = bytearray(0x200)
             header[0:8] = b"dyld_v1\x00"

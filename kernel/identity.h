@@ -23,6 +23,8 @@ unsigned display_scale();
 const Identity& get();
 bool phone();
 bool watch();
+bool homeview();
+bool tv();
 bool mac();
 bool ios();
 

@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// xcrun -sdk macosx clang -arch arm64 spikes/mac-exec-probe.c -o exec-probe
-// Run with an absolute executable path. Repeat with "worker" as the only
-// argument to replace the image from a secondary thread.
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <mach/mach.h>
@@ -71,7 +68,6 @@ int main(int argc, char** argv) {
     printf("after exec: pid=%d task_threads=%d count=%u\n", getpid(), r, count);
     return r || count != 1;
   }
-  // Keep a sibling in waitpid until the new image closes the pipe writer.
   int gate[2];
   if (pipe(gate)) return 17;
   snprintf(writer, sizeof writer, "%d", gate[1]);
@@ -85,8 +81,6 @@ int main(int argc, char** argv) {
   close(gate[0]);
   if (pthread_mutex_init(&mutex, NULL) || pthread_mutex_lock(&mutex) ||
       pthread_rwlock_init(&rw, NULL) || pthread_rwlock_wrlock(&rw)) return 19;
-  // All names are unlinked before a possible exec failure. The waiting
-  // thread still owns an open reference to the empty semaphore.
   char name[32];
   snprintf(name, sizeof name, "/exec-%d", getpid());
   empty = sem_open(name, O_CREAT | O_EXCL, 0600, 0);

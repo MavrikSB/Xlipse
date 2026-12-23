@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
-
-
+#include <signal.h>
+#include <sys/mman.h>
+#include <ucontext.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -15,7 +10,6 @@
 #include <initializer_list>
 
 #include "../../kernel/bsd_sysctl.cpp"
-
 
 namespace idroid::proc {
 static Cred caller{};
@@ -48,7 +42,13 @@ bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out
 bool start_time_of(int32_t, int64_t*, int32_t*) { return false; }
 }
 
-bool idroid::memobj::prepare_write(uint64_t, uint64_t) { return false; }
+namespace idroid {
+static bool guest_thread = true;
+ThreadHost* self_thread() {
+  alignas(ThreadHost) static uint8_t block[sizeof(ThreadHost)];
+  return guest_thread ? reinterpret_cast<ThreadHost*>(block) : nullptr;
+}
+}
 
 namespace {
 
@@ -80,8 +80,6 @@ constexpr uint64_t kLenAddr = 0x20000;
 void check_procargs() {
   using namespace idroid;
   using trap::kern_procargs2;
-
-
   const uint64_t old_hi = vm::g_guest_hi;
   vm::g_guest_hi = UINT64_MAX;
   char expected[4 + path::kMax + 8 + path::kMax + 1], out[sizeof expected + 16];
@@ -149,11 +147,6 @@ void check_procargs() {
 
 }
 
-
-
-
-
-
 void check_name_and_format() {
   using idroid::trap::sysctl_detail::Piece;
   using idroid::trap::sysctl_detail::name_pieces;
@@ -202,7 +195,120 @@ void check_name_and_format() {
   }
 }
 
+uint64_t idroid::commpage::absolute_time() { return kFrequency * 7 / 4; }
+
+static int64_t wall_us() {
+  timespec ts{};
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
+}
+
+static void test_boot_time() {
+  using namespace idroid::trap;
+  const int64_t before = wall_us();
+  init_boot_session();
+  const int64_t after = wall_us();
+  const auto boot = g_boottime;
+  const int64_t wall = boot.sec * 1000000 + boot.usec + 1750000;
+  check(boot.usec >= 0 && boot.usec < 1000000 && before <= wall && wall <= after,
+        "kern.boottime plus guest uptime matches wall time at boot");
+  init_boot_session();
+  check(boot.sec == g_boottime.sec && boot.usec == g_boottime.usec,
+        "boot session initialization preserves the original timestamp");
+}
+
+static uint8_t* g_late_page;
+static void fault_handler(int sig, siginfo_t* si, void* ctx) {
+  auto* uc = static_cast<ucontext_t*>(ctx);
+  const uint64_t pc = uc->uc_mcontext.pc;
+  const auto addr = reinterpret_cast<uint64_t>(si->si_addr), late = reinterpret_cast<uint64_t>(g_late_page);
+  if (late && addr >= late && addr < late + static_cast<uint64_t>(getpagesize())) {
+    mprotect(g_late_page, static_cast<size_t>(getpagesize()), PROT_READ | PROT_WRITE);
+    g_late_page = nullptr;
+    return;
+  }
+  if (pc >= reinterpret_cast<uint64_t>(idroid_guest_word_fault_lo) &&
+      pc < reinterpret_cast<uint64_t>(idroid_guest_word_fault_hi)) {
+    uc->uc_mcontext.pc = reinterpret_cast<uint64_t>(idroid_guest_word_recover);
+    return;
+  }
+  signal(sig, SIG_DFL);
+}
+
+static void check_guest_copy() {
+  using namespace idroid;
+  const uint64_t old_hi = vm::g_guest_hi;
+  vm::g_guest_hi = UINT64_MAX;
+  const auto page = static_cast<size_t>(getpagesize());
+  auto* mem = static_cast<uint8_t*>(
+      mmap(nullptr, 3 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  uint8_t local[80], back[80];
+  for (size_t i = 0; i < sizeof local; ++i) local[i] = static_cast<uint8_t>(i * 7 + 1);
+  bool exact = true;
+  for (size_t at = 0; at < 9; ++at) {
+    for (size_t n = 0; n <= 64; ++n) {
+      memset(mem, 0xa5, 128);
+      memset(back, 0xa5, sizeof back);
+      const auto guest = reinterpret_cast<uint64_t>(mem + 8 + at);
+      exact &= trap::copy_out(guest, local, n) && !memcmp(mem + 8 + at, local, n) && mem[7 + at] == 0xa5 &&
+               mem[8 + at + n] == 0xa5;
+      exact &= trap::copy_in(back + 1, guest, n) && !memcmp(back + 1, local, n) && back[0] == 0xa5 &&
+               back[1 + n] == 0xa5;
+    }
+  }
+  check(exact, "copy_in and copy_out move exactly the bytes asked for");
+
+  memset(mem + page, 0x5a, page);
+  mprotect(mem + page, page, PROT_READ);
+  mprotect(mem + 2 * page, page, PROT_NONE);
+  bool refused = true;
+  for (size_t n = 1; n <= 40; ++n) {
+    for (size_t inside = 0; inside < n; ++inside) {
+      const auto ro = reinterpret_cast<uint64_t>(mem + page - inside);
+      const auto none = reinterpret_cast<uint64_t>(mem + 2 * page - inside);
+      refused &= !trap::copy_out(ro, local, n) && !trap::copy_in(back, none, n);
+      refused &= trap::copy_in(back, ro, n);
+    }
+  }
+  check(refused, "a copy that reaches a page it may not touch fails");
+  check(mem[page] == 0x5a && mem[2 * page - 1] == 0x5a, "a read-only page keeps its bytes");
+
+  const auto edge = reinterpret_cast<uint64_t>(mem + 2 * page - 5);
+  mprotect(mem + page, page, PROT_READ | PROT_WRITE);
+  g_late_page = mem + 2 * page;
+  check(trap::copy_out(edge, local, 21) && !g_late_page && !memcmp(mem + 2 * page - 5, local, 21),
+        "copy_out goes on where the fault handler makes the page ready");
+  mprotect(mem + 2 * page, page, PROT_NONE);
+  g_late_page = mem + 2 * page;
+  check(trap::copy_in(back, edge, 21) && !g_late_page && !memcmp(back, local, 21),
+        "copy_in goes on where the fault handler makes the page ready");
+
+  guest_thread = false;
+  mprotect(mem + 2 * page, page, PROT_NONE);
+  g_late_page = mem + 2 * page;
+  memset(back, 0, sizeof back);
+  check(trap::copy_out(edge, local, 5) && trap::copy_in(back, edge, 5) && !memcmp(back, local, 5) &&
+            !trap::copy_out(edge, local, 21) && !trap::copy_in(back, edge, 21) && g_late_page,
+        "a thread without a guest copies, or fails, without a fault");
+  g_late_page = nullptr;
+  guest_thread = true;
+
+  vm::g_guest_hi = reinterpret_cast<uint64_t>(mem) + 16;
+  check(!trap::copy_in(back, reinterpret_cast<uint64_t>(mem) + 9, 8) &&
+            !trap::copy_out(reinterpret_cast<uint64_t>(mem) + 9, local, 8) &&
+            !trap::copy_in(back, vm::kGuestLo - 1, 1),
+        "a range past the guest's is refused");
+  munmap(mem, 3 * page);
+  vm::g_guest_hi = old_hi;
+}
+
 int main() {
+  struct sigaction sa{};
+  sa.sa_sigaction = fault_handler;
+  sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+  sigaction(SIGSEGV, &sa, nullptr);
+  sigaction(SIGBUS, &sa, nullptr);
+  test_boot_time();
   auto make_copy_in = [](GuestMem* m) {
     return [m](void* dst, uint64_t src, size_t n) -> bool {
       if (m->fail_copy_in || src != kLenAddr || n != sizeof(uint64_t)) return false;
@@ -226,13 +332,11 @@ int main() {
     };
   };
 
-
   {
     GuestMem m;
     check(write_oid_reply(0, 0, m.oid_buf, 4, make_copy_in(&m), make_copy_out(&m)) == 0,
           "oldp=0 oldlenp=0 returns 0");
   }
-
 
   {
     GuestMem m;
@@ -240,7 +344,6 @@ int main() {
     check(write_oid_reply(kOidAddr, 0, &oid, sizeof oid, make_copy_in(&m), make_copy_out(&m)) == d::EFAULT_,
           "oldp!=0 oldlenp=0 returns EFAULT");
   }
-
 
   {
     GuestMem m;
@@ -250,7 +353,6 @@ int main() {
     check(e == 0, "size probe returns 0");
     check(m.len_buf == sizeof oid, "size probe writes required byte size");
   }
-
 
   {
     GuestMem m;
@@ -262,7 +364,6 @@ int main() {
     check(m.len_buf == sizeof oid, "undersized buffer updates *oldlenp to needed size");
     check(m.oid_buf[0] == 0x55555555, "undersized buffer leaves oldp untouched");
   }
-
 
   {
     GuestMem m;
@@ -283,7 +384,6 @@ int main() {
           "bad oldp write returns EFAULT");
   }
 
-
   {
     GuestMem m;
     m.len_buf = sizeof(m.oid_buf);
@@ -294,6 +394,7 @@ int main() {
     check(memcmp(m.oid_buf, oid, sizeof oid) == 0, "valid 5-word OID bytes match");
   }
 
+  check_guest_copy();
   check_procargs();
   check_name_and_format();
   if (failures) return 1;

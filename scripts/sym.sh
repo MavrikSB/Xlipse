@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 C="$(dirname "$0")/../work/fw/24B156-iPhone14,7/24B156__iPhone14,7/dyld_shared_cache_arm64e"
 status=0

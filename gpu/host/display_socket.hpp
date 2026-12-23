@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include <errno.h>
@@ -10,7 +10,6 @@
 #include <unistd.h>
 
 namespace display_socket {
-
 
 inline pid_t direct_parent(const char* opt, const char* relay) {
   if (!opt || strcmp(opt, "1") || relay[0] != '/' || strpbrk(relay, " \t\r\n") ||
@@ -25,10 +24,7 @@ struct Link {
 };
 
 inline Link connect_parent(pid_t parent, const char* name) {
-
   if (parent <= 1 || parent != getppid()) return {};
-
-
 
   constexpr Link retry{-1, true};
   sockaddr_un sa = {};
@@ -43,8 +39,6 @@ inline Link connect_parent(pid_t parent, const char* name) {
     close(fd);
     return retry;
   }
-
-
 
   ucred peer = {};
   socklen_t size = sizeof peer;

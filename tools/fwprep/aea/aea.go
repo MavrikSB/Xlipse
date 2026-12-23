@@ -1,4 +1,4 @@
-// Package aea is pkg/aea of github.com/blacktop/ipsw v3.1.758 (MIT, LICENSE here), cut to
+// SPDX-License-Identifier: GPL-3.0-or-later
 package aea
 
 import (

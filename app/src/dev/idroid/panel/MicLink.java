@@ -179,8 +179,6 @@ final class MicLink {
         }
     }
 
-    // 游戏会把自身音效从扬声器播出，不加回声消除时麦克风会把它一起录回客体。
-    // 平台不支持或创建失败时静默降级为无消除的原始录音。
     private static AcousticEchoCanceler echoCanceller(AudioRecord recorder) {
         if (!AcousticEchoCanceler.isAvailable()) return null;
         AcousticEchoCanceler echo = null;

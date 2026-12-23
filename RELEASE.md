@@ -1,3 +1,41 @@
+# Xlipse 0.12-xlipse45
+
+iDroid's newest version with its smoother December graphics, a fix aimed at the noisy glass effects, and the Apple logo as soon as iOS draws it.
+
+**Test build: not run on a phone yet.** Only for Exynos phones with an Xclipse GPU.
+
+## New in 45
+
+- **A fix for the graphics noise.** December's graphics used three driver features Xlipse had never tested on an Xclipse GPU. Xlipse is back to the proven way for all three.
+- **Faster GPU paths works again.** It did nothing in the December test builds. It is off by default; if you turn it on and see noise, turn it off.
+- **The Apple logo appears as soon as iOS draws it**, instead of when iOS has almost finished starting.
+- **The boot chime plays with the Apple logo**, once each start, on iOS, iPadOS, watchOS and macOS.
+- **iDroid 0.12:** steadier frame pacing, a Lock Screen option, tvOS and HomeView, many more languages, and a long list of fixes.
+- **The GPU part now runs on Xclipse only.**
+
+Everything from 44 and earlier is included.
+
+---
+
+# Xlipse 0.12-xlipse45（中文）
+
+合并 iDroid 最新版本和更流畅的 12 月图形更新，针对玻璃效果花屏做了修复，苹果标志会在 iOS 画出时立即显示。
+
+**测试版：尚未在手机上运行过。** 仅适用于搭载 Xclipse GPU 的 Exynos 手机。
+
+## 45 的新内容
+
+- **修复花屏。** 12 月的图形更新用了三项从未在 Xclipse 上测试过的驱动功能，现在全部改回已验证的方式。
+- **“更快的 GPU 路径”重新生效。** 它在 12 月的测试版里不起作用。默认关闭；打开后如出现花屏，请关闭。
+- **苹果标志在 iOS 画出时立即显示**，不再等到 iOS 快启动完。
+- **开机音效与苹果标志同时响起**，每次启动一次，适用于 iOS、iPadOS、watchOS 和 macOS。
+- **iDroid 0.12：** 更平稳的帧节奏、锁屏选项、tvOS 与 HomeView、更多语言以及大量修复。
+- **GPU 部分现在只在 Xclipse 上运行。**
+
+包含 44 及更早版本的全部内容。
+
+---
+
 # Xlipse 0.7-xlipse43
 
 Faster app openings: iOS's own frame threads now get the same CPU boost as the GPU host's, and two Xclipse fast paths are on by default.

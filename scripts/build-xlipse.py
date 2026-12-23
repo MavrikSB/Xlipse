@@ -1,4 +1,4 @@
-
+# SPDX-License-Identifier: GPL-3.0-or-later
 import glob, hashlib, os, re, shutil, subprocess, sys, urllib.request, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,8 +17,8 @@ SHARE_ASSETS = ("assets/share/", "assets/daemons/idroid-sensors.dylib", "assets/
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.11-xlipse44")
-VERSION_CODE = os.environ.get("VERSION_CODE", "560")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.12-xlipse45")
+VERSION_CODE = os.environ.get("VERSION_CODE", "570")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -202,7 +202,8 @@ def main():
     for name in os.listdir(fwdir):
         if name.endswith(".go") or name in ("go.mod", "go.sum"):
             shutil.copy2(os.path.join(fwdir, name), os.path.join(fwsrc, name))
-    shutil.copytree(os.path.join(fwdir, "aea"), os.path.join(fwsrc, "aea"))
+    for package in ("aea", "lzraven"):
+        shutil.copytree(os.path.join(fwdir, package), os.path.join(fwsrc, package))
     run(["go", "mod", "edit", "-replace=github.com/blacktop/go-apfs=../apfs"], cwd=fwsrc, env=env)
     run(["go", "build", "-trimpath", "-ldflags=-s -w -extldflags=" + page[0], "-o", os.path.join(lib, "libfwprep.so"), "."],
         cwd=fwsrc, env=env)

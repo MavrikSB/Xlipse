@@ -1,11 +1,4 @@
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -36,7 +29,9 @@ namespace idroid {
 bool thread_ending() { return false; }
 char g_exe_path[1024] = "gpulocktest";
 uint32_t g_log_mask = 0;
+std::atomic<int> gone_lines{0};
 void logf(const char* fmt, ...) {
+  if (strstr(fmt, "the GPU's host at")) ++gone_lines;
   va_list ap;
   va_start(ap, fmt);
   vfprintf(stderr, fmt, ap);
@@ -73,7 +68,11 @@ void registration_done(uint32_t id, uint64_t client) {
 }
 }
 namespace shm {
-void* alloc(size_t n) { return calloc(1, n); }
+void* alloc(size_t n) {
+  void* p = mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED) abort();
+  return p;
+}
 void* alloc_raw(size_t n) { return calloc(1, n); }
 void free(void*) {}
 void zero(void*, size_t) {}
@@ -349,6 +348,54 @@ int main() {
   host.thread.join();
   for (auto& worker : host.workers) worker.join();
   close(host.listen_fd);
+
+  auto request = [] {
+    std::vector<uint64_t> out;
+    std::vector<uint8_t> bytes;
+    const uint64_t in[] = {0};
+    return gpu::method(gpu::kBundleClient, 0x102, in, "", 0, out, bytes);
+  };
+  constexpr auto not_ready = static_cast<int32_t>(0xE00002D8);
+  check(gpu::open(gpu::kBundleClient) == 0, "open with the host absent");
+  bool refused = true;
+  int expected = 0;
+  for (int i = 1; i <= 1024; ++i) {
+    if (i == 1 << expected) ++expected;
+    refused &= request() == not_ready;
+    refused &= gone_lines == expected;
+  }
+  check(refused && gone_lines == 11, "1024 refused calls report NotReady and log at powers of two");
+  pid_t child = fork();
+  if (child == 0) {
+    gpu::reset_after_fork();
+    gone_lines = 0;
+    gpu::open(gpu::kBundleClient);
+    for (int i = 0; i < 1023; ++i)
+      if (request() != not_ready || gone_lines != 0) _exit(1);
+    _exit(0);
+  }
+  int status = 0;
+  check(child > 0 && waitpid(child, &status, 0) == child && status == 0,
+        "a new process shares the same outage");
+  check(request() == not_ready && gone_lines == 12,
+        "the parent logs refusal 2048 including the child's 1023 calls");
+  host.workers.clear();
+  host.listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+  if (host.listen_fd < 0 || bind(host.listen_fd, reinterpret_cast<sockaddr*>(&addr), len) != 0 ||
+      listen(host.listen_fd, 8) != 0)
+    return 1;
+  host.stop = false;
+  host.thread = std::thread([&] { host.serve(); });
+  check(request() == 0, "the first call after the host returns succeeds");
+  gpu::close(gpu::kBundleClient);
+  host.stop = true;
+  host.thread.join();
+  for (auto& worker : host.workers) worker.join();
+  close(host.listen_fd);
+  gone_lines = 0;
+  gpu::open(gpu::kBundleClient);
+  check(request() == not_ready && gone_lines == 1, "a second outage immediately reports its first refusal");
+  gpu::close(gpu::kBundleClient);
   close(host.region_fd);
 
   auto check_bad_arch = [&](const char* arch, const char* label) {

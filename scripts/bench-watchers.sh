@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 : "${SSH:?set SSH to an executable guest SSH wrapper}"
 (( $# )) || { echo "usage: $0 workload [args...]" >&2; exit 2; }

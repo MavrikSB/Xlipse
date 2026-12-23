@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <!-- The panel, while iOS is not on it yet. -->
     <string name="status_first_boot">iOS ilk kez başlatılıyor</string>
     <string name="status_first_boot_detail">Bu yaklaşık bir dakika sürer. Sonraki başlatmalar daha hızlıdır.</string>
     <string name="status_failed">iOS başlatılamadı</string>
     <string name="status_failed_detail">Günlüğü files/ikernel.log dosyasında</string>
 
-    <!-- The first-run guide (SetupActivity). -->
     <string name="setup_step">Adım %1$d / %2$d</string>
     <string name="next">İleri</string>
     <string name="back">Geri</string>
@@ -145,7 +142,6 @@
 
     <string name="notification_channel">Aygıt yazılımı indirme</string>
     <string name="notification_title">iOS aygıt yazılımı indiriliyor</string>
-    <!-- Installing an IPA file shared to Xlipse or opened with it (InstallActivity, Installer). -->
     <string name="ipa_pick">IPA yükle</string>
     <string name="ipa_pick_detail">%1$s içine yüklemek için yerel bir .ipa veya .tipa dosyası seçin</string>
     <string name="share_install">Xlipse Yardımcısı</string>
@@ -193,7 +189,6 @@
     <string name="local_hint">Yerel depolamadan orijinal iPhone 14 IPSW dosyasını seçin. Küçük Apple anahtar istekleri yine de gerekebilir.</string>
 
 
-    <!-- The settings (SettingsActivity), from a long press on the app's icon. -->
     <string name="settings_title">Ayarlar</string>
     <string name="settings_search_hint">Ayarlarda ara</string>
     <string name="settings_search_empty">Eşleşen ayar yok</string>
@@ -235,6 +230,12 @@
     <string name="settings_status_room">Android durum çubuğu kaydırması için alan</string>
     <string name="settings_status_room_on">Üstte bir şerit Android\'e ayrılır; böylece iOS\'un üst kenarındaki kaydırma ve dokunuşların Android tarafından alınma olasılığı azalır</string>
     <string name="settings_status_room_off">Görüntü üst kenara ulaşır; Android\'in durum çubuğu kaydırması oradaki kaydırma ve dokunuşları alabilir</string>
+    <string name="settings_bottom_room">Android\'in alt kenar hareketine yer ayır</string>
+    <string name="settings_bottom_room_on">Alt kenardaki siyah şerit Android\'e ayrılır ve gezinme çubuğu gizli kalır. Böylece iOS\'un alt kenarından yukarı kaydırınca Android\'in Ana Ekranı açılmaz</string>
+    <string name="settings_bottom_room_off">Görüntü alt kenara kadar uzanır; Android oradaki yukarı kaydırmaları Ana Ekran hareketi olarak algılayabilir</string>
+    <string name="settings_pin_screen">Android hareketlerini engellemek için ekranı sabitle</string>
+    <string name="settings_pin_screen_on">Açılışta Android\'den ekran sabitleme istenir. Sabitleme, Ana Ekran\'a ve Son uygulamalar ekranına gitmek veya bildirim panelini açmak için yapılan kaydırmaları engeller</string>
+    <string name="settings_pin_screen_off">Android\'in sistem hareketleri üst ve alt kenarlarda etkin kalır</string>
     <string name="location_access">Android konum izni</string>
     <string name="location_allowed">İzin verildi. Konuk sistemde de her uygulamaya ayrı ayrı izin vermeniz gerekir.</string>
     <string name="location_denied">Kapalı. Konumunuzu Harita\'da kullanmak için İzinler → Konum bölümünü açıp Xlipse\'i kullanırken konumunuza erişilmesine izin verin.</string>
@@ -334,7 +335,6 @@
     <string name="licenses_robot">Android robotu (Google)</string>
     <string name="licenses_missing">Bu derlemede %1$s yok.</string>
 
-    <!-- New versions (UpdateCheck). -->
     <string name="update_title">Xlipse %1$s kullanılabilir (bu sürüm %2$s)</string>
     <string name="update_title_beta">Beta derlemesi %1$s kullanılabilir (bu sürüm %2$s)</string>
     <string name="update_no_notes">Bu sürümün sürüm notu yok.</string>

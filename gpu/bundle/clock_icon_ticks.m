@@ -15,7 +15,6 @@
 static void (*nativeClockDisplayLink)(id, SEL);
 
 static void resetClockIconDisplayLink(id<HomeClockIcon> icon, SEL selector) {
-    // The graphics bundle also loads in processes that do not link UIKit.
     Class device = objc_lookUpClass("UIDevice");
     UIUserInterfaceIdiom idiom = device ? [[device currentDevice] userInterfaceIdiom]
                                         : UIUserInterfaceIdiomUnspecified;
@@ -29,9 +28,6 @@ static void resetClockIconDisplayLink(id<HomeClockIcon> icon, SEL selector) {
         [link invalidate];
         [icon setDisplayLink:nil];
     }
-    // SpringBoardHome's tick timer updates the hands at the next whole second
-    // and re-arms itself. SpringBoardHome still owns the icon's visibility,
-    // clock-change notifications and animation teardown.
     [icon _resetTickTimer];
 }
 
@@ -47,7 +43,6 @@ __attribute__((constructor)) static void installClockIconTicking(void) {
         {@selector(displayLink), "@16@0:8"},
         {@selector(setDisplayLink:), "v24@0:8@16"},
     };
-    // Check the SpringBoardHome ABI before installing the clock icon hook.
     for (size_t i = 0; i < sizeof required / sizeof *required; ++i) {
         Method candidate = class_getInstanceMethod(clockIcon, required[i].name);
         if (!candidate || strcmp(method_getTypeEncoding(candidate), required[i].type)) return;

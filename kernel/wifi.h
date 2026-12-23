@@ -1,10 +1,4 @@
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <atomic>
 #include <chrono>
@@ -48,9 +42,22 @@ struct Report {
   uint8_t bssid[6];
   uint8_t security;
   uint8_t reserved0;
-  uint32_t reserved[2];
+  uint32_t carplay_peer;
+  uint32_t carplay_session;
 };
-static_assert(sizeof(Report) == 84);
+static_assert(sizeof(Report) == 84 && offsetof(Report, carplay_peer) == 76);
+
+struct CarPlayLink {
+  uint32_t local = 0, mask = 0, peer = 0, session = 0, epoch = 0;
+  explicit operator bool() const { return session != 0; }
+  bool operator==(const CarPlayLink&) const = default;
+};
+
+CarPlayLink carplay_link();
+void set_bind_socket_path(const char* wifi_path);
+enum class BindResult { kNotSent, kUnconfirmed, kConfirmed };
+BindResult bind_carplay_socket(int fd, const CarPlayLink& link);
+bool watch_carplay_socket(int fd, const CarPlayLink& link, int pinned = -1);
 
 
 struct ScanEntry {
@@ -69,6 +76,8 @@ static_assert(sizeof(ScanEntry) == 564);
 enum CommandOp : uint32_t {
   kCmdNone = 0,
   kCmdScan = 1,
+  kCmdLeaveCarPlay = 2,
+  kCmdApproveCarPlay = 3,
 };
 
 

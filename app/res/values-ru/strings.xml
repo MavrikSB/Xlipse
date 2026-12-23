@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="status_first_boot">Первый запуск iOS</string>
     <string name="status_first_boot_detail">Это займёт около минуты. Следующие запуски будут быстрее.</string>

@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.app.LocaleManager;
@@ -21,10 +20,8 @@ final class AppLanguage {
     private static final String KEY = "language";
     private static final String GUEST_KEY = "guest-language";
 
-    
-    static final String[] TAGS = {"", "en-US", "de-DE", "es-ES", "fr-FR", "id-ID", "tr-TR", "vi-VN", "ja-JP", "zh-CN"};
-    
-    private static final String[] NATIVE_NAMES = {null, "English", "Deutsch", "Español", "Français", "Bahasa Indonesia", "Türkçe", "Tiếng Việt", "日本語", "简体中文"};
+    static final String[] TAGS = {"", "en-US", "de-DE", "es-ES", "fr-FR", "id-ID", "ms-MY", "tr-TR", "vi-VN", "ja-JP", "zh-CN", "th-TH", "hi-IN", "pl-PL", "uk-UA", "fil-PH", "nl-NL", "ro-RO", "cs-CZ", "bn-BD"};
+    private static final String[] NATIVE_NAMES = {null, "English", "Deutsch", "Español", "Français", "Bahasa Indonesia", "Bahasa Melayu", "Türkçe", "Tiếng Việt", "日本語", "简体中文", "ไทย", "हिन्दी", "Polski", "Українська", "Filipino", "Nederlands", "Română", "Čeština", "বাংলা"};
 
     private AppLanguage() { }
 

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Verify layout_stack_args's XNU-ordered string area, alignment, and trailing zero guard.
 #include <sys/mman.h>
 #include <unistd.h>
 #include <cstdint>
@@ -17,8 +16,6 @@ static void check(bool ok, const char* msg) {
   }
 }
 
-// Mirrors guest anti-injection scanners (e.g. QQ) that walk forward byte-by-byte from
-// (*_NSGetEnviron())[0] with 8-byte unaligned loads up to 4096 bytes until a zero uint64_t.
 static bool scan_env_forward(const char* env0, const char* needle) {
   const size_t needle_len = strlen(needle);
   check(needle_len >= sizeof(uint64_t), "needle at least 8 bytes");
@@ -41,14 +38,12 @@ int main() {
   void* raw = mmap(nullptr, stack_size + page, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   check(raw != MAP_FAILED, "mmap test stack");
-  // Place a PROT_NONE guard page immediately above hi, matching the worker stack guard at kMainStackTop.
   check(mprotect(static_cast<char*>(raw) + stack_size, page, PROT_NONE) == 0, "mprotect guard page");
 
   const uint64_t lo = reinterpret_cast<uintptr_t>(raw);
   const uint64_t hi = lo + stack_size;
   const uint64_t mh = 0x1008c4000ull;
 
-  // 1. Standard XNU ordering, alignment, pointer table, and trailing zero bytes.
   {
     memset(raw, 0xaa, stack_size);
     const char* exec_apple = "executable_path=/private/var/containers/Bundle/Application/UUID/QQ.app/QQ";
@@ -87,7 +82,6 @@ int main() {
     check(strcmp(reinterpret_cast<const char*>(apple2), apple[1]) == 0, "apple[2] text");
     check(strcmp(reinterpret_cast<const char*>(apple3), apple[2]) == 0, "apple[3] text");
 
-    // XNU ascending string order: exec_apple < argv < envp < apple < hi - 16.
     check(sp + 14 * sizeof(uint64_t) <= apple0, "ptrs do not overlap string area");
     check((apple0 & 7ull) == 0, "string_area 8-byte aligned");
     check((argv0 & 7ull) == 0, "argv[0] 8-byte aligned");
@@ -101,7 +95,6 @@ int main() {
     for (uint64_t i = 0; i < kStackTopZeroPad; ++i) check(tail[i] == 0, "trailing zero byte");
   }
 
-  // 2. Forward 8-byte scan from envp[0] across all 8 tail-length moduli against the guard page.
   for (size_t pad = 0; pad < 8; ++pad) {
     memset(raw, 0xaa, stack_size);
     const char* exec_apple = "executable_path=/private/var/containers/Bundle/Application/UUID/QQ.app/QQ";
@@ -128,7 +121,6 @@ int main() {
           "forward scan from envp[0] reaches later env entries");
   }
 
-  // 3. Empty vectors and empty strings.
   {
     memset(raw, 0xaa, stack_size);
     const uint64_t sp = layout_stack_args(lo, hi, mh, "executable_path=/bin/sh", 0, nullptr, 0,
@@ -150,7 +142,6 @@ int main() {
     check(strcmp(reinterpret_cast<const char*>(p2[5]), "K=V") == 0, "envp[1] after empty");
   }
 
-  // 4. Overflow and invalid arguments fail cleanly without writing out of bounds.
   {
     const char* argv[] = {"a"};
     check(layout_stack_args(hi, hi, mh, "executable_path=/a", 1, argv, 0, nullptr, 0, nullptr) == 0,

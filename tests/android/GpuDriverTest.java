@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import java.io.File;
@@ -11,6 +10,11 @@ public class GpuDriverTest {
     private static void checkAttempt(Gpu.Attempt a, Gpu.Driver driver, boolean small, boolean adapt, Gpu.Probe mode) {
         if (a.driver != driver || a.small != small || a.adapt != adapt || a.probe != mode)
             throw new AssertionError(a.name() + " / small=" + a.small + " / " + a.probe);
+    }
+
+    private static void checkCachedDriver(String expected, String... lines) {
+        String actual = Gpu.cachedDriver(Arrays.asList(lines), "install fingerprint AUTO");
+        if (!expected.equals(actual)) throw new AssertionError(actual);
     }
 
     private static void checkAttempts() {
@@ -498,6 +502,15 @@ public class GpuDriverTest {
         checkDriverPolicy();
         checkProbeMessages();
         checkAttempts();
+        checkCachedDriver("none");
+        checkCachedDriver("system/small (stamp matches)", "system", "install fingerprint AUTO", "small");
+        checkCachedDriver("system/small (stale)", "system", "install fingerprint PANVK", "small");
+        checkCachedDriver("turnip/adapt (stale)", "turnip", "other fingerprint AUTO", "adapt");
+        checkCachedDriver("panvk (stamp matches)", "panvk", "install fingerprint AUTO");
+        checkCachedDriver("invalid", "turnip");
+        checkCachedDriver("invalid", "unknown", "private");
+        checkCachedDriver("invalid", "system", "private", "unexpected");
+        checkCachedDriver("invalid", "panvk", "private", "adapt", "extra");
         checkDriverOrder();
         checkRenderBoxGpu();
         Gpu.Attempt system = new Gpu.Attempt(Gpu.Driver.SYSTEM, false, false, Gpu.Probe.YES);

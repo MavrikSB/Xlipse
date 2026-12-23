@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -305,6 +304,7 @@ final class FirmwareDownload {
     }
 
 
+    private static final long NO_CRC = -1;
 
     static final class Member {
         String name;
@@ -320,6 +320,15 @@ final class FirmwareDownload {
 
     private List<Member> plan(String onlyMember) throws IOException {
         etag = null;
+        if (device.ota()) {
+            if (!"AEA1".equals(new String(get(0, 4), StandardCharsets.US_ASCII)))
+                throw new Failed("not an encrypted Apple Archive", false);
+            Member m = new Member();
+            m.name = device.members[0];
+            m.size = m.compressedSize = device.ipswSize;
+            m.crc = NO_CRC;
+            return Collections.singletonList(m);
+        }
         long tailFrom = FirmwareRange.tailStart(device.ipswSize, 65536);
         byte[] tail = get(tailFrom, (int) (device.ipswSize - tailFrom));
         ByteBuffer b = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN);
@@ -590,7 +599,7 @@ final class FirmwareDownload {
             list.delete();
             Log.i(TAG, "firmware: " + m.name + " downloaded");
             return;
-        } else if (crc(part) != m.crc) {
+        } else if (m.crc != NO_CRC && crc(part) != m.crc) {
             addDone(-part.length());
             part.delete();
             list.delete();

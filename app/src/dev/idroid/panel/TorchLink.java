@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.annotation.TargetApi;
@@ -42,7 +41,6 @@ final class TorchLink {
 
     private static TorchLink instance;
 
-    /** The LED of an open camera, lit by its capture requests. Answers with cameraTorchSet. */
     interface CameraTorch {
         void set(boolean on);
     }
@@ -99,7 +97,6 @@ final class TorchLink {
         if (t != null && t.initialized) t.turnOffIfOwned();
     }
 
-    /** A camera is streaming. If it is the one with the LED, torch requests go to it until cameraClosed. */
     static void cameraStreaming(String id, CameraTorch torch) {
         TorchLink t;
         synchronized (TorchLink.class) {
@@ -113,7 +110,6 @@ final class TorchLink {
         t.publishStatus();
     }
 
-    /** What the camera's repeating request does with the LED, once Android took a change. */
     static void cameraTorchSet(CameraTorch torch, boolean on) {
         TorchLink t;
         synchronized (TorchLink.class) {
@@ -363,7 +359,7 @@ final class TorchLink {
             releaseAction = state.beginReleaseIfOwned(callbackHandler != null,
                     cm != null && cameraId != null);
         }
-        if (torch != null) torch.set(false);  // an ON may still be on its way to the camera
+        if (torch != null) torch.set(false);
         if (releaseAction == TorchLinkState.RELEASE_NOOP) return;
         try {
             cm.setTorchMode(cameraId, false);

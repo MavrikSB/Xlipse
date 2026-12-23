@@ -1066,6 +1066,42 @@ missing (Shizuku not running, permission not granted, no root) and
 Root is tried as soon as it is chosen. Version 0.11-xlipse44 (560):
 the base is now iDroid v0.11.0.
 
+## 0.12-xlipse45
+
+iDroid main merged to `648bf35b` (v0.12.0 and after it), with the December 21 GPU series.
+**Not yet run on a phone.**
+
+The December GPU series drew noise over glass and moving content on the S24. The earlier bisect
+tried iDroid's patches one at a time and not the 300 commits of `metal2vulkan` that came with the
+pin itself. Three of the driver's paths in it were new to the Xclipse, and none was measured there:
+
+| Change | Why |
+|---|---|
+| Pipelines are made whole, never linked from libraries | The pin links every pipeline from `VK_EXT_graphics_pipeline_library` parts. That froze the S24 in 0.5-xlipse13, and upstream lists AMD's drivers as hanging on it, but not Samsung's, which shares AMD's code. Samsung's is on the list now. |
+| A pipeline that can read its own picture is marked so when it is made | The pin sets this per draw (`VK_EXT_attachment_feedback_loop_dynamic_state`) and leaves out reads through argument buffers. The proven series marks the pipeline, reads through argument buffers included. |
+| A pass ends before such a read | The pin puts a barrier inside the pass instead (`VK_KHR_dynamic_rendering_local_read`). It is faster, so Faster GPU paths turns it on; off is the proven way. |
+
+Which of the three draws the noise is a reasoned guess until the S24 runs it. The device line in
+`gpu-host.log` says which form ran: `pipeline_libraries=false loop_static=true loop_restarts=true`
+is the safe one. `XLIPSE_STATIC_LOOP=0` in `files/gpu-host.args` (`--env`) goes back to the pin's
+per-draw form for a comparison.
+
+- On Android the GPU library takes Samsung's Xclipse driver and no other.
+- Faster GPU paths did nothing on the December series: no code read it any more. It has a use again.
+- gpu-host is upstream's now. Xlipse's copy had fallen behind the kernel it talks to, and lacked
+  frame pacing, on-screen times and the hidden-display gate.
+- The Apple logo: the splash waited for frames of the CPU's panel link, and the S24's come over the
+  GPU's display link, so it stayed until iOS had finished starting. It now ends at the first frame
+  of either link, counted from the boot's own start.
+- The boot chime plays as the splash gives way to that frame, once a boot, on iOS, iPadOS, watchOS
+  and macOS.
+- The license line is back on the source files a clean-up had taken it from.
+- `gpu/patches` keeps upstream's file names and `series`; Xlipse's own patches are the last ones.
+- Guest parts still come from the v0.5, v0.7.1 and v0.9 APKs, so v0.12's SIM card status, screen
+  mirroring encoder and controller feedback, which need its APK's parts, do nothing yet.
+
+Version 0.12-xlipse45 (570).
+
 ## Build
 
 ```

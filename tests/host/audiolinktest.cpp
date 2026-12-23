@@ -1,7 +1,4 @@
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <arpa/inet.h>
 #include <pthread.h>
 #include <sys/ioctl.h>

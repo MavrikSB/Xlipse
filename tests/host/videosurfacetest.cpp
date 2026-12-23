@@ -1,7 +1,4 @@
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "../../kernel/video_surface.h"
 #include "../../kernel/fileport.h"
 #include "../../kernel/trap.h"

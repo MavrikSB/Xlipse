@@ -1,8 +1,4 @@
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
 
@@ -46,9 +42,6 @@ class DisplayGate {
     }
     if (wake) changed_.notify_all();
   }
-
-
-
 
   bool wait_until_showing(std::chrono::milliseconds timeout) {
     std::unique_lock<std::mutex> hold(lock_);

@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">История установки IPA</string>
     <string name="ipa_history_detail">Прогресс, регистрация и результаты отката</string>

@@ -15,18 +15,18 @@ def methods(first, after):
 
 
 HARNESS = r'''
-
-
-
-
-
-
-
-
-
-
-
-
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
 
 struct Client {
   unsigned calls = 0;

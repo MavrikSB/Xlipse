@@ -1,10 +1,12 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "memobj.h"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -23,11 +25,13 @@
 #include <vector>
 
 #include "entry_maps.h"
+#include "fileport.h"
 #include "ipc.h"
 #include "isa_compat.h"
 #include "lock.h"
 #include "log.h"
 #include "maps_reader.h"
+#include "open_guard.h"
 #include "path.h"
 #include "proc.h"
 #include "region_notes.h"
@@ -96,6 +100,10 @@ struct Table {
   std::atomic<int64_t> dead_bytes_collect_at;
   int64_t collect_started_ns;
   uint64_t collect_token;
+  std::atomic<uint32_t> collector_wake;
+  std::atomic<uint32_t> collector_sleeping;
+  std::atomic<uint32_t> collector_stop;
+  std::atomic<int32_t> collector_pid;
   uint64_t remote_cursor;
   int32_t remote_hint;
   Entry entries[kEntries];
@@ -103,6 +111,8 @@ struct Table {
 };
 
 Table* g;
+pthread_t g_collector_thread{};
+pid_t g_collector_owner_pid = 0;
 
 
 
@@ -499,28 +509,50 @@ void finish_collect_locked(uint64_t claim_token, bool complete, const bool* exam
   *used_out = used;
 }
 
-bool scan_mapped_entries(bool (&cand)[kEntries], size_t remaining) {
+bool scan_mapped_entries(bool (&cand)[kEntries], size_t remaining, bool track_fd = false) {
   int32_t pids[1024];
   int n = proc::host_pids(pids, 1024);
   bool complete = true;
   for (int k = 0; k < n && complete && remaining; ++k) {
     char p[64];
     path::format_proc_pid(p, sizeof p, pids[k], "/maps");
-    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    int fd;
+    if (track_fd) {
+      Hold open_guard(trap::g_open_lock);
+      int raw = open(p, O_RDONLY | O_CLOEXEC);
+      if (raw >= 0) {
+        int hi = fcntl(raw, F_DUPFD_CLOEXEC, fileport::kPrivate);
+        if (hi >= 0) {
+          close(raw);
+          fd = hi;
+        } else {
+          fd = raw;
+        }
+        trap::g_collector_fd = fd;
+      } else {
+        fd = -1;
+      }
+    } else {
+      fd = open(p, O_RDONLY | O_CLOEXEC);
+    }
     if (fd < 0) {
 
       if (errno != ENOENT && errno != ESRCH) complete = false;
       continue;
     }
     complete = exclude_mapped_entries(cand, remaining, [fd](char* buf, size_t n) { return read(fd, buf, n); });
-    close(fd);
+    if (track_fd) {
+      Hold open_guard(trap::g_open_lock);
+      close(fd);
+      trap::g_collector_fd = -1;
+    } else {
+      close(fd);
+    }
   }
   return complete;
 }
 
-
-
-void collect_unlocked(uint64_t claim_token = 0) {
+void collect_unlocked(uint64_t claim_token = 0, bool track_fd = false) {
   bool cand[kEntries] = {};
   bool examined[kEntries] = {};
   uint32_t cand_gen[kEntries] = {};
@@ -553,9 +585,7 @@ void collect_unlocked(uint64_t claim_token = 0) {
     ILOG(kVm, "memory entries: %d freed, %d in use", freed, used);
     return;
   }
-
-
-  const bool complete = scan_mapped_entries(cand, remaining);
+  const bool complete = scan_mapped_entries(cand, remaining, track_fd);
   {
     shm::Hold h(g->lock);
     if (complete) {
@@ -590,6 +620,50 @@ uint64_t claim_threshold_collect() {
   return g->collect_token;
 }
 
+void reclaim_dead_remote();
+
+bool request_async_collect() {
+  const int32_t cpid = g->collector_pid.load(std::memory_order_acquire);
+  if (cpid <= 0) return false;
+  if (kill(cpid, 0) != 0 && errno != EPERM) {
+    int32_t exp = cpid;
+    g->collector_pid.compare_exchange_strong(exp, 0, std::memory_order_acq_rel);
+    return false;
+  }
+  g->collector_wake.fetch_add(1, std::memory_order_seq_cst);
+  if (g->collector_sleeping.load(std::memory_order_seq_cst) != 0)
+    shm::futex_wake_one(&g->collector_wake);
+  return true;
+}
+
+void* collector_main(void*) {
+  prctl(PR_SET_NAME, "ik-memobj-gc", 0, 0, 0);
+  setpriority(PRIO_PROCESS, 0, 10);
+  uint32_t seen = 0;
+  for (;;) {
+    if (g->collector_stop.load(std::memory_order_acquire) != 0) return nullptr;
+    uint32_t cur = g->collector_wake.load(std::memory_order_acquire);
+    if (cur == seen) {
+      g->collector_sleeping.store(1, std::memory_order_seq_cst);
+      if (g->collector_stop.load(std::memory_order_seq_cst) != 0) {
+        g->collector_sleeping.store(0, std::memory_order_relaxed);
+        return nullptr;
+      }
+      cur = g->collector_wake.load(std::memory_order_seq_cst);
+      if (cur == seen) {
+        shm::wait_raw(&g->collector_wake, seen, -1);
+        g->collector_sleeping.store(0, std::memory_order_relaxed);
+        continue;
+      }
+      g->collector_sleeping.store(0, std::memory_order_relaxed);
+    }
+    seen = cur;
+    if (g->collector_stop.load(std::memory_order_acquire) != 0) return nullptr;
+    if (!threshold_reached_unlocked()) continue;
+    reclaim_dead_remote();
+    if (uint64_t tok = claim_threshold_collect()) collect_unlocked(tok, true);
+  }
+}
 
 bool retain(int i, bool* is_immutable = nullptr) {
   shm::Hold h(g->lock);
@@ -744,13 +818,16 @@ bool publish_split_remote(int target_task, int32_t eid, int32_t prot, uint64_t a
 
 int new_backing(uint64_t len, int* index, bool immutable, Ledger ledger = Ledger::kNone,
                 bool reserved = false) {
-  if (threshold_reached_unlocked()) {
+  if (threshold_reached_unlocked() && !request_async_collect()) {
     reclaim_dead_remote();
     if (uint64_t tok = claim_threshold_collect()) collect_unlocked(tok);
   }
   int idx = -1;
   for (int pass = 0; pass < 2 && idx < 0; ++pass) {
-    if (pass == 1) collect_unlocked();
+    if (pass == 1) {
+      reclaim_dead_remote();
+      collect_unlocked();
+    }
     shm::Hold h(g->lock);
     init_thresholds_locked();
     for (int i = 1; i < kEntries; ++i)
@@ -1348,7 +1425,7 @@ bool copy_sparse_snapshot(void* dst, uint64_t src, uint64_t len, int idx, const 
 
 
 int new_view(int backing_id, uint64_t base_off, uint64_t len, int imm_filter) {
-  if (threshold_reached_unlocked()) reclaim_dead_remote();
+  if (threshold_reached_unlocked() && !request_async_collect()) reclaim_dead_remote();
   int root_id = -1;
   uint64_t root_off = 0;
   bool root_immutable = false;
@@ -1374,12 +1451,15 @@ int new_view(int backing_id, uint64_t base_off, uint64_t len, int imm_filter) {
     root_ledger = root.ledger;
     need_collect = threshold_reached_locked();
   }
-  if (need_collect) {
+  if (need_collect && !request_async_collect()) {
     if (uint64_t tok = claim_threshold_collect()) collect_unlocked(tok);
   }
   int idx = -1;
   for (int pass = 0; pass < 2 && idx < 0; ++pass) {
-    if (pass == 1) collect_unlocked();
+    if (pass == 1) {
+      reclaim_dead_remote();
+      collect_unlocked();
+    }
     shm::Hold h(g->lock);
     for (int i = 1; i < kEntries; ++i)
       if (!g->entries[i].used) {
@@ -1411,6 +1491,31 @@ int new_view(int backing_id, uint64_t base_off, uint64_t len, int imm_filter) {
 }
 
 void init() { ensure_table(); }
+
+void start_collector() {
+  ensure_table();
+  const int32_t self = static_cast<int32_t>(getpid());
+  int32_t expected = 0;
+  if (!g->collector_pid.compare_exchange_strong(expected, -1, std::memory_order_acq_rel)) return;
+  g->collector_stop.store(0, std::memory_order_release);
+  if (create_host_thread(&g_collector_thread, nullptr, collector_main, nullptr) == 0) {
+    g_collector_owner_pid = self;
+    g->collector_pid.store(self, std::memory_order_release);
+  } else {
+    g->collector_pid.store(0, std::memory_order_release);
+  }
+}
+
+void stop_collector() {
+  if (!g || g_collector_owner_pid != getpid()) return;
+  g->collector_pid.store(0, std::memory_order_release);
+  g->collector_stop.store(1, std::memory_order_seq_cst);
+  g->collector_wake.fetch_add(1, std::memory_order_seq_cst);
+  shm::futex_wake_one(&g->collector_wake);
+  pthread_join(g_collector_thread, nullptr);
+  g_collector_owner_pid = 0;
+  g->collector_stop.store(0, std::memory_order_release);
+}
 
 namespace {
 
@@ -2966,6 +3071,19 @@ int remap_remote(int target_task, uint64_t* addr_io, uint64_t size, uint64_t mas
   *cur = dst_prot;
   *max = prot_inout ? req_max : 7;
   return 0;
+}
+
+bool remote_pending(uint64_t addr) {
+  if (!g || addr < kRemoteLo || addr >= kRemoteHi) return false;
+  int self_task = ipc::current_task();
+  for (int i = 0; i < kRemoteMaps; ++i) {
+    const RemoteMap& rm = g->remote[i];
+    uint32_t st = rm.state.load(std::memory_order_acquire);
+    if ((st == 1 || st == 2) && rm.target_task.load(std::memory_order_relaxed) == self_task &&
+        addr >= rm.addr.load(std::memory_order_relaxed) && addr < rm.end.load(std::memory_order_relaxed))
+      return true;
+  }
+  return false;
 }
 
 bool on_remote_fault(uint64_t fault_addr) {

@@ -1,7 +1,4 @@
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "../../kernel/workqueue_pending.h"
 
 #include <chrono>
@@ -163,7 +160,6 @@ void test_event_overflow() {
   events.clear();
   check(!pop(false) && !pop(true));
 
-  // Scheduling QoS survives both PendingRequests and EventOverflow round-trips.
   requested[0] = true;
   for (unsigned i = 0; i < kCapacity; ++i) check(q.push({0, i, (i % 6) + 1}));
   constexpr unsigned wl_util = kFlagKevent | kFlagWorkloop | 3;

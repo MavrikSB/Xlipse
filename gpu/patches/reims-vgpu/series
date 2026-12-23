@@ -54,3 +54,10 @@ bundle-retain-command-buffer-handlers-via-_Block_cop.patch
 Android-give-the-Vulkan-platform-a-pipeline-answers-.patch
 test-model-single-sample-2D-render-attachments-in-th.patch
 Fix-XR10-IOSurface-alpha-across-texture-lifetimes.patch
+bundle-include-the-padded-photo-plane-format-in-text.patch
+bundle-answer-the-texture-mipmap-generation-query.patch
+Enable-RGB10_420_2P-543-over-two-plane-x420-xf20-sur.patch
+bundle-use-BT.601-for-unknown-video-matrix-names.patch
+A-helper-runs-under-the-host-s-caps-Limits-of_host-t.patch
+An-unreferenced-shape-survived-only-10-s-and-only-4-.patch
+Lower-CompilePool-worker-threads-reims-vgpu.graphics.patch

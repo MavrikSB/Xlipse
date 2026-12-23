@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include <chrono>
@@ -7,8 +7,6 @@
 #include <mutex>
 
 namespace idroid {
-
-
 
 class QueueWaiters {
   struct Wait {
@@ -29,7 +27,6 @@ class QueueWaiters {
     *slot = w.next;
   }
 
-
   unsigned completed(uint64_t queue, uint64_t through) {
     unsigned count = 0;
     for (auto* w = head_; w; w = w->next) {
@@ -39,8 +36,6 @@ class QueueWaiters {
     }
     return count;
   }
-
-
 
   unsigned cancel(uint64_t reader) {
     if (!reader) return 0;
@@ -52,7 +47,6 @@ class QueueWaiters {
     }
     return count;
   }
-
 
   void removed() {
     for (auto* w = head_; w; w = w->next) w->changed.notify_one();

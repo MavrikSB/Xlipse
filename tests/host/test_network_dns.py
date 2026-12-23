@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise NetworkLink's DNS publisher with real files and host Android stubs."""
 
 from pathlib import Path

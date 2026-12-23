@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package android.app;
 
 import android.content.IContentProvider;

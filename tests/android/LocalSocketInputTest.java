@@ -58,7 +58,6 @@ public final class LocalSocketInputTest {
     }
 
     public static void main(String[] args) throws IOException {
-        // Unsigned single-byte values, exact 1-byte reads (no buffering), EOF, and close.
         byte[] sample = {0x00, 0x01, 0x7f, (byte) 0x80, (byte) 0xfe, (byte) 0xff};
         int[] expected = {0, 1, 127, 128, 254, 255};
         StubStream raw = new StubStream(sample, null);
@@ -76,7 +75,6 @@ public final class LocalSocketInputTest {
         }
         if (!raw.closed) throw new AssertionError("close did not delegate");
 
-        // Transient 0-byte returns from read(byte[], int, int) are retried.
         StubStream flaky = new StubStream(new byte[]{(byte) 0xab}, null);
         flaky.zeroReturns = 2;
         try (LocalSocketInput in = new LocalSocketInput(flaky)) {
@@ -84,7 +82,6 @@ public final class LocalSocketInputTest {
                 throw new AssertionError("retry after 0-byte read failed");
         }
 
-        // Socket errors propagate from read(byte[], int, int) without touching 0-arg read().
         IOException reset = new IOException("Connection reset by peer");
         StubStream failing = new StubStream(new byte[0], reset);
         try (LocalSocketInput in = new LocalSocketInput(failing)) {
@@ -96,7 +93,6 @@ public final class LocalSocketInputTest {
             }
         }
 
-        // DataInputStream methods avoid 0-arg read() and preserve exact byte boundaries for SCM_RIGHTS.
         byte[] wire = {0x01, 0x12, 0x34, 0x56, 0x78, (byte) 0xde, (byte) 0xad, 0x41, 0x42};
         StubStream framed = new StubStream(wire, null);
         try (DataInputStream dis = new DataInputStream(new LocalSocketInput(framed))) {
@@ -112,7 +108,6 @@ public final class LocalSocketInputTest {
                 throw new AssertionError("readFully mismatch");
         }
 
-        // Bulk read(byte[], int, int) and available() delegate directly.
         StubStream bulk = new StubStream(new byte[]{10, 20, 30, 40}, null);
         bulk.avail = 4;
         try (LocalSocketInput in = new LocalSocketInput(bulk)) {

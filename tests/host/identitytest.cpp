@@ -1,9 +1,4 @@
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -42,11 +37,11 @@ static int failures;
 
 static const int kWidths[] = {320, 346, 360, 390, 406, 460, 520};
 
-
-
-static std::string phone_display(int points, int scale, int shortSide, int longSide) {
+static std::string phone_display(int points, int scale, int shortSide, int longSide,
+                                 bool fillTall = false) {
   float ratio = shortSide > 0 ? static_cast<float>(longSide) / shortSide : 0;
-  if (ratio < 844.0f / 390 || ratio > 21.0f / 9) ratio = 844.0f / 390;
+  if (fillTall && ratio > 21.0f / 9) ratio = std::fmin(ratio, 5.0f / 2);
+  else if (ratio < 844.0f / 390 || ratio > 21.0f / 9) ratio = 844.0f / 390;
   int height = 2 * static_cast<int>(std::lround(points * ratio / 2)) * scale;
   char spec[32];
   snprintf(spec, sizeof spec, "%dx%d@%d", points * scale, height, scale);
@@ -90,6 +85,19 @@ int main() {
     for (int scale = 2; scale <= 3; ++scale)
       for (const auto& p : panels) expect(phone_display(points, scale, p[0], p[1]), true);
 
+  for (int points : kWidths)
+    for (int scale = 2; scale <= 3; ++scale)
+      expect(phone_display(points, scale, 1224, 2992, true), true);
+  if (phone_display(390, 3, 1224, 2992, true) != "1170x2862@3") {
+    fprintf(stderr, "FAIL Razr 390 pt at 3x: %s\n",
+            phone_display(390, 3, 1224, 2992, true).c_str());
+    ++failures;
+  }
+  if (phone_display(390, 2, 1224, 2992, true) != "780x1908@2") {
+    fprintf(stderr, "FAIL Razr 390 pt at 2x: %s\n",
+            phone_display(390, 2, 1224, 2992, true).c_str());
+    ++failures;
+  }
 
   if (phone_display(360, 3, 1080, 2340) != "1080x2340@3") {
     fprintf(stderr, "FAIL 360 pt on 1080 x 2340: %s\n", phone_display(360, 3, 1080, 2340).c_str());
@@ -107,7 +115,9 @@ int main() {
   expect("1110x2406@3", false);
   expect("1080x2342@3", false);
   expect("1080x2334@3", false);
-  expect("1080x2526@3", false);
+  expect("1080x2526@3", true);
+  expect("1080x2700@3", true);
+  expect("1080x2706@3", false);
   expect("1080x02340@3", false);
 
   std::error_code error;

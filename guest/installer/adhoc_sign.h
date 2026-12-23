@@ -1,30 +1,4 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef IDROID_ADHOC_SIGN_H
 #define IDROID_ADHOC_SIGN_H
 

@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -72,7 +71,24 @@ enum Device {
 
             new long[] {43125L, 32865328L, 2415919104L, 11274289152L},
             new long[] {18_000_000_000L, 6_440_000_000L, 10_000_000L, 10_000_000L, 300_000_000L},
-            65_000_000_000L, 16f / 9f, 1920);
+            65_000_000_000L, 16f / 9f, 1920),
+    HOMEVIEW("HomeAccessory17,1", "Apple HomeView", "HomeView", "HomeView Software", "27.3", "24V669", "homeview",
+            "https://updates.cdn-apple.com/2026FallFCS/3f1c29a3-3ef4-4b35-b4fd-c3db59a4fe11/"
+                    + "HomeAccessory17,1,HomeAccessory17,2_27.3_24V669_Restore.ipsw",
+            8534079936L,
+            new String[] {"Firmware/all_flash/DeviceTree.j490ap.im4p", "141-74088-081.dmg.aea"},
+            new long[] {48783L, 7449083904L},
+            new long[] {13_322_605_482L, 0L, 10_000_000L, 10_000_000L, 300_000_000L},
+            29_000_000_000L, 1f, 1088),
+    TV("AppleTV14,1", "Apple TV 4K", "Apple TV", "tvOS", "27.3", "24K312", "tv",
+            "https://updates.cdn-apple.com/2026FallFCS/a93d10cd-4d00-446a-9de2-b795e2d4c68e/"
+                    + "com_apple_MobileAsset_SoftwareUpdate/"
+                    + "e5684ea174d0f327dbd3b8ecb297520eb0aa24f6d6d0a79facce1273800e80b3.aea",
+            4966055936L,
+            new String[] {"e5684ea174d0f327dbd3b8ecb297520eb0aa24f6d6d0a79facce1273800e80b3.aea"},
+            new long[] {4966055936L},
+            new long[] {11_990_000_000L, 0L, 10_000_000L, 10_000_000L, 300_000_000L},
+            26_000_000_000L, 16f / 9f, 3840);
 
 
     final String model, name, kind, system, version, build;
@@ -129,13 +145,20 @@ enum Device {
         return this == PHONE || this == PAD;
     }
 
+    boolean tvos() {
+        return this == TV || this == HOMEVIEW;
+    }
 
     boolean wifiBridge() {
         return ios() || this == MAC;
     }
 
+    boolean ota() {
+        return this == TV;
+    }
 
     String deviceTree() {
+        if (ota()) return "DeviceTree.j255ap.im4p";
         return members[0].substring(members[0].lastIndexOf('/') + 1);
     }
 
@@ -158,7 +181,7 @@ enum Device {
 
 
     static Device[] listed() {
-        return new Device[] {PHONE, PAD, MAC, WATCH};
+        return new Device[] {PHONE, PAD, MAC, WATCH, TV, HOMEVIEW};
     }
 
 
@@ -175,8 +198,36 @@ enum Device {
         int w = mode == null ? 0 : mode.getPhysicalWidth();
         int h = mode == null ? 0 : mode.getPhysicalHeight();
         android.os.PowerManager power = c.getSystemService(android.os.PowerManager.class);
+        int longSide = Math.max(w, h);
+        int navigation = 0;
+        if (mode != null && android.os.Build.VERSION.SDK_INT >= 30
+                && c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(MainActivity.NAV_BAR, false)) {
+            navigation = navigationHeight(c, d, longSide);
+        }
+        boolean immersive = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE)
+                .getBoolean(PhoneDisplay.IMMERSIVE, false);
         return new PhoneDisplay(points, quality, power != null && power.isPowerSaveMode(),
-                Math.min(w, h), Math.max(w, h));
+                Math.min(w, h), longSide, navigation, immersive);
+    }
+
+    @android.annotation.TargetApi(30)
+    private static int navigationHeight(Context c, android.view.Display display, int longSide) {
+        try {
+            Context window = c instanceof android.app.Activity && c.getDisplay() != null
+                    && c.getDisplay().getDisplayId() == display.getDisplayId() ? c
+                    : c.createDisplayContext(display).createWindowContext(
+                            android.view.WindowManager.LayoutParams.TYPE_APPLICATION, null);
+            android.view.WindowMetrics metrics = window.getSystemService(android.view.WindowManager.class)
+                    .getMaximumWindowMetrics();
+            android.graphics.Rect bounds = metrics.getBounds();
+            android.graphics.Insets nav = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.navigationBars());
+            int extent = Math.max(bounds.width(), bounds.height());
+            int bar = Math.max(nav.bottom, Math.max(nav.left, nav.right));
+            return extent > 0 ? Math.round((float) bar * longSide / extent) : 0;
+        } catch (IllegalArgumentException | IllegalStateException unavailable) {
+            return 0;
+        }
     }
 
 
@@ -205,7 +256,7 @@ enum Device {
 
     static int[] macTargetDisplayMetrics(Context c) {
         android.hardware.display.DisplayManager dman = c.getSystemService(android.hardware.display.DisplayManager.class);
-        android.view.Display disp = MacExternalDisplay.pickBootDisplay(c);
+        android.view.Display disp = ExternalDisplay.pickBootDisplay(c);
         if (disp == null && dman != null) disp = dman.getDisplay(android.view.Display.DEFAULT_DISPLAY);
         return displayMetrics(c, disp);
     }
@@ -250,7 +301,7 @@ enum Device {
 
 
     static int[] macPanelGeometry(Context c) {
-        android.view.Display external = MacExternalDisplay.pickBootDisplay(c);
+        android.view.Display external = ExternalDisplay.pickBootDisplay(c);
         int[] dm = external != null ? displayMetrics(c, external) : macLocalDisplayMetrics(c);
         return MacDesktop.resolvePanelGeometry(
                 MacDesktopPrefs.load(c), external != null, MacResolutionCap.current(c).maxWidth,
@@ -264,7 +315,7 @@ enum Device {
     CharSequence words(CharSequence text) {
         if (this == PHONE || text == null) return text;
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder(text);
-        String[][] swaps = {{PHONE.name, name}, {PHONE.kind, kind}, {PHONE.system, system}};
+        String[][] swaps = {{PHONE.name, name}, {PHONE.kind, kind}, {PHONE.system, system}, {"IPSW", ota() ? "OTA" : "IPSW"}};
         for (String[] swap : swaps)
             for (int at = 0; (at = b.toString().indexOf(swap[0], at)) >= 0; at += swap[1].length())
                 b.replace(at, at + swap[0].length(), swap[1]);

@@ -1,5 +1,4 @@
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #ifndef IDROID_VULKAN_SHIM_H
 #define IDROID_VULKAN_SHIM_H
@@ -40,7 +39,6 @@ static void add_hidden_extension(const char* name, size_t len) {
 }
 
 static void load_hidden_extensions(int default_feedback_loop) {
-
     const char* feedback = getenv("IDROID_VULKAN_HIDE_FEEDBACK_LOOP");
     int hide_feedback = default_feedback_loop;
     if (feedback) hide_feedback = feedback[0] != '\0' && strcmp(feedback, "0") != 0;

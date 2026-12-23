@@ -2,7 +2,6 @@
 
 package dev.idroid.panel;
 
-/** First usable Camera2 source for each guest lens, in Android's enumeration order. */
 final class CameraSelection<T> {
     enum Request { INVENTORY, FRONT, BACK, WIDE, PREFER_WIDE }
 
@@ -16,7 +15,6 @@ final class CameraSelection<T> {
         if (request == Request.FRONT) return false;
         if (request == Request.BACK) return back == null;
         if (request != Request.WIDE && back == null) return true;
-        // A logical camera with sub-1x zoom need not be the first rear camera.
         return wide == null && hasWideZoom;
     }
 

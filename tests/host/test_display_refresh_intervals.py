@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Real registry function and guest clock units; inherited #278 fixture."""
 from pathlib import Path
 import os

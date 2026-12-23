@@ -1,42 +1,4 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
@@ -49,7 +11,6 @@
 #include <string.h>
 
 #include "vulkan_adapt.h"
-
 
 
 static void say(const char* fmt, ...) {
@@ -80,7 +41,6 @@ static const void* find_in_chain(const void* chain, VkStructureType type) {
         if (h->sType == type) return h;
     return NULL;
 }
-
 
 typedef struct {
     pthread_mutex_t lock;
@@ -148,7 +108,6 @@ static void* map_get(Map* m, uint64_t k) {
     return v;
 }
 
-
 static void* map_take(Map* m, uint64_t k) {
     void* v = NULL;
     if (!k) return NULL;
@@ -174,7 +133,6 @@ static void* map_take(Map* m, uint64_t k) {
 }
 
 #define H(x) ((uint64_t)(uintptr_t)(x))
-
 
 typedef struct Block {
     struct Block* next;
@@ -214,7 +172,6 @@ static void arena_free(Block* a) {
 }
 
 
-
 typedef struct Instance {
     VkInstance handle;
     PFN_vkGetInstanceProcAddr gipa;
@@ -238,13 +195,12 @@ typedef struct Physical {
     int adapted;
     int int64;
     int strip_dyn_index_caps;
-
+    int np_interp_offset;
     VkExtensionProperties* exts;
     uint32_t next;
 } Physical;
 
 struct Device;
-
 
 typedef struct {
     uint32_t cull, front, topology, restart, discard, bias, depth_test, depth_write, depth_compare,
@@ -274,7 +230,6 @@ typedef struct Variant {
     State key;
     VkPipeline pipeline;
 } Variant;
-
 
 typedef struct Pipe {
     uint32_t magic;
@@ -342,11 +297,7 @@ static int has_ext(const Physical* p, const char* name) {
     return 0;
 }
 
-
 static Device* device_of(VkDevice d) { return map_get(&devices, H(d)); }
-
-
-
 static _Atomic uint64_t command_epoch;
 static Command* command_of(VkCommandBuffer cb) {
     static _Thread_local struct {
@@ -365,7 +316,6 @@ static Command* command_of(VkCommandBuffer cb) {
 }
 
 
-
 static VkImageAspectFlags aspects_of(VkFormat f) {
     switch (f) {
         case VK_FORMAT_D16_UNORM:
@@ -382,7 +332,6 @@ static VkImageAspectFlags aspects_of(VkFormat f) {
             return VK_IMAGE_ASPECT_COLOR_BIT;
     }
 }
-
 
 static VkImageLayout layout_for(VkImageLayout l, VkImageAspectFlags a) {
     int depth = (a & VK_IMAGE_ASPECT_DEPTH_BIT) != 0, stencil = (a & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
@@ -421,7 +370,6 @@ static ImageFacts view_facts(VkImageView v) {
 }
 
 
-
 static VkPipelineStageFlags stages1(VkPipelineStageFlags2 s, int src) {
     if (!s) return src ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
     VkPipelineStageFlags r = (VkPipelineStageFlags)(s & 0xffffffffull);
@@ -433,7 +381,6 @@ static VkPipelineStageFlags stages1(VkPipelineStageFlags2 s, int src) {
     if (s & VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT)
         r |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT |
              VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
-
     if (!r) r = src ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
     return r;
 }
@@ -464,8 +411,6 @@ static void VKAPI_CALL CmdPipelineBarrier2(VkCommandBuffer cb, const VkDependenc
         d->CmdPipelineBarrier(cb, stages1(b->srcStageMask, 1), stages1(b->dstStageMask, 0),
                               dep->dependencyFlags, 0, NULL, 1, &m, 0, NULL);
     }
-
-
     VkImageMemoryBarrier batch[16];
     uint32_t count = 0;
     VkPipelineStageFlags src = 0, dst = 0;
@@ -512,8 +457,6 @@ static VkResult VKAPI_CALL QueueSubmit2(VkQueue q, uint32_t n, const VkSubmitInf
                                         VkFence fence) {
     Device* d = map_get(&queues, H(q));
     if (!n) return d->QueueSubmit(q, 0, NULL, fence);
-
-
     size_t waits = 0, signals = 0, commands_count = 0;
     for (uint32_t i = 0; i < n; i++) {
         waits += s[i].waitSemaphoreInfoCount;
@@ -572,7 +515,6 @@ done:
     if (subs != local_subs) free(subs);
     return r;
 }
-
 
 
 static void VKAPI_CALL CmdCopyImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst,
@@ -649,8 +591,6 @@ static void VKAPI_CALL UpdateDescriptorSets(VkDevice dev, uint32_t nw,
                                             const VkWriteDescriptorSet* w, uint32_t nc,
                                             const VkCopyDescriptorSet* c) {
     Device* d = device_of(dev);
-
-
     size_t images_needed = 0;
     uint64_t translated = 0;
     const int use_mask = nw <= 64;
@@ -670,8 +610,6 @@ static void VKAPI_CALL UpdateDescriptorSets(VkDevice dev, uint32_t nw,
     memcpy(ws, w, nw * sizeof *ws);
     VkDescriptorImageInfo* next = infos;
     if (use_mask) {
-
-
         while (translated) {
             unsigned i = (unsigned)__builtin_ctzll(translated);
             translated &= translated - 1;
@@ -685,7 +623,6 @@ static void VKAPI_CALL UpdateDescriptorSets(VkDevice dev, uint32_t nw,
     if (infos != local_images) free(infos);
     if (ws != local_writes) free(ws);
 }
-
 
 
 static VkResult VKAPI_CALL CreateImage(VkDevice dev, const VkImageCreateInfo* info,
@@ -723,9 +660,6 @@ static void VKAPI_CALL DestroyImageView(VkDevice dev, VkImageView v,
     free(map_take(&views, H(v)));
     device_of(dev)->DestroyImageView(dev, v, a);
 }
-
-
-
 
 
 static VkResult VKAPI_CALL CreateRenderPass2(VkDevice dev, const VkRenderPassCreateInfo2* info,
@@ -787,8 +721,6 @@ static VkResult VKAPI_CALL CreateRenderPass2(VkDevice dev, const VkRenderPassCre
     free(dp);
     return r;
 }
-
-
 
 typedef struct {
     uint32_t colors, has_depth, view_mask, samples;
@@ -899,8 +831,6 @@ static VkRenderPass pass_for(Device* d, const PassKey* k) {
     return pass;
 }
 
-
-
 static VkRenderPass compat_pass(Device* d, const VkPipelineRenderingCreateInfo* r,
                                 VkSampleCountFlagBits samples) {
     PassKey k;
@@ -985,7 +915,6 @@ static void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cb, const VkRenderingIn
         k.samples = f.samples;
         k.ds.format = f.format;
         k.ds.layout = ds->imageLayout;
-
         k.ds.load = da ? da->loadOp : VK_ATTACHMENT_LOAD_OP_LOAD;
         k.ds.store = da ? da->storeOp : VK_ATTACHMENT_STORE_OP_STORE;
         k.ds.sload = sa ? sa->loadOp : VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -1031,7 +960,6 @@ static void VKAPI_CALL CmdEndRendering(VkCommandBuffer cb) {
     c->device->CmdEndRenderPass2(cb, &e);
     c->rendering = 0;
 }
-
 
 
 static VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice dev,
@@ -1102,7 +1030,6 @@ typedef struct {
 
 static VkResult VKAPI_CALL ResetCommandPool(VkDevice dev, VkCommandPool pool,
                                             VkCommandPoolResetFlags f) {
-
     pthread_mutex_lock(&commands.lock);
     for (size_t i = 0; i < commands.cap; i++) {
         Command* c = commands.keys[i] ? commands.values[i] : NULL;
@@ -1130,7 +1057,6 @@ static void VKAPI_CALL DestroyCommandPool(VkDevice dev, VkCommandPool pool,
 }
 
 
-
 static uint32_t dynamic_bit(VkDynamicState s) {
     switch (s) {
         case VK_DYNAMIC_STATE_CULL_MODE: return D_CULL;
@@ -1149,7 +1075,6 @@ static uint32_t dynamic_bit(VkDynamicState s) {
         default: return 0;
     }
 }
-
 
 static size_t chained_size(VkStructureType t) {
     switch (t) {
@@ -1271,7 +1196,6 @@ static int deep_copy(Block** a, VkGraphicsPipelineCreateInfo* out,
     return 1;
 }
 
-
 static VkPipeline variant(Pipe* p, const State* s) {
     State key;
     memset(&key, 0, sizeof key);
@@ -1289,13 +1213,10 @@ static VkPipeline variant(Pipe* p, const State* s) {
     if (m & D_STENCIL_OP) memcpy(key.stencil, s->stencil, sizeof key.stencil);
     if (m & D_VIEWPORTS) key.viewports = s->viewports;
     if (m & D_SCISSORS) key.scissors = s->scissors;
-
-
     Variant* head = atomic_load_explicit(&p->variants, memory_order_acquire);
     for (Variant* v = head; v; v = v->next)
         if (!memcmp(&v->key, &key, sizeof key)) return v->pipeline;
     pthread_mutex_lock(&p->lock);
-
     Variant* current = atomic_load_explicit(&p->variants, memory_order_relaxed);
     for (Variant* v = current; v != head; v = v->next)
         if (!memcmp(&v->key, &key, sizeof key)) {
@@ -1345,8 +1266,6 @@ static VkPipeline variant(Pipe* p, const State* s) {
         info.pViewportState = &vs;
     }
     VkPipeline out = VK_NULL_HANDLE;
-
-
     VkResult r = p->device->CreateGraphicsPipelines(p->device->handle, VK_NULL_HANDLE, 1, &info, NULL, &out);
     if (r != VK_SUCCESS) {
         say("a pipeline for the state set: vkCreateGraphicsPipelines %d", r);
@@ -1399,7 +1318,6 @@ static VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice dev, VkPipelineCache
         p->info.basePipelineHandle = VK_NULL_HANDLE;
         p->info.basePipelineIndex = -1;
         if (p->info.pDynamicState) {
-
             VkPipelineDynamicStateCreateInfo* ds = (void*)p->info.pDynamicState;
             VkDynamicState* states = (void*)ds->pDynamicStates;
             uint32_t k = 0;
@@ -1418,7 +1336,6 @@ static VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice dev, VkPipelineCache
             ds->pDynamicStates = more;
         }
         if (!dyn) {
-
             VkResult r = d->CreateGraphicsPipelines(dev, cache, 1, &p->info, alloc, &out[i]);
             arena_free(p->arena);
             free(p);
@@ -1567,7 +1484,6 @@ static void VKAPI_CALL CmdSetScissorWithCount(VkCommandBuffer cb, uint32_t n, co
 }
 
 
-
 static void VKAPI_CALL GetDeviceBufferMemoryRequirements(VkDevice dev,
                                                          const VkDeviceBufferMemoryRequirements* q,
                                                          VkMemoryRequirements2* out) {
@@ -1603,7 +1519,6 @@ static void VKAPI_CALL GetDeviceImageMemoryRequirements(VkDevice dev,
 }
 
 
-
 enum {
     OP_EXTENSION = 10,
     OP_CAPABILITY = 17,
@@ -1611,7 +1526,6 @@ enum {
     OP_KILL = 252,
     OP_TERMINATE_INVOCATION = 4416,
 };
-
 
 static const char* extension_of(uint32_t cap) {
     switch (cap) {
@@ -1631,11 +1545,6 @@ static int spirv_string_eq(const uint32_t* w, uint32_t n, const char* s) {
     size_t len = strlen(s);
     return n * 4 > len && !memcmp(w, s, len) && ((const char*)w)[len] == 0;
 }
-
-
-
-
-
 
 static uint32_t* rewrite_spirv(const uint32_t* in, size_t words, size_t* out_words,
                                int native_wg_zero) {
@@ -1723,8 +1632,6 @@ static uint32_t* rewrite_spirv(const uint32_t* in, size_t words, size_t* out_wor
             e_init[e] = bound++;
             e_merge[e] = bound++;
         }
-
-
         extra += (size_t)nentry * (26 + (size_t)nwg * 3);
     }
     uint32_t* out = malloc((words + extra) * sizeof *out);
@@ -1751,8 +1658,6 @@ static uint32_t* rewrite_spirv(const uint32_t* in, size_t words, size_t* out_wor
             }
             placed = 1;
         }
-
-
         if (need_li_var && !li_dec_placed &&
             ((op >= 19 && op <= 46) || op == OP_VARIABLE || op == OP_FUNCTION)) {
             out[o++] = (4u << 16) | OP_DECORATE;
@@ -1834,8 +1739,6 @@ static uint32_t* rewrite_spirv(const uint32_t* in, size_t words, size_t* out_wor
             orig_entry_label = 0;
             cur_merge_label = 0;
         }
-
-
         if (want_entry_init && !(op == OP_VARIABLE && n >= 4 && in[i + 3] == 7 )) {
             int e = cur_entry;
             out[o++] = (4u << 16) | OP_LOAD;
@@ -1875,7 +1778,6 @@ static uint32_t* rewrite_spirv(const uint32_t* in, size_t words, size_t* out_wor
         size_t start = o;
         memcpy(&out[o], &in[i], n * sizeof *out);
         o += n;
-
         if (cur_merge_label && op == OP_PHI && n >= 5) {
             for (uint32_t j = 4; j < n; j += 2)
                 if (out[start + j] == orig_entry_label) out[start + j] = cur_merge_label;
@@ -1891,12 +1793,8 @@ static uint32_t* rewrite_spirv(const uint32_t* in, size_t words, size_t* out_wor
 }
 
 static inline int is_dyn_index_cap(uint32_t cap) {
-
-
     return cap >= 28 && cap <= 31;
 }
-
-
 
 static uint32_t* strip_dyn_index_caps_spirv(const uint32_t* src, size_t nwords, size_t* out_words) {
     if (!src || nwords < 5 || src[0] != 0x07230203u) return NULL;
@@ -1909,7 +1807,6 @@ static uint32_t* strip_dyn_index_caps_spirv(const uint32_t* src, size_t nwords, 
             has_bad = 1;
             break;
         }
-
         if (op != 17) break;
         i += wc;
     }
@@ -2160,7 +2057,6 @@ static VkResult VKAPI_CALL CreateShaderModule(VkDevice dev, const VkShaderModule
 }
 
 
-
 static void VKAPI_CALL GetDeviceQueue(VkDevice dev, uint32_t family, uint32_t index, VkQueue* q) {
     Device* d = device_of(dev);
     d->GetDeviceQueue(dev, family, index, q);
@@ -2174,32 +2070,22 @@ static void VKAPI_CALL GetDeviceQueue2(VkDevice dev, const VkDeviceQueueInfo2* i
 }
 
 
-
 static int adapted(VkPhysicalDevice pd, Physical** out) {
     Physical* p = map_get(&physicals, H(pd));
     if (out) *out = p;
     return p && p->adapted;
 }
 
-
-
-
-
 static int verified_arm_int64_driver(const VkPhysicalDeviceProperties* props) {
     return props->vendorID == 0x13B5  && strcmp(props->deviceName, "Mali-G78") == 0 &&
            props->driverVersion == (38u << 22);
 }
-
-
-
-
 
 static int verified_maleoon_driver(const VkPhysicalDeviceProperties* props) {
     return props->vendorID == 0x19e5  &&
            strcmp(props->deviceName, "Maleoon 920") == 0 &&
            props->driverVersion == 0xfc9172c4u;
 }
-
 
 static int adaptable_api(uint32_t api) {
     return api >= VK_API_VERSION_1_1 && api < VK_API_VERSION_1_3;
@@ -2266,7 +2152,6 @@ static void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice pd,
     if (a) out->apiVersion = shown_api(p);
 }
 
-
 static int unlink(void* head, const VkStructureType* types, int ntypes, Header** found) {
     int n = 0;
     Header* prev = head;
@@ -2323,7 +2208,6 @@ static void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice pd,
     VkPhysicalDeviceSubgroupSizeControlProperties ssc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
     VkPhysicalDeviceInlineUniformBlockProperties iub = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_PROPERTIES};
     VkPhysicalDeviceTexelBufferAlignmentProperties tba = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES};
-
     void* tail = out;
     while (((Header*)tail)->pNext) tail = ((Header*)tail)->pNext;
     Header* last = tail;
@@ -2387,8 +2271,6 @@ static void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice pd,
         v->shaderRoundingModeRTZFloat16 = fc.shaderRoundingModeRTZFloat16;
         v->shaderRoundingModeRTZFloat32 = fc.shaderRoundingModeRTZFloat32;
         v->shaderRoundingModeRTZFloat64 = fc.shaderRoundingModeRTZFloat64;
-
-
         memcpy(&v->maxUpdateAfterBindDescriptorsInAllPools, &di.maxUpdateAfterBindDescriptorsInAllPools,
                sizeof di - offsetof(VkPhysicalDeviceDescriptorIndexingProperties,
                                     maxUpdateAfterBindDescriptorsInAllPools));
@@ -2423,7 +2305,6 @@ static void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice pd,
     }
     relink(out, found, 3);
 }
-
 
 static void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2* out) {
     Physical* p;
@@ -2521,7 +2402,6 @@ static void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysica
         v->shaderFloat16 = f16.shaderFloat16;
         v->shaderInt8 = f16.shaderInt8;
         v->descriptorIndexing = has_ext(p, "VK_EXT_descriptor_indexing");
-
         memcpy(&v->shaderInputAttachmentArrayDynamicIndexing, &di.shaderInputAttachmentArrayDynamicIndexing,
                sizeof di - offsetof(VkPhysicalDeviceDescriptorIndexingFeatures,
                                     shaderInputAttachmentArrayDynamicIndexing));
@@ -2591,7 +2471,6 @@ static void VKAPI_CALL GetPhysicalDeviceFormatProperties2(VkPhysicalDevice pd, V
 }
 
 
-
 static const char RASTER_ORDER_EXT[] = "VK_EXT_rasterization_order_attachment_access";
 static const char RASTER_ORDER_ARM[] = "VK_ARM_rasterization_order_attachment_access";
 
@@ -2619,9 +2498,7 @@ static VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysicalDevice p
 }
 
 
-
 static const char* const promoted[][2] = {
-
     {"VK_KHR_8bit_storage", NULL},
     {"VK_KHR_shader_float16_int8", NULL},
     {"VK_EXT_descriptor_indexing", NULL},
@@ -2657,7 +2534,6 @@ static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreat
 
 static PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice dev, const char* name);
 
-
 typedef struct {
     const char* name;
     PFN_vkVoidFunction fn;
@@ -2687,7 +2563,6 @@ static const Entry device_entries[] = {
     E(GetDeviceQueue2), E(GetDeviceProcAddr),
 };
 #undef E
-
 
 static const char* const aliases[][2] = {
     {"vkGetBufferDeviceAddress", "vkGetBufferDeviceAddressKHR"},
@@ -2773,7 +2648,6 @@ static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreat
         return r;
     }
     VkDeviceCreateInfo c = *info;
-
     static const VkStructureType core[] = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
                                            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
                                            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -2887,10 +2761,6 @@ static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreat
         if (has_ext(p, "VK_KHR_zero_initialize_workgroup_memory")) OURS(ziwm);
     }
 #undef OURS
-
-
-
-
     Header* kept[64];
     void* saved[64];
     int nkept = 0;
@@ -2902,7 +2772,6 @@ static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreat
         if (nkept < 64) kept[nkept++] = h;
     }
     for (int i = 0; i < nkept; i++) saved[i] = kept[i]->pNext;
-
     VkPhysicalDeviceFeatures2 features2;
     VkPhysicalDeviceFeatures features;
     for (int i = 0; i < nkept && p->int64; i++)
@@ -2945,7 +2814,6 @@ static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreat
         ordered ? "; ordered attachment access bridged" : "");
     return VK_SUCCESS;
 }
-
 
 
 static VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,
@@ -3061,8 +2929,6 @@ static int instance_has_adapted(Instance* in) {
 static PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance inst, const char* name) {
     for (size_t i = 0; i < sizeof instance_entries / sizeof *instance_entries; i++)
         if (!strcmp(name, instance_entries[i].name)) return instance_entries[i].fn;
-
-
     if (inst) {
         for (size_t i = 0; i < sizeof device_entries / sizeof *device_entries; i++) {
             if (!strcmp(name, device_entries[i].name)) {

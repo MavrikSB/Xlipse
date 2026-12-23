@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A booted guest job, like player.m. Check the decoded tone separately from the
-// playback clock: an advancing clock alone cannot distinguish silence (#1641).
 #import <AVFoundation/AVFoundation.h>
 #include <math.h>
 #include <stdio.h>
@@ -31,7 +29,6 @@ static BOOL decode(NSURL* url) {
       for (unsigned i = 0; i < buffer.frameLength; ++i) {
         float sample = buffer.floatChannelData[c][i];
         if (!isfinite(sample)) return NO;
-        // Hysteresis rejects low-level ringing around the encoder delay and padding.
         if (fabsf(sample) < 0.01f) continue;
         if (last[c] < 0 && sample > 0) ++rising[c];
         last[c] = sample;

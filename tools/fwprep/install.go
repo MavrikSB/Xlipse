@@ -43,18 +43,27 @@ type firmwareSet struct {
 	appCryptexSize  uint64
 	deviceTree      string
 	deviceTreeSize  uint64
+	ota             string
+	otaSize         int64
 }
 
 const (
 	phoneDevice = "iPhone14,7"
 	macDevice   = "MacBookAir10,1"
+	tvDevice    = "AppleTV14,1"
 )
 
 var firmwares = map[string]firmwareSet{
-	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, appCryptexImage, appCryptexSize, deviceTree, deviceTreeSize},
-	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "", 0, "DeviceTree.n207sap.im4p", 39613},
-	macDevice: {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "141-12233-179.dmg", 54525952, "DeviceTree.j313ap.im4p", 43208},
-	"iPad14,1": {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, appCryptexImage, appCryptexSize, "DeviceTree.j310ap.im4p", 40079},
+	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, appCryptexImage, appCryptexSize, deviceTree, deviceTreeSize, "", 0},
+	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "", 0, "DeviceTree.n207sap.im4p", 39613, "", 0},
+	macDevice: {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "141-12233-179.dmg", 54525952, "DeviceTree.j313ap.im4p", 43208, "", 0},
+	"iPad14,1": {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, appCryptexImage, appCryptexSize, "DeviceTree.j310ap.im4p", 40079, "", 0},
+	"HomeAccessory17,1": {8534079936, "141-74088-081.dmg.aea", 7449083904, "", 0, "", 0, "DeviceTree.j490ap.im4p", 48817, "", 0},
+	tvDevice: {
+		deviceTree: "DeviceTree.j255ap.im4p",
+		ota:        "e5684ea174d0f327dbd3b8ecb297520eb0aa24f6d6d0a79facce1273800e80b3.aea",
+		otaSize:    4966055936,
+	},
 }
 
 func (f firmwareSet) members() []ipswMember {
@@ -109,6 +118,36 @@ func installOptions(dest string, system bool, cacheDir string) extractOptions {
 	return opts
 }
 
+func openLocal(source *os.File, fw firmwareSet, img func(string) string, treePath string) (func(string) (*image, error), error) {
+	archive, err := openLocalIPSW(source, fw)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := archive.tree()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(treePath, tree, 0600); err != nil {
+		return nil, err
+	}
+	return func(name string) (*image, error) {
+		if !archive.isStored(name) {
+			tmp := img(name) + ".local"
+			if err := archive.extractFile(name, tmp); err != nil {
+				return nil, err
+			}
+			im, err := openImage(tmp)
+			os.Remove(tmp)
+			return im, err
+		}
+		r, size, err := archive.section(name)
+		if err != nil {
+			return nil, err
+		}
+		return openImageSource(img(name), r, size)
+	}, nil
+}
+
 func install(args []string) error {
 	fl := flag.NewFlagSet("install", flag.ExitOnError)
 	firmware := fl.String("firmware", "", "directory of the downloaded members")
@@ -128,46 +167,35 @@ func install(args []string) error {
 	}
 	img := func(name string) string { return filepath.Join(*firmware, name) }
 	open := func(name string) (*image, error) { return openImage(img(name)) }
+	treePath := img(fw.deviceTree)
 	if *local {
+		treePath += ".local"
+		defer os.Remove(treePath)
+		var err error
 		if err := os.MkdirAll(*firmware, 0700); err != nil {
 			return err
 		}
 		source := os.Stdin
 		if *socket != "" {
-			var err error
 			source, err = receiveFirmwareFD(*socket)
 			if err != nil {
 				return err
 			}
 			defer source.Close()
 		}
-		archive, err := openLocalIPSW(source, fw)
-		if err != nil {
-			return err
-		}
-		tree, err := archive.tree()
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(img(fw.deviceTree)+".local", tree, 0600); err != nil {
-			return err
-		}
-		defer os.Remove(img(fw.deviceTree) + ".local")
-		open = func(name string) (*image, error) {
-			if !archive.isStored(name) {
-				tmp := img(name) + ".local"
-				if err := archive.extractFile(name, tmp); err != nil {
+		if fw.ota != "" {
+			open = func(name string) (*image, error) {
+				info, err := source.Stat()
+				if err != nil {
 					return nil, err
 				}
-				im, err := openImage(tmp)
-				os.Remove(tmp)
-				return im, err
+				if info.Size() != fw.otaSize {
+					return nil, fmt.Errorf("the selected file is not the %s update", *device)
+				}
+				return openImageSource(img(name), source, info.Size())
 			}
-			r, size, err := archive.section(name)
-			if err != nil {
-				return nil, err
-			}
-			return openImageSource(img(name), r, size)
+		} else if open, err = openLocal(source, fw, img, treePath); err != nil {
+			return err
 		}
 	}
 	if err := os.RemoveAll(*root); err != nil {
@@ -185,7 +213,11 @@ func install(args []string) error {
 	}
 
 	step("system")
-	im, err := open(fw.systemImage)
+	systemImage := fw.systemImage
+	if fw.ota != "" {
+		systemImage = fw.ota
+	}
+	im, err := open(systemImage)
 	if err != nil {
 		return err
 	}
@@ -193,7 +225,11 @@ func install(args []string) error {
 	if fw.cryptexImage == "" {
 		systemCache = iosCacheDir
 	}
-	err = extract(im, "", *root, installOptions(*root, true, systemCache), progressBytes)
+	if fw.ota != "" {
+		err = extractOTA(im, fw.deviceTree, treePath, *root, otaInstallOptions(*root), progressBytes)
+	} else {
+		err = extract(im, "", *root, installOptions(*root, true, systemCache), progressBytes)
+	}
 	im.Close()
 	if err != nil {
 		return fmt.Errorf("system volume: %w", err)
@@ -268,10 +304,6 @@ func install(args []string) error {
 	if _, err := ensureDeviceIdentity(*root); err != nil {
 		return fmt.Errorf("device identity: %w", err)
 	}
-	treePath := img(fw.deviceTree)
-	if *local {
-		treePath += ".local"
-	}
 	if err := installRegistry(*root, treePath); err != nil {
 		return fmt.Errorf("registry: %w", err)
 	}
@@ -293,7 +325,7 @@ func install(args []string) error {
 		}
 	}
 	if !*keep && !*local {
-		for _, name := range []string{fw.systemImage, fw.cryptexImage, fw.appCryptexImage} {
+		for _, name := range []string{fw.systemImage, fw.cryptexImage, fw.appCryptexImage, fw.ota} {
 			if name == "" {
 				continue
 			}

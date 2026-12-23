@@ -1,7 +1,4 @@
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <errno.h>
 #include <mach-o/dyld_images.h>
 #include <mach/mach.h>

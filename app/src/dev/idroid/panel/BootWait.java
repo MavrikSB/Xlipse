@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import java.io.File;
@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-/** Timing decisions for guest startup and shutdown. */
 final class BootWait {
     private BootWait() {}
 
@@ -40,7 +39,6 @@ final class BootWait {
         }
     }
 
-    /** Short boot helpers can finish well inside Android's 100 ms timed Process.waitFor poll. */
     static boolean exited(Process p, int seconds) throws InterruptedException {
         return await(p, seconds, null);
     }

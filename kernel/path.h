@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -14,9 +11,12 @@ namespace idroid::path {
 
 inline constexpr size_t kMax = 4096;
 
-
 inline bool g_direct_lookup = false;
 
+inline bool names_directory(const char* guest) {
+  const size_t n = guest ? strlen(guest) : 0;
+  return n > 1 && guest[n - 1] == '/';
+}
 
 inline char* append_u64(char* dst, char* end, uint64_t v) {
   char tmp[24];
@@ -88,7 +88,6 @@ inline void format_shm_mem(char* dst, size_t cap, const char* shm, int id) {
   *p = '\0';
 }
 
-
 inline bool has_nofollow_prefix(const char* guest) {
   return guest && strncmp(guest, "/.nofollow/", 11) == 0;
 }
@@ -96,7 +95,6 @@ inline bool has_nofollow_prefix(const char* guest) {
 void set_root(const char* host_root);
 const char* root();
 size_t root_len();
-
 
 inline bool strip_root(const char* host_path, char* guest_out) {
   const size_t rl = root_len();
@@ -109,49 +107,23 @@ inline bool strip_root(const char* host_path, char* guest_out) {
   strcpy(guest_out, host_path[rl] ? host_path + rl : "/");
   return true;
 }
-
-
-
-
 void set_shm_parent(const char* host_dir);
 const char* shm_dir();
-
-
 const char* cwd();
-
 const char* process_cwd();
-
-
 int chdir(const char* guest, bool thread = false);
 int chdir_fd(int fd, bool thread = false);
-
-
 int fd_guest_path(int fd, char* out, char* sealed_host = nullptr);
-
 void thread_cwd_clear();
-
 void fork_child();
-
-
-
-
-
-
-
-
 
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out = nullptr,
             const char* base_guest = nullptr, bool no_link_anywhere = false);
-
-
-
 int resolve_stat(const char* guest, bool follow_last, char* host_out, struct stat* st_out,
                  bool* have_st, const char* base_guest = nullptr);
 
-
-
-
 int link_fallback(const char* src, const char* dst, int error);
 int unlink_file(const char* name);
+bool blob_alias(const char* name, char* body);
 
 }

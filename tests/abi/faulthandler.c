@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A fault the program catches (a JVM's implicit null checks, safepoint polls and stack
-// banging): its handler gets the signal and the faulting address, and the program goes on
-// where the handler sends it (siglongjmp here; a JVM changes the context's pc). An address
-// with nothing mapped (a page just unmapped too) is SIGSEGV; a page whose protection refuses the access, SIGBUS (XNU's KERN_PROTECTION_FAILURE).
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>

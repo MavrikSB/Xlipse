@@ -19,13 +19,6 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-
-
-
-
-
-
-
 final class GuestFiles {
     private static final String TAG = "iDroid";
     private static final long APP_CRYPTEX_BOOT_WAIT_MS = 8_000L;
@@ -46,35 +39,45 @@ final class GuestFiles {
 
     private GuestFiles() { }
 
-    static void install(Context c, File root, boolean enableCamera, boolean enableSileo, boolean islandFill) {
+    static void install(Context c, File root, boolean enableCamera, boolean enableSileo,
+            boolean islandFill, boolean lockScreen) {
         Device device = Device.current(c);
         if (device == Device.MAC) {
             copyCached(c, "assets/audio-mac/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
             copyCached(c, "assets/daemons-mac/", new File(root, "usr/libexec"));
-            daemonJobs(c, root, false, null);
+            daemonJobs(c, root, false, null, null);
             timeZone(root, device);
             registry(c, root);
             return;
         }
+        if (device.tvos()) {
+            new File(root, "private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount").delete();
+            timeZone(root, device);
+        }
         if (!device.ios()) {
-
-
-            daemonJobs(c, root, false, null);
+            daemonJobs(c, root, false, null, null);
             registry(c, root);
             return;
         }
         if (device == Device.PHONE) MicLink.prepare(c, root.getParentFile());
         copyCached(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
-
-        if (device == Device.PHONE)
-            copyCached(c, "assets/airplay/", new File(root, "System/Library/VideoEncoders"));
+        int videoEncoders = device == Device.PHONE
+                ? copyCached(c, "assets/airplay/", new File(root, "System/Library/VideoEncoders")) : 0;
+        if (CarPlay.enabled(c) && videoEncoders == 0) {
+            Log.w(TAG, "CarPlay disabled for this boot: the display encoder could not be installed");
+            CarPlay.stop();
+        }
+        if (device == Device.PHONE) cellular(c, root);
         copyCached(c, "assets/gamepad/", new File(root, "System/Library/HIDPlugins/ServiceFilters"));
         appCryptex(c, root, device);
-
-
-        daemonJobs(c, root, enableSileo && SileoBootstrap.isInstalled(root),
-                device == Device.PHONE ? (islandFill ? "yes" : "no") : null);
+        boolean jobsReady = daemonJobs(c, root, enableSileo && SileoBootstrap.isInstalled(root),
+                device == Device.PHONE ? (islandFill ? "yes" : "no") : null,
+                device == Device.PHONE ? (lockScreen ? "yes" : "no") : null);
+        if (!jobsReady && CarPlay.enabled(c)) {
+            Log.w(TAG, "CarPlay disabled for this boot: the guest services could not be prepared");
+            CarPlay.stop();
+        }
         shallowFramebuffer(root);
         timeZone(root, device);
         registry(c, root);
@@ -87,14 +90,9 @@ final class GuestFiles {
             if (SileoBootstrap.isInstalled(root)) SileoDownload.clear(downloads);
         } catch (IOException e) {
             Log.w(TAG, "cannot prepare rootless bootstrap", e);
-
             if (!SileoBootstrap.isInstalled(root)) SileoDownload.reject(downloads);
         }
     }
-
-    
-
-
 
     static void cancelAppCryptexBackfill(File root) {
         String key = rootKey(root);
@@ -120,20 +118,6 @@ final class GuestFiles {
         }
     }
 
-    
-
-
-
-
-
-
-
-
-
-
-
-
-
     private static void appCryptex(Context c, File root, Device device) {
         String member = device.appCryptex();
         if (member == null) return;
@@ -149,7 +133,6 @@ final class GuestFiles {
             FirmwareInstall.deleteTree(old);
             return;
         }
-
         FirmwareInstall.deleteTree(staging);
         FirmwareInstall.deleteTree(old);
         File stagedDmg = new File(backfillDir, member);
@@ -184,8 +167,6 @@ final class GuestFiles {
             if (!stagedDmg.isFile()) return;
             dmg = stagedDmg;
         }
-
-
         if (!hasAppCryptexSpace(c, home)) return;
         boolean fromBackfill = dmg.equals(stagedDmg);
         File extractLog = new File(home, "fwprep-cryptex.log");
@@ -299,8 +280,6 @@ final class GuestFiles {
         }
     }
 
-
-
     static ProcessBuilder cameraCommand(File fwprep, File root, File provider, File inventory,
                                         org.json.JSONObject lenses, boolean microphone) throws IOException {
         android.util.AtomicFile file = new android.util.AtomicFile(inventory);
@@ -354,14 +333,6 @@ final class GuestFiles {
         }
     }
 
-    
-
-
-
-
-
-
-
     private static void timeZone(File root, Device device) {
         String zone = java.util.TimeZone.getDefault().getID();
         if (!zone.matches("[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*")) return;
@@ -371,8 +342,6 @@ final class GuestFiles {
         }
         String target = "/var/db/timezone/zoneinfo/" + zone;
         setTimeZoneLink(new File(root, "private/var/db/timezone/localtime"), target);
-
-
         if (device == Device.MAC) setTimeZoneLink(new File(root, "private/etc/localtime"), target);
     }
 
@@ -380,7 +349,6 @@ final class GuestFiles {
         try {
             if (target.equals(android.system.Os.readlink(link.getPath()))) return;
         } catch (android.system.ErrnoException e) {
-
         }
         try {
             File fresh = new File(link.getPath() + ".new");
@@ -392,11 +360,6 @@ final class GuestFiles {
             Log.w(TAG, "cannot set guest time zone at " + link, e);
         }
     }
-
-    
-
-
-
 
     private static void registry(Context c, File root) {
         File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
@@ -419,15 +382,6 @@ final class GuestFiles {
         }
     }
 
-    
-
-
-
-
-
-
-
-
     private static void shallowFramebuffer(File root) {
         File f = new File(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist");
         String key = "CAEnableDeepFramebuffer";
@@ -448,43 +402,41 @@ final class GuestFiles {
         }
     }
 
-    
-
-
-
-
-    private static void daemonJobs(Context c, File root, boolean packages, String islandFill) {
+    private static boolean daemonJobs(Context c, File root, boolean packages, String islandFill, String lockScreen) {
         if (!new File(root, "System/Library/xpc/launchd.plist").exists()
-                && !new File(root, "System/Library/xpc/launchd.plist.orig").exists()) return;
+                && !new File(root, "System/Library/xpc/launchd.plist.orig").exists()) return false;
         try {
             File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
             if (!fwprep.exists()) {
                 Log.w(TAG, "no fwprep in this build: cannot register guest daemons");
-                return;
+                return false;
             }
             java.util.List<String> command = new java.util.ArrayList<>(
                     java.util.Arrays.asList(fwprep.getPath(), "job", "-root", root.getPath()));
             if (packages) command.add("-packages");
+            if (CarPlay.enabled(c)) command.add("-carplay");
             if (islandFill != null) {
                 command.add("-island-fill");
                 command.add(islandFill);
+            }
+            if (lockScreen != null) {
+                command.add("-lockscreen");
+                command.add(lockScreen);
             }
             Process p = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))
                     .start();
             if (!BootWait.exited(p, 30)) p.destroy();
-            else if (p.exitValue() != 0) Log.w(TAG, "fwprep job failed (files/fwprep-job.log)");
+            else if (p.exitValue() == 0) return true;
+            else Log.w(TAG, "fwprep job failed (files/fwprep-job.log)");
         } catch (IOException e) {
             Log.w(TAG, "cannot register guest daemons", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        return false;
     }
-
-    
-
-
 
     static void setGuestMode(File f, int mode, boolean directory) throws IOException {
         int guestPerms = mode & 07777;
@@ -508,7 +460,6 @@ final class GuestFiles {
         }
     }
 
-    
     static void chmod(File f, int mode) throws IOException {
         try {
             android.system.Os.chmod(f.getPath(), mode);
@@ -517,16 +468,19 @@ final class GuestFiles {
         }
     }
 
-    
-
-
-
-
     static int copy(Context c, String prefix, File to) {
         return copy(c, prefix, to, false);
     }
 
-    
+    private static void cellular(Context c, File root) {
+        boolean on = CellularLink.optedIn(c);
+        File daemon = new File(root, "usr/libexec/idroid-cellular");
+        if (on || daemon.exists())
+            new File(root, "private/var/mobile/Library/SpringBoard/StatusBarOverrides.archive").delete();
+        if (on) copyCached(c, "assets/cellular/", daemon.getParentFile());
+        else daemon.delete();
+    }
+
     private static int copyCached(Context c, String prefix, File to) {
         return copy(c, prefix, to, true);
     }
@@ -543,7 +497,6 @@ final class GuestFiles {
             return 0;
         }
     }
-
 
     static boolean differs(Context c, String prefix, File installed) throws IOException {
         try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {

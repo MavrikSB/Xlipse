@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The panel, while iOS is not on it yet. -->
     <string name="status_first_boot">Starting iOS for the first time</string>
     <string name="status_first_boot_detail">This takes about a minute. Later starts are faster.</string>
     <string name="status_failed">iOS did not start</string>
     <string name="status_failed_detail">Its log is files/ikernel.log</string>
     <string name="status_failed_phantom">Likely stopped by Android\'s 32 child-process limit. Lift it in Developer options or with ADB.</string>
 
-    <!-- The first-run guide (SetupActivity). -->
     <string name="setup_step">Step %1$d of %2$d</string>
     <string name="next">Next</string>
     <string name="back">Back</string>
@@ -147,7 +145,6 @@
 
     <string name="notification_channel">Firmware download</string>
     <string name="notification_title">Downloading the iOS firmware</string>
-    <!-- Installing an IPA file shared to Xlipse or opened with it (InstallActivity, Installer). -->
     <string name="ipa_pick">Install IPA</string>
     <string name="ipa_pick_detail">Choose a local .ipa or .tipa file to install in %1$s</string>
     <string name="share_install">Xlipse Assistant</string>
@@ -183,6 +180,8 @@
     <string name="ipa_phone_only">Apps are installed on the iPhone or the iPad: switch to one in Settings first.</string>
     <string name="ipa_read_failed">Could not read %1$s.</string>
 
+    <string name="homeview_zoom_guest">Send two-finger gestures to HomeView</string>
+    <string name="homeview_zoom_panel">Use two fingers to zoom the HomeView screen</string>
     <string name="pad_zoom_guest">Use two fingers in iPadOS</string>
     <string name="pad_zoom_panel">Use two fingers to zoom the iPad screen</string>
     <string name="settings_pad_zoom">Panel zoom</string>
@@ -195,7 +194,6 @@
     <string name="local_hint">Select the original iPhone 14 IPSW from local storage. Small Apple key requests may still be needed.</string>
 
 
-    <!-- The settings (SettingsActivity), from a long press on the app's icon. -->
     <string name="settings_title">Settings</string>
 <string name="settings_search_hint">Search settings</string>
 <string name="settings_search_empty">No matching settings</string>
@@ -216,6 +214,8 @@
     <string name="theme_system">Follow system</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="settings_color_style">Dynamic color</string>
+    <string name="settings_color_style_detail">Use wallpaper colors (Monet) instead of default green</string>
     <string name="settings_device">Device</string>
     <string name="settings_cat_display">Display and graphics</string>
     <string name="settings_cat_controls">Navigation and input</string>
@@ -252,6 +252,12 @@
     <string name="settings_audio_effects">System audio effects</string>
     <string name="settings_audio_effects_on">Route guest audio through the normal mixer so the device can apply system effects (e.g. Dolby Atmos / spatial audio, if supported by your device and headphones), which may improve sound quality. Turn off if you notice haptic-sync issues.</string>
     <string name="settings_audio_effects_off">Low-latency path (default), keeps ringtone and vibration in sync</string>
+    <string name="settings_background_audio">Play in the background</string>
+    <string name="settings_background_audio_detail">iOS keeps playing after you leave Xlipse or lock the screen, with controls in the notification and on your headset.</string>
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause</string>
+    <string name="media_next">Next</string>
+    <string name="media_previous">Previous</string>
     <string name="settings_camera">iPhone camera</string>
     <string name="settings_camera_detail">Turn off to reduce memory and GPU use when you don’t need the camera. Takes effect the next time iOS starts.</string>
     <string name="bluetooth_permission_off">To discover Bluetooth devices in iOS, allow Nearby devices in Android’s app permissions for Xlipse, then turn Bluetooth back on in iOS.</string>
@@ -348,7 +354,6 @@
     <string name="licenses_robot">The Android robot (Google)</string>
     <string name="licenses_missing">This build has no %1$s.</string>
 
-    <!-- New versions (UpdateCheck). -->
     <string name="update_title">Xlipse %1$s is available (this is %2$s)</string>
     <string name="update_title_beta">Beta build %1$s is available (this is %2$s)</string>
     <string name="update_no_notes">This release has no notes.</string>
@@ -459,12 +464,9 @@
 <string name="boot_pick">Tap a system to start it.</string>
 <string name="boot_last">Last used</string>
 <string name="boot_settings">Settings</string>
-<string name="settings_lock_screen">Lock screen at start</string>
-<string name="settings_lock_screen_on">iOS starts on its lock screen and locks after Auto-Lock\'s time (iOS Settings, Display &amp; Brightness). iOS asks for a passcode there: any code opens it.</string>
-<string name="settings_lock_screen_off">iOS starts on the Home Screen and never locks</string>
 <string name="settings_gpu_fast">Faster GPU paths (experimental)</string>
 <string name="settings_gpu_fast_off">Off: the render paths Xlipse has tested on the Xclipse. Applies at iOS\'s next start</string>
-<string name="settings_gpu_fast_on">On: Xlipse\'s newest render pass paths (later pass starts, narrower render areas, fewer clears and stores). Not yet tested on an Xclipse. If iOS does not reach the Home Screen, Xlipse turns this off for the next start. Applies at iOS\'s next start</string>
+<string name="settings_gpu_fast_on">On: glass and blur effects read the screen inside a render pass instead of ending it first, which is quicker. Turn it off if you see noise or wrong colors. If iOS does not reach the Home Screen, Xlipse turns this off for the next start. Applies at iOS\'s next start</string>
 <string name="settings_gpu_fast_undone">Off: iOS did not reach the Home Screen with these paths, so Xlipse turned them off</string>
 <string name="setup_gpu_paths_title">GPU paths</string>
 <string name="setup_gpu_paths_later">You can change both later in Settings, under Advanced graphics.</string>

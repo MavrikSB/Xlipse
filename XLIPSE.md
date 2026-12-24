@@ -1127,6 +1127,44 @@ had run.
 
 Version 0.12-xlipse46 (580).
 
+## 0.12-xlipse47
+
+46 drew cleanly on the S24 and stalled while swiping. A 50 second recording of swipes and app
+openings, scanned frame by frame, and the touch-to-frame times were compared for each change on the
+S24 itself. Stills are not enough: a form that looked clean in four of them drew noise in the
+recording.
+
+- 46 gave every image the feedback loop usage, which takes the driver's compression away, so the
+  GPU moved far more memory. Passes on Samsung's driver now read their own pixels as input
+  attachments, and a colour image with its own memory leaves the loop usage out and stays
+  compressed. An image placed in a heap keeps the usage: with compression, Core Animation's heap
+  images, whose bytes meet, draw noise in the dock, icons and opening apps. That was the noise of
+  44 and 45. Naming every access in the barriers, copying by blit, or another layout for the copy
+  did not change it.
+- The device line in `gpu-host.log` is now `feedback_loop=true render_pass_inputs=true
+  pipeline_libraries=false loop_static=true`.
+- "Xclipse GPU paths (experimental)" is gone. It turned Core Animation's precompiled pipelines on;
+  one of them, `buffer_image_blit_frag_lph`, needs two dual-source attachments and the Xclipse has
+  one, so iOS restarted every time. The other half of the switch, SwiftUI's drawing on the GPU, has
+  been on without it.
+- Shizuku was never found: its provider still had the name `dev.idroid.panel.shizuku`, and Shizuku
+  looks for the app's package name. Direct Root was only accepted while the Wi-Fi link ran, and
+  Settings said "no root access" before root had been asked for. Both show as active on the S24
+  (Shizuku 14 and Magisk 30.7).
+- `IOSurfaceRoot` answers selector 58, which iOS calls about 12 times a frame and logs each refusal.
+- Checked on an RTX 3050 with `XLIPSE_STATIC_LOOP=1`: the drawing tests draw the same pictures. 12
+  of upstream's also count loop reads and copies, and those counts differ on purpose.
+
+Slow page drags on the S24, in GPU cycles a frame: 6.3 to 7.2 million with 46's form, 5.8 to 6.7
+with this one, so about a tenth less. Compare cycles and not frame rates: at thermal status 4 the
+S24 holds the GPU to between 250 and 800 of its 1095 MHz, and that alone moved the same drags
+between 26 and 92 frames a second. Going home holds gaps to 17 to 50 ms; opening Settings still
+has one of 75 to 242 ms while it moves, not explained yet. A gap about a second after a tap is only
+a still screen. In one of the first test builds iOS showed no picture for 77 seconds on the first
+start; five starts in a row of the final build, two of them after an install, did not repeat it.
+
+Version 0.12-xlipse47 (590).
+
 ## Build
 
 ```

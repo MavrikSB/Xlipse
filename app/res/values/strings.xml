@@ -455,10 +455,6 @@
 <string name="settings_motion">Motion</string>
 <string name="settings_motion_full">Full: iOS\'s zooms and parallax, as on an iPhone. Applies at iOS\'s next start</string>
 <string name="settings_motion_reduced">Reduced: zooms are fades and parallax is off (iOS\'s Reduce Motion); lighter on the GPU. Applies at iOS\'s next start</string>
-<string name="settings_gpu_paths">Xclipse GPU paths (experimental)</string>
-<string name="settings_gpu_paths_off">Off: the safe paths; Core Animation\'s precompiled pipelines and SwiftUI\'s GPU drawing stay off. Applies at iOS\'s next start</string>
-<string name="settings_gpu_paths_reverted">iOS could not draw on the Xclipse GPU paths: they are off now, and iOS restarts</string>
-<string name="settings_gpu_paths_on">On: Core Animation\'s precompiled pipelines and SwiftUI\'s GPU drawing, through the Xclipse\'s attachment feedback loop. If iOS cannot draw this way, Xlipse turns it off and restarts iOS. Applies at iOS\'s next start</string>
 <string name="boot_title">Choose a system</string>
 <string name="boot_auto">Starting %1$s in %2$d s</string>
 <string name="boot_pick">Tap a system to start it.</string>
@@ -466,8 +462,8 @@
 <string name="boot_settings">Settings</string>
 <string name="settings_gpu_fast">Faster GPU paths (experimental)</string>
 <string name="settings_gpu_fast_off">Off: the render paths Xlipse has tested on the Xclipse. Applies at iOS\'s next start</string>
-<string name="settings_gpu_fast_on">On: glass and blur effects read the screen inside a render pass instead of ending it first, which is quicker. Turn it off if you see noise or wrong colors. If iOS does not reach the Home Screen, Xlipse turns this off for the next start. Applies at iOS\'s next start</string>
+<string name="settings_gpu_fast_on">On: newer, lighter ways to start and end a render pass, not proven on every Xclipse phone. Turn it off if you see noise or wrong colors. If iOS does not reach the Home Screen, Xlipse turns this off for the next start. Applies at iOS\'s next start</string>
 <string name="settings_gpu_fast_undone">Off: iOS did not reach the Home Screen with these paths, so Xlipse turned them off</string>
 <string name="setup_gpu_paths_title">GPU paths</string>
-<string name="setup_gpu_paths_later">You can change both later in Settings, under Advanced graphics.</string>
+<string name="setup_gpu_paths_later">You can change this later in Settings, under Advanced graphics.</string>
 </resources>

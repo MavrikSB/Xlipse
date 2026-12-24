@@ -640,8 +640,6 @@ public final class SetupActivity extends Activity {
 
     private void gpuPaths() {
         text(body, getString(R.string.setup_gpu_paths_title), 16, WHITE);
-        gpuSwitch(R.string.settings_gpu_paths, R.string.settings_gpu_paths_on,
-                R.string.settings_gpu_paths_off, Gpu.feedbackPaths(this), Gpu::setFeedbackPaths);
         gpuSwitch(R.string.settings_gpu_fast, R.string.settings_gpu_fast_on,
                 R.string.settings_gpu_fast_off, Gpu.fastPaths(this), Gpu::setFastPaths);
         text(body, getString(R.string.setup_gpu_paths_later), 13, GREY);

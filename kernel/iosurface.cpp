@@ -1604,7 +1604,7 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
 
 
     case 5: case 12: case 17: case 18: case 19: case 20: case 21: case 22: case 24:
-    case 31: case 33: case 43: case 44: case 50: case 52: case 54:
+    case 31: case 33: case 43: case 44: case 50: case 52: case 54: case 58:
       return 0;
     default:
       ILOG(kMissing, "IOSurface: unsupported selector %u (in=%zu struct_in=%zu)", selector, in.size(), struct_in.size());

@@ -336,7 +336,7 @@ Load only the document that matches your current task:
 | Checking a kernel behavior against real XNU, adding an ABI test, listing a deviation | [tests/abi/README.md](tests/abi/README.md) |
 | License exceptions, DCO sign-off, clean-room policy, trademark rules | [CONTRIBUTING.md](CONTRIBUTING.md), [TRADEMARKS.md](TRADEMARKS.md) |
 
-## GPU series on the Xclipse (45, 46)
+## GPU series on the Xclipse (45 to 47)
 
 - The December 21 series is in `gpu/patches`, upstream's files and `series` with Xlipse's own
   patches last. **Do not bisect upstream's patches alone:** the pin itself brings 300 commits, and
@@ -345,13 +345,16 @@ Load only the document that matches your current task:
   (`DriverBug::PipelineLibraries`), the feedback loop's enable as dynamic state
   (`Core::loop_static`), and, unless Faster GPU paths is on, barriers inside a rendering
   (`Core::loop_restarts`). After every pin move check `gpu-host.log` for
-  `feedback_loop=true render_pass_inputs=false pipeline_libraries=false loop_static=true`.
+  `feedback_loop=true render_pass_inputs=true pipeline_libraries=false loop_static=true`.
 - The S24 offers the loop's layout extension only, not its dynamic state nor local reads. Every
   December build before 46 therefore ran with `feedback_loop=false`, on render pass objects, and
   drew noise. A desktop GPU offers all three: hold such decisions to the phone's own list
   (`adb shell cmd gpu vkjson`) in a test of `floor::decide`.
-- If 46 still draws noise with that log line right, the cause is elsewhere in the pin (next: storage aliases `d0aea0b6d`, whole-level copies from undefined
-  `37a5ea356`). The fallback is `build/wsl-gpu-control` (the libraries of 43).
+- **Never let a heap image be compressed on the Xclipse** (47): iOS's heap images overlap, and one
+  without the feedback loop usage draws noise. Images with their own memory may be, and are.
+- Judge noise from a screen recording scanned frame by frame, never from stills, and feel from
+  touch-to-frame times. The phone throttles after minutes of tests: compare runs back to back.
+- Core Animation's precompiled pipelines cannot run on the Xclipse 940 (one dual-source attachment).
 - `XLIPSE_STATIC_LOOP=0|1` forces the loop's form, `XLIPSE_GPU_FAST=1` the in-pass barriers.
 - The splash ends at the first frame of either link after `BootStats` began, and the chime plays
   4 seconds after it (`CHIME_AFTER_LOGO_MS`, the owner's choice), once a `BootStats`.

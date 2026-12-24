@@ -81,7 +81,7 @@
             android:theme="@android:style/Theme.Material.NoActionBar" />
         <provider
             android:name=".LogProvider"
-            android:authorities="dev.idroid.panel.logs"
+            android:authorities="dev.xlipse.panel.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
         <provider
@@ -90,7 +90,7 @@
             android:exported="false" />
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="dev.idroid.panel.shizuku"
+            android:authorities="dev.xlipse.panel.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"

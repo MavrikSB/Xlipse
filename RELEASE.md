@@ -1,3 +1,49 @@
+# Xlipse 0.12-xlipse47
+
+HOLY CRAP, we found it! The noise and part of the lag came from the same place: the GPU's image compression. 47 stays clean AND gives the GPU less to do!
+
+**Test build.** Only for Exynos phones with an Xclipse GPU. Tested on a Galaxy S24 (Exynos 2400).
+
+## New in 47
+
+- **Smoother swiping, no noise!** 46 got rid of the noise by turning off the GPU's image compression everywhere, which made every swipe heavier. It turns out only the images iOS stacks in the same memory go wrong. 47 keeps those uncompressed and compresses the rest, so each frame costs the GPU about 10% less than in 46. Slow page swipes on a warm Galaxy S24 ran at 92 frames a second, with no pause over 42 ms!
+- **Shizuku works!** Xlipse was announcing itself to Shizuku under the wrong name, so Shizuku never saw it.
+- **Direct Root works!** Settings no longer says there is no root before it has even asked, and root no longer needs the Wi-Fi link to be on.
+- **The "Xclipse GPU paths" switch is gone.** It made iOS restart every time: it needs something the Xclipse GPU does not have. SwiftUI's GPU drawing, the useful half of it, is always on.
+
+## Good to know
+
+- **Heat matters a lot.** When the phone is very hot, Android slows the GPU to about a quarter of its speed and iOS slows down with it. Take the phone off the charger and let it cool for the smoothest iOS.
+- Opening an app can still hitch once, for about 0.1 to 0.2 seconds.
+- An icon that was drawn with noise by an older build, such as iTunes Store, can stay that way: iOS saved the picture.
+
+Everything from 46 and earlier is included.
+
+---
+
+# Xlipse 0.12-xlipse47（中文）
+
+太棒了，终于找到了！花屏和一部分卡顿来自同一处：GPU 的图像压缩。47 画面依然干净，而且 GPU 的负担更轻！
+
+**测试版。** 仅适用于搭载 Xclipse GPU 的 Exynos 手机。已在 Galaxy S24（Exynos 2400）上测试。
+
+## 47 的新内容
+
+- **滑动更流畅，没有花屏！** 46 通过全面关闭 GPU 图像压缩来消除花屏，每次滑动因此更吃力。其实只有 iOS 叠放在同一块内存里的图像会出错。47 只让这些图像不压缩，其余全部压缩，每帧的 GPU 开销比 46 低约 10%。在温热的 Galaxy S24 上，慢速翻页达到每秒 92 帧，停顿不超过 42 毫秒！
+- **Shizuku 可以用了！** 之前 Xlipse 向 Shizuku 报的名称不对，所以 Shizuku 一直看不到它。
+- **Direct Root 可以用了！** 设置不会再在尚未请求时就显示没有 root 权限，root 也不再要求开启 Wi-Fi 连接。
+- **移除了“Xclipse GPU 路径”开关。** 它需要 Xclipse GPU 没有的功能，每次都会让 iOS 重启。其中有用的部分，即 SwiftUI 的 GPU 绘制，始终开启。
+
+## 须知
+
+- **温度影响很大。** 手机很烫时，Android 会把 GPU 降到约四分之一的速度，iOS 也会随之变慢。拔掉充电器、让手机降温，iOS 最流畅。
+- 打开应用时仍可能出现一次约 0.1 到 0.2 秒的停顿。
+- 旧版本画花的图标（例如 iTunes Store）可能会保持原样，因为 iOS 保存了那张图片。
+
+包含 46 及更早版本的全部内容。
+
+---
+
 # Xlipse 0.12-xlipse46
 
 The fix for the graphics noise now takes effect on the Galaxy S24, and the boot chime plays 4 seconds after the Apple logo.

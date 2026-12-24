@@ -239,8 +239,8 @@ final class HostPrivilege {
                 requestShizukuOrOpenManager(appContext);
             }
         } else if (hasSuBinary()) {
-            if (wifiLinkActive && (interactivePrompt || autoRootAuthorized)) {
-                ensureDirectRootAsync();
+            if (interactivePrompt || (wifiLinkActive && autoRootAuthorized)) {
+                ensureDirectRootAsync(interactivePrompt);
             }
         }
     }
@@ -353,8 +353,7 @@ final class HostPrivilege {
         if (server == null) return false;
         synchronized (directRootLock) {
             String exp = expectedToken;
-            boolean valid = wifiLinkActive
-                    && (currentMode == Mode.ROOT || currentMode == Mode.AUTO)
+            boolean valid = (currentMode == Mode.ROOT || currentMode == Mode.AUTO)
                     && exp != null && !exp.isEmpty() && exp.equals(candidateToken);
             if (!valid) {
                 shutdownServerBinder(server);

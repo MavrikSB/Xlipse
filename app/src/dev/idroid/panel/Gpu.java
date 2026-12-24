@@ -536,22 +536,6 @@ final class Gpu {
     private static final String FAST = "ios-gpu-fast", FAST_TRIAL = "ios-gpu-fast-trial",
             FAST_UNDONE = "ios-gpu-fast-undone";
 
-    static boolean feedbackPaths(Context c) {
-        return new File(c.getFilesDir(), "ios-gpu-feedback").exists();
-    }
-
-    static void setFeedbackPaths(Context c, boolean on) {
-        keep(new File(c.getFilesDir(), "ios-gpu-feedback"), on);
-    }
-
-    static boolean feedbackRefused(Context c) {
-        if (!feedbackPaths(c)) return false;
-        int refused = 0;
-        for (String line : Kernel.lines(new File(Kernel.home(c), "gpu-host.log")))
-            if (line.contains("pipeline refused: client") && line.contains(" backboardd,")) refused++;
-        return refused >= 2;
-    }
-
     static boolean fastPaths(Context c) {
         return new File(c.getFilesDir(), FAST).exists();
     }
@@ -843,9 +827,8 @@ final class Gpu {
 
     
     static void addRenderingEnvironment(List<String> o, Context c, Device device, Attempt a) {
-        final boolean feedback = device == Device.PHONE && feedbackPaths(c);
         if (device != Device.MAC) {
-            if (!feedback) Collections.addAll(o, "--system-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1");
+            Collections.addAll(o, "--system-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1");
             Collections.addAll(o, "--system-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
         }
 
@@ -853,7 +836,7 @@ final class Gpu {
         if (device.ios() && (a.probe == Probe.YES || a.probe == Probe.EXPERIMENTAL))
             Collections.addAll(o, "--system-env", "CA_VIBRANT_CLAMP_LIMIT=1");
         String rbDisable = supportsRenderBoxGpu(a) ? "RB_DISABLE_GPU=0" : "RB_DISABLE_GPU=1";
-        if (!feedback) Collections.addAll(o, "--system-env", rbDisable);
+        Collections.addAll(o, "--system-env", rbDisable);
         Collections.addAll(o, "--system-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--system-env", "CA_DISABLE_BACKDROP_COMPUTE=1",
                 "--system-env", "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1",

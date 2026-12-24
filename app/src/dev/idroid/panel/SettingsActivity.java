@@ -129,7 +129,7 @@ public final class SettingsActivity extends Activity {
 
     private final HostPrivilege.Listener privilegeListener = tier ->
             runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed() && page == Page.MAIN) render();
+                if (!isFinishing() && !isDestroyed() && page == Page.HARDWARE) render();
             });
 
     @Override protected void onStart() {
@@ -1617,13 +1617,6 @@ public final class SettingsActivity extends Activity {
                 (button, checked) -> PerformanceOverlay.setEnabled(this, checked));
         if (Device.current(this).ios()) {
             LinearLayout gpu = group(getString(R.string.settings_advanced_graphics));
-            boolean feedback = Gpu.feedbackPaths(this);
-            ui.switchRow(gpu, getString(R.string.settings_gpu_paths),
-                    getString(feedback ? R.string.settings_gpu_paths_on : R.string.settings_gpu_paths_off),
-                    feedback, (button, checked) -> {
-                        Gpu.setFeedbackPaths(this, checked);
-                        button.post(this::render);
-                    });
             boolean fast = Gpu.fastPaths(this);
             ui.switchRow(gpu, getString(R.string.settings_gpu_fast),
                     getString(fast ? R.string.settings_gpu_fast_on : R.string.settings_gpu_fast_off),
@@ -1906,7 +1899,7 @@ public final class SettingsActivity extends Activity {
                     if (!HostPrivilege.isShizukuRunning() && !HostPrivilege.isDirectRootAlive())
                         return getString(R.string.settings_priv_shizuku_off);
                 }
-                if (mode == HostPrivilege.Mode.ROOT && !HostPrivilege.isDirectRootAlive())
+                if (mode == HostPrivilege.Mode.ROOT && !HostPrivilege.hasSuBinary())
                     return getString(R.string.settings_priv_root_off);
                 return getString(R.string.settings_priv_status_waiting, privilegeModeLabel(mode));
         }
@@ -1926,7 +1919,7 @@ public final class SettingsActivity extends Activity {
             labels[i] = privilegeModeLabel(modes[i]);
             if (modes[i] == HostPrivilege.Mode.SHIZUKU && !HostPrivilege.isShizukuRunning())
                 labels[i] += " (" + getString(R.string.settings_priv_shizuku_off) + ")";
-            if (modes[i] == HostPrivilege.Mode.ROOT && !HostPrivilege.isDirectRootAlive())
+            if (modes[i] == HostPrivilege.Mode.ROOT && !HostPrivilege.hasSuBinary())
                 labels[i] += " (" + getString(R.string.settings_priv_root_off) + ")";
             if (modes[i] == cur) selected = i;
         }

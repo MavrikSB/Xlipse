@@ -668,6 +668,11 @@ int main() {
         printf("swap_pressure_policy(pudding fg high swap): FAILED\n");
         failures++;
       }
+      const auto small_fg = proc::swap_pressure_policy(7401780, 1406156, 8388604, 3806756, 0, false, 190);
+      if (small_fg.shed_idle_daemons || small_fg.elevated_pressure || small_fg.keep_suspended_apps != 3) {
+        printf("swap_pressure_policy(8 GB, iOS shown): FAILED\n");
+        failures++;
+      }
       const auto boot_fg = proc::swap_pressure_policy(11274928, 2900000, 12582908, 5754272, 0, false, 105);
       if (boot_fg.shed_idle_daemons || boot_fg.elevated_pressure) {
         printf("swap_pressure_policy(clean boot): FAILED\n");

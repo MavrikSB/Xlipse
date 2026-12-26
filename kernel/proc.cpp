@@ -1910,8 +1910,9 @@ SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_
     }
   }
 
+  constexpr long kDaemonShedFloorKb = 9L * 1024 * 1024;
   const bool fg_daemon_pressure =
-      swap_used_pct >= 45 && (pct < 22 || (pct < 28 && live_procs > 140));
+      total_kb >= kDaemonShedFloorKb && swap_used_pct >= 45 && (pct < 22 || (pct < 28 && live_procs > 140));
   const bool bg_daemon_pressure =
       hidden_long && swap_used_pct >= 25 && pct < 35 && (live_procs == 0 || live_procs > 110);
   if (fg_daemon_pressure || bg_daemon_pressure) {

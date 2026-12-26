@@ -102,7 +102,6 @@ public class MainActivity extends Activity {
                     public void onThermalStatusChanged(int status) {
                         if (thermalListener != this) return;
                         thermalStatus = status;
-                        if (panel != null) panel.refreshSaver();
                         syncDisplayRefreshRate();
                     }
                 };

@@ -387,6 +387,8 @@ Load only the document that matches your current task:
   in WSL, with a `c++` that runs `clang++ --driver-mode=g++`. The kernel's own need an arm64 device.
   `cputopotest` and `commpagetest` do not compile: they want upstream's `cpu_topo::Policy`.
   `test_link_numbers.py` looks for comments and always fails here.
-- 48 has not been measured on the S24. Compare it with 47 over ten minutes or more with several apps
-  opened: frame gaps, free memory, swap, thermal status and the `jetsam` lines in `ikernel.log`. Watch
-  that widgets and the wallpaper stay (0.5-xclipse6 had shedding take them).
+- Measure a build over ten minutes without a break, from a cool phone (skin at 34 °C), not in short
+  runs: 47 looked fine for a minute. Count gaps while something moves; rows of 100 ms gaps are the
+  Clock icon's second hand. Read the `jetsam` lines in `ikernel.log` for names that come back: that is
+  a loop. Turning the phone's screen off locks it, and only the owner can unlock it.
+- `run-as` refuses to work when `/data/user/0` is not 771 (it was found at 777 once, not by Xlipse).

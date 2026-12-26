@@ -1169,9 +1169,24 @@ Version 0.12-xlipse47 (590).
 
 iOS on the S24 was smooth when the phone was cool and got slower the longer it ran. This release
 merges iDroid's main branch to `3c04cea3` (285 commits after `648bf35b`) for the work aimed at that,
-and adds four changes of its own. **None of it has been measured on an Xclipse yet:** the phone was
-not connected. The cause given here is a reading of the code and of 47's memory numbers (29% free,
-4.7 GB of swap in use), not a measurement.
+and adds changes of its own.
+
+Ten minutes on the S24 without a break (nine apps in turn: open, scroll, home, four page flicks),
+from 34 °C skin, 47 against 48. Moving frames only: gaps of 150 ms and more, and the 100 ms steps of
+the Clock icon's second hand on a still screen, are left out.
+
+| | 47, minutes 0 to 3 | 47, 6 to 10 | 48, 0 to 3 | 48, 6 to 10 |
+| --- | --- | --- | --- | --- |
+| Page flicks | 58 fps | 36 | 67 | 66 |
+| Scrolling | 62 | 42 | 75 | 74 |
+| Opening an app | 63 | 43 | 64 | 63 |
+| Going home | 48 | 37 | 62 | 65 |
+| Hitches over 40 ms in a scroll | 6.5 | 13.6 | 2.5 | 2.9 |
+
+47 reached 44.5 °C in 90 seconds, was held to 315 MHz on the GPU for a while and to 1.25 GHz on the
+fast cores from the fifth minute, with 218 iOS processes and 201 s of memory stall
+(`/proc/pressure/memory`, some). 48 ended with 143 processes, 39 s of stall and 2.1 to 2.6 GHz.
+Dragging pages straight after it, at thermal status 4: 105 fps; at status 3, before it: 109 to 121.
 
 | Change | Source | Why |
 | --- | --- | --- |
@@ -1182,7 +1197,7 @@ not connected. The cause given here is a reading of the code and of 47's memory 
 | `oom_score_adj` by kind of process: 0 for the core, 200 for the app in use, 300 daemons, 500 extensions, 600 suspended apps | part of open PR #4871 | Android's own killer took any of them. Its shedding is left out: #5129 does that. |
 | A write to a held page is tried again once, not for two seconds | open PR #5193 | A stall. |
 | An ended workqueue thread gives its place back, and the manager's flag with it | after open PR #5188 | The count only grew. The PR also frees the thread's record, which other threads may still wake; left out. |
-| 60 Hz from Android's thermal status "moderate" up, through the power saver's path (`PanelView.saverOnNow`) | here | A throttled 120 Hz stutters; 60 is half the work. |
+| Idle daemons are not shed under swap pressure while iOS is shown, on hosts under 9 GB (`swap_pressure_policy`, after #5129) | here | 7.4 GB with Samsung's own apps is always under 22% free with swap over 45%: the first build of 48 closed 147 daemons in four minutes, 40 of them two or three times, as launchd started them again. |
 | The four providers named `dev.idroid.panel.*` are `dev.xlipse.panel.*`, as is the package macOS's scrcpy command starts | here | Android refuses two apps with one provider name. `WatchSettings` asks for the package's own name and would have failed. |
 
 Left out: #5195 (core tiers; Xlipse has its own), #5019 (drains a process's locks before it is
@@ -1195,7 +1210,13 @@ Checked on the PC: 64 of the 68 Java tests pass, and the other four stop on Wind
 modes; the translations, the Go tests' build but for one that did not build in 47 either, and the
 host Python tests that need no Android device pass, except `test_link_numbers.py`, which looks for
 comments, and `test_network_transport.py`, which stops on Windows. The kernel's own tests compile but
-for two that 47 could not compile either; they run only on an arm64 device and have not been run.
+for two that 47 could not compile either; the other 110 (without the Vulkan adapter's) pass on the
+S24. The stress recording (1,156 frames) has no noise.
+
+Tried and left out: 60 Hz from thermal status "moderate" up (the S24 is there within a minute, and
+the owner wants 120), and `--rcv-spin` 0 and 40 in place of 200. A profile of backboardd in a swipe
+has 36% of its samples in `spin_for_change`, but without it frames were no faster and the whole
+phone used no less CPU (two runs each, at 45 °C).
 
 Version 0.12-xlipse48 (600).
 

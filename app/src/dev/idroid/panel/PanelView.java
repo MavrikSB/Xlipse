@@ -48,17 +48,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private final ContentObserver saverObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
         @Override
         public void onChange(boolean selfChange, Uri uri) {
-            refreshSaver();
+            boolean saver = saverOnNow();
+            if (saver == saverOn) return;
+            saverOn = saver;
+            applyRate(effectiveHz(saver));
         }
     };
-
-    void refreshSaver() {
-        boolean saver = saverOnNow();
-        if (saver == saverOn) return;
-        saverOn = saver;
-        applyRate(effectiveHz(saver));
-    }
-
     private final float defaultAspect;
     private final TvRemote remote;
     private int tvHoldStage;
@@ -1749,9 +1744,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private boolean saverOnNow() {
         PowerManager pm = getContext().getSystemService(PowerManager.class);
-        if (pm == null) return false;
-        return pm.isPowerSaveMode() || (Build.VERSION.SDK_INT >= 29
-                && pm.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_MODERATE);
+        return pm != null && pm.isPowerSaveMode();
     }
 
     private int effectiveHz(boolean saver) {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -24,9 +25,6 @@ struct BulkRecord {
 };
 
 static unsigned char g_buf[4096];
-
-
-
 
 static int ask_raw(int dirfd, attrgroup_t common, attrgroup_t vol, attrgroup_t fork,
                    unsigned long options) {
@@ -97,7 +95,6 @@ int main(void) {
     REC("bulk relpath length", "%d", (int)r.relpath.attr_length == (int)rl + 1);
   }
 
-
   n = ask(dirfd, common, 0, fork, 0);
   REC("bulk without extended option count", "%d", n);
   if (n > 0) {
@@ -105,7 +102,6 @@ int main(void) {
     memcpy(&r, g_buf, sizeof r);
     REC("bulk without extended option fork", "%#x", r.returned.forkattr);
   }
-
 
   lseek(dirfd, 0, SEEK_SET);
   REC("bulk missing returned attrs", "%d",

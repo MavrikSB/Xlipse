@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.graphics.RectF;
@@ -12,7 +13,6 @@ import java.io.IOException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
-
 
 final class MacMenuBar {
     private static final Executor worker = Executors.newSingleThreadExecutor();
@@ -32,8 +32,6 @@ final class MacMenuBar {
         this.slop = slop;
         this.direct = direct;
     }
-
-
 
     boolean begin(MotionEvent e, RectF screen, PanelLink target) {
         restore();
@@ -91,7 +89,6 @@ final class MacMenuBar {
 
     private boolean stillTap(MotionEvent e) {
         if (e.getPointerCount() != 1 || e.getEventTime() - down.getEventTime() > TIMEOUT_MS) return false;
-
         int n = e.getHistorySize();
         for (int i = 0; i <= n; ++i) {
             float dx = (i == n ? e.getX() : e.getHistoricalX(i)) - down.getX();
@@ -102,8 +99,6 @@ final class MacMenuBar {
     }
 
     private void finish() {
-
-
         long start = PanelView.timeOf(down);
         link.pointer(start, 0, PanelLink.POINTER_ABSOLUTE, x, visible ? y : 0f);
         if (visible) {

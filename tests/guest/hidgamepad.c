@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IODataQueueClient.h>
@@ -40,7 +41,6 @@ static struct Header receive(int fd, const char* tag) {
   for (int i = 0; i < 9; ++i) {
     CHECK(recv(fd, &h, sizeof h, MSG_WAITALL) == sizeof h);
     if (!memcmp(h.tag, tag, 4)) return h;
-
     CHECK((!memcmp(h.tag, "IDGL", 4) || !memcmp(h.tag, "IDGV", 4)) && !h.a && !h.b);
   }
   exit(1);
@@ -64,7 +64,6 @@ static int panel(struct sockaddr_in* addr) {
   fprintf(stderr, "hidgamepad: panel did not start\n");
   exit(1);
 }
-
 
 static void barrier(int fd) {
   const char sample[20] = "IDTS";
@@ -158,8 +157,6 @@ static struct Pad open_pad(const struct Device* dev, const char* name, const cha
   return pad;
 }
 
-
-
 struct Event {
   uint64_t timestamp, sender;
   uint32_t options, attribute_length, count;
@@ -179,7 +176,6 @@ struct Event {
 } __attribute__((packed));
 
 static struct Event next(struct Pad* p, unsigned type) {
-
   if (!p->time) {
     struct { mach_msg_header_t h; mach_msg_max_trailer_t trailer; } msg;
     CHECK(!mach_msg(&msg.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof msg, p->notify, 2000, MACH_PORT_NULL));
@@ -212,7 +208,6 @@ static void key(struct Pad* p, unsigned usage, unsigned down) {
 
 static kern_return_t output(struct Pad* p, CFStringRef key, int value) {
   CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &value);
-
   kern_return_t (*set)(io_registry_entry_t, CFStringRef, CFTypeRef) = dlsym(RTLD_DEFAULT, "IORegistryEntrySetCFProperty");
   CHECK(set);
   kern_return_t result = set(p->service, key, n);
@@ -269,7 +264,6 @@ static void touch(int fd, unsigned mask) {
   struct { char tag[4]; uint32_t state; float xy[4]; } data = {"IDGT", 1 << 24 | mask, {-.5f, .75f, 1, -.25f}};
   CHECK(write(fd, &data, sizeof data) == sizeof data);
 }
-
 
 static void extended(struct Pad* p, unsigned contacts, unsigned paddles, int held) {
   HID e = collection(p, 35, 1);
@@ -415,8 +409,6 @@ int main(int argc, char** argv) {
   report(fd, 3, 0x622a | Options, trigger);
   state(&b, 0x622a, trigger);
 
-
-
   first.flags = 5 | (1 << 16);
   device(fd, &first);
   report(fd, 0, 0x9115 | Menu, sticks);
@@ -440,8 +432,6 @@ int main(int argc, char** argv) {
   feedback(fd, "IDGV", 3, 0xab000000, 0x267);
   CHECK(!output(&b, CFSTR("iDroidGamepadMotor"), 0xff00));
   feedback(fd, "IDGV", 3, 0, 0);
-
-
   CHECK(!output(&b, CFSTR("iDroidGamepadMotor"), 0x10083));
   CHECK(!output(&b, CFSTR("iDroidGamepadMotor"), 0x101c1));
   feedback(fd, "IDGV", 3, 0, 0x83);
@@ -457,8 +447,6 @@ int main(int argc, char** argv) {
   CHECK(!output(&b, CFSTR("LEDMode"), 0));
   feedback(fd, "IDGL", 3, 0, 0);
 
-
-
   const struct Device other = {"IDGD", 0x80000100, 0x1234, 0xabcd, 9,
                                "03db43cb-2a56-447c-a2e4-55f0e732f88b", "USB Controller"};
   device(fd, &other);
@@ -469,7 +457,6 @@ int main(int argc, char** argv) {
   CHECK(terminations == 1);
   struct Pad c = open_pad(&other, "gamepad", "mfi");
   CHECK(c.queue != a.queue);
-
   CHECK(!output(&a, CFSTR("iDroidGamepadMotor"), 0x2aa));
   CHECK(!output(&a, CFSTR("LEDMode"), 9));
   light(&a, 2);
@@ -485,8 +472,6 @@ int main(int argc, char** argv) {
   feedback(fd, "IDGL", other.slot, 2, 0);
   CHECK(!output(&c, CFSTR("iDroidGamepadMotor"), 0x41));
   feedback(fd, "IDGV", other.slot, 0x41, 0);
-
-
 
   int replacement = panel(&addr);
   device(replacement, &second);
@@ -510,7 +495,6 @@ int main(int argc, char** argv) {
   key(&c, 0xb2, 0);
   wait_callback();
   CHECK(terminations == 2 && !IOServiceGetMatchingService(0, IOServiceNameMatching("gamepad")));
-
   output(&c, CFSTR("iDroidGamepadMotor"), 0xee);
   barrier(fd);
   close(fd);

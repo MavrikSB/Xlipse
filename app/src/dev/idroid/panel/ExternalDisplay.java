@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -53,15 +54,9 @@ final class ExternalDisplay implements DisplayManager.DisplayListener {
     private int activeDisplayId = Display.INVALID_DISPLAY;
     private static volatile int launchDisplayId = Display.DEFAULT_DISPLAY;
 
-
     static void setLaunchDisplayId(int displayId) {
         launchDisplayId = displayId;
     }
-
-
-
-
-
 
     static Display pickBootDisplay(Context c) {
         DisplayManager dm = c.getSystemService(DisplayManager.class);
@@ -86,11 +81,9 @@ final class ExternalDisplay implements DisplayManager.DisplayListener {
         return presentation != null && presentation.isShowing() && presentation.windowFocused;
     }
 
-
     Display activeDisplay() {
         return presentation != null && presentation.isShowing() ? presentation.getDisplay() : null;
     }
-
 
     static Display pickDisplay(Context c) {
         return pickDisplay(c, Display.DEFAULT_DISPLAY);
@@ -203,7 +196,6 @@ final class ExternalDisplay implements DisplayManager.DisplayListener {
             try {
                 if (p.isShowing()) p.dismiss();
             } catch (IllegalArgumentException ignored) {
-
             }
             panel.setExternalSurface(null, 0, 0);
             host.onFocus(false);

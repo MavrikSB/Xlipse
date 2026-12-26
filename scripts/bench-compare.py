@@ -1,4 +1,3 @@
-
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import argparse
@@ -45,7 +44,6 @@ def summarize(name, samples):
     ordered = sorted(samples)
     n = len(ordered)
     middle = ordered[(n - 1) // 2:n // 2 + 1]
-
     if not math.isfinite(sum(map(float, middle))):
         sys.exit(f"bench-compare.py: median for {name!r} is not finite")
     return sum(middle) / len(middle), ordered[0]
@@ -73,7 +71,6 @@ def main():
             for which in (("base", "head") if i % 2 == 0 else ("head", "base")):
                 for name, ms in run(builds[which], root, scratch, names).items():
                     times[which][name].append(ms)
-
 
     limit = Decimal(str(a.limit))
     rows, slower = [], []

@@ -19,7 +19,6 @@ import java.nio.file.LinkOption;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-
 final class MacApps {
     private static final AtomicBoolean busy = new AtomicBoolean();
 
@@ -38,7 +37,6 @@ final class MacApps {
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
                 return;
             } catch (ActivityNotFoundException | SecurityException ignored) {
-
             }
         }
         message(a, R.string.files_mac_downloads, a.getString(R.string.mac_downloads_help));
@@ -122,7 +120,7 @@ final class MacApps {
 
     static int unpack(File tool, File home, String name) {
         try {
-            Process p = new ProcessBuilder(tool.getPath(), "mac-apps", home.getPath(), name)
+            Process p = new ProcessBuilder(Pin.wrap(tool.getPath(), "mac-apps", home.getPath(), name))
                     .redirectErrorStream(true).start();
             String status;
             try (BufferedReader in = new BufferedReader(

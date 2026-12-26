@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.ContentProvider;
@@ -9,13 +10,8 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
 
-
-
-
-
-
 public final class PrivilegeBinderProvider extends ContentProvider {
-    static final String AUTHORITY = "dev.idroid.panel.privilege";
+    static final String AUTHORITY = "dev.xlipse.panel.privilege";
     static final String METHOD_REGISTER = "register_root_binder";
     static final String KEY_SERVER_BINDER = "server_binder";
     static final String KEY_CLIENT_LIFE = "client_life";

@@ -9,7 +9,6 @@
 
 enum { kRounds = 10, kObservers = 2, kChurn = 12, kTargetStatus = 3 };
 
-
 static int read_byte(int fd, int ms) {
   struct pollfd p = {fd, POLLIN, 0};
   for (;;) {
@@ -31,12 +30,10 @@ static int watch(int q, pid_t pid, int flags, unsigned fflags) {
   return kevent(q, &e, 1, NULL, 0, NULL);
 }
 
-
 static int pending(int q, struct kevent* out) {
   struct timespec zero = {0, 0};
   return kevent(q, NULL, 0, out, 4, &zero);
 }
-
 
 static int await_exit(int q, pid_t target, int step) {
   struct kevent e;
@@ -46,7 +43,6 @@ static int await_exit(int q, pid_t target, int step) {
   return 0;
 }
 
-
 static int observe(pid_t target, int in, int out) {
   struct kevent ev[4];
   int q = kqueue(), spare = kqueue(), dropped = kqueue();
@@ -54,7 +50,6 @@ static int observe(pid_t target, int in, int out) {
   struct kevent e;
   EV_SET(&e, SIGUSR1, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
   if (kevent(q, &e, 1, NULL, 0, NULL)) return 11;
-
   if (watch(q, target, EV_ADD, NOTE_EXIT)) return 12;
   if (watch(q, target, EV_DELETE, 0)) return 13;
   if (watch(q, target, EV_ADD, NOTE_EXIT)) return 14;
@@ -64,22 +59,18 @@ static int observe(pid_t target, int in, int out) {
   if (watch(q, target, EV_DELETE, 0)) return 18;
   if (watch(q, target, EV_ADD, NOTE_EXIT)) return 19;
   if (put(out, 'r')) return 20;
-
   if (read_byte(in, 5000) != 'c') return 21;
   if (pending(q, ev) != 0 || pending(spare, ev) != 0 || pending(dropped, ev) != 0) return 22;
   if (put(out, 'k')) return 28;
-
   if (read_byte(in, 5000) != 's') return 23;
   struct timespec two = {2, 0};
   if (kevent(q, NULL, 0, &e, 1, &two) != 1) return 24;
   if (e.filter != EVFILT_SIGNAL || e.ident != SIGUSR1 || e.data != 1) return 25;
   if (pending(q, ev) != 0 || pending(spare, ev) != 0) return 26;
   if (put(out, 'w')) return 27;
-
   int bad = await_exit(q, target, 30);
   if (bad) return bad;
   if ((bad = await_exit(spare, target, 32))) return bad;
-
   if (pending(q, ev) != 0) return 34;
   if (pending(spare, ev) != 0) return 35;
   if (pending(dropped, ev) != 0) return 36;
@@ -120,12 +111,10 @@ static int round_trip(int round) {
     from[made] = b[0];
   }
 
-
   int q = kqueue();
   if (!failed && (q < 0 || watch(q, target, EV_ADD | EV_ONESHOT, NOTE_EXIT | NOTE_EXITSTATUS))) failed = 3;
   for (int i = 0; !failed && i < made; ++i)
     if (read_byte(from[i], 5000) != 'r') failed = 4;
-
 
   for (int i = 0; !failed && i < kChurn; ++i) {
     pid_t c = fork();
@@ -144,7 +133,6 @@ static int round_trip(int round) {
     if (kill(obs[i], SIGUSR1) || put(to[i], 's')) failed = 8;
   for (int i = 0; !failed && i < made; ++i)
     if (read_byte(from[i], 5000) != 'w') failed = 9;
-
 
   if (!failed && put(gate[1], 'g')) failed = 10;
   for (int i = 0; !failed && i < kChurn / 2; ++i) {
@@ -167,7 +155,6 @@ static int round_trip(int round) {
   for (int i = 0; !failed && i < made; ++i)
     if (read_byte(from[i], 5000) != 'x') failed = 14;
 
-
   close(gate[1]);
   if (failed) {
     kill(target, SIGKILL);
@@ -188,7 +175,6 @@ static int round_trip(int round) {
 }
 
 int main(void) {
-
   if (signal(SIGUSR1, SIG_IGN) == SIG_ERR || signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 1;
   for (int round = 0; round < kRounds; ++round)
     if (round_trip(round)) return 1;

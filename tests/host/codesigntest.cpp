@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -120,7 +121,6 @@ static std::vector<uint8_t> build_thin_macho(const std::vector<uint8_t>& superbl
 }
 
 int main() {
-
   {
     auto cd = build_codedir(0x20400, 2, "com.example.test", true, "TEAMID1234", true);
     const char* xml = "<plist><dict><key>get-task-allow</key><true/></dict></plist>";
@@ -147,7 +147,6 @@ int main() {
     cp::free_parsed_sig(&sig);
   }
 
-
   {
     auto cd = build_codedir(0x20400, 2, "com.example.fat", true, "FATTEAM99", true);
     auto sb = build_superblob({{0, cd}});
@@ -157,11 +156,9 @@ int main() {
     std::vector<uint8_t> fat(slice2_off + slice.size(), 0);
     put_be32(fat, 0, 0xCAFEBABE);
     put_be32(fat, 4, 2);
-
     put_be32(fat, 8 + 0, 0x0100000C);
     put_be32(fat, 8 + 4, 0);
     put_be32(fat, 8 + 8, static_cast<uint32_t>(slice1_off));
-
     put_be32(fat, 28 + 0, 0x0100000C);
     put_be32(fat, 28 + 4, 0x80000002u);
     put_be32(fat, 28 + 8, static_cast<uint32_t>(slice2_off));
@@ -176,13 +173,11 @@ int main() {
     cp::free_parsed_sig(&sig);
   }
 
-
   {
     std::vector<uint8_t> bad_slot1(8, 0);
     put_be32(bad_slot1, 0, 0xfade7171);
     put_be32(bad_slot1, 4, 0xFFFFFFFCu);
     auto sb = build_superblob({{5, bad_slot1}}, 0x100000u);
-
     std::vector<uint8_t> raw_sb(64, 0);
     put_be32(raw_sb, 0, 0xfade0cc0);
     put_be32(raw_sb, 4, 64);
@@ -204,7 +199,6 @@ int main() {
     (void)sb;
   }
 
-
   {
     std::vector<uint8_t> tiny_cd(12, 0);
     put_be32(tiny_cd, 0, 0xfade0c02);
@@ -220,7 +214,6 @@ int main() {
     cp::free_parsed_sig(&sig);
 
     auto unterminated = build_codedir(0x20400, 2, "AB", false, "XY", false);
-
     std::vector<uint8_t> guard_tail(16, 'Z');
     auto sb_unterm = build_superblob({{0, unterminated}}, 0, static_cast<uint32_t>(guard_tail.size()));
     memcpy(sb_unterm.data() + sb_unterm.size() - guard_tail.size(), guard_tail.data(),
@@ -236,7 +229,6 @@ int main() {
           "bounded copy stops strictly at blen");
     cp::free_parsed_sig(&sig2);
   }
-
 
   {
     auto img0 = build_thin_macho(build_superblob({{5, build_blob(0xfade7171, "A", 1)}}), 0);
@@ -274,7 +266,6 @@ int main() {
     cp::free_parsed_sig(&sig_dup);
   }
 
-
   {
     auto cd_sha1 = build_codedir(0x20400, 1, "com.example.lazy", true, "LAZYTEAM", true);
     auto cd_sha256 = build_codedir(0x20400, 2, "com.example.lazy", true, "LAZYTEAM", true);
@@ -296,7 +287,6 @@ int main() {
           "ensure_cdhash is idempotent on repeat calls");
     cp::free_parsed_sig(&sig);
 
-
     auto sb_sha1 = build_superblob({{0, cd_sha1}});
     fd = make_memfd(build_thin_macho(sb_sha1));
     cp::ParsedSig sig_no_sha256{};
@@ -308,7 +298,6 @@ int main() {
           "ensure_cdhash returns false when no SHA-256 CodeDirectory exists");
     cp::free_parsed_sig(&sig_no_sha256);
   }
-
 
   {
     auto cd = build_codedir(0x20400, 2, "com.example.ondemand", true, "ONDEMAND1", true);
@@ -354,7 +343,6 @@ int main() {
     if (fd >= 0) close(fd);
     cp::free_parsed_sig(&sig);
 
-
     auto cd_sha1 = build_codedir(0x20400, 1, "com.example.sha1only", true, nullptr, false);
     auto sb_sha1 = build_superblob({{0, cd_sha1}});
     int fd1 = make_memfd(build_thin_macho(sb_sha1));
@@ -367,10 +355,6 @@ int main() {
           "ensure_cdhash_status distinguishes absent SHA-256 CodeDirectory from I/O error");
     cp::free_parsed_sig(&sig1);
   }
-
-
-
-
 
   {
     check(cp::is_system_binary_path("/System/Applications/Calculator.app/Contents/MacOS/Calculator"),
@@ -389,7 +373,6 @@ int main() {
     check(!cp::is_system_binary_path("/Applications/ThirdParty.app/Contents/MacOS/App"),
           "macOS /Applications is not an immutable system path");
 
-
     cp::ParsedSig apple_app{};
     snprintf(apple_app.ident, sizeof apple_app.ident, "com.apple.mobilesafari");
     const char* safari_ios = "/private/var/containers/Bundle/Application/UUID-APPLE/MobileSafari.app/MobileSafari";
@@ -400,7 +383,6 @@ int main() {
           "migrated Apple system app sets CS_DYLD_PLATFORM and CS_PLATFORM_BINARY");
     check(cp::validation_category_for(safari_ios, apple_app) == 1u,
           "migrated Apple system app reports XNU PLATFORM validation category (1)");
-
 
     auto cd_store = build_codedir(0x20400, 2, "com.thirdparty.app", true, "AB12CD34EF", true, 0);
     int fd = make_memfd(build_thin_macho(build_superblob({{0, cd_store}})));
@@ -423,7 +405,6 @@ int main() {
           "immutable /usr/libexec binary remains platform binary even if a team string is present");
     cp::free_parsed_sig(&store_sig);
 
-
     auto cd_no_team = build_codedir(0x20400, 2, "Repackaged", true, nullptr, false);
     fd = make_memfd(build_thin_macho(build_superblob({{0, cd_no_team}})));
     cp::ParsedSig no_team{};
@@ -436,7 +417,6 @@ int main() {
             "teamless third-party app has a non-platform validation category");
     }
     cp::free_parsed_sig(&no_team);
-
 
     auto cd_side = build_codedir(0x20400, 2, "com.sideload.app", true, "IDROIDAPPS", true, cp::kCsAdhocFlag);
     fd = make_memfd(build_thin_macho(build_superblob({{0, cd_side}})));
@@ -454,7 +434,6 @@ int main() {
           "IDROIDAPPS app reports XNU DEVELOPMENT validation category (3)");
     cp::free_parsed_sig(&side_sig);
   }
-
 
   {
     auto cd = build_codedir(0x20400, 2, "cdhash.match", true, "TEAM123456", true);
@@ -723,6 +702,81 @@ int main() {
     check(!cp::read_superblob_code_limit(fd, 0, static_cast<uint32_t>(sb_out_of_bounds.size()), &end),
           "read_superblob_code_limit rejects a CodeDirectory slot past the end of the blob");
     if (fd >= 0) close(fd);
+  }
+
+  {
+    auto cd = build_codedir(0x20400, 2, "com.example.slen", true, "TEAM", true);
+    auto sb_over = build_superblob({{0, cd}});
+    put_be32(sb_over, 4, static_cast<uint32_t>(sb_over.size() + 16));
+    int fd = make_memfd(build_thin_macho(sb_over));
+    cp::ParsedSig sig{};
+    check(fd >= 0 && !cp::parse_macho_signature(fd, &sig),
+          "parse_macho_signature rejects SuperBlob length past datasize");
+    if (fd >= 0) close(fd);
+    cp::free_parsed_sig(&sig);
+
+    fd = make_memfd(sb_over);
+    uint8_t cdhash[20] = {};
+    check(fd >= 0 && !cp::parse_cdhash_at(fd, 0, static_cast<uint32_t>(sb_over.size()), cdhash),
+          "parse_cdhash_at rejects SuperBlob length past sig_size");
+    if (fd >= 0) close(fd);
+
+    auto sb_short_hdr = build_superblob({{0, cd}});
+    put_be32(sb_short_hdr, 4, 8);
+    fd = make_memfd(build_thin_macho(sb_short_hdr));
+    check(fd >= 0 && !cp::parse_macho_signature(fd, &sig),
+          "parse_macho_signature rejects SuperBlob length below header size");
+    if (fd >= 0) close(fd);
+    cp::free_parsed_sig(&sig);
+
+    auto sb_trail = build_superblob({{0, cd}}, 0, static_cast<uint32_t>(cd.size()));
+    const uint32_t slen = cp::be32(sb_trail.data() + 4);
+    put_be32(sb_trail, 16, slen);
+    memcpy(sb_trail.data() + slen, cd.data(), cd.size());
+    fd = make_memfd(build_thin_macho(sb_trail));
+    check(fd >= 0 && !cp::parse_macho_signature(fd, &sig),
+          "parse_macho_signature rejects slot pointing into trailing bytes past slen");
+    if (fd >= 0) close(fd);
+    cp::free_parsed_sig(&sig);
+
+    fd = make_memfd(sb_trail);
+    check(fd >= 0 && !cp::parse_cdhash_at(fd, 0, static_cast<uint32_t>(sb_trail.size()), cdhash),
+          "parse_cdhash_at rejects slot pointing into trailing bytes past slen");
+    if (fd >= 0) close(fd);
+
+    auto cd_sha1 = build_codedir(0x20400, 1, "com.example.second", true, "TEAM", true);
+    auto sb_first = build_superblob({{0, cd}});
+    auto sb_second = build_superblob({{0, cd_sha1}});
+    const size_t cmds_off = 32;
+    const size_t first_off = 256;
+    const size_t second_off = first_off + ((sb_first.size() + 15) & ~size_t{15});
+    std::vector<uint8_t> two_cmd_img(second_off + sb_second.size(), 0);
+    put_le32(two_cmd_img, 0, 0xFEEDFACF);
+    put_le32(two_cmd_img, 16, 2);
+    put_le32(two_cmd_img, 20, 32);
+    put_le32(two_cmd_img, cmds_off + 0, 0x1d);
+    put_le32(two_cmd_img, cmds_off + 4, 16);
+    put_le32(two_cmd_img, cmds_off + 8, static_cast<uint32_t>(first_off));
+    put_le32(two_cmd_img, cmds_off + 12, static_cast<uint32_t>(sb_first.size()));
+    put_le32(two_cmd_img, cmds_off + 16, 0x1d);
+    put_le32(two_cmd_img, cmds_off + 20, 16);
+    put_le32(two_cmd_img, cmds_off + 24, static_cast<uint32_t>(second_off));
+    put_le32(two_cmd_img, cmds_off + 28, static_cast<uint32_t>(sb_second.size()));
+    memcpy(two_cmd_img.data() + first_off, sb_first.data(), sb_first.size());
+    memcpy(two_cmd_img.data() + second_off, sb_second.data(), sb_second.size());
+    for (bool eager : {false, true}) {
+      cp::ParsedSig rep{};
+      fd = make_memfd(two_cmd_img);
+      check(fd >= 0 && cp::parse_macho_signature(fd, &rep, eager) &&
+                rep.superblob_len == sb_second.size() &&
+                rep.superblob_file_off == second_off &&
+                !rep.cd_pending && !rep.has_cdhash &&
+                rep.cd_off == 0 && rep.cd_len == 0 && rep.cd_file_off == 0,
+            eager ? "repeated LC_CODE_SIGNATURE clears eager CDHash state"
+                  : "repeated LC_CODE_SIGNATURE clears deferred CDHash state");
+      if (fd >= 0) close(fd);
+      cp::free_parsed_sig(&rep);
+    }
   }
 
 

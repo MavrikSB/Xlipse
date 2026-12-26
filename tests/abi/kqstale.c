@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/event.h>
@@ -20,7 +21,6 @@ static void watch(int q, int fd, short filter, unsigned short flags, long udata)
   kevent(q, &ev, 1, NULL, 0, &now);
 }
 
-
 static int observe(int observer, int n) {
   int seen = 0;
   struct kevent out[16];
@@ -37,15 +37,11 @@ static void drain(int fd) {
   while (recv(fd, buf, sizeof buf, MSG_DONTWAIT) > 0) {}
 }
 
-
-
 static void fill(int fd) {
   static const char buf[4096];
   while (send(fd, buf, sizeof buf, 0) > 0) {}
   while (send(fd, buf, 1, 0) > 0) {}
 }
-
-
 
 static int setup(const char* key, int sv[2], int* q, int* observer) {
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
@@ -68,12 +64,10 @@ static void teardown(int sv[2], int q, int observer) {
   if (sv[1] >= 0) close(sv[1]);
 }
 
-
 static void single(const char* key, unsigned short flags) {
   int sv[2] = {-1, -1}, q = -1, observer = -1;
   if (!setup(key, sv, &q, &observer)) return teardown(sv, q, observer);
   watch(q, sv[0], EVFILT_READ, flags, 0);
-
   if (flags & EV_CLEAR) watch(observer, q, EVFILT_READ, EV_ONESHOT, 0);
   else watch(observer, sv[0], EVFILT_READ, EV_ONESHOT, 0);
   write(sv[1], "x", 1);
@@ -87,8 +81,6 @@ static void single(const char* key, unsigned short flags) {
       again == 1 ? (long)ev.data : -1L);
   teardown(sv, q, observer);
 }
-
-
 
 static void writable(const char* key) {
   int sv[2] = {-1, -1}, q = -1, observer = -1;
@@ -112,10 +104,6 @@ static void writable(const char* key) {
       again == 1 ? ev.filter : 0);
   teardown(sv, q, observer);
 }
-
-
-
-
 
 static void many(const char* key, int keep) {
   int q = kqueue(), observer = kqueue();

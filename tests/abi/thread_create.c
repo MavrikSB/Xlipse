@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
 #include <mach/thread_act.h>
@@ -19,8 +20,6 @@ static __attribute__((noreturn)) void raw_entry(void) {
 }
 
 static char stacks[3][65536] __attribute__((aligned(16)));
-
-
 
 static kern_return_t create(thread_state_flavor_t flavor, mach_msg_type_number_t short_by, int stack,
                             thread_act_t* t) {
@@ -49,7 +48,6 @@ static void run(const char* name, thread_state_flavor_t flavor, int stack) {
   while (!atomic_load_explicit(&started, memory_order_acquire)) sched_yield();
   snprintf(key, sizeof key, "%s thread runs", name);
   REC(key, "yes");
-
   kr = thread_terminate(t);
   snprintf(key, sizeof key, "terminate %s thread", name);
   REC(key, "kr=%d", kr);
@@ -65,7 +63,6 @@ static void run(const char* name, thread_state_flavor_t flavor, int stack) {
 static mach_port_t receive_port;
 static _Atomic int receiver;
 
-
 static __attribute__((noreturn)) void raw_receive(void) {
   atomic_store_explicit(&receiver, 1, memory_order_release);
   struct {
@@ -77,7 +74,6 @@ static __attribute__((noreturn)) void raw_receive(void) {
     atomic_store_explicit(&receiver, 2, memory_order_release);
   }
 }
-
 
 static void blocked_receiver(void) {
   mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &receive_port);
@@ -92,7 +88,6 @@ static void blocked_receiver(void) {
   REC("create a thread that receives", "kr=%d", kr);
   if (kr) return;
   while (!atomic_load_explicit(&receiver, memory_order_acquire)) sched_yield();
-
   int waiting = 0;
   for (int i = 0; i < 500 && waiting < 3; ++i) {
     struct thread_basic_info info;
@@ -140,7 +135,6 @@ static void* spin(void* arg) {
   return NULL;
 }
 
-
 static void pthread_thread(void) {
   pthread_t t;
   pthread_create(&t, NULL, spin, NULL);
@@ -151,7 +145,6 @@ static void pthread_thread(void) {
 }
 
 static _Atomic int worker_spin = 1;
-
 
 static void workqueue_thread(void) {
   __block mach_port_t w = MACH_PORT_NULL;

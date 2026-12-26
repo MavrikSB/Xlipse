@@ -8,21 +8,12 @@ import android.os.Build;
 import android.view.View;
 import android.widget.Button;
 
-
-
-
-
-
-
-
-
 final class Dialogs {
     static void blurBackdrop(View view, int radius) {
     }
 
     static void unblurBackdrop(View view) {
     }
-
     private Dialogs() {
     }
 
@@ -30,12 +21,10 @@ final class Dialogs {
         return new AlertDialog.Builder(context, R.style.Idroid_Dialog);
     }
 
-    
     static AlertDialog danger(AlertDialog dialog) {
         return tint(dialog, DialogInterface.BUTTON_POSITIVE, R.color.error);
     }
 
-    
     static AlertDialog tint(AlertDialog dialog, int whichButton, int colorRes) {
         if (dialog == null) return null;
         Button button = dialog.getButton(whichButton);

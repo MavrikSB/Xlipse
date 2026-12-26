@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -9,7 +10,6 @@ import android.os.Bundle;
 import android.widget.Toast;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 
 public final class InstallActivity extends Activity {
     private static final int PICK_IPA = 0x4950;
@@ -30,7 +30,7 @@ public final class InstallActivity extends Activity {
         if (request != PICK_IPA || result != RESULT_OK) return;
         ArrayList<Uri> selected = new ArrayList<>();
         if (data != null && data.getClipData() != null) {
-            selected = clipFiles(data.getClipData(), false);
+            selected = SharedFiles.clipFiles(data.getClipData(), false);
         } else if (data != null && data.getData() != null && "content".equals(data.getData().getScheme())) {
             selected.add(data.getData());
         }
@@ -68,12 +68,12 @@ public final class InstallActivity extends Activity {
             Toast.makeText(this, R.string.ipa_no_ios, Toast.LENGTH_LONG).show();
             return;
         }
-        if (!Device.current(this).ios()) {
+        if (!Device.current(this).supportsIpa()) {
             Toast.makeText(this, R.string.ipa_phone_only, Toast.LENGTH_LONG).show();
             return;
         }
         ClipData clip = null;
-        for (Uri u : files(getIntent())) {
+        for (Uri u : SharedFiles.files(getIntent())) {
             String name = Installer.displayName(this, u);
             if (name != null && !InstallJobs.packageName(name)) {
                 Toast.makeText(this, getString(R.string.ipa_not_ipa, name), Toast.LENGTH_LONG).show();
@@ -95,40 +95,4 @@ public final class InstallActivity extends Activity {
         }
     }
 
-    private static ArrayList<Uri> clipFiles(ClipData clip, boolean single) {
-        ArrayList<Uri> out = new ArrayList<>();
-        if (clip == null) return out;
-        for (int i = 0; i < clip.getItemCount(); ++i) {
-            Uri uri = clip.getItemAt(i).getUri();
-            if (uri == null || !"content".equals(uri.getScheme()) || out.contains(uri)) continue;
-            out.add(uri);
-            if (single) break;
-        }
-        return out;
-    }
-
-    static ArrayList<Uri> files(Intent intent) {
-        ArrayList<Uri> out = new ArrayList<>();
-        String action = intent == null ? null : intent.getAction();
-        if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
-            out.add(intent.getData());
-        } else if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
-            boolean single = Intent.ACTION_SEND.equals(action);
-
-
-            if (!intent.hasExtra(Intent.EXTRA_STREAM)) return clipFiles(intent.getClipData(), single);
-            if (single) {
-                Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                if (stream instanceof Uri) out.add((Uri) stream);
-            } else {
-                ArrayList<?> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-
-                LinkedHashSet<Uri> unique = new LinkedHashSet<>();
-                if (streams != null) for (Object stream : streams)
-                    if (stream instanceof Uri) unique.add((Uri) stream);
-                out.addAll(unique);
-            }
-        }
-        return out;
-    }
 }

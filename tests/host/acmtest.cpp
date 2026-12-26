@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -20,8 +21,6 @@ void add(std::vector<uint8_t>& v, uint32_t word) {
   v.insert(v.end(), b, b + 4);
 }
 
-
-
 std::vector<uint8_t> request(const std::vector<uint32_t>& input,
                              const std::vector<uint32_t>& parameters = {}) {
   std::vector<uint8_t> v = {'D', 'R', 'C', 'S', 0x33, 0, 0, 2};
@@ -37,13 +36,11 @@ std::vector<uint8_t> request(const std::vector<uint32_t>& input,
   return v;
 }
 
-
 long answer(const std::vector<uint8_t>& v, size_t size) {
   uint32_t length = 0xffffffff;
   return idroid::acm::sep_control(v.data(), size, length) ? static_cast<long>(length) : -1;
 }
 long answer(const std::vector<uint8_t>& v) { return answer(v, v.size()); }
-
 
 std::vector<uint8_t> verify(const char* policy) {
   std::vector<uint8_t> v = {'D', 'R', 'C', 'S', 0x03, 0, 0, 2};

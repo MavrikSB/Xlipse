@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "avc.h"
 #include "log.h"
 
@@ -24,7 +25,6 @@ F symbol(const char* name) {
   auto resolve = reinterpret_cast<Ref (*)(Ref, const char*)>(active.resolve);
   return reinterpret_cast<F>(resolve(reinterpret_cast<Ref>(-2), name));
 }
-
 
 struct Api {
   int (*open)(const char*, int);
@@ -62,8 +62,6 @@ struct Api {
   int (*CVPixelBufferUnlockBaseAddress)(Ref, Size);
   Ref (*CVPixelBufferGetIOSurface)(Ref);
   unsigned (*IOSurfaceGetID)(Ref);
-
-
   int (*ioctl)(int, Size, Ref, Ref, Ref, Ref, Ref, Ref, Ref);
 
   bool load(unsigned codec) {
@@ -146,7 +144,6 @@ struct Video {
   bool writeAll(const void* data, Size left) {
     auto p = static_cast<const uint8_t*>(data);
     while (left) {
-
       long n = api.send(fd, p, left, 0);
       if (n <= 0) return false;
       left -= n;
@@ -173,8 +170,6 @@ struct Video {
     v = __builtin_bswap32(v);
     return true;
   }
-
-
   bool cancelled() const { return __atomic_load_n(&stopped, __ATOMIC_ACQUIRE); }
   void lockFd() {
     while (__atomic_test_and_set(&changingFd, __ATOMIC_ACQUIRE)) asm volatile("yield");
@@ -203,8 +198,6 @@ struct Video {
     if (!accept) api.close(next);
     return accept;
   }
-
-
 
   bool sendRecord() {
     auto extension = symbol<Ref (*)(Ref, Ref)>("CMFormatDescriptionGetExtension");
@@ -245,7 +238,6 @@ struct Video {
         return false;
       Size slot = i;
       if (hevc) {
-
         unsigned type = (data[0] >> 1) & 63;
         if (type == 39 || type == 40) continue;
         if (type < 32 || type > 34) return false;
@@ -288,7 +280,6 @@ struct Video {
       width = w;
       height = h;
     }
-
     unsigned next = status == 10 ? kX420 : k420v;
     if (pixelFormat && pixelFormat != next) return false;
     pixelFormat = next;
@@ -302,7 +293,6 @@ struct Video {
                   *api.kCVPixelBufferPixelFormatTypeKey, *api.kCVPixelBufferIOSurfacePropertiesKey};
     Ref values[] = {api.CFNumberCreate(nullptr, 3, &width), api.CFNumberCreate(nullptr, 3, &height),
                     api.CFNumberCreate(nullptr, 3, &pixelFormat),
-
                     api.CFDictionaryCreate(nullptr, nullptr, nullptr, 0, api.kCFTypeDictionaryKeyCallBacks,
                                            api.kCFTypeDictionaryValueCallBacks)};
     Ref attrs = nullptr;
@@ -316,9 +306,6 @@ struct Video {
     api.CFRelease(attrs);
     return rc;
   }
-
-
-
 
   bool readRows(uint8_t* dst, Size stride, Size rows) {
     if (dst && stride == rowBytes) return readAll(dst, rows * rowBytes);
@@ -352,8 +339,6 @@ struct Video {
         transfer = api.ioctl(fd, kVideoSurface, &range, nullptr, nullptr, nullptr, nullptr, nullptr, &range);
       }
       if (transfer >= 0) {
-
-
         if (transfer != 0 || cancelled()) rc = kFailed;
         if (api.CVPixelBufferUnlockBaseAddress(buffer, 0)) rc = kFailed;
         return rc;
@@ -361,7 +346,6 @@ struct Video {
       uint8_t fallback = 0;
       if (!writeAll(&fallback, 1)) rc = kFailed;
     }
-
     for (int p = 0; !rc && p < 2; p++) {
       auto dst = api.CVPixelBufferGetBaseAddressOfPlane(buffer, p);
       Size stride = api.CVPixelBufferGetBytesPerRowOfPlane(buffer, p);
@@ -411,8 +395,6 @@ struct Video {
     return kFailed;
   }
 
-
-
   int fail(int rc, unsigned current = 0) {
     stop();
     for (auto& slot : pending) {
@@ -439,8 +421,6 @@ struct Video {
     return 0;
   }
 };
-
-
 
 Video* video(Ref obj) {
   auto storage = symbol<Video* (*)(Ref)>("CMBaseObjectGetDerivedStorage");
@@ -472,7 +452,6 @@ int start(Ref obj, Ref session, Ref format) {
 
 enum class Picture { Other, Idr, Cra, Rasl };
 
-
 bool annexB(uint8_t* bytes, Size n, bool hevc, Picture& picture, unsigned& temporal) {
   bool seenVcl = false;
   for (Size pos = 0; pos < n;) {
@@ -484,7 +463,6 @@ bool annexB(uint8_t* bytes, Size n, bool hevc, Picture& picture, unsigned& tempo
     if (hevc) {
       if (size < 2 || (bytes[pos + 4] & 0x80) || !(bytes[pos + 5] & 7)) return false;
       unsigned type = (bytes[pos + 4] >> 1) & 63;
-
       if (type < 32 && !seenVcl) {
         seenVcl = true;
         temporal = bytes[pos + 5] & 7;
@@ -501,10 +479,6 @@ bool annexB(uint8_t* bytes, Size n, bool hevc, Picture& picture, unsigned& tempo
   }
   return true;
 }
-
-
-
-
 
 bool packetSync(Ref sample, bool havePreview) {
   auto attachments = symbol<Ref (*)(Ref, uint8_t)>("CMSampleBufferGetSampleAttachmentsArray");
@@ -551,8 +525,6 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
   if (v.temporalLimit && temporal > v.temporalLimit)
     return v.api.VTDecoderSessionEmitDecodedFrame(v.session, frame, 0, kDropped, nullptr);
 
-
-
   bool access = picture == Picture::Idr || picture == Picture::Cra;
   if (packet_codec(v.codec) && (!v.submitted || v.fd < 0)) access = packetSync(sample, v.prime != nullptr);
   if (v.fd < 0) {
@@ -564,8 +536,6 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
       if (v.submit(nullptr, 0, v.prime, v.primingBytes, nullptr)) return kFailed;
     }
   }
-
-
   if (access) v.skipRasl = picture == Picture::Cra && v.submitted == 0;
   if (v.skipRasl && picture == Picture::Rasl)
     return v.api.VTDecoderSessionEmitDecodedFrame(v.session, frame, 0, kDropped, nullptr);
@@ -583,7 +553,6 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
 
 int finish(Ref obj) {
   Video& v = *video(obj);
-
   if (v.cancelled()) return kFailed;
   if (v.fd < 0 || v.delivered == v.submitted) return 0;
   int rc = v.put(0) ? v.receive() : kFailed;
@@ -692,7 +661,6 @@ bool register_rated_decoder(unsigned codec, Factory factory) {
 }
 
 void register_mac_decoders() {
-
   if (active.mac_codecs & kVp9) {
     auto enable = symbol<void (*)(unsigned)>("VTRegisterSupplementalVideoDecoderIfAvailable");
     if (enable) enable(0x76703039u );
@@ -722,9 +690,6 @@ void register_mac_decoders() {
 
 int register_ios_hevc(unsigned type, Ref info, void* original_factory) {
   auto reg = reinterpret_cast<int (*)(unsigned, Ref, Factory)>(active.registration);
-
-
-
   int rc = reg(type, info, reinterpret_cast<Factory>(original_factory));
   if (rc != 0) return rc;
   if (register_rated_decoder(0x68766331u , create_hevc)) {

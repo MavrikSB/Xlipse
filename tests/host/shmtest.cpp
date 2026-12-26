@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <pthread.h>
+#include <signal.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdint>
@@ -45,11 +50,6 @@ static bool all_zero(const uint8_t* p, size_t n) {
   return true;
 }
 
-
-
-
-
-
 static void exclude_collapse(void* p, size_t n) {
   const size_t page = sysconf(_SC_PAGESIZE), mask = page - 1;
   const uintptr_t lo = reinterpret_cast<uintptr_t>(p) & ~mask;
@@ -83,9 +83,47 @@ static void check_tail_non_resident(const void* p, size_t n, const char* what) {
   check(count_resident_pages(reinterpret_cast<void*>(page1), tail_len, page) == 0, what);
 }
 
+struct ForkWait {
+  shm::Lock lock;
+  std::atomic<int> child_runs{0};
+};
+
+static void* wait_for_lock(void* arg) {
+  shm::Hold hold(static_cast<ForkWait*>(arg)->lock);
+  return nullptr;
+}
+
+static void test_fork_beside_waiter() {
+  auto* s = shm::make<ForkWait>();
+  s->lock.lock();
+  pthread_t waiter;
+  check(pthread_create(&waiter, nullptr, wait_for_lock, s) == 0, "start a thread that waits");
+  usleep(5000);
+  const pid_t child = fork();
+  if (child == 0) {
+    shm::reset_after_fork();
+    s->child_runs.store(1);
+    shm::Hold hold(s->lock);
+    _exit(0);
+  }
+  while (!s->child_runs.load()) usleep(1000);
+  usleep(50000);
+  s->lock.unlock();
+  pthread_join(waiter, nullptr);
+  int st = 0;
+  pid_t done = 0;
+  for (int i = 0; i < 300 && (done = waitpid(child, &st, WNOHANG)) == 0; ++i) usleep(10000);
+  if (done == 0) {
+    kill(child, SIGKILL);
+    waitpid(child, &st, 0);
+  }
+  check(done == child && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+        "a child forked beside a waiting thread gets the lock");
+}
+
 int main() {
   shm::init();
-
+  test_fork_beside_waiter();
 
   for (size_t n : {size_t{1}, size_t{17}, size_t{4096}, size_t{65536}, size_t{524288}}) {
     uint8_t* p1 = static_cast<uint8_t*>(shm::alloc(n));
@@ -143,7 +181,6 @@ int main() {
   check(all_zero(b2, page), "both sides of the host page boundary are zero");
   shm::free(b2);
 
-
   uint8_t* b3 = static_cast<uint8_t*>(shm::alloc_raw(kBig));
   check(b3 == b1, "large alloc_raw reuses block");
   b3[0] = 0x3C;
@@ -159,7 +196,6 @@ int main() {
   check_tail_non_resident(b4, kBig, "large alloc after alloc_raw preserves zero-hole residency");
   check(all_zero(b4, kBig), "large alloc after alloc_raw+free is zero across full 2 MiB");
   shm::free(b4);
-
 
   auto* bytes = static_cast<uint8_t*>(shm::alloc(4 * page));
   exclude_collapse(bytes, 4 * page);

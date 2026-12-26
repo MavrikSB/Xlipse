@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -49,7 +50,6 @@ void test_classify_states() {
   check(DisplayGate::classify(true, false, false,
                               true) == S::kHidden,
         "compatible explicitly hidden surface classifies as hidden");
-
 
   const bool layer_failed_hidden =
       DisplayGate::is_hidden_showing(true, false, 0, kDisplayShowingHidden);
@@ -136,7 +136,6 @@ void test_showing_wakes_immediately() {
   check(gate.wait_until_showing(kLongWait) && ms_since(fast_start) < kImmediateMs,
         "already-showing wait returns true immediately");
 
-
   gate.set_state(DisplayGate::State::kHidden);
   check(!gate.showing(), "set_state(kHidden) marks display hidden again");
   const auto rehide_start = std::chrono::steady_clock::now();
@@ -175,7 +174,6 @@ void test_fallback_wakes_hidden_waiter_immediately() {
   const auto after_fb = std::chrono::steady_clock::now();
   check(!gate.wait_until_showing(kLongWait) && ms_since(after_fb) < kImmediateMs,
         "fallback state after wake never paces future waits");
-
 
   gate.set_state(DisplayGate::State::kShowing);
   check(gate.showing(), "compatible app reconnect after fallback restores showing");

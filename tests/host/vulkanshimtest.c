@@ -30,7 +30,6 @@ static void custom_list(int count, size_t first, char* out, size_t cap) {
 int main(void) {
     char list[4096];
 
-
     reset_filter();
     setenv("IDROID_VULKAN_HIDE_FEEDBACK_LOOP", "1", 1);
     custom_list(16, 0, list, sizeof list);
@@ -44,7 +43,6 @@ int main(void) {
     assert(!is_hidden_extension("VK_TEST_custom_extension_14"));
     assert(!is_hidden_extension("VK_TEST_custom_extension_15"));
 
-
     reset_filter();
     setenv("IDROID_VULKAN_HIDE_FEEDBACK_LOOP", "1", 1);
     custom_list(15, 0, list, sizeof list);
@@ -56,7 +54,6 @@ int main(void) {
     assert(is_hidden_extension("VK_TEST_custom_extension_13"));
     assert(!is_hidden_extension("VK_TEST_custom_extension_14"));
 
-
     reset_filter();
     setenv("IDROID_VULKAN_HIDE_FEEDBACK_LOOP", "0", 1);
     setenv("IDROID_VULKAN_HIDE_EXTENSIONS", " VK_TEST_one , VK_TEST_two ", 1);
@@ -67,7 +64,6 @@ int main(void) {
     assert(!is_hidden_extension(feedback_layout));
     assert(!is_hidden_extension(feedback_dynamic));
 
-
     reset_filter();
     setenv("IDROID_VULKAN_HIDE_FEEDBACK_LOOP", "0", 1);
     custom_list(16, 0, list, sizeof list);
@@ -76,7 +72,6 @@ int main(void) {
     assert(hidden_extension_count == HIDDEN_EXTENSION_MAX);
     assert(!is_hidden_extension(feedback_layout));
     assert(is_hidden_extension("VK_TEST_custom_extension_15"));
-
 
     reset_filter();
     setenv("IDROID_VULKAN_HIDE_FEEDBACK_LOOP", "1", 1);

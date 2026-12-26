@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 public class BootStatsTest {
@@ -55,33 +56,45 @@ public class BootStatsTest {
             throw new AssertionError("panel spec for " + extra + ": expected " + expected + " got " + got);
     }
 
+    private static void carPlay(BootStats.CarPlayMode expected, String args, String left) {
+        java.util.List<String> list = words(args);
+        BootStats.CarPlayMode got = BootStats.takeCarPlay(list);
+        if (got != expected || !list.equals(words(left)))
+            throw new AssertionError("CarPlay for \"" + args + "\": " + got + ", left " + list);
+    }
+
+    private static java.util.List<String> words(String line) {
+        return new java.util.ArrayList<>(line.isEmpty() ? java.util.Collections.<String>emptyList()
+                : java.util.Arrays.asList(line.split(" ")));
+    }
+
     public static void main(String[] args) {
+        if (!Boolean.TRUE.equals(BootStats.macPanelPortrait("650x1440@144")))
+            throw new AssertionError("running portrait panel");
+        if (!Boolean.FALSE.equals(BootStats.macPanelPortrait("1440x650@144")))
+            throw new AssertionError("running landscape panel");
+        if (BootStats.macPanelPortrait(null) != null || BootStats.macPanelPortrait("") != null
+                || BootStats.macPanelPortrait("invalid") != null)
+            throw new AssertionError("unknown geometry must not force a rotation");
+        String portraitBoot = BootStats.resolvePanelSpec("650x1440@144",
+                java.util.Arrays.asList("--panel", "1920x1080@160"));
+        if (!Boolean.FALSE.equals(BootStats.macPanelPortrait(portraitBoot)))
+            throw new AssertionError("effective panel override wins over portrait preference");
         slowBoot();
-        String display = "--carplay";
-        java.util.List<String> withDisplay = new java.util.ArrayList<>(java.util.Arrays.asList(
-                "--serial", display, "--carplay-bluetooth", display, display));
-        if (!BootStats.takeCarPlay(withDisplay) || !BootStats.takeCarPlayBluetooth(withDisplay)
-                || !withDisplay.equals(java.util.Arrays.asList("--serial", display))
-                || BootStats.takeCarPlay(withDisplay))
-            throw new AssertionError("only a standalone display option should enable CarPlay");
-        withDisplay.add(0, display);
-        withDisplay.add("/bin/test");
-        if (BootStats.takeCarPlay(withDisplay))
-            throw new AssertionError("a custom guest command may not enable CarPlay");
-        String iap = "--carplay-bluetooth";
-        java.util.List<String> opts = new java.util.ArrayList<>(java.util.Arrays.asList(
-                "--serial", iap, "--keyboard", "0", "1", "2", "3", "4", iap, "/bin/test", iap));
-        if (BootStats.takeCarPlayBluetooth(opts) || opts.size() != 11)
-            throw new AssertionError("an argument must not enable an RFCOMM listener");
-        opts.add(0, iap);
-        if (BootStats.takeCarPlayBluetooth(opts) || opts.size() != 11)
-            throw new AssertionError("a custom guest command may not open the listener");
-        opts.subList(9, 11).clear();
-        opts.add(0, iap);
-        opts.add(1, iap);
-        if (BootStats.optionWidth(iap) != 1 || !BootStats.takeCarPlayBluetooth(opts)
-                || opts.size() != 9 || !iap.equals(opts.get(1)) || !iap.equals(opts.get(8)))
-            throw new AssertionError("consume only explicit RFCOMM options");
+        carPlay(BootStats.CarPlayMode.DISPLAY, "", "");
+        carPlay(BootStats.CarPlayMode.DISPLAY, "--sileo --panel 1x1@1", "--sileo --panel 1x1@1");
+        carPlay(BootStats.CarPlayMode.DISPLAY, "--carplay --sileo --carplay", "--sileo");
+        carPlay(BootStats.CarPlayMode.DISPLAY, "--carplay-bluetooth --carplay", "");
+        carPlay(BootStats.CarPlayMode.BLUETOOTH, "--sileo --carplay-bluetooth", "--sileo");
+        carPlay(BootStats.CarPlayMode.OFF, "--no-carplay --sileo", "--sileo");
+        carPlay(BootStats.CarPlayMode.OFF, "--carplay --no-carplay --carplay-bluetooth", "");
+        carPlay(BootStats.CarPlayMode.DISPLAY, "--serial --no-carplay", "--serial --no-carplay");
+        carPlay(BootStats.CarPlayMode.DISPLAY, "--serial --carplay-bluetooth --keyboard 0 1 2 3 4 --no-carplay",
+                "--serial --carplay-bluetooth --keyboard 0 1 2 3 4 --no-carplay");
+        carPlay(BootStats.CarPlayMode.OFF, "/bin/test", "/bin/test");
+        carPlay(BootStats.CarPlayMode.OFF, "--carplay --sileo /bin/test --carplay", "--sileo /bin/test --carplay");
+        carPlay(BootStats.CarPlayMode.OFF, "--carplay-bluetooth -- --carplay", "-- --carplay");
+        carPlay(BootStats.CarPlayMode.OFF, "--serial", "--serial");
         java.util.List<String> filtered = BootStats.withoutPhonePackageFlags(java.util.Arrays.asList(
                 "--sileo", "--guest-env", "VALUE=--tweaks", "--tweaks", "--gpu", "@host",
                 "/bin/example", "--sileo"));
@@ -104,7 +117,7 @@ public class BootStatsTest {
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--dynamic-island", "always", "--gpu", "@host")))
             throw new AssertionError("GPU after the Dynamic Island's mode");
         for (String flag : new String[]{"--no-qos-nice", "--pacga-trap", "--home-cores", "--adaptive-phase", "--no-frame-pace",
-                "--direct-lookup", "--avc-decoder", "--hevc-decoder", "--vp9-decoder", "--av1-decoder"}) {
+                "--direct-lookup", "--carplay", "--no-carplay", "--carplay-bluetooth", "--avc-decoder", "--hevc-decoder", "--vp9-decoder", "--av1-decoder"}) {
             if (BootStats.optionWidth(flag) != 1) throw new AssertionError("expected width 1 for " + flag);
             if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", flag, "--gpu", "@host")))
                 throw new AssertionError("GPU host after " + flag);
@@ -155,7 +168,6 @@ public class BootStatsTest {
         b.sample(11100, 60, 60);
         if (b.fps != 20 || b.displayHz != 60 || b.first != 2100) throw new AssertionError();
 
-
         String base = "2560x1920@440";
         checkPanelSpec(base, java.util.Collections.<String>emptyList(), base);
         checkPanelSpec(base, java.util.Arrays.asList("--panel", "1920x1080@160"), "1920x1080@160");
@@ -177,7 +189,6 @@ public class BootStatsTest {
         checkPanelSpec(base, java.util.Arrays.asList(
                 "/bin/example", "--panel", "1920x1080@160"), base);
 
-
         java.util.List<String> persistentOverride =
                 java.util.Arrays.asList("--panel", "1920x1080@160");
         String runningOverride = BootStats.resolvePanelSpec(base, persistentOverride);
@@ -190,7 +201,6 @@ public class BootStatsTest {
             throw new AssertionError("not running: open without a restart prompt");
         if (!BootStats.macDesktopRestartNeeded("", base))
             throw new AssertionError("unknown running spec: offer the restart prompt");
-
 
         for (String flag : new String[]{"--keyboard", "--mouse", "--gamepad"}) {
             if (BootStats.optionWidth(flag) != 7) throw new AssertionError("width 7 for " + flag);

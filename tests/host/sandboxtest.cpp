@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
@@ -40,7 +36,6 @@ static std::string to_hex(const uint8_t* p, size_t n) {
 static void test_hmac_rfc4231() {
   uint8_t mac[32];
 
-
   uint8_t key1[20];
   memset(key1, 0x0b, sizeof key1);
   const char* msg1 = "Hi There";
@@ -48,14 +43,12 @@ static void test_hmac_rfc4231() {
   check("RFC 4231 TC1",
         to_hex(mac, 32) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
 
-
   const char* key2 = "Jefe";
   const char* msg2 = "what do ya want for nothing?";
   sb::hmac_sha256(reinterpret_cast<const uint8_t*>(key2), strlen(key2),
                   reinterpret_cast<const uint8_t*>(msg2), strlen(msg2), mac);
   check("RFC 4231 TC2",
         to_hex(mac, 32) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-
 
   uint8_t key6[131];
   memset(key6, 0xaa, sizeof key6);
@@ -92,7 +85,6 @@ static void test_tokens() {
   check("reject generic token under wrong boot key",
         !sb::verify_token(key_b, tok, strlen(tok) + 1, 99, &out));
 
-
   bool any_tamper_accepted = false;
   const size_t tlen = strlen(tok);
   for (size_t i = 0; i < tlen; ++i) {
@@ -106,13 +98,11 @@ static void test_tokens() {
   }
   check("reject single-char tamper at every offset", !any_tamper_accepted);
 
-
   const char* legacy =
       "0000000000000000000000000000000000000000000000000000000000000000;"
       "00;00000000;00000000;00000000;000000000000001a;com.apple.app-sandbox.read-write;01;0;/private/var/Keychains";
   check("reject unsigned legacy zero-MAC token",
         !sb::verify_token(key_a, legacy, strlen(legacy) + 1, 99, &out));
-
 
   sb::TokenFields targeted = f;
   targeted.target_pid = 42;
@@ -124,13 +114,11 @@ static void test_tokens() {
   check("reject PID-targeted token for wrong PID",
         !sb::verify_token(key_a, tok, strlen(tok) + 1, 43, &out));
 
-
   sb::TokenFields neg = f;
   neg.target_pid = -1;
   check("issue -1 untargeted token", sb::issue_token(key_a, neg, tok, sizeof tok));
   check("accept -1 untargeted token for any PID",
         sb::verify_token(key_a, tok, strlen(tok) + 1, 777, &out) && out.target_pid == -1);
-
 
   char nul_tok[sb::kMaxTokenLen];
   memcpy(nul_tok, tok, strlen(tok) + 1);
@@ -138,7 +126,6 @@ static void test_tokens() {
   nul_tok[full_len] = 'x';
   check("reject interior NUL smuggling",
         !sb::verify_token(key_a, nul_tok, full_len + 1, 777, &out));
-
 
   sb::TokenFields bad_cls = f;
   snprintf(bad_cls.ext_class, sizeof bad_cls.ext_class, "com.apple.bad;01;0;/");
@@ -206,13 +193,11 @@ static void test_extension_table_and_policy() {
   ctx.self_container = app_a;
   ctx.extensions = &exts;
 
-
   check("own container read allowed", !sb::should_deny_path(ctx, "/private/var/mobile/Containers/Data/Application/UUID-A/Documents/a", false));
   check("own container via /var allowed", !sb::should_deny_path(ctx, "/var/mobile/Containers/Data/Application/UUID-A/tmp/x", true));
   check("parent Application dir stat allowed", !sb::should_deny_path(ctx, "/private/var/mobile/Containers/Data/Application", false));
   check("AppGroup allowed", !sb::should_deny_path(ctx, "/private/var/mobile/Containers/Shared/AppGroup/GRP/db", true));
   check("System path allowed", !sb::should_deny_path(ctx, "/System/Library/Frameworks/Foundation.framework", false));
-
 
   check("other app container read denied", sb::should_deny_path(ctx, "/private/var/mobile/Containers/Data/Application/UUID-B/Documents/secret", false));
   check("other app container write denied", sb::should_deny_path(ctx, "/private/var/mobile/Containers/Data/Application/UUID-B/Documents/secret", true));
@@ -223,7 +208,6 @@ static void test_extension_table_and_policy() {
   check("Keychains dir denied", sb::should_deny_path(ctx, "/private/var/Keychains/keychain-2.db", false));
   check("Keychains via /var denied", sb::should_deny_path(ctx, "/var/Keychains", false));
   check("keybags denied", sb::should_deny_path(ctx, "/private/var/keybags/systembag.kb", false));
-
 
   sb::PolicyContext root_ctx = ctx;
   root_ctx.euid = 0;
@@ -238,7 +222,6 @@ static void test_extension_table_and_policy() {
   entitled_ctx.bypass_entitlement = true;
   check("bypass-entitled app allowed other container", !sb::should_deny_path(entitled_ctx, app_b, true));
 
-
   int64_t h_ro = exts.add(sb::Access::kReadOnly, "/var/mobile/Containers/Data/Application/UUID-B/Shared");
   check("consume read-only extension", h_ro > 0 && exts.count() == 1);
   check("RO extension allows read inside subtree",
@@ -250,20 +233,16 @@ static void test_extension_table_and_policy() {
   check("RO extension does not leak to rest of UUID-B",
         sb::should_deny_path(ctx, "/private/var/mobile/Containers/Data/Application/UUID-B/Private/key", false));
 
-
   check("release RO extension", exts.release(h_ro) && exts.count() == 0);
   check("double-release returns false", !exts.release(h_ro));
   check("release invalid handle 0 returns false", !exts.release(0));
   check("after release read is denied again",
         sb::should_deny_path(ctx, "/private/var/mobile/Containers/Data/Application/UUID-B/Shared/file.txt", false));
 
-
   int64_t h_rw = exts.add(sb::Access::kReadWrite, app_b);
   check("RW extension allows read", !sb::should_deny_path(ctx, "/private/var/mobile/Containers/Data/Application/UUID-B/a", false));
   check("RW extension allows write", !sb::should_deny_path(ctx, "/private/var/mobile/Containers/Data/Application/UUID-B/a", true));
   check("release RW extension", exts.release(h_rw));
-
-
 
   sb::PolicyContext mac_ctx{};
   mac_ctx.euid = 501;
@@ -279,9 +258,6 @@ static void test_extension_table_and_policy() {
         sb::should_deny_path(mac_ctx, "/Users/mobile/Library/Containers/com.apple.TextEdit2/Data/a", false));
   check("macOS user Library/Keychains allowed",
         !sb::should_deny_path(mac_ctx, "/Users/mobile/Library/Keychains/login.keychain-db", false));
-
-
-
 
   sb::ExtensionTable grants;
   sb::PolicyContext nc_ctx = mac_ctx;
@@ -301,7 +277,6 @@ static void test_extension_table_and_policy() {
         sb::should_deny_path(nc_ctx, "/Users/mobile/Library/Containers/com.apple.weather.widget/Data/Library/a", true));
   check("another process's grants open nothing to an app without them", sb::should_deny_path(mac_ctx, timeline, false));
 
-
   int64_t handles[sb::kMaxExtensions];
   bool all_added = true;
   for (int i = 0; i < sb::kMaxExtensions; ++i) {
@@ -313,7 +288,6 @@ static void test_extension_table_and_policy() {
   check("release frees slot for reuse", exts.release(handles[0]) && exts.add(sb::Access::kNone, nullptr) > 0);
   exts.clear();
   check("clear empties ExtensionTable", exts.count() == 0);
-
   exts.clear();
   check("clear on empty ExtensionTable remains empty", exts.count() == 0);
   int64_t h_one = exts.add(sb::Access::kReadOnly, app_b);
@@ -321,7 +295,6 @@ static void test_extension_table_and_policy() {
   exts.clear();
   check("selective clear revokes active entry",
         exts.count() == 0 && !exts.allows(app_b, false) && !exts.release(h_one));
-
 
   int64_t h_grant = exts.add(sb::Access::kNone, nullptr);
   check("grant rejects invalid handles (0, -1)",
@@ -340,7 +313,6 @@ static void test_extension_table_and_policy() {
         exts.release(h_grant) && !exts.allows(app_b, false) && !exts.allows(app_b, true) &&
             !exts.release(h_grant));
   check("grant rejects released handle", !exts.grant(h_grant, sb::Access::kReadWrite, app_b));
-
 
   std::string long_path = std::string(app_b) + "/";
   long_path.append(600 - long_path.size(), 'x');
@@ -370,8 +342,6 @@ static void test_extension_table_and_policy() {
         !exts.grant(h_over, sb::Access::kReadWrite, too_long.c_str()) &&
             !exts.allows(too_long.substr(0, sb::kMaxPathLen - 1).c_str(), false) &&
             !exts.allows(prefix_511.c_str(), false));
-
-
   (void)exts.grant(h_over, sb::Access::kReadWrite, too_long_var.c_str());
   check("expanding /var path grants no truncated prefix or sibling",
         !exts.allows(prefix_var_511.c_str(), false) &&
@@ -380,8 +350,6 @@ static void test_extension_table_and_policy() {
             !exts.allows(sibling_var.c_str(), false));
   check("release over-limit test handle", exts.release(h_over));
 }
-
-
 
 static void test_profile_vault_xattr() {
   char dir[] = "/data/local/tmp/sandboxtest-vault.XXXXXX";
@@ -434,6 +402,42 @@ static void test_container_manager_auth() {
         !sb::may_manage_containers(501, false, false, app_a, "/usr/libexec/secinitd"));
 }
 
+static void test_macos_sip_protected_paths() {
+  check("XProtect.meta.plist under /Library/Apple is SIP-protected",
+        sb::is_macos_sip_protected_path(
+            "/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/XProtect.meta.plist"));
+  check("/Library/Apple itself is SIP-protected", sb::is_macos_sip_protected_path("/Library/Apple"));
+  check("/System/Volumes/Data/Library/Apple is SIP-protected",
+        sb::is_macos_sip_protected_path("/System/Volumes/Data/Library/Apple/System/Library/CoreServices/XProtect.bundle"));
+  check("/private/var/protected/xprotect is SIP-protected",
+        sb::is_macos_sip_protected_path("/private/var/protected/xprotect/XProtect.bundle"));
+  check("/var/protected/xprotect is SIP-protected",
+        sb::is_macos_sip_protected_path("/var/protected/xprotect/XProtect.bundle"));
+  check("/System/Volumes/Data/private/var/protected/xprotect is SIP-protected",
+        sb::is_macos_sip_protected_path("/System/Volumes/Data/private/var/protected/xprotect"));
+  check("/System/Volumes/Data/var/protected/xprotect is SIP-protected",
+        sb::is_macos_sip_protected_path("/System/Volumes/Data/var/protected/xprotect/XProtect.bundle"));
+  check("/Library/./Apple normalized is SIP-protected",
+        sb::is_macos_sip_protected_path("/Library/./Apple/XProtect.meta.plist"));
+  check("/Library/Preferences/../Apple traversal is SIP-protected",
+        sb::is_macos_sip_protected_path("/Library/Preferences/../Apple/XProtect.meta.plist"));
+  check("/System/Volumes/Data//Library/Apple/ is SIP-protected",
+        sb::is_macos_sip_protected_path("/System/Volumes/Data//Library/Apple/"));
+  check("/private/var/protected/other is not SIP-protected",
+        !sb::is_macos_sip_protected_path("/private/var/protected/other"));
+  check("/Library/ApplePie sibling is not SIP-protected", !sb::is_macos_sip_protected_path("/Library/ApplePie"));
+  check("/Library/Preferences is not SIP-protected", !sb::is_macos_sip_protected_path("/Library/Preferences"));
+  check("/Users/darwin/Downloads is not SIP-protected",
+        !sb::is_macos_sip_protected_path("/Users/darwin/Downloads/zoomusInstallerFull.pkg"));
+  check("/Applications is not SIP-protected", !sb::is_macos_sip_protected_path("/Applications/zoom.us.app"));
+  check("SIP write denied on macOS",
+        sb::should_deny_macos_sip_write(true, "/Library/Apple/System/Library/CoreServices/XProtect.bundle", true));
+  check("SIP read allowed on macOS",
+        !sb::should_deny_macos_sip_write(true, "/Library/Apple/System/Library/CoreServices/XProtect.bundle", false));
+  check("SIP write not denied off macOS",
+        !sb::should_deny_macos_sip_write(false, "/Library/Apple/System/Library/CoreServices/XProtect.bundle", true));
+}
+
 int main() {
   auto cls = [](const char* c) { return sb::sandbox_profile_class(c, strlen(c)); };
   check("Shortcuts profile vault class", cls("shortcuts_sandbox_profile"));
@@ -447,6 +451,7 @@ int main() {
   test_paths_and_containers();
   test_extension_table_and_policy();
   test_container_manager_auth();
+  test_macos_sip_protected_paths();
   printf(failures ? "FAILED\n" : "done\n");
   return failures != 0;
 }

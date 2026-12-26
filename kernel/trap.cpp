@@ -12,6 +12,7 @@
 #include "commpage.h"
 #include "darwin.h"
 #include "gen/trap_names.inc"
+#include "launch_boost.h"
 #include "log.h"
 #include "signals.h"
 #include "proc.h"
@@ -30,7 +31,7 @@ void log_frames(int tid, const ucontext_t* uc) {
   uint64_t fp = uc->uc_mcontext.regs[29];
   for (int i = 0; i < 24 && !(fp & 7) && vm::range_in_guest(fp, 16); ++i) {
     uint64_t f[2];
-    memcpy(f, reinterpret_cast<void*>(fp), 16);
+    if (!copy_in(f, fp, sizeof f)) break;
     if (f[1] == 0) break;
     int wrote = snprintf(buf + n, sizeof buf - n, " %#llx", (unsigned long long)(f[1] & 0xffffffffffull));
     if (wrote < 0) break;
@@ -58,6 +59,7 @@ static void call(ucontext_t* uc) {
   probe_tick();
   Ctx c{uc, current_thread()};
   if (c.th && (c.th->traps++ & 15) == 0) commpage::quiescent_tick();
+  if (__builtin_expect(launch_boost::active(), 0)) launch_boost::tick();
   uint64_t* x = c.x();
   uint64_t num = x[16];
   constexpr int32_t kArmAbsTime = -3, kArmContTime = -4;
@@ -180,6 +182,10 @@ void dispatch(ucontext_t* uc) {
 void guest_crashed(int sig) {
   logf("ikernel: guest process ends on signal %d", sig);
   proc::on_exit(proc::linux_signal_to_darwin(sig));
+  sigset_t unblock;
+  sigemptyset(&unblock);
+  sigaddset(&unblock, sig);
+  sigprocmask(SIG_UNBLOCK, &unblock, nullptr);
   signal(sig, SIG_DFL);
   raise(sig);
   _exit(128 + sig);

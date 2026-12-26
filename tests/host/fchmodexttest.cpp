@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -48,7 +49,6 @@ static void check(bool ok, const char* what) {
     printf("ok %s\n", what);
   }
 }
-
 
 static bool guest_state(int fd, uint32_t* mode, uint32_t* uid, uint32_t* gid) {
   struct stat st;
@@ -105,7 +105,6 @@ int main() {
   check(fchmod_extended(-1, 0xffffffffu, 0xffffffffu, 0644) == EBADF, "a bad descriptor is EBADF");
   check(fchmod_extended(closed, 501, 502, 0644) == EBADF, "a closed descriptor is EBADF");
 
-
   char other[512];
   snprintf(other, sizeof other, "%s/fchmodext-XXXXXX", dir);
   int other_fd = mkstemp(other);
@@ -113,8 +112,6 @@ int main() {
   check(fchmod_extended(other_fd, 4321, 502, -1) == 0, "root hands the second file to uid 4321");
   check(guest_state(other_fd, &mode, &uid, &gid) && uid == 4321 && gid == 502,
         "the guest sees the second file under uid 4321 with gid 502");
-
-
 
   check(proc::assume_identity(4321, 4321) == 0, "the caller assumes an ordinary identity");
   check(fchmod_extended(fd, 0xffffffffu, 0xffffffffu, -1) == 0,
@@ -132,7 +129,6 @@ int main() {
 
   check(proc::assume_identity(proc::kAuthIdNone, proc::kAuthIdNone) == 0, "the caller returns to root");
   check(fchmod_extended(fd, 501, 502, 0600) == 0, "root may move the owner again");
-
 
   check(fchmod_extended(fd, owner_uid, owner_gid, 0600) == 0, "the owner returns to the caller's");
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Notification;
@@ -30,16 +31,6 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-
-
-
-
-
-
-
-
-
-
 
 final class SendToAndroid {
     private static final String TAG = "iDroid";
@@ -76,19 +67,11 @@ final class SendToAndroid {
         return f.length() + " " + f.lastModified();
     }
 
-
     private boolean settled(File f) {
         String now = version(f);
         String before = sizes.put(f.getPath(), now);
         return now.equals(before);
     }
-
-
-
-
-
-
-
 
     private static final long QUIET_MS = 5 * 60_000L;
     private final Set<String> closed = Collections.synchronizedSet(new HashSet<>());
@@ -109,8 +92,6 @@ final class SendToAndroid {
             @Override
             public void onEvent(int event, String name) {
                 if ((event & (FileObserver.DELETE_SELF | FileObserver.MOVE_SELF)) != 0) {
-
-
                     handler.post(() -> unwatch());
                     return;
                 }
@@ -130,11 +111,7 @@ final class SendToAndroid {
     }
 
     private boolean done(File f) {
-
-
         if (IosFiles.writing(f)) return false;
-
-
         if (f.length() == 0 && IosFiles.placeholder(f)) return false;
         if (closed.contains(f.getName())) return true;
         return f.lastModified() < watchedSince && System.currentTimeMillis() - f.lastModified() >= QUIET_MS;
@@ -150,7 +127,6 @@ final class SendToAndroid {
     }
 
     private void lookOnce() {
-
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             Device device = Device.current(context);
             File storage = device.ios() ? IosFiles.localStorage(context, device) : null;
@@ -202,7 +178,6 @@ final class SendToAndroid {
             Uri u = export(f);
             if (u == null) continue;
             if (!v.equals(version(f)) || !done(f)) {
-
                 context.getContentResolver().delete(u, null, null);
                 continue;
             }
@@ -212,15 +187,6 @@ final class SendToAndroid {
             announce(f.getName(), u);
         }
     }
-
-
-
-
-
-
-
-
-
 
     private void copyDownloads(Device d, File dir) {
         if (prefs == null) prefs = context.getSharedPreferences("send-to-android", Context.MODE_PRIVATE);
@@ -268,7 +234,6 @@ final class SendToAndroid {
         }
         long mark = SendToAndroidState.downloadMark(since, newest, waiting);
         Set<String> currentDone = done != null ? done : storedDone;
-
         Set<String> kept = SendToAndroidState.pruneDone(mark, currentDone);
         if (!SendToAndroidState.downloadsChanged(since, mark, storedDone, kept)) return;
         prefs.edit().putLong(sinceKey, mark).putStringSet(doneKey, kept).apply();
@@ -299,13 +264,11 @@ final class SendToAndroid {
             }
             ContentValues done = new ContentValues();
             done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-
             if (cr.update(item, done, null, null) != 1) throw new IOException("download not published");
             Log.i(TAG, "send to Android: " + f.getName());
             return item;
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "send to Android: cannot copy " + f, e);
-
             if (item != null) {
                 try {
                     cr.delete(item, MediaStore.MediaColumns.IS_PENDING + " = 1", null);

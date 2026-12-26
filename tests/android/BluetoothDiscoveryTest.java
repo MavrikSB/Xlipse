@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.util.Arrays;
@@ -86,8 +87,6 @@ public final class BluetoothDiscoveryTest {
         check(!classic.tryStart(30004, () -> { throw new AssertionError("radio started despite limit"); }));
         check(classic.tryStart(30005, () -> true));
 
-
-
         BluetoothDiscovery.BondWindow<String> window = new BluetoothDiscovery.BondWindow<>(45, 0);
         check(!window.matches("computer") && !window.start("computer", false, 41_000));
         check(window.start("computer", true, 42_000));
@@ -103,15 +102,11 @@ public final class BluetoothDiscoveryTest {
         window.waitForGuest(20_000);
         check(window.remaining(49_999) == 1 && window.remaining(50_000) == 0);
 
-
-
         window = new BluetoothDiscovery.BondWindow<>(45, 0);
         check(window.start("headset", true, 0));
         check(window.waitForRoute(40_000) == 52_000);
         check(window.matches("headset") && window.remaining(47_000) == 5_000);
         check(window.remaining(52_000) == 0);
-
-
 
         window = new BluetoothDiscovery.BondWindow<>(45, 0);
         window.observeClassicLink("computer");
@@ -121,7 +116,6 @@ public final class BluetoothDiscoveryTest {
         window.waitForGuest(200);
         window.observeClassicLink("headset");
         check(window.sawClassicLink("computer") && !window.sawClassicLink("headset"));
-
 
         window = new BluetoothDiscovery.BondWindow<>(45, 0);
         window.observeClassicLink("headset");

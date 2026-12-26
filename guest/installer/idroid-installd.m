@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 #include <crt_externs.h>
@@ -51,8 +52,6 @@ extern int proc_listpids(uint32_t type, uint32_t typeinfo, void* buffer, int buf
 @property(readonly) NSURL* url;
 @end
 
-
-
 extern SInt32 displayNotice(CFTimeInterval timeout, CFOptionFlags flags, CFURLRef iconURL,
                             CFURLRef soundURL, CFURLRef localizationURL, CFStringRef alertHeader,
                             CFStringRef alertMessage, CFStringRef defaultButtonTitle)
@@ -63,7 +62,6 @@ static NSString* const kInbox = @"/private/var/mobile/Media/iDroidInbox";
 static NSString* const kJBApps = @"/private/var/jb/Applications";
 static NSString* const kJBRegisteredApps = @"/private/var/idroid/jb-apps.plist";
 static NSString* const kPkgClientBinary = @"/usr/libexec/idroid-pkgclient";
-
 static const char kHomeReady[] = "/private/var/idroid/home-ready";
 static pthread_mutex_t g_install_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -89,14 +87,8 @@ static BOOL gSpringBoardReady = NO;
 static int gLastOrientationLock = -1;
 static BOOL gBootOrientationPending;
 
-
-
-
-
-
 static const char kSelf[] = "/usr/libexec/idroid-installd";
 static const char kOrientationHelper[] = "--orientation-lock";
-
 
 static int orientationLockHelper(const char *what) {
   IDroidAXServer *server = axSpringBoardServer();
@@ -106,13 +98,11 @@ static int orientationLockHelper(const char *what) {
     if (![server respondsToSelector:@selector(setOrientationLocked:)]) return 2;
     if ([server isOrientationLocked] != want) {
       [server setOrientationLocked:want];
-
       for (int i = 0; i < 20 && [server isOrientationLocked] != want; ++i) usleep(50000);
     }
   }
   return [server isOrientationLocked] ? 1 : 0;
 }
-
 
 static int runOrientationHelper(const char *what) {
   char *argv[] = {(char *)kSelf, (char *)kOrientationHelper, (char *)what, NULL};
@@ -176,8 +166,6 @@ static void watchOrientationLock(void) {
   });
 }
 
-
-
 static void watchHome(void) {
   static int token;
   notify_register_dispatch("com.apple.springboard.finishedstartup", &token,
@@ -201,14 +189,11 @@ static void watchHome(void) {
   });
 }
 
-
 static void alert(NSString* title, NSString* message) {
   NSLog(@"%@: %@", title, message);
   displayNotice(0, 0 , NULL, NULL, NULL, (__bridge CFStringRef)title,
                 (__bridge CFStringRef)message, CFSTR("OK"));
 }
-
-
 
 static NSString* executableProblem(NSString* path) {
   NSData* d = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
@@ -248,8 +233,6 @@ static NSURL* container(NSString* cls, NSString* bundleID, NSError** err) {
   return [[NSClassFromString(cls) containerWithIdentifier:bundleID createIfNecessary:YES existed:&existed error:err] url];
 }
 
-
-
 static BOOL registerAppGroup(NSString* ident, uint64_t dataClass, NSString* parentID, NSString* groupID) {
   static uint64_t (*setCS)(const char*, void*, void*);
   static void* (*cfToXpc)(CFTypeRef);
@@ -282,8 +265,6 @@ static BOOL registerAppGroup(NSString* ident, uint64_t dataClass, NSString* pare
   return status == 1;
 }
 
-
-
 static BOOL trackedInstall(NSString* entry) {
   NSString* job = [@"/private/var/idroid/install-jobs" stringByAppendingPathComponent:entry.lastPathComponent];
   return regularMarker(job);
@@ -297,7 +278,6 @@ static BOOL installReceipt(NSString* entry, NSString* stage, NSString* detail) {
   NSString* text = [NSString stringWithFormat:@"%@\n%@", stage, detail ?: @""];
   return [text writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
-
 
 static BOOL completedInstall(NSString* entry) {
   NSString* dir = [kInbox stringByAppendingPathComponent:@".results"];
@@ -313,11 +293,7 @@ static BOOL completedInstall(NSString* entry) {
          !strncmp(buf, "failed\n", 7) || !strncmp(buf, "restored\n", 9);
 }
 
-
-
 static const char kSideloadTeam[] = "IDROIDAPPS";
-
-
 
 static NSDictionary* bundleInfo(NSString* dir, NSMutableDictionary<NSString*, id>* cache) {
   id cached = cache[dir];
@@ -332,11 +308,6 @@ static NSDictionary* bundleInfo(NSString* dir, NSMutableDictionary<NSString*, id
   cache[dir] = ok ? info : NSNull.null;
   return ok ? info : nil;
 }
-
-
-
-
-
 
 static enum AdhocSignResult signBinary(NSString* path, NSMutableDictionary<NSString*, id>* cache,
                                          BOOL allowResign) {
@@ -369,8 +340,6 @@ static RegisterBundle const rebuildRegistration = ^BOOL(NSString* ident, NSStrin
   NSLog(@"%@ LaunchServices rebuilt=%d present=%d in %.1f s", ident, rebuilt, present, -t0.timeIntervalSinceNow);
   return rebuilt && (present ? path && registeredAt(ident, path, info) : !required);
 };
-
-
 
 static NSString *clipboardContainer(LSApplicationWorkspace *ws, NSString *ident) {
   if (![ws applicationIsInstalled:ident]) return nil;
@@ -414,8 +383,6 @@ static void suspendFrontmostApplication(void) {
   if (suspendFront) suspendFront();
 }
 
-
-
 static void openClipboard(LSApplicationWorkspace *ws) {
   if (![ws respondsToSelector:@selector(openApplicationWithBundleID:)]) return;
   NSString *previous = frontmostApplication();
@@ -430,8 +397,6 @@ static void openClipboard(LSApplicationWorkspace *ws) {
   }
 }
 
-
-
 static void restoreClipboard(LSApplicationWorkspace *ws) {
   NSString *current = frontmostApplication();
   char target[sizeof gClipboardRestore.previous];
@@ -445,8 +410,6 @@ static void restoreClipboard(LSApplicationWorkspace *ws) {
     suspendFrontmostApplication();
   }
 }
-
-
 
 static BOOL removeHelper(NSString *ident, NSString *appName) {
   pthread_mutex_lock(&g_install_lock);
@@ -483,8 +446,6 @@ static BOOL canRetireInstall(NSString* entry) {
           regularMarker([entry stringByAppendingPathComponent:@".rolled-back"]));
 }
 
-
-
 static BOOL retireInstall(NSString* entry) {
   if (!canRetireInstall(entry)) return NO;
   NSString* trash = [kTransactions stringByAppendingPathComponent:
@@ -520,7 +481,6 @@ static NSString* recoverInstall(NSString* entry, NSString** name, ReportInstall 
   report(previous ? @"restored" : @"failed", nil);
   return previous ? @"Installation was interrupted. The previous app was restored." : @"Installation was interrupted.";
 }
-
 
 static NSString* installEntry(NSString* entry, NSString** name, NSString** installedID, NSSet* blocked, BOOL* deferred, ReportInstall report) {
   NSFileManager* fm = NSFileManager.defaultManager;
@@ -565,8 +525,6 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   infoCache[app] = info;
   unsigned signedCount = 0;
   NSString* signError = nil;
-
-
   BOOL allowResign = ![bundleID isEqual:@"dev.idroid.install"];
   for (NSString* rel in entries) {
     @autoreleasepool {
@@ -590,7 +548,6 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   NSURL* bundle = container(@"MCMAppContainer", bundleID, &err);
   if (!bundle || !container(@"MCMAppDataContainer", bundleID, &err))
     return [NSString stringWithFormat:@"No container for it: %@", err.localizedDescription];
-
   if ([bundleID isEqual:@"dev.idroid.install"]) {
     NSString* groupID = @"group.dev.idroid.install.folder";
     NSString* extID = @"dev.idroid.install.folder";
@@ -656,7 +613,6 @@ static void ensureManagedHelpers(void) {
   }
 }
 
-
 static BOOL packagesEnabled;
 
 static void registerJBApps(void) {
@@ -679,7 +635,6 @@ static void registerJBApps(void) {
       });
   pthread_mutex_unlock(&g_install_lock);
 }
-
 
 static NSString* installAndReport(NSString* entry, NSString** name, NSSet* blocked, BOOL* deferred) {
   BOOL tracked = trackedInstall(entry);
@@ -754,9 +709,6 @@ static void scan(void) {
   registerJBApps();
 }
 
-
-
-
 @interface IDroidBluetoothManager : NSObject
 + (instancetype)sharedInstance;
 + (void)setSharedInstanceQueue:(dispatch_queue_t)queue;
@@ -798,7 +750,6 @@ static void turnOffGuestBluetooth(void) {
   });
 }
 
-
 static void runAction(char command) {
   if (command == 'B') { turnOffGuestBluetooth(); return; }
   if (command == 'D') { checkNetwork(); return; }
@@ -807,19 +758,13 @@ static void runAction(char command) {
     dispatch_async(orientationLockQueue(), ^{
       BOOL boot = gBootOrientationPending;
       gBootOrientationPending = NO;
-
       int locked = runOrientationHelper(what);
-
-
-
-
       if (boot && command == 'R' && locked == 0) locked = runOrientationHelper(what);
       if (locked >= 0) reportOrientationLock(locked == 1);
     });
     return;
   }
   if (command == 'C' || command == 'N') {
-
     IDroidAXServer *server = axSpringBoardServer();
     BOOL ok = command == 'C'
         ? ([server respondsToSelector:@selector(showControlCenter:)] && [server showControlCenter:YES])
@@ -887,8 +832,6 @@ static void watchControls(void) {
   });
 }
 
-
-
 static void repairDpkgStatusVirtualPackages(void) {
   NSString* statusPath = @"/private/var/jb/Library/dpkg/status";
   NSString* status = [NSString stringWithContentsOfFile:statusPath encoding:NSUTF8StringEncoding error:nil];
@@ -933,8 +876,6 @@ static void prepBootstrapOnce(void) {
     @autoreleasepool {
       if (!realDirectory(@"/private/var/jb")) return;
 
-
-
       const char* prepScript = "/var/jb/prep_bootstrap.sh";
       struct stat st;
       if (stat(prepScript, &st) == 0) {
@@ -960,8 +901,6 @@ static void prepBootstrapOnce(void) {
     }
   });
 }
-
-
 
 static const char kPkgSock[] = "/private/var/idroid/pkgd.sock";
 static const uint32_t kPkgMagic = 0x4944504Bu;
@@ -1223,8 +1162,6 @@ static void pkgRestartSpringBoard(void) {
   pkgKillByExactPath(kTargets, 3);
 }
 
-
-
 static BOOL pkgRestartUserspace(void) {
   const char* tmp = "/private/var/idroid/reboot-request.tmp";
   const char* marker = "/private/var/idroid/reboot-request";
@@ -1262,8 +1199,6 @@ static int pkgRunAllowedBinary(int cfd, const char* binPath, uint32_t argc, char
   int errPipe[2] = {-1, -1};
   int st5Pipe[2] = {-1, -1};
   int fin6Pipe[2] = {-1, -1};
-
-
   if (pipe(outPipe) != 0 || pkgRelocatePipeAbove(outPipe, 6) != 0 ||
       pipe(errPipe) != 0 || pkgRelocatePipeAbove(errPipe, 6) != 0 ||
       (wantStatusFd5 && (pipe(st5Pipe) != 0 || pkgRelocatePipeAbove(st5Pipe, 6) != 0)) ||
@@ -1678,7 +1613,6 @@ int main(int argc, char **argv) {
     size_t size = sizeof enabled;
     packagesEnabled = sysctlbyname("kern.idroid.packages", &enabled, &size, NULL, 0) == 0 &&
                       size == sizeof enabled && enabled == 1;
-
     gBootOrientationPending = access(kHomeReady, F_OK) != 0 && errno == ENOENT;
     watchControls();
     watchOrientationLock();

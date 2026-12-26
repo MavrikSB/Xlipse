@@ -18,7 +18,6 @@ namespace idroid {
 namespace identity { bool mac() { return false; } }
 void logf(const char*, ...) {}
 
-
 pthread_t link_thread;
 int create_host_thread(pthread_t* t, const pthread_attr_t*, void* (*fn)(void*), void* arg) {
   int err = pthread_create(t, nullptr, fn, arg);
@@ -39,7 +38,6 @@ static constexpr uint32_t format[] = {0x55414449, 48000, 2, 16};
 static int open_speaker() {
   int speaker = idroid::hostlink::audio_open(true);
   check(speaker >= 0 && write(speaker, format, sizeof format) == sizeof format, "speaker format");
-
   int queued;
   do {
     check(ioctl(speaker, TIOCOUTQ, &queued) == 0, "speaker queue");
@@ -66,7 +64,6 @@ static void check_record(int speaker, int client, uint32_t tag) {
             !memcmp(received, samples, sizeof samples), "PCM");
 }
 
-
 static void check_private_connection() {
   using namespace idroid::hostlink;
   const char* tmp = getenv("TMPDIR");
@@ -79,8 +76,6 @@ static void check_private_connection() {
   un.sun_family = AF_UNIX;
   check(path.size() < sizeof un.sun_path, "private socket path");
   strcpy(un.sun_path, path.c_str());
-
-
   int probe = socket(AF_UNIX, SOCK_STREAM, 0);
   check(probe >= 0, "private probe socket");
   if (bind(probe, reinterpret_cast<sockaddr*>(&un), sizeof un) != 0) {

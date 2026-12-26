@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-
 
 final class PanelOutput {
     private static final int TIME = 0x4D544449;
@@ -23,7 +23,6 @@ final class PanelOutput {
     }
 
     private Batch first, last;
-
     private final Batch[] free = new Batch[2];
     private int available;
     private int records;
@@ -32,8 +31,6 @@ final class PanelOutput {
     private int motion = -1;
 
     void mouse(long nanos, int magic, int slot, int buttons, float dx, float dy, float sx, float sy) {
-
-
         boolean travel = sx == 0 && sy == 0 && (dx != 0 || dy != 0);
         if (travel && records >= 64 && motion >= 0 && last != null) {
             ByteBuffer b = last.data;
@@ -51,19 +48,13 @@ final class PanelOutput {
         b.putInt(slot).putInt(buttons).putFloat(dx).putFloat(dy).putFloat(sx).putFloat(sy).putInt(0);
     }
 
-
     int size() { return records; }
-
 
     void requireTime() { sampleTime = Long.MIN_VALUE; }
 
     void add(byte[] packet) {
         reserve(packet.length).put(packet);
     }
-
-
-
-
 
     void text(byte[] payload, boolean chord) {
         Batch batch = append();
@@ -78,7 +69,6 @@ final class PanelOutput {
     int textPending() { return textPending; }
 
     PanelOutbox.Text nextText() { return first == null ? PanelOutbox.Text.NONE : first.text; }
-
 
     void cancelText() {
         if (textPending == 0) return;
@@ -100,7 +90,6 @@ final class PanelOutput {
         textPending = 0;
     }
 
-
     ByteBuffer sample(long nanos, int magic) {
         if (nanos != sampleTime) time(nanos);
         return packet(magic);
@@ -111,7 +100,6 @@ final class PanelOutput {
     }
 
     private void time(long nanos) {
-
         reserve(20 + MAX_SAMPLE).putInt(TIME).putLong(nanos).putLong(0);
         sampleTime = nanos;
     }

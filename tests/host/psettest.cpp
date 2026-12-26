@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/uio.h>
@@ -234,8 +235,6 @@ static void test_fifo_fairness() {
     m[i] = ipc::port_allocate(1);
     ipc::port_insert_member(m[i], pset);
   }
-
-
   for (int i = 0; i < 4; ++i)
     for (int k = 0; k < 2; ++k)
       send_msg(m[i], 20, static_cast<uint32_t>(i * 10 + k));
@@ -252,8 +251,6 @@ static void test_fifo_fairness() {
     }
   }
   check(burst_ok, "fifo fairness: ready members drain in arrival order with exact out_more");
-
-
 
   send_msg(m[0], 20, 100);
   send_msg(m[3], 20, 200);
@@ -286,12 +283,10 @@ static void test_peek_and_too_large() {
   check(ipc::peek(pset, nullptr, &pm1) && ipc::peek(pset, nullptr, &pm2) && pm1 == m0 && pm2 == m0,
         "peek: repeated peeks keep head member without rotating");
 
-
   uint64_t r = recv_one(pset, nullptr, &rm, &more, 2 | 0x4 | 0x8, 24);
   check(r == ipc::MACH_RCV_TOO_LARGE && rm == m0 && more &&
             ipc::peek(pset, nullptr, &pm1) && pm1 == m0,
         "MACH_RCV_LARGE: keeps message queued at head with out_more == true");
-
 
   r = recv_one(pset, nullptr, &rm, &more, 2, 24);
   check(r == ipc::MACH_RCV_TOO_LARGE && rm == m0 && more,
@@ -302,7 +297,6 @@ static void test_peek_and_too_large() {
   check(recv_one(pset, &id, &rm, &more) == 0 && rm == m1 && id == 0x203 && !more &&
             !ipc::peek(pset, nullptr),
         "TOO_LARGE discard: next receive serves m1 and clears readiness");
-
 
   uint32_t prev = 0;
   check(ipc::port_insert_right(m0, m0, 20) == 0 &&
@@ -329,7 +323,6 @@ static void test_multiset_and_membership_mutations() {
             ipc::port_insert_member(only1, s1) == 0,
         "multiset: insert port into three sets and reject duplicate");
 
-
   send_msg(shared, 20, 0x301);
   send_msg(shared, 20, 0x302);
   uint32_t pm = 0, id = 0, rm = 0;
@@ -344,12 +337,10 @@ static void test_multiset_and_membership_mutations() {
             !ipc::peek(s1, nullptr) && !ipc::peek(s2, nullptr) && !ipc::peek(s3, nullptr),
         "multiset: direct receive emptying port clears all three sets");
 
-
   send_msg(shared, 20, 0x303);
   check(recv_one(s2, &id, &rm, &more) == 0 && rm == shared && id == 0x303 && !more &&
             !ipc::peek(s1, nullptr) && !ipc::peek(s2, nullptr) && !ipc::peek(s3, nullptr),
         "multiset: receiving through s2 clears readiness in s1 and s3");
-
 
   send_msg(shared, 20, 0x304);
   send_msg(only1, 20, 0x305);
@@ -369,11 +360,9 @@ static void test_multiset_and_membership_mutations() {
   check(ipc::port_extract_member(shared, s3) == 0 && !port_in_any_set(shared),
         "multiset: extracting from last set clears mps_pset");
 
-
   send_msg(solo, 20, 0x310);
   check(ipc::port_insert_member(solo, s1) == 0 && ipc::peek(s1, nullptr, &pm) && pm == solo,
         "membership: inserting already-queued port marks set ready immediately");
-
 
   uint32_t s4 = ipc::port_allocate(3);
   check(ipc::port_insert_member(solo, s3) == 0 && ipc::peek(s3, nullptr, &pm) && pm == solo,
@@ -399,7 +388,6 @@ static void test_destruction_notifications_and_io_callbacks() {
   const int me = ipc::current_task();
   uint32_t pset = ipc::port_allocate(3);
 
-
   uint32_t p1 = ipc::port_allocate(1), p2 = ipc::port_allocate(1);
   ipc::port_insert_member(p1, pset);
   ipc::port_insert_member(p2, pset);
@@ -413,7 +401,6 @@ static void test_destruction_notifications_and_io_callbacks() {
         "destroy queued: peer remains ready and out_more drops to false");
   ipc::port_destroy(me, p2);
 
-
   uint32_t victim = ipc::port_allocate(1), reply = ipc::port_allocate(1);
   ipc::port_insert_member(victim, pset);
   ipc::port_insert_member(reply, pset);
@@ -423,7 +410,6 @@ static void test_destruction_notifications_and_io_callbacks() {
   check(recv_one(pset, &id, &rm, &more) == 0 && rm == reply && id == 71  && !more,
         "destroy send-once: set delivers MACH_NOTIFY_SEND_ONCE on reply port cleanly");
   ipc::port_destroy(me, reply);
-
 
   uint32_t rescued_src = ipc::port_allocate(1), notify_rx = ipc::port_allocate(1);
   uint32_t prev = 0;
@@ -446,7 +432,6 @@ static void test_destruction_notifications_and_io_callbacks() {
   ipc::port_destroy(me, rescued);
   ipc::port_destroy(me, notify_rx);
 
-
   uint32_t self_ns = ipc::port_allocate(1);
   ipc::port_insert_member(self_ns, pset);
   check(ipc::port_insert_right(self_ns, self_ns, 20) == 0 &&
@@ -458,7 +443,6 @@ static void test_destruction_notifications_and_io_callbacks() {
   check(recv_one(pset, &id, &rm, &more) == 0 && rm == self_ns && id == 70 && !more,
         "self NO_SENDERS in set: second receive drains NO_SENDERS and clears set");
   ipc::port_destroy(me, self_ns);
-
 
   uint32_t wake = ipc::port_allocate(1), reg_reply = ipc::port_allocate(1);
   ipc::port_insert_member(wake, pset);
@@ -487,7 +471,6 @@ static void test_destruction_notifications_and_io_callbacks() {
   ipc::port_destroy(me, wake);
   ipc::port_destroy(me, reg_reply);
 
-
   const int32_t cpid = 701;
   int child = ipc::task_create_for_spawn(cpid, me);
   check(child >= 0, "cross-task extract: create child task");
@@ -510,7 +493,6 @@ static void test_destruction_notifications_and_io_callbacks() {
     check(recv_one(out, &id, nullptr, &more) == 0 && id == 0x407 && !more,
           "cross-task extract: broker receives the queued message");
     ipc::port_destroy(me, out);
-
     ipc::become_task(child);
     uint32_t extra = ipc::port_allocate(1);
     ipc::port_insert_member(extra, cset);
@@ -534,7 +516,6 @@ static void test_hooks_and_blocked_waiters() {
   uint32_t m1 = ipc::port_allocate(1), m2 = ipc::port_allocate(1);
   ipc::port_insert_member(m1, pset);
 
-
   g_hook_hits.store(0, std::memory_order_release);
   ipc::set_ready_batch_hook(nullptr);
   ipc::set_ready_hook(pset, test_hook_cb, 0x55aaULL);
@@ -550,7 +531,6 @@ static void test_hooks_and_blocked_waiters() {
   ipc::clear_ready_hook(pset, 0x55aaULL);
   uint32_t id = 0;
   recv_one(pset, &id);
-
 
   struct Waiter {
     uint32_t pset;
@@ -602,8 +582,6 @@ static void test_randomized_oracle() {
   std::deque<uint32_t> port_msgs[kPorts];
 
   for (int s = 0; s < kSets; ++s) sets[s] = ipc::port_allocate(3);
-
-
   auto oracle_port = [] {
     uint32_t p = ipc::port_allocate(1);
     const int32_t qlimit = 1024;
@@ -637,13 +615,11 @@ static void test_randomized_oracle() {
   for (int step = 0; step < 3000 && oracle_ok; ++step) {
     uint32_t op = next_u32() % 100;
     if (op < 25) {
-
       int p = static_cast<int>(next_u32() % kPorts);
       uint32_t mid = next_id++;
       if (send_msg(ports[p], 20, mid) != 0) oracle_ok = false;
       port_msgs[p].push_back(mid);
     } else if (op < 45) {
-
       int s = static_cast<int>(next_u32() % kSets);
       bool expect_ready = set_has_any_ready(s);
       uint32_t id = 0, mem = 0;
@@ -662,7 +638,6 @@ static void test_randomized_oracle() {
         }
       }
     } else if (op < 55) {
-
       int p = static_cast<int>(next_u32() % kPorts);
       bool expect_ready = !port_msgs[p].empty();
       uint32_t id = 0;
@@ -679,7 +654,6 @@ static void test_randomized_oracle() {
         }
       }
     } else if (op < 70) {
-
       int p = static_cast<int>(next_u32() % kPorts);
       int s = static_cast<int>(next_u32() % kSets);
       bool already = port_sets[p].count(s) != 0;
@@ -690,7 +664,6 @@ static void test_randomized_oracle() {
         set_members[s].insert(p);
       }
     } else if (op < 80) {
-
       int p = static_cast<int>(next_u32() % kPorts);
       int s = static_cast<int>(next_u32() % kSets);
       bool present = port_sets[p].count(s) != 0;
@@ -701,7 +674,6 @@ static void test_randomized_oracle() {
         set_members[s].erase(p);
       }
     } else if (op < 90) {
-
       int p = static_cast<int>(next_u32() % kPorts);
       int dst = static_cast<int>(next_u32() % (kSets + 1));
       if (dst == kSets) {
@@ -718,7 +690,6 @@ static void test_randomized_oracle() {
         set_members[dst].insert(p);
       }
     } else if (op < 96) {
-
       int p = static_cast<int>(next_u32() % kPorts);
       if (ipc::port_destroy(me, ports[p]) != 0) oracle_ok = false;
       for (int s : port_sets[p]) set_members[s].erase(p);
@@ -727,7 +698,6 @@ static void test_randomized_oracle() {
       ports[p] = oracle_port();
       if (!ports[p]) oracle_ok = false;
     } else {
-
       int s = static_cast<int>(next_u32() % kSets);
       if (ipc::port_destroy(me, sets[s]) != 0) oracle_ok = false;
       for (int p : set_members[s]) port_sets[p].erase(s);
@@ -735,7 +705,6 @@ static void test_randomized_oracle() {
       sets[s] = ipc::port_allocate(3);
       if (!sets[s]) oracle_ok = false;
     }
-
 
     for (int s = 0; s < kSets && oracle_ok; ++s) {
       uint32_t pm = 0;

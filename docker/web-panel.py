@@ -127,14 +127,14 @@ img.addEventListener('pointermove', (e) => {
   const [x, y] = coords(e);
   post('/api/touch', {phase: 1, x, y});
 });
-function endPointer(e) {
+function endPointer(e, phase) {
   if (!down) return;
   down = false;
   const [x, y] = coords(e);
-  post('/api/touch', {phase: 2, x, y});
+  post('/api/touch', {phase, x, y});
 }
-img.addEventListener('pointerup', endPointer);
-img.addEventListener('pointercancel', endPointer);
+img.addEventListener('pointerup', (e) => endPointer(e, 2));
+img.addEventListener('pointercancel', (e) => endPointer(e, 3));
 
 function sendKey(name) { post('/api/key', {name}); }
 function homeSwipe() { post('/api/swipe', {x0: 0.5, y0: 0.995, x1: 0.5, y1: 0.4, duration: 0.25}); }
@@ -144,7 +144,7 @@ async function pollStatus() {
   try {
     const r = await fetch('/api/status');
     const s = await r.json();
-    if (s.frames > 0) {
+    if (s.connected && s.frames > 0) {
       statusEl.style.display = 'none';
       metaEl.textContent = `Connected | ${s.width}x${s.height} | frame #${s.frames} | panel ${s.power ? 'on' : 'off'}`;
     } else {
@@ -154,7 +154,12 @@ async function pollStatus() {
         : 'Booting iOS... waiting for backboardd panel link (port 27042)';
       metaEl.textContent = s.connected ? 'Waiting for first frame...' : 'Waiting for backboardd...';
     }
-  } catch (e) {}
+  } catch (e) {
+    // The stream does not start again by itself: a page opened anew has one.
+    statusEl.style.display = 'flex';
+    statusEl.textContent = 'The viewer does not answer. Reload this page once it runs again.';
+    metaEl.textContent = 'Not connected';
+  }
   setTimeout(pollStatus, 1000);
 }
 pollStatus();
@@ -296,11 +301,10 @@ class ContentTooLarge(ValueError):
 
 
 class InvalidControl(ValueError):
-    """A control request whose body names something the panel cannot use."""
+    pass
 
 
 def control_number(data: dict, key: str, default, low: float, high: float):
-    """The number `key` of a control body, or InvalidControl saying what is wrong with it."""
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise InvalidControl(f"{key} is not a number")
@@ -310,7 +314,6 @@ def control_number(data: dict, key: str, default, low: float, high: float):
 
 
 def parse_content_length(value: str | None) -> int:
-    """Length of a JSON control request; reject missing, invalid, negative or huge values."""
     if value is None:
         raise InvalidContentLength("missing Content-Length")
     value = value.strip()

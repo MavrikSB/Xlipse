@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cerrno>
 #include <cstddef>
@@ -54,9 +55,6 @@ inline uint64_t parse_hex_u64(const char*& p, const char* e) {
   return v;
 }
 
-
-
-
 inline bool parse_maps_span(const char* p, const char* e, uint64_t min_hi, uint64_t* lo_out,
                             uint64_t* hi_out, int* prot_out, bool* shared_out, uint64_t* off_out,
                             const char** path_begin_out, const char** path_end_out) {
@@ -78,7 +76,6 @@ inline bool parse_maps_span(const char* p, const char* e, uint64_t min_hi, uint6
   s = p;
   uint64_t off = parse_hex_u64(p, e);
   if (p == s) return false;
-
   for (int skip = 0; skip < 2; ++skip) {
     while (p < e && *p == ' ') ++p;
     if (p >= e) break;
@@ -95,8 +92,6 @@ inline bool parse_maps_span(const char* p, const char* e, uint64_t min_hi, uint6
   return true;
 }
 
-
-
 inline bool parse_maps_line(const char* line, uint64_t* lo_out, uint64_t* hi_out, int* prot_out,
                             bool* shared_out, uint64_t* off_out, const char** path_out) {
   const char* pe = nullptr;
@@ -109,8 +104,6 @@ inline std::atomic<bool>& procmap_query_enabled() {
   return enabled;
 }
 
-
-
 struct MapsScratch {
   char chunk[32 << 10];
   char line_buf[4160];
@@ -121,11 +114,6 @@ inline MapsScratch& maps_scratch() {
   static thread_local MapsScratch s;
   return s;
 }
-
-
-
-
-
 
 template <typename Visit, typename IoctlFn>
 bool try_procmap_query_with(int fd, uint64_t addr, Visit&& visit, uint64_t extra_flags,
@@ -187,8 +175,6 @@ bool try_procmap_query(int fd, uint64_t addr, Visit&& visit, uint64_t extra_flag
       fd, addr, visit, extra_flags, need_name, resume_at,
       [](int f, struct procmap_query* q) { return ioctl(f, PROCMAP_QUERY, q); });
 }
-
-
 
 template <typename Visit>
 void scan_maps_text(int fd, uint64_t min_hi, Visit&& visit, bool need_name = true) {
@@ -258,9 +244,6 @@ void scan_maps_text(int fd, uint64_t min_hi, Visit&& visit, bool need_name = tru
   if (!done && carried) handle_span(line_buf, line_buf + carried);
 }
 
-
-
-
 template <typename Visit>
 void scan_maps_fd(int fd, uint64_t min_hi, Visit&& visit, uint64_t extra_flags = 0,
                   bool need_name = true) {
@@ -273,10 +256,8 @@ class MapsReader {
  public:
   MapsReader(uint64_t at, uint64_t guest_lo, uint64_t guest_hi) : at_(at), glo_(guest_lo), ghi_(guest_hi) {}
 
-
   bool take(const char* text, size_t n) {
     const char* end = text + n;
-
     if (kept_) {
       const char* nl = static_cast<const char*>(memchr(text, '\n', n));
       const size_t more = nl ? static_cast<size_t>(nl - text) : n;
@@ -298,8 +279,6 @@ class MapsReader {
     }
     return false;
   }
-
-
 
   template <typename Fn>
   bool take_all(const char* text, size_t n, Fn&& fn) {
@@ -352,7 +331,6 @@ class MapsReader {
     const uint64_t a = hex(p, e);
     return p < e && *p == '-' && a >= ghi_;
   }
-
   bool line(const char* p, const char* e) {
     const uint64_t a = hex(p, e);
     if (p == e || *p++ != '-') return false;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <errno.h>
@@ -37,8 +38,6 @@ extern kern_return_t mach_vm_map(vm_map_t, mach_vm_address_t*, mach_vm_size_t, m
                                  vm_prot_t, vm_prot_t, vm_inherit_t);
 extern kern_return_t mach_vm_region_recurse(vm_map_t, mach_vm_address_t*, mach_vm_size_t*, natural_t*,
                                             vm_region_recurse_info_t, mach_msg_type_number_t*);
-
-
 
 extern int scratch_memalign(void**, size_t, size_t, uintptr_t);
 asm(".text\n"
@@ -93,7 +92,6 @@ int main(int argc, char** argv) {
   }
   int bad = 0;
   {
-
     mach_port_t host = mach_host_self();
     natural_t cpus = 0;
     processor_info_array_t info = NULL;
@@ -107,7 +105,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
   {
-
     mach_port_t host = mach_host_self();
     processor_set_name_array_t sets = NULL;
     mach_msg_type_number_t nsets = 0;
@@ -139,8 +136,6 @@ int main(int argc, char** argv) {
     scnt = 12;
     ok &= mach_vm_region_recurse(mach_task_self(), &addr, &sz, &depth, (vm_region_recurse_info_t)sub, &scnt) == KERN_SUCCESS &&
           sz > 0 && scnt == 12;
-
-
 
     uint8_t* guard = mmap(NULL, 98304, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (guard != MAP_FAILED) {
@@ -205,7 +200,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
   {
     pthread_t th[4];
     int fails[4] = {};
@@ -215,7 +209,6 @@ int main(int argc, char** argv) {
     printf("proc_pidpathinfo: %s\n", ok ? "ok" : "FAIL");
     bad += !ok;
   }
-
 
   {
     char tmpl[] = "/tmp/idroid_bootfixes_XXXXXX";
@@ -252,7 +245,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
   {
     struct {
       mach_voucher_attr_recipe_data_t r;
@@ -273,7 +265,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
   {
     int sp = setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE);
     int gp = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS);
@@ -284,7 +275,6 @@ int main(int argc, char** argv) {
     printf("iopolicy: proc=%d thr=%d proc2=%d -> %s\n", gp, gt, gp2, ok ? "ok" : "FAIL");
     bad += !ok;
   }
-
 
   {
     struct rlimit rl = {512, 512}, got = {};
@@ -302,7 +292,6 @@ int main(int argc, char** argv) {
     if (pfd[1] >= 0) close(pfd[1]);
     bad += !ok;
   }
-
 
   {
     for (int i = 0; i < 16; ++i) {
@@ -322,7 +311,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
   {
     mach_port_t p = MACH_PORT_NULL;
     kern_return_t kr1 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p);
@@ -334,7 +322,6 @@ int main(int argc, char** argv) {
     if (p != MACH_PORT_NULL) mach_port_destruct(mach_task_self(), p, 0, want);
     bad += !ok;
   }
-
 
   {
     io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
@@ -351,7 +338,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
   {
     char tmpl[] = "/tmp/idroid_fsync_XXXXXX";
     int fd = mkstemp(tmpl);
@@ -365,7 +351,6 @@ int main(int argc, char** argv) {
     if (fd >= 0) { close(fd); unlink(tmpl); }
     bad += !ok;
   }
-
 
   {
     const char* p = "/System/Library/CoreServices/SystemVersion.plist";
@@ -387,7 +372,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
   {
     extern char** environ;
     char* argv[] = {"/usr/local/bin/hello", NULL};
@@ -405,11 +389,8 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
-
   {
     int ok = 1;
-
     mach_port_t pset = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &pset) != KERN_SUCCESS) ok = 0;
     for (int i = 0; i < 200 && ok; ++i) {
@@ -424,7 +405,6 @@ int main(int argc, char** argv) {
         ok = 0;
     }
     if (pset != MACH_PORT_NULL) mach_port_mod_refs(mach_task_self(), pset, MACH_PORT_RIGHT_PORT_SET, -1);
-
 
     if (ok) {
       mach_port_t q = MACH_PORT_NULL;
@@ -471,12 +451,10 @@ int main(int argc, char** argv) {
       mach_port_destruct(mach_task_self(), q, -1, 0);
     }
 
-
     if (ok) {
       mach_port_t target = MACH_PORT_NULL;
       mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &target);
       mach_port_insert_right(mach_task_self(), target, target, MACH_MSG_TYPE_MAKE_SEND);
-
       mach_port_t old_boot = MACH_PORT_NULL;
       task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &old_boot);
       task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, target);
@@ -517,14 +495,12 @@ int main(int argc, char** argv) {
         if (waitpid(kids[i], &st, 0) == kids[i] && WIFEXITED(st) && WEXITSTATUS(st) == 0) ++got_dn;
       }
       if (armed != kKids || got_dn != kKids) ok = 0;
-
       {
         mach_port_t pa = MACH_PORT_NULL, pb = MACH_PORT_NULL, carrier = MACH_PORT_NULL;
         if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &pa) != KERN_SUCCESS ||
             mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &carrier) != KERN_SUCCESS) {
           ok = 0;
         } else {
-
           mach_msg_header_t sm = {
             .msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE),
             .msgh_size = sizeof(mach_msg_header_t),
@@ -538,7 +514,6 @@ int main(int argc, char** argv) {
             ok = 0;
           } else {
             mach_port_t so_name = rm.h.msgh_remote_port;
-
             mach_port_destruct(mach_task_self(), pa, 0, 0);
             if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &pb) != KERN_SUCCESS) {
               ok = 0;
@@ -560,8 +535,6 @@ int main(int argc, char** argv) {
     }
     bad += !ok;
   }
-
-
 
   {
     io_service_t pm = IORegistryEntryFromPath(kIOMainPortDefault, "IOPower:/IOPowerConnection/IOPMrootDomain");
@@ -594,7 +567,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
   {
     void* p = NULL;
     int r = scratch_memalign(&p, 16, 32, 0x494);
@@ -624,7 +596,6 @@ int main(int argc, char** argv) {
     pid_t raw_pid = (pid_t)r0;
     pid_t lib_pid = getpid();
 
-
     double v0 = 3.141592653589793, v8 = -2.718281828459045;
     errno = 0;
     int bad_fd = open("/nonexistent_fast_svc_probe_path", O_RDONLY);
@@ -640,10 +611,6 @@ int main(int argc, char** argv) {
            (unsigned long long)tp, (int)raw_pid, (int)lib_pid, bad_err, ok ? "ok" : "FAIL");
     bad += !ok;
   }
-
-
-
-
 
   {
     const mach_vm_size_t kSz = 256 * 1024;
@@ -674,7 +641,6 @@ int main(int argc, char** argv) {
                              VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_COPY) != KERN_SUCCESS)) {
         ok = 0;
       }
-
       if (ok) {
         uint8_t* ps = (uint8_t*)src;
         uint8_t* p1 = (uint8_t*)v1;
@@ -683,9 +649,7 @@ int main(int argc, char** argv) {
         ps[0] = 0xBB;
         ps[200000] = 0xBB;
         p1[0] = 0xCC;
-
         if (p2[0] != 0xAA || p2[200000] != 0xAA || ps[0] != 0xBB || p1[0] != 0xCC) ok = 0;
-
         if (mach_vm_copy(mach_task_self(), src, kSz, dst3) != KERN_SUCCESS ||
             mach_make_memory_entry_64(mach_task_self(), &sz3, dst3, kVmCopyRW, &e3, MACH_PORT_NULL) != KERN_SUCCESS ||
             mach_vm_map(mach_task_self(), &v3, kSz, 0, VM_FLAGS_ANYWHERE, e3, 0, FALSE,
@@ -695,7 +659,6 @@ int main(int argc, char** argv) {
           uint8_t* p3 = (uint8_t*)v3;
           if (p3[0] != 0xBB || p3[200000] != 0xBB || p3[1] != 0xAA) ok = 0;
         }
-
         int pfd[2] = {-1, -1};
         if (ok && mach_vm_copy(mach_task_self(), src, kSz, dst4) == KERN_SUCCESS && pipe(pfd) == 0) {
           (void)write(pfd[1], "HELLO_COW", 9);
@@ -708,7 +671,6 @@ int main(int argc, char** argv) {
         }
       }
     }
-
     if (ok && mach_vm_allocate(mach_task_self(), &sh_src, 64 * 1024, VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
       memset((void*)sh_src, 0x11, 64 * 1024);
       memory_object_size_t sh_sz = 64 * 1024;
@@ -742,8 +704,6 @@ int main(int argc, char** argv) {
     printf("memobj-cow (copy+iso+read+share): %s\n", ok ? "ok" : "FAIL");
     bad += !ok;
   }
-
-
 
   {
     int ok = 1;
@@ -795,8 +755,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
-
   {
     int ok = 1;
     task_basic_info_data_t tb = {};
@@ -843,8 +801,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
-
   {
     task_vm_info_data_t tvm = {};
     mach_msg_type_number_t cnt = TASK_VM_INFO_COUNT;
@@ -857,8 +813,6 @@ int main(int argc, char** argv) {
            avail >> 20, (unsigned long long)(rem >> 20), ok ? "ok" : "FAIL");
     bad += !ok;
   }
-
-
 
   {
     int ok = 1;
@@ -907,7 +861,6 @@ int main(int argc, char** argv) {
     bad += !ok;
   }
 
-
   {
     int writable = 1, enabled = -1;
     size_t size = sizeof enabled;
@@ -917,8 +870,6 @@ int main(int argc, char** argv) {
     printf("package services disabled: %s\n", ok ? "ok" : "FAIL");
     bad += !ok;
   }
-
-
 
   {
     int ok = 1;
@@ -1011,8 +962,6 @@ int main(int argc, char** argv) {
     printf("local-peerpid+csops+jb-chown+mode: %s\n", ok ? "ok" : "FAIL");
     bad += !ok;
   }
-
-
 
   {
     const size_t total = 0x8e000;

@@ -1,4 +1,3 @@
-
 <resources>
     <string name="gpu_required">iOS memerlukan GPU yang dapat merender grafisnya, sedangkan GPU perangkat ini tidak dapat melakukannya. Yang sudah terinstal tidak dihapus.</string>
     <string name="gpu_unsupported">GPU tidak dapat merender grafis untuk iOS: perangkat ini tidak didukung.</string>

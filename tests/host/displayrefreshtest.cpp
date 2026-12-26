@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -41,10 +42,8 @@ void test_refresh_rate_conversion() {
 void test_refresh_rate_selection() {
   const float nan = std::numeric_limits<float>::quiet_NaN();
 
-
   check(display_choose_refresh_hz(120.0f, 60.0f, 0.0f, 0, 0) == 120.0f,
         "launch LTPO dip keeps 120 Hz mode");
-
 
   check(display_choose_refresh_hz(120.0f, 60.0f, 120.0f, 0, 0) == 120.0f,
         "idle 60 Hz LTPO dip ignored");
@@ -53,10 +52,8 @@ void test_refresh_rate_selection() {
   check(display_choose_refresh_hz(120.0f, 10.0f, 120.0f, 0, 0) == 120.0f,
         "sub-30 Hz LTPO dip falls back to mode");
 
-
   check(display_choose_refresh_hz(120.0f, 60.0f, 120.0f, 1, 0) == 60.0f,
         "thermal or power-save cap accepts 60 Hz render rate");
-
 
   check(display_choose_refresh_hz(120.0f, 10.0f, 60.0f, 1, 0) == 60.0f,
         "10 Hz LTPO idle preserves active 60 Hz cap");
@@ -65,16 +62,13 @@ void test_refresh_rate_selection() {
   check(display_choose_refresh_hz(120.0f, 10.0f, 60.0f, 0, 0) == 120.0f,
         "sub-30 Hz LTPO idle resets uncapped 60 Hz state to 120 Hz mode");
 
-
   check(display_choose_refresh_hz(120.0f, 60.0f, 120.0f, 0, 1) == 60.0f,
         "active-frame render cap accepts 60 Hz");
-
 
   check(display_choose_refresh_hz(120.0f, 60.0f, 60.0f, 0, 0) == 60.0f,
         "idle pause preserves accepted 60 Hz cap");
   check(display_choose_refresh_hz(120.0f, 30.0f, 60.0f, 0, 0) == 60.0f,
         "idle dip below accepted 60 Hz cap keeps 60 Hz");
-
 
   check(display_choose_refresh_hz(120.0f, 90.0f, 60.0f, 0, 0) == 90.0f,
         "partial upward recovery 60 -> 90 Hz applies while idle");
@@ -87,10 +81,8 @@ void test_refresh_rate_selection() {
   check(display_choose_refresh_hz(120.0f, 120.0f, 60.0f, 0, 0) == 120.0f,
         "recovery to 120 Hz restores mode immediately");
 
-
   check(display_choose_refresh_hz(120.0f, 120.5f, 120.0f, 0, 1) == 120.0f,
         "live rate above mode clamps to mode");
-
 
   check(display_choose_refresh_hz(60.0f, 60.0f, 120.0f, 0, 0) == 60.0f,
         "60 Hz external display lowers from 120 Hz");
@@ -98,7 +90,6 @@ void test_refresh_rate_selection() {
         "60 Hz mode bounds previous 120 Hz rate on sub-30 Hz live reading");
   check(display_choose_refresh_hz(60.0f, 10.0f, 120.0f, 1, 0) == 60.0f,
         "60 Hz mode bounds previous 120 Hz rate even while capped");
-
 
   check(display_choose_refresh_hz(24.0f, 24.0f, 120.0f, 0, 1) == 0.0f,
         "24 Hz display outside 30..480 range returns 0");
@@ -114,17 +105,13 @@ void test_display_switch_transitions() {
   DisplayRefreshState st{};
   int switched = 0;
 
-
   check(display_update_refresh_state(&st, 2, 30.0f, 30.0f, 0, 1, &switched) == 30.0f && switched == 1,
         "external 30 Hz display initializes refresh state");
-
 
   check(display_update_refresh_state(&st, 0, 120.0f, 60.0f, 0, 1, &switched) == 120.0f && switched == 1,
         "switching from 30 Hz external to idle 120 Hz phone restores 120 Hz mode");
   check(display_update_refresh_state(&st, 0, 120.0f, 60.0f, 0, 0, &switched) == 120.0f && switched == 0,
         "subsequent idle polls on phone stay at 120 Hz");
-
-
 
   check(display_update_refresh_state(&st, 0, 120.0f, 60.0f, 0, 1, &switched) == 60.0f && switched == 0,
         "same-display active-frame cap relaxes to 60 Hz");
@@ -134,8 +121,6 @@ void test_display_switch_transitions() {
         "same-display idle partial recovery steps 60 -> 90 Hz");
   check(display_update_refresh_state(&st, 0, 120.0f, 10.0f, 0, 0, &switched) == 120.0f && switched == 0,
         "same-display uncapped sub-30 Hz LTPO idle resets to 120 Hz");
-
-
 
   check(display_update_refresh_state(&st, 3, 60.0f, 60.0f, 0, 0, &switched) == 60.0f && switched == 1,
         "60 Hz external display updates state");
@@ -151,22 +136,18 @@ void test_frame_flow_detection() {
   constexpr int64_t kMs = 1000000LL;
   const int64_t base = 1000 * kMs;
 
-
   check(display_frames_flowing(base, base + 83 * kMs, base + 93 * kMs) == 1,
         "60 fps stream counts as flowing");
   check(display_frames_flowing(base, base + 111 * kMs, base + 131 * kMs) == 1,
         "45 fps stream counts as flowing");
-
 
   check(display_frames_flowing(base, base + 167 * kMs, base + 177 * kMs) == 0,
         "30 fps video does not count as flowing");
   check(display_frames_flowing(base, base + 208 * kMs, base + 218 * kMs) == 0,
         "24 fps video does not count as flowing");
 
-
   check(display_frames_flowing(base, base + 83 * kMs, base + 143 * kMs) == 0,
         "60 ms after last frame no longer counts as flowing");
-
 
   check(display_frames_flowing(0, base + 83 * kMs, base + 93 * kMs) == 0,
         "unfilled ring buffer rejected");
@@ -192,7 +173,6 @@ void test_packet_encoding_and_validation() {
   check(display_parse_refresh_packet(&p480, &parsed) == 1 && parsed == 2083333,
         "480 Hz min valid period parses back");
 
-
   check(display_parse_refresh_packet(nullptr, &parsed) == 0, "null packet rejected");
   check(display_parse_refresh_packet(&p60, nullptr) == 1, "null output pointer allowed");
 
@@ -204,7 +184,6 @@ void test_packet_encoding_and_validation() {
   const DisplayPacket showing = {kDisplayShowing, 1, 1, kDisplayVersion, 0};
   check(display_parse_refresh_packet(&showing, &parsed) == 0 && parsed == 12345,
         "non-refresh magic rejected without mutating output");
-
 
   const DisplayPacket too_short = {kDisplayRefresh, kDisplayRefreshPeriodMinNs - 1, 0, 0, 0};
   check(display_parse_refresh_packet(&too_short, &parsed) == 0 && parsed == 12345,

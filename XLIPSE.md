@@ -1165,6 +1165,40 @@ start; five starts in a row of the final build, two of them after an install, di
 
 Version 0.12-xlipse47 (590).
 
+## 0.12-xlipse48
+
+iOS on the S24 was smooth when the phone was cool and got slower the longer it ran. This release
+merges iDroid's main branch to `3c04cea3` (285 commits after `648bf35b`) for the work aimed at that,
+and adds four changes of its own. **None of it has been measured on an Xclipse yet:** the phone was
+not connected. The cause given here is a reading of the code and of 47's memory numbers (29% free,
+4.7 GB of swap in use), not a measurement.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| A suspended app's threads really stop | #4655 | They kept running, so each app opened added load. |
+| Suspended apps are closed under swap pressure, the oldest first | #5129 | At swap over 40% of memory and under 35% free the three newest stay, once each has been suspended for a minute. An S24 that has run for a while is in that range. |
+| Idle daemons and extensions end | #5150, #5158, #5168 | Memory that nothing used. |
+| Path and dyld caches, ulock fast paths, launch boost, no eventfd call for an unwatched kqueue | #5179, #5192, #4964 | Busy kernel calls. |
+| `oom_score_adj` by kind of process: 0 for the core, 200 for the app in use, 300 daemons, 500 extensions, 600 suspended apps | part of open PR #4871 | Android's own killer took any of them. Its shedding is left out: #5129 does that. |
+| A write to a held page is tried again once, not for two seconds | open PR #5193 | A stall. |
+| An ended workqueue thread gives its place back, and the manager's flag with it | after open PR #5188 | The count only grew. The PR also frees the thread's record, which other threads may still wake; left out. |
+| 60 Hz from Android's thermal status "moderate" up, through the power saver's path (`PanelView.saverOnNow`) | here | A throttled 120 Hz stutters; 60 is half the work. |
+| The four providers named `dev.idroid.panel.*` are `dev.xlipse.panel.*`, as is the package macOS's scrcpy command starts | here | Android refuses two apps with one provider name. `WatchSettings` asks for the package's own name and would have failed. |
+
+Left out: #5195 (core tiers; Xlipse has its own), #5019 (drains a process's locks before it is
+killed; it rewrites the lock every kernel call takes and has not run on a phone), #5185 (fewer
+framebuffer fetch restarts; made for a newer `metal2vulkan` pin and measured on an Adreno), #4927
+(LTPO votes), #5029 (inside iOS's parts). `gpu/patches` and `gpu/sources.lock` are 47's, so the
+driver is 47's file.
+
+Checked on the PC: 64 of the 68 Java tests pass, and the other four stop on Windows' file names and
+modes; the translations, the Go tests' build but for one that did not build in 47 either, and the
+host Python tests that need no Android device pass, except `test_link_numbers.py`, which looks for
+comments, and `test_network_transport.py`, which stops on Windows. The kernel's own tests compile but
+for two that 47 could not compile either; they run only on an arm64 device and have not been run.
+
+Version 0.12-xlipse48 (600).
+
 ## Build
 
 ```

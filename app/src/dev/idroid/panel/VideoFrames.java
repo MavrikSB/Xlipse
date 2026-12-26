@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.media.Image;
@@ -16,7 +17,6 @@ import java.io.FileDescriptor;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-
 final class VideoFrames implements Closeable {
     final int width, height;
     private final LocalSocket peer;
@@ -27,9 +27,6 @@ final class VideoFrames implements Closeable {
     private ByteBuffer mapped, packed, converted;
     private long device, inode;
     long direct;
-
-
-
 
     VideoFrames(LocalSocket peer, DataInputStream input, AvcProtocol stream) {
         this.peer = peer;
@@ -56,8 +53,6 @@ final class VideoFrames implements Closeable {
             mapped = null;
         }
     }
-
-
 
     private void check(FileDescriptor fd, long start, int offset) throws IOException, ErrnoException {
         StructStat st = Os.fstat(fd);
@@ -94,13 +89,9 @@ final class VideoFrames implements Closeable {
         }
     }
 
-
-
     private void scale(ByteBuffer dst, ByteBuffer y, ByteBuffer uv, ByteBuffer cr) throws IOException {
         int w = stream.width, h = stream.height, size = w * h;
         if (cr != null && reduce(dst, y.slice(), uv.slice(), cr.slice(), w, h)) return;
-
-
         if (packed == null) packed = ByteBuffer.allocateDirect(size + size / 2);
         packed.clear();
         packed.put(y).put(uv);
@@ -113,14 +104,10 @@ final class VideoFrames implements Closeable {
         if (!reduce(dst, py, pu, packed.slice(), w, h)) throw new IOException("Invalid Aerial image");
     }
 
-
-
     void write(DataOutputStream out, int tag, ByteBuffer y, ByteBuffer uv, ByteBuffer cr)
             throws IOException, ErrnoException {
         write(out, tag, y, uv, cr, null, false);
     }
-
-
 
     void write(DataOutputStream out, int tag, ByteBuffer y, ByteBuffer uv, ByteBuffer cr,
                Image.Plane[] raw, boolean fullRange) throws IOException, ErrnoException {
@@ -139,8 +126,6 @@ final class VideoFrames implements Closeable {
                 start = input.readInt();
                 offset = input.readInt();
                 check(memory, start, offset);
-
-
                 if (Os.read(fds[0], claim, 0, 1) != 1 || claim[0] != 1)
                     throw new IOException("Cancelled surface write");
             }

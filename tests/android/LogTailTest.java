@@ -14,7 +14,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
-
 public class LogTailTest {
     private static final long MODIFIED = 1760000001000L;
 
@@ -98,7 +97,6 @@ public class LogTailTest {
             try (ZipInputStream in = new ZipInputStream(Files.newInputStream(first.toPath()))) {
                 if (in.getNextEntry() == null || in.read() != 1) throw new AssertionError("first changed");
             }
-
             if (!first.setLastModified(second.lastModified())) throw new AssertionError("mtime");
             File third = archive(dir, 3);
             if (first.exists() || !second.isFile() || !third.isFile() || dir.list().length != 2)

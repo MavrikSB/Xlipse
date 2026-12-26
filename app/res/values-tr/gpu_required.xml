@@ -1,4 +1,3 @@
-
 <resources>
     <string name="gpu_required">iOS için gerekli grafik işlemlerini bu aygıtın GPU\'su gerçekleştiremiyor. Yüklü olanlar korunur.</string>
     <string name="gpu_unsupported">GPU, iOS için gerekli grafik işlemlerini gerçekleştiremiyor. Bu aygıt desteklenmiyor.</string>

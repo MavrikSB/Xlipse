@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-late
+
 #include <errno.h>
 #include <mach/mach.h>
 #include <stdint.h>
@@ -65,7 +66,6 @@ static int nonroot_restrictions(pid_t parent) {
   pid_t list[64] = {};
   int bytes = __proc_info(1, 1, 0, 0, list, sizeof list);
   if (bytes != (int)sizeof(pid_t) || list[0] != getpid()) return 0;
-
   {
     struct kinfo_proc kp[8];
     const int ops[4][2] = {{KERN_PROC_ALL, 0}, {KERN_PROC_UID, 501}, {KERN_PROC_RUID, 501}, {KERN_PROC_PGRP, 0}};

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
-
 final class GamepadInput {
-
-
     static boolean paddleCandidate(int vendor, int keyboardType, String name) {
         return keyboardType != InputDevice.KEYBOARD_TYPE_ALPHABETIC && vendor != 0x054c
                 && !name.regionMatches(true, 0, "DualSense", 0, 9) && !name.regionMatches(true, 0, "DualShock", 0, 9)
@@ -16,9 +14,6 @@ final class GamepadInput {
     }
 
     static int paddle(int vendor, int product, int code, int scan) {
-
-
-
         if (vendor == 0x045e && (product == 0x02e3 || product == 0x0b00 || product == 0x0b05 || product == 0x0b22)
                 && scan >= 0x2c4 && scan <= 0x2c7) return 1 << (20 + scan - 0x2c4);
         switch (scan) {
@@ -36,9 +31,6 @@ final class GamepadInput {
         return vendor == GamepadPairing.NINTENDO || GamepadPairing.Device.side(vendor, product, name) != 0;
     }
 
-
-
-
     static void motionAxes(boolean nintendo, float scale, float[] raw, float[] xyz) {
         xyz[0] = (nintendo ? -raw[1] : raw[0]) * scale;
         xyz[1] = (nintendo ? raw[0] : raw[1]) * scale;
@@ -49,10 +41,8 @@ final class GamepadInput {
 
     static int button(int code, int scan, boolean nintendo) {
         if (nintendo) {
-
             if (code == KeyEvent.KEYCODE_BUTTON_C || code == KeyEvent.KEYCODE_BUTTON_Z || scan == 0x135)
                 return 1 << 19;
-
             if (scan >= 0x220 && scan <= 0x223) return UP << (scan - 0x220);
         }
         switch (code) {
@@ -76,8 +66,6 @@ final class GamepadInput {
         }
     }
 
-
-
     static final class Controls {
         GamepadInput layout;
         int keys, hat;
@@ -97,7 +85,6 @@ final class GamepadInput {
 
         boolean update(Controls first, Controls right) {
             Controls r = right == null ? first : right;
-
             int mask = first.keys | first.hat;
             if (right != null) {
                 int click = right.keys & (1 << 8);
@@ -120,8 +107,6 @@ final class GamepadInput {
         }
     }
 
-
-
     static boolean keySource(int source, int keyboardType, int code, int scan) {
         int allowed = InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_DPAD
                 | InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK;
@@ -129,7 +114,6 @@ final class GamepadInput {
         if (keyboardType != InputDevice.KEYBOARD_TYPE_ALPHABETIC) return true;
         if ((source & InputDevice.SOURCE_KEYBOARD) != InputDevice.SOURCE_KEYBOARD
                 && source != InputDevice.SOURCE_UNKNOWN) return true;
-
         if ((scan >= 0x130 && scan <= 0x13e) || (scan >= 0x220 && scan <= 0x223)) return true;
         return code != KeyEvent.KEYCODE_MEDIA_RECORD
                 && (code < KeyEvent.KEYCODE_DPAD_UP || code > KeyEvent.KEYCODE_DPAD_RIGHT);
@@ -152,8 +136,6 @@ final class GamepadInput {
         }
 
         private boolean bipolar() { return min < 0 && max > 0; }
-
-
 
         private float magnitude(float distance, float extent) {
             if (distance <= flat || extent <= flat) return 0;
@@ -194,16 +176,12 @@ final class GamepadInput {
         rt = ranges.get(MotionEvent.AXIS_RTRIGGER);
         gas = ranges.get(MotionEvent.AXIS_GAS);
 
-
-
         Axis z = ranges.get(MotionEvent.AXIS_Z), rz = ranges.get(MotionEvent.AXIS_RZ);
         Axis a = ranges.get(MotionEvent.AXIS_RX), b = ranges.get(MotionEvent.AXIS_RY);
         int zPair = pair(z, rz), rPair = pair(a, b);
         rx = zPair == 0 && rPair == 0 ? null : zPair >= rPair ? z : a;
         ry = zPair == 0 && rPair == 0 ? null : zPair >= rPair ? rz : b;
     }
-
-
 
     boolean digitalLeft() { return lt == null && brake == null; }
     boolean digitalRight() { return rt == null && gas == null; }

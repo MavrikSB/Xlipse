@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <unistd.h>
 #include <cerrno>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include "darwin.h"
 #include "device_id.h"
 #include "fileport.h"
+#include "fsevents.h"
 #include "identity.h"
 #include "ipc.h"
 #include "kevent.h"
@@ -52,8 +54,6 @@ bool zero_guest(uint64_t dst, size_t n) {
 
 std::atomic<uint64_t> g_next_coalition{100};
 
-
-
 struct PersonaTable {
   shm::Lock lock;
   uint32_t next_id;
@@ -62,9 +62,6 @@ struct PersonaTable {
 };
 PersonaTable* g_personas;
 using proc::kSystemPersona;
-
-
-
 
 struct AuditSession {
   bool used;
@@ -122,8 +119,6 @@ AuditSession* audit_alloc_locked(AuditTable* t, int32_t asid) {
   return nullptr;
 }
 
-
-
 void audit_make_room(AuditTable* t, int32_t requested) {
   int32_t ids[AuditTable::kCapacity];
   int n = 0;
@@ -172,8 +167,6 @@ void persona_fill(uint8_t* info, uint32_t id, int32_t type, uint32_t uid, const 
 PersonaTable* personas() {
   if (!g_personas) {
     g_personas = static_cast<PersonaTable*>(proc::shared_slot("personas", sizeof(PersonaTable)));
-
-
     shm::Hold h(g_personas->lock);
     if (g_personas->n == 0 && !identity::tv()) {
       persona_fill(g_personas->info[0], 1000, 5 , 501,
@@ -181,9 +174,6 @@ PersonaTable* personas() {
       persona_fill(g_personas->info[1], 1001, 6 , 0, "systemproxy");
       g_personas->n = 2;
       g_personas->next_id = 2;
-
-
-
       if (identity::watch()) {
         persona_fill(g_personas->info[2], kSystemPersona, 4 , 0, "system");
         g_personas->n = 3;
@@ -193,16 +183,13 @@ PersonaTable* personas() {
   return g_personas;
 }
 
-
 Sys fileport_makeport(int fd, uint64_t name_out) {
   if (torch::is_writable_fd(fd)) return Sys::fail(d::EPERM_);
   if (!vm::range_in_guest(name_out, sizeof(uint32_t))) return Sys::fail(d::EFAULT_);
-
   if (kevent::is_kqueue(fd)) return Sys::fail(d::EINVAL_);
   uint64_t key = fileport::keep(fd);
   if (!key) {
     int error = errno;
-
     static std::atomic<pid_t> warned{0};
     pid_t pid = getpid();
     if (error != EBADF && warned.exchange(pid) != pid)
@@ -227,19 +214,26 @@ Sys fileport_makefd(uint32_t name) {
     ILOG(kMissing, "fileport_makefd: %s", strerror(error));
     return Sys::fail(d::err(error));
   }
+  fsevents::fd_received(fd);
   return Sys::ok(static_cast<uint64_t>(fd));
 }
 
-Sys persona_call(const uint64_t* a) {
-
+Sys persona_call(Ctx& c, const uint64_t* a) {
   uint32_t op = static_cast<uint32_t>(a[0]);
   PersonaTable* t = personas();
   if (!t) return Sys::fail(d::ENOMEM_);
-
   int32_t about = proc::self_pid();
   if (op == 6 && a[3] && !copy_in(&about, a[3], 4)) return Sys::fail(d::EFAULT_);
   if (op == 10 && a[3] && !copy_in(&about, a[3] + 20, 4)) return Sys::fail(d::EFAULT_);
   uint32_t current = proc::persona_of_pid(about);
+  if (op == 4 || op == 5) {
+    ThreadHost* th = c.th ? c.th : self_thread();
+    uint64_t key = th ? __atomic_load_n(&th->thread_port_key, __ATOMIC_ACQUIRE) : 0;
+    if (!key && th && th->thread_port) key = ipc::kobject_key(th->thread_port, mig::Kobj::kThread);
+    uint32_t vp = proc::kNoPersona;
+    if (key && ipc::thread_voucher_persona_by_key(key, &vp) && vp != proc::kNoPersona)
+      current = vp;
+  }
   auto id_of_buf = [](const uint8_t* buf) { uint32_t v; memcpy(&v, buf + 4, 4); return v; };
   auto type_of_buf = [](const uint8_t* buf) { int32_t v; memcpy(&v, buf + 8, 4); return v; };
   switch (op) {
@@ -313,22 +307,43 @@ Sys persona_call(const uint64_t* a) {
       return Sys::ok(0);
     }
     case 7: case 9: {
-      int32_t want_type = -1;
-      if (op == 9 && a[2] && !copy_in(&want_type, a[2] + 8, 4)) return Sys::fail(d::EFAULT_);
+      if (!a[2] || !a[4]) return Sys::fail(d::EFAULT_);
       uint64_t cap = 0;
-      if (a[4] && !copy_in(&cap, a[4], 8)) return Sys::fail(d::EFAULT_);
-      uint32_t ids[64];
+      if (!copy_in(&cap, a[4], sizeof cap)) return Sys::fail(d::EFAULT_);
+      uint8_t in[344];
+      if (!copy_in(in, a[2], sizeof in)) return Sys::fail(d::EFAULT_);
+      uint32_t ver = 0, want_id = 0xffffffffu;
+      int32_t want_type = 0;
+      char want_name[256] = {};
+      memcpy(&ver, in, 4);
+      memcpy(&want_id, in + 4, 4);
+      memcpy(&want_type, in + 8, 4);
+      memcpy(want_name, in + 88, 255);
+      want_name[255] = '\0';
+      const bool by_name = want_name[0] != '\0';
+      const bool by_id = want_id != 0xffffffffu;
+      const bool by_type = want_type > 0 && want_type <= 8;
+      if ((ver != 1 && ver != 2) || (want_type != 0 && !by_type) || (!by_name && !by_id && !by_type)) {
+        uint64_t zero = 0;
+        (void)copy_out(a[4], &zero, sizeof zero);
+        return Sys::fail(d::EINVAL_);
+      }
+      uint32_t matched[64];
       uint64_t found = 0;
       {
         shm::Hold h(t->lock);
         for (int i = 0; i < t->n; ++i) {
-          if (op == 9 && type_of_buf(t->info[i]) != want_type) continue;
-          ids[found++] = id_of_buf(t->info[i]);
+          if (by_name && strncmp(reinterpret_cast<const char*>(t->info[i] + 88), want_name, 256) != 0)
+            continue;
+          if (by_id && id_of_buf(t->info[i]) != want_id) continue;
+          if (by_type && type_of_buf(t->info[i]) != want_type) continue;
+          matched[found++] = id_of_buf(t->info[i]);
         }
       }
-      uint64_t to_copy = found < cap ? found : cap;
-      if (a[3] && to_copy && !copy_out(a[3], ids, to_copy * 4)) return Sys::fail(d::EFAULT_);
-      if (a[4] && !copy_out(a[4], &found, 8)) return Sys::fail(d::EFAULT_);
+      if (!copy_out(a[4], &found, sizeof found)) return Sys::fail(d::EFAULT_);
+      if (found == 0) return Sys::fail(d::ESRCH_);
+      const uint64_t ncopy = found < cap ? found : cap;
+      if (ncopy && (!a[3] || !copy_out(a[3], matched, ncopy * 4))) return Sys::fail(d::EFAULT_);
       return Sys::ok(0);
     }
     default:
@@ -354,19 +369,11 @@ AuditIdentity audit_identity_of_pid(int32_t pid) {
   return {asid, audit_auid_of(asid)};
 }
 
-
-
 constexpr int kRebootHaltStatus = 'H', kRebootRestartStatus = 'R';
 
 bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
   switch (n) {
     case B_reboot: {
-
-
-
-
-
-
       const uint32_t howto = static_cast<uint32_t>(a[0]);
       const bool halt = howto & 0x8;
       const int32_t pid = proc::self_pid();
@@ -375,8 +382,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(d::EPERM_);
         return true;
       }
-
-
       char marker[path::kMax + 32];
       int mlen = snprintf(marker, sizeof marker, "%s/../ikernel.reboot", path::root());
       const char* word = halt ? "halt\n" : "restart\n";
@@ -395,19 +400,9 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       _exit(status);
     }
     case B_memorystatus_control: {
-
-      uint32_t cmd = static_cast<uint32_t>(a[0]);
-      switch (cmd) {
-        case 1:
-        case 3:
-          *out = Sys::ok(0);
-          return true;
-        case 2:
-        default:
-          ILOG(kTrap, "  memorystatus_control cmd %u pid %d", cmd, static_cast<int>(a[1]));
-          *out = Sys::ok(0);
-          return true;
-      }
+      *out = proc::memorystatus_control(static_cast<uint32_t>(a[0]), static_cast<int32_t>(a[1]),
+                                        static_cast<uint32_t>(a[2]), a[3], a[4]);
+      return true;
     }
     case B_memorystatus_get_level:
       if (a[0]) {
@@ -420,12 +415,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::ok(mig::self_limit_bytes_remaining());
       return true;
     case B_record_system_event: {
-
-
-
-
-
-
       const uint32_t type = static_cast<uint32_t>(a[0]);
       const uint32_t subsystem = static_cast<uint32_t>(a[1]);
       char event[event_detail::kEventMax], payload[event_detail::kPayloadMax];
@@ -439,7 +428,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(e);
         return true;
       }
-
       for (char* c = event; *c; ++c)
         if (*c == '\n') *c = ' ';
       for (char* c = payload; *c; ++c)
@@ -467,18 +455,12 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::ok(0);
       return true;
     case B_audit: {
-
-
-
-
-
       if (proc::cred().euid != 0) { *out = Sys::fail(d::EPERM_); return true; }
       if (a[1] > 32767 ) { *out = Sys::fail(d::EINVAL_); return true; }
       *out = Sys::ok(0);
       return true;
     }
     case B_auditon: {
-
       const int32_t cmd = static_cast<int32_t>(a[0]);
       const uint32_t len = static_cast<uint32_t>(a[2]);
       if (cmd == 32 ) {
@@ -568,8 +550,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         memcpy(&s->flags, addr + 40, 8);
       }
       proc::set_asid(asid);
-
-
       if (assign) {
         memcpy(addr + 36, &asid, 4);
         if (!copy_out(a[0], addr, sizeof addr)) { *out = Sys::fail(d::EFAULT_); return true; }
@@ -578,8 +558,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_identitysvc:
-
-
       if (a[0] == 2) {
         uint32_t never = 0;
         syscall(SYS_futex, &never, 128 , 0, nullptr);
@@ -600,10 +578,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_work_interval_ctl: {
-
-
-
-
       const uint32_t op = static_cast<uint32_t>(a[0]);
       struct CreateParams { uint64_t id; uint32_t port, flags; };
       switch (op) {
@@ -641,9 +615,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       }
     }
     case B_iopolicysys: {
-
-
-
       static std::atomic<int32_t> g_iopol[3][32]{};
       thread_local int32_t t_iopol[32]{};
       if (!a[1]) { *out = Sys::fail(d::EFAULT_); return true; }
@@ -665,7 +636,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_coalition: {
-
       if (a[0] == 1 && a[1]) {
         uint64_t id = g_next_coalition.fetch_add(1);
         if (!copy_out(a[1], &id, 8)) { *out = Sys::fail(d::EFAULT_); return true; }
@@ -674,7 +644,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_coalition_info: {
-
       uint32_t flavor = static_cast<uint32_t>(a[0]);
       if (!a[1] || !a[3]) { *out = Sys::fail(d::EFAULT_); return true; }
       const uint32_t euid = proc::cred().euid;
@@ -706,7 +675,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(exists_any ? d::EPERM_ : d::ESRCH_);
         return true;
       }
-
       uint64_t cru[45] = {};
       cru[0] = static_cast<uint64_t>(count);
       uint64_t total_cpu = 0, total_read = 0, total_written = 0, total_fp = 0;
@@ -747,8 +715,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_coalition_policy_set: {
-
-
       char value[16];
       if (!trap::entitlement(g_exe_path, "com.apple.private.coalition-policy", value, sizeof value)) {
         *out = Sys::fail(d::EPERM_);
@@ -760,7 +726,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_persona:
-      *out = persona_call(a);
+      *out = persona_call(c, a);
       return true;
     case B_fileport_makeport:
       *out = fileport_makeport(static_cast<int>(a[0]), a[1]);
@@ -769,7 +735,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = fileport_makefd(static_cast<uint32_t>(a[0]));
       return true;
     case B_csrctl:
-
 
       if (a[0] == 1  && a[1] && a[2] >= 4) {
         uint32_t cfg = 0;
@@ -849,9 +814,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = Sys::fail(d::ENOTSUP_);
       return true;
     case B_thread_selfusage: {
-
-
-
       struct timespec ts {};
       uint64_t ticks = 0;
       if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 && ts.tv_sec >= 0 && ts.tv_nsec >= 0) {
@@ -889,10 +851,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_getrusage: {
-
-
-
-
       const int who = static_cast<int>(a[0]);
       if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN) { *out = Sys::fail(d::EINVAL_); return true; }
       struct rusage ru;
@@ -916,7 +874,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_task_read_for_pid: {
-
       auto fail = [&](int err) {
         uint32_t zero = 0;
         copy_out(a[2], &zero, sizeof zero);

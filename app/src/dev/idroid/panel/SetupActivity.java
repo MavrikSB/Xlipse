@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.Manifest;
@@ -13,7 +14,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -30,18 +30,10 @@ import android.widget.TextView;
 
 import java.util.Locale;
 
-
-
-
-
-
-
 public final class SetupActivity extends Activity {
     private enum Step { WELCOME, DEVICE, GPU, BACKGROUND, FIRMWARE, FIRST_BOOT }
 
-
     static final String FIRMWARE_STEP = "dev.idroid.panel.setup.FIRMWARE";
-
     static final String GPU_STEP = "dev.idroid.panel.setup.GPU";
 
     private Ui ui;
@@ -54,19 +46,15 @@ public final class SetupActivity extends Activity {
     private ScrollView scroll;
     private Button back, next;
 
-
     private static Gpu.Probe gpu;
     private static Device gpuFor;
     private static boolean probing;
-
 
     private ProgressBar progress;
     private TextView progressText, progressDetail;
     private String firmwareShape;
     private boolean shownCleaning, shownStaging;
-
     private boolean switching;
-
     private ImmersiveMode immersive;
     private int appliedThemeMode = ThemePrefs.SYSTEM;
 
@@ -123,7 +111,6 @@ public final class SetupActivity extends Activity {
         bar.addView(next);
         root.addView(bar);
         setContentView(root);
-
         immersive = ImmersiveMode.attach(this, root);
 
         opened = Device.current(this);
@@ -175,10 +162,21 @@ public final class SetupActivity extends Activity {
         super.onPause();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (batteryDialog != null) {
+            batteryDialog.dismiss();
+            batteryDialog = null;
+        }
+        super.onDestroy();
+    }
+
     private int ticks;
     private Setup.Phantom shownPhantom;
     private PhantomGuide shownGuide;
+    private boolean shownBattery;
     private boolean phantomCommands;
+    private android.app.AlertDialog batteryDialog;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -191,10 +189,9 @@ public final class SetupActivity extends Activity {
                 if (!firmwareShape().equals(firmwareShape)) render();
                 else updateProgress();
             } else if (step == Step.BACKGROUND && ++ticks % 2 == 0) {
-
-
                 Setup.Phantom p = Setup.phantom(SetupActivity.this);
-                if (p != shownPhantom || PhantomGuide.of(p == Setup.Phantom.ON,
+                boolean battery = Setup.batteryUnrestricted(SetupActivity.this);
+                if (p != shownPhantom || battery != shownBattery || PhantomGuide.of(p == Setup.Phantom.ON,
                         Setup.developerOptions(SetupActivity.this), Build.VERSION.SDK_INT) != shownGuide) render();
             }
             main.postDelayed(this, 500);
@@ -210,12 +207,8 @@ public final class SetupActivity extends Activity {
     private void render() {
         body.removeAllViews();
         progress = null;
-
         shownCleaning = DownloadService.cleaning();
         if (DownloadService.running() && !shownCleaning) step = Step.FIRMWARE;
-
-
-
         if (step == Step.FIRMWARE && !shownCleaning && !DownloadService.running() && !Kernel.hasFirmware(this)
                 && !cpuAllowed() && !Boolean.FALSE.equals(cpuRendering())) {
             step = Step.GPU;
@@ -249,27 +242,17 @@ public final class SetupActivity extends Activity {
         next.setAlpha(next.isEnabled() ? 1 : 0.4f);
     }
 
-
-
     private void welcome() {
         title.setText(words(getText(R.string.welcome_title)));
-
-
         text(body, getText(R.string.welcome_body), 16, WHITE);
         next.setText(R.string.welcome_start);
-
-
         TextView choose = text(body, getString(R.string.welcome_choose), 13, GREY);
         choose.setPadding(0, dp(4), 0, 0);
         Device current = Device.current(this);
         for (Device d : Device.listed()) deviceRow(d, d == current);
-
         text(body, getText(R.string.welcome_note), 13, GREY);
-
-
         next.setEnabled(!switching);
     }
-
 
     private void deviceRow(Device d, boolean chosen) {
         LinearLayout row = new LinearLayout(this);
@@ -307,11 +290,6 @@ public final class SetupActivity extends Activity {
         if (switching) row.setAlpha(0.5f);
         body.addView(row, wrap(dp(8)));
     }
-
-
-
-
-
 
     private void choose(Device d) {
         if (DownloadService.running()) {
@@ -371,7 +349,6 @@ public final class SetupActivity extends Activity {
 
         memory();
 
-
         boolean storage = Setup.storageOk(this), storageLocal = Setup.storageOkLocal(this);
         ok &= storageLocal;
         String free = Setup.bytes(Setup.freeStorage(this));
@@ -386,15 +363,12 @@ public final class SetupActivity extends Activity {
             boolean onlySpace = missing == null && kernel;
             if (onlySpace) button(body, getString(R.string.retry), v -> render());
             else text(body, getString(R.string.device_unsupported), 16, RED);
-
-
             if (onlySpace && !DownloadService.running() && !Kernel.hasFirmware(this)
                     && FirmwareDownload.have(this) > 0)
                 button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
         }
         next.setEnabled(ok);
     }
-
 
     private int soldMemory() {
         long total = Setup.totalMemory(this);
@@ -403,12 +377,10 @@ public final class SetupActivity extends Activity {
         return 32;
     }
 
-
     private boolean memoryOk() {
         int sold = soldMemory();
         return sold >= 8 || (sold == 6 && Device.current(this) == Device.PHONE);
     }
-
 
     private String memoryText() {
         int sold = soldMemory();
@@ -419,8 +391,6 @@ public final class SetupActivity extends Activity {
         return getString(phone && sold == 4 ? R.string.device_memory_experimental : R.string.device_memory_low, size);
     }
 
-
-
     private void memory() {
         item(R.string.device_memory, memoryText(), memoryOk() ? GREEN : AMBER);
     }
@@ -429,45 +399,27 @@ public final class SetupActivity extends Activity {
         return java.util.Arrays.asList(Step.values());
     }
 
-
     private Boolean cpuRendering() {
         if (gpu == null || gpuFor != Device.current(this)) return null;
         return gpu.cpuRendering();
     }
 
-
     private boolean firmwareNext;
-
-
-
-
 
     private void offerCancelDownload() {
         if (!DownloadService.running() && !Kernel.hasFirmware(this) && FirmwareDownload.have(this) > 0)
             button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
     }
 
-
-
-
-
-
     private boolean bootRefused() {
         return getIntent().getBooleanExtra(GPU_STEP, false) && Device.current(this) == opened;
     }
 
-
     private Device opened;
-
 
     private boolean cpuAllowed() {
         return Gpu.cpuAllowed(this, Kernel.home(this));
     }
-
-
-
-
-
 
     private void offerCpu() {
         TextView link = text(body, getString(R.string.gpu_cpu_anyway), 13, GREY);
@@ -477,21 +429,11 @@ public final class SetupActivity extends Activity {
         link.setOnClickListener(v -> chooseCpu());
     }
 
-
-
-
-
     private void sayWhatChanged() {
         if (Kernel.hasFirmware(this)) text(body, words(getText(R.string.gpu_required_before)), 15, WHITE);
     }
 
-
     private static final int CPU_CONFIRM_SECONDS = 8;
-
-
-
-
-
 
     private void chooseCpu() {
         AlertDialog dialog = Dialogs.builder(this)
@@ -501,8 +443,6 @@ public final class SetupActivity extends Activity {
                 .setPositiveButton(R.string.gpu_cpu_confirm, (d, which) -> {
                     Gpu.chooseCpu(this, true);
                     if (bootRefused()) {
-
-
                         startActivity(new Intent(this, MainActivity.class));
                         finish();
                         return;
@@ -532,7 +472,6 @@ public final class SetupActivity extends Activity {
             }
         }.run();
     }
-
 
     private void askGpu() {
         if (gpuFor != Device.current(this) && !probing) gpu = null;
@@ -726,16 +665,17 @@ public final class SetupActivity extends Activity {
         }
 
         boolean battery = Setup.batteryUnrestricted(this);
-        item(R.string.battery_item, getString(battery ? R.string.battery_off : R.string.battery_on), battery ? GREEN : AMBER);
-        if (!battery)
-            button(body, getString(R.string.battery_allow), v -> {
-                try {
-                    startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            Uri.parse("package:" + getPackageName())));
-                } catch (RuntimeException e) {
-                    open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-                }
-            });
+        shownBattery = battery;
+        if (battery && batteryDialog != null) {
+            batteryDialog.dismiss();
+            batteryDialog = null;
+        }
+        item(R.string.battery_item, words(getString(battery ? R.string.battery_off : R.string.battery_on)).toString(),
+                battery ? GREEN : AMBER);
+        if (!battery) {
+            Button allow = button(body, getString(R.string.battery_allow), v -> Setup.requestBatteryUnrestricted(this));
+            if (p != Setup.Phantom.ON) primary(allow);
+        }
         String vendor = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
         for (String m : new String[] {"xiaomi", "redmi", "huawei", "honor", "oppo", "vivo", "realme", "oneplus", "meizu"})
             if (vendor.contains(m)) {
@@ -743,8 +683,31 @@ public final class SetupActivity extends Activity {
                 break;
             }
         next.setEnabled(p != Setup.Phantom.ON);
+        if (p != Setup.Phantom.ON && BatteryPrompt.confirmSetupSkip(battery)) {
+            next.setOnClickListener(v -> confirmBatterySkip());
+        }
     }
 
+    private void confirmBatterySkip() {
+        if (isFinishing() || isDestroyed()) return;
+        if (!BatteryPrompt.confirmSetupSkip(Setup.batteryUnrestricted(this))) {
+            advanceStep();
+            return;
+        }
+        if (batteryDialog != null) batteryDialog.dismiss();
+        batteryDialog = Dialogs.builder(this)
+                .setTitle(R.string.battery_warn_title)
+                .setMessage(words(getString(R.string.battery_warn_body)))
+                .setNegativeButton(R.string.battery_skip_confirm, (d, w) -> advanceStep())
+                .setPositiveButton(R.string.battery_allow, (d, w) -> Setup.requestBatteryUnrestricted(this))
+                .show();
+    }
+
+    private void advanceStep() {
+        java.util.List<Step> now = steps();
+        int at = now.indexOf(step);
+        if (at >= 0 && at + 1 < now.size()) go(now.get(at + 1));
+    }
 
     private String firmwareShape() {
         FirmwareDownload.Status s = FirmwareDownload.status;
@@ -771,7 +734,6 @@ public final class SetupActivity extends Activity {
                     render();
                 }).show());
     }
-
 
     static String installStep(android.content.Context c) {
         String step = FirmwareInstall.stepName();
@@ -818,7 +780,6 @@ public final class SetupActivity extends Activity {
             text(body, getString(R.string.local_hint), 14, GREY);
         }
         if (DownloadService.installing() || FirmwareDownload.downloaded(this)) {
-
             item(R.string.firmware_title, getString(R.string.firmware_downloaded), GREEN);
             text(body, getString(R.string.install_body), 15, WHITE);
             if (DownloadService.installing() || DownloadService.running()) {
@@ -869,18 +830,12 @@ public final class SetupActivity extends Activity {
                     requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
                 DownloadService.start(this);
                 FirmwareDownload.status.phase = FirmwareDownload.Phase.CONNECTING;
-
                 FirmwareInstall.status.phase = FirmwareInstall.Phase.IDLE;
                 main.postDelayed(this::render, 100);
             });
         }
-
         if (started) button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
     }
-
-
-
-
 
     private void cancelDownload() {
         Dialogs.danger(Dialogs.builder(this)
@@ -959,15 +914,9 @@ public final class SetupActivity extends Activity {
         });
     }
 
-
-
     private void open(String action) {
         open(action, null);
     }
-
-    
-
-
 
     private void open(String action, String key) {
         try {
@@ -987,7 +936,6 @@ public final class SetupActivity extends Activity {
         return ui.wrap(top);
     }
 
-
     private CharSequence words(CharSequence s) {
         return ui.words(s);
     }
@@ -996,7 +944,6 @@ public final class SetupActivity extends Activity {
         TextView t = ui.text(parent, s, sp, color, parent == body ? dp(12) : 0);
         return t;
     }
-
 
     private void item(int label, String finding, int color) {
         ui.check(body, getText(label), finding, color);

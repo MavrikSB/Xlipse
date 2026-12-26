@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +15,6 @@ static int expect(const char* what, int want) {
 	assert(tainted == want);
 	return 0;
 }
-
 
 static int run(const char* self, const char* role) {
 	pid_t pid = fork();
@@ -45,8 +45,6 @@ int main(int argc, char** argv) {
 	if (argc > 1 && strcmp(argv[1], "plain") == 0) return expect("plain image after a tainted one", 0);
 	if (argc > 1 && strcmp(argv[1], "setid") == 0) {
 		expect("setuid image of another owner", 1);
-
-
 		if (chmod(self, 0755) != 0) {
 			perror("chmod plain");
 			return 1;
@@ -57,8 +55,6 @@ int main(int argc, char** argv) {
 	}
 
 	expect("start", 0);
-
-
 
 	if (geteuid() == 0 && self[0] == '/') {
 		pid_t pid = fork();
@@ -74,7 +70,6 @@ int main(int argc, char** argv) {
 			printf("set-ID calls failed status=%d\n", status);
 			return 1;
 		}
-
 		int failed = 0;
 		if (chown(self, 0, -1) != 0 || chmod(self, 04755) != 0) {
 			perror("chmod setuid root");

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
@@ -90,9 +91,6 @@ static int self_path(char* out, size_t cap) {
   strcpy(out, resolved);
   return 0;
 }
-
-
-
 
 static int run_self_script_at(const char* script, const char* content, const char* invoke,
                               char* got, size_t cap) {

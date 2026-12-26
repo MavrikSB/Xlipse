@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -167,8 +168,6 @@ func ls(args []string) error {
 	return nil
 }
 
-
-
 type fileJob struct {
 	id        uint64
 	path, rel string
@@ -278,7 +277,7 @@ func extract(img *image, from, dest string, opts extractOptions, progress func(f
 			}
 		}()
 	}
-	walkErr := e.dir(walker, top.ID, dest, "", stop)
+	walkErr := e.dirWalk(walker, top.ID, dest, "", stop, map[uint64]bool{}, 0)
 	close(e.jobs)
 	wg.Wait()
 	if walkErr != nil && failure == nil {
@@ -299,11 +298,19 @@ func extract(img *image, from, dest string, opts extractOptions, progress func(f
 }
 
 func (e *extractor) dir(r volumeReader, id uint64, dest, rel string, stop <-chan struct{}) error {
+	return e.dirWalk(r, id, dest, rel, stop, map[uint64]bool{}, 0)
+}
+
+func (e *extractor) dirWalk(r volumeReader, id uint64, dest, rel string, stop <-chan struct{}, walked map[uint64]bool, depth int) error {
 	select {
 	case <-stop:
 		return nil
 	default:
 	}
+	if depth > 256 || walked[id] {
+		return fmt.Errorf("%s: APFS directory in a cycle or in two places, or too deep", rel)
+	}
+	walked[id] = true
 	entries, err := r.ReadDirID(id)
 	if err != nil {
 		return fmt.Errorf("%s: %w", rel, err)
@@ -323,18 +330,23 @@ func (e *extractor) dir(r volumeReader, id uint64, dest, rel string, stop <-chan
 			return fmt.Errorf("%s: %w", rel, err)
 		}
 	}
+	seen := map[string]bool{}
 	for _, ent := range entries {
 		childRel := ent.Name
 		if rel != "" {
 			childRel = rel + "/" + ent.Name
 		}
-		if strings.ContainsAny(ent.Name, "/\x00") || ent.Name == "." || ent.Name == ".." {
+		if ent.Name == "" || strings.ContainsAny(ent.Name, "/\x00") || ent.Name == "." || ent.Name == ".." {
 			return fmt.Errorf("unsafe name %q in %s", ent.Name, rel)
 		}
+		if seen[ent.Name] {
+			continue
+		}
+		seen[ent.Name] = true
 		path := filepath.Join(dest, ent.Name)
 		switch ent.Type {
 		case uint16(types.DT_DIR):
-			if err := e.dir(r, ent.ID, path, childRel, stop); err != nil {
+			if err := e.dirWalk(r, ent.ID, path, childRel, stop, walked, depth+1); err != nil {
 				return err
 			}
 		case uint16(types.DT_LNK):
@@ -342,7 +354,7 @@ func (e *extractor) dir(r volumeReader, id uint64, dest, rel string, stop <-chan
 			if err != nil {
 				return fmt.Errorf("%s: %w", childRel, err)
 			}
-			os.Remove(path)
+			unlink(path)
 			if err := os.Symlink(target, path); err != nil {
 				return err
 			}
@@ -372,8 +384,15 @@ func (e *extractor) mkdir(r volumeReader, id uint64, path string, empty bool) er
 	}
 	mode := e.modeOf(f.Mode) | 0o700
 	err = os.Mkdir(path, mode)
-	if err != nil && !os.IsExist(err) {
-		return err
+	if err != nil {
+		if os.IsExist(err) {
+			fi, lerr := os.Lstat(path)
+			if lerr != nil || !fi.IsDir() {
+				return fmt.Errorf("%s: existing entry is not a directory", path)
+			}
+		} else {
+			return err
+		}
 	}
 	if e.meta {
 		if err := markDownload(path, e.quarantine); err != nil {
@@ -417,12 +436,24 @@ func (e *extractor) unpack(r volumeReader, buf []byte, job fileJob) error {
 	return nil
 }
 
+func unlink(path string) error {
+	for {
+		err := syscall.Unlink(path)
+		if err == nil {
+			return nil
+		}
+		if err != syscall.EINTR {
+			return &os.PathError{Op: "unlink", Path: path, Err: err}
+		}
+	}
+}
+
 func linkOrCopy(from, to string) error {
 	err := os.Link(from, to)
 	if err == nil {
 		return nil
 	}
-	if removeErr := os.Remove(to); removeErr != nil && !os.IsNotExist(removeErr) {
+	if removeErr := unlink(to); removeErr != nil && !os.IsNotExist(removeErr) {
 		return removeErr
 	}
 	if os.IsExist(err) && os.Link(from, to) == nil {
@@ -436,11 +467,14 @@ func (e *extractor) file(r volumeReader, buf []byte, id uint64, path string) err
 	if err != nil {
 		return err
 	}
+	if f.Size < 0 {
+		return errors.New("negative APFS file size")
+	}
 	mode := e.modeOf(f.Mode) | 0o600
 	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	existing := os.IsExist(err)
 	if existing {
-		out, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+		out, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0)
 	}
 	if err != nil {
 		return err

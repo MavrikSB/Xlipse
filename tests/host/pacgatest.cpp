@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -20,9 +21,7 @@ static void expect(bool ok, const char* what) {
   }
 }
 
-
 static uint32_t pacga_insn(uint32_t d, uint32_t n, uint32_t m) { return 0x9ac03000u | m << 16 | n << 5 | d; }
-
 
 static void known_answer() {
   const uint64_t key[2] = {0x0706050403020100ull, 0x0f0e0d0c0b0a0908ull};
@@ -32,7 +31,6 @@ static void known_answer() {
 }
 
 #if defined(__aarch64__)
-
 static uint32_t stp(uint32_t t, uint32_t t2, uint32_t n, int off) {
   return 0xa9000000u | (static_cast<uint32_t>(off / 8) & 0x7f) << 15 | t2 << 10 | n << 5 | t;
 }
@@ -40,10 +38,8 @@ static uint32_t ldp(uint32_t t, uint32_t t2, uint32_t n, int off) { return stp(t
 static uint32_t str(uint32_t t, uint32_t n, uint32_t off) { return 0xf9000000u | (off / 8) << 10 | n << 5 | t; }
 static uint32_t ldr(uint32_t t, uint32_t n, uint32_t off) { return str(t, n, off) | 1u << 22; }
 
-
 enum : int { kSpAfter = 31, kNzcv = 32, kSpAtSite = 33, kRedZone = 40, kCanary = 56, kTable = 64 };
 constexpr uint32_t kFrame = 128;
-
 
 static void load_or_store(uint32_t* w, size_t& n, bool store, uint32_t first) {
   for (uint32_t r = first; r <= 30; ++r) {
@@ -57,14 +53,12 @@ static void load_or_store(uint32_t* w, size_t& n, bool store, uint32_t first) {
   }
 }
 
-
 static size_t emit_harness(uint32_t* w, size_t& n, uint32_t site_insn) {
   w[n++] = 0xd10003ffu | kFrame << 10;
   for (uint32_t r = 19; r <= 29; r += 2) w[n++] = stp(r, r + 1, 31, 8 * (r - 19));
   w[n++] = str(0, 31, 96);
   w[n++] = 0x910003e1u;
   w[n++] = str(1, 0, 8 * kSpAtSite);
-
   w[n++] = ldr(1, 0, 8 * kCanary);
   for (int off = -16; off >= -128; off -= 16) w[n++] = stp(1, 1, 31, off);
   w[n++] = ldr(1, 0, 8 * kNzcv);
@@ -73,7 +67,6 @@ static size_t emit_harness(uint32_t* w, size_t& n, uint32_t site_insn) {
   w[n++] = ldr(0, 0, 0);
   const size_t site = n;
   w[n++] = site_insn;
-
   w[n++] = stp(0, 1, 31, 112);
   w[n++] = ldr(0, 31, 96);
   load_or_store(w, n, true, 2);
@@ -92,7 +85,6 @@ static size_t emit_harness(uint32_t* w, size_t& n, uint32_t site_insn) {
   w[n++] = 0xd65f03c0u;
   return site;
 }
-
 
 constexpr size_t kCodeBytes = 0x4000, kStubAt = 0x1000, kHarnessAt = 0x2000;
 static uint8_t* g_code;
@@ -116,7 +108,6 @@ static void routine_matches() {
     ok = routine(p, m) == pacga::code(g_key, p, m);
   }
   expect(ok, "the routine's code is pacga::code's");
-
   const uint64_t before = routine(0x180001234, 0x42);
   g_key[1] ^= 1;
   const uint64_t after = routine(0x180001234, 0x42);
@@ -124,7 +115,6 @@ static void routine_matches() {
   g_key[1] ^= 1;
   printf("ok routine\n");
 }
-
 
 static bool run_case(uint32_t rd, uint32_t rn, uint32_t rm, std::mt19937_64& rng) {
   const uint32_t insn = pacga_insn(rd, rn, rm);
@@ -180,7 +170,6 @@ static bool run_case(uint32_t rd, uint32_t rn, uint32_t rm, std::mt19937_64& rng
 static void stubs() {
   std::mt19937_64 rng(2);
   int cases = 0, bad = 0;
-
   const uint32_t operands[] = {0, 1, 2, 5, 7, 8, 15, 16, 17, 19, 29, 30, 31};
   for (uint32_t rd = 0; rd <= 31; ++rd) {
     if (rd == 18) continue;
@@ -216,7 +205,6 @@ static void reach() {
   expect(!pacga::decode_b(at, 0xd503201fu, &decoded), "decode rejects NOP");
   expect(!pacga::decode_b(at, 0x94000001u, &decoded), "decode rejects BL");
   expect(pacga::is_pacga(0x9ac23020u) && !pacga::is_pacga(0x9ac23420u), "PACGA's encoding");
-
   expect(pacga::is_soft_pacga(0x8000u | (2u << 10) | (1u << 5) | 0u), "SoftPacga UDF recognized");
   expect(!pacga::is_soft_pacga(0x0000u) && !pacga::is_soft_pacga(0x9ac23020u), "non-SoftPacga rejected");
   expect(pacga::decode_soft_pacga(0x8000u | (2u << 10) | (1u << 5) | 0u) == pacga_insn(0, 1, 2),
@@ -232,7 +220,6 @@ static void reach() {
 }
 
 static void region_bounds_and_branch() {
-
   pacga::Region regions[2];
   regions[0].lo = 0x188168000ull;
   regions[0].hi = regions[0].lo + 0x80000ull;
@@ -245,11 +232,9 @@ static void region_bounds_and_branch() {
   const uint32_t insn = pacga_insn(0, 1, 2);
   uint32_t stub[pacga::kStubBytes / 4], branch = 0;
 
-
   const uint64_t first_at = regions[0].lo + pacga::kRoutineBytes;
   expect(pacga::encode_b(site, first_at, &branch), "encode branch to first stub");
   expect(!pacga::is_stub_branch(site, branch, regions, 2), "unpublished stub rejected");
-
 
   int filled = 0;
   uint64_t used = 0;
@@ -265,7 +250,6 @@ static void region_bounds_and_branch() {
   expect(final_used == 524240 && regions[0].lo + final_used <= regions[0].hi, "region never overflows");
   expect(!pacga::region_has_room(regions[0], pacga::kStubBytes), "exhausted region refuses next stub");
   expect(pacga::region_has_room(regions[1], pacga::kStubBytes), "second region still has room");
-
 
   expect(pacga::is_stub_branch(site, branch, regions, 2), "published stub branch recognized");
   uint32_t to_routine = 0, past_used = 0, outside = 0;

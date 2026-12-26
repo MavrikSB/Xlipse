@@ -16,9 +16,6 @@ struct HostFixAction {
   bool simulate;
 };
 
-
-
-
 static inline struct HostFixAction host_fix(struct HostFixState* state, uint32_t generation,
                                             int64_t age_ms, bool paused, bool resuming) {
   struct HostFixAction action = {0};
@@ -28,7 +25,6 @@ static inline struct HostFixAction host_fix(struct HostFixState* state, uint32_t
     action.initialize = true;
   }
   if (paused) return action;
-
   if (state->sent && (int32_t)(generation - state->sent) < 0) return action;
   if (!resuming && generation == state->sent) return action;
   state->sent = generation;

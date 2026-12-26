@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.view.KeyEvent;
-
 
 public final class KeyboardUsageTest {
     private static void expect(int code, int scan, int usage) {
@@ -36,7 +36,6 @@ public final class KeyboardUsageTest {
         expect(KeyEvent.KEYCODE_NUMPAD_COMMA, 95, 0x07008c);
         expect(KeyEvent.KEYCODE_NUMPAD_COMMA, 121, 0x070085);
         expect(KeyEvent.KEYCODE_NUMPAD_COMMA, 0, 0x070085);
-
 
         expect(KeyEvent.KEYCODE_BACKSLASH, 43, 0x070031);
         expect(KeyEvent.KEYCODE_BACKSLASH, 86, 0x070064);
@@ -74,7 +73,6 @@ public final class KeyboardUsageTest {
         expect(KeyEvent.KEYCODE_UNKNOWN, 585, 0x0c00d9);
         expect(KeyEvent.KEYCODE_UNKNOWN, 586, 0x0c00d8);
         expect(KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, 0, 0x0c00b6);
-
 
         expect(KeyEvent.KEYCODE_POWER, 116, 0);
         expect(KeyEvent.KEYCODE_MUTE, 248, 0);

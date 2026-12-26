@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include <fcntl.h>
@@ -34,8 +35,6 @@ int main(int argc, char** argv) {
     return child_check((IOSurfaceID)strtoul(argv[2], NULL, 10));
   }
   if (argc == 3 && strcmp(argv[1], "--pixels") == 0) {
-
-
     int occupied[64];
     for (int i = 0; i < 64; ++i)
       if ((occupied[i] = open("/dev/null", O_RDONLY)) < 0) return 15;
@@ -62,8 +61,6 @@ int main(int argc, char** argv) {
   if (!surface) { puts("create failed"); return 1; }
   IOSurfaceID id = IOSurfaceGetID(surface);
 
-
-
   IOSurfaceSetValue(surface, CFSTR("ParentKey"), CFSTR("ParentVal"));
   char id_buf[32];
   snprintf(id_buf, sizeof id_buf, "%u", (unsigned)id);
@@ -88,8 +85,6 @@ int main(int argc, char** argv) {
   }
   CFRelease(child_val);
 
-
-
   if (IOSurfaceLock(surface, 0, NULL)) return 1;
   memcpy(IOSurfaceGetBaseAddress(surface), "parent", 6);
   IOSurfaceUnlock(surface, 0, NULL);
@@ -102,7 +97,6 @@ int main(int argc, char** argv) {
     printf("CLOEXEC_DEFAULT surface check failed: spawn=%d status=%d\n", err, status);
     return 1;
   }
-
 
   CFStringRef shared = CFSTR("SharedAttachmentVal");
   const void* skeys[] = {CFSTR("SharedA"), CFSTR("SharedB")};

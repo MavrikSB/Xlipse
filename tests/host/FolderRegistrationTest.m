@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-
 #import "../../guest/share/FolderRegistration.h"
 #include <assert.h>
 

@@ -9,12 +9,6 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 
-
-
-
-
-
-
 final class RealPath {
     private RealPath() { }
 
@@ -28,8 +22,6 @@ final class RealPath {
                 return resolved.normalize().toString();
             } catch (NoSuchFileException e) {
                 Path name = current.getFileName();
-
-
                 if (name == null || name.toString().equals("..")
                         || !Files.notExists(current, LinkOption.NOFOLLOW_LINKS)) throw e;
                 missing.addFirst(name);

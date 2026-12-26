@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IODataQueueClient.h>
@@ -199,8 +200,6 @@ int main(int argc, char** argv) {
   capabilities(&b, 5, 1);
   io_object_t notifier;
   CHECK(!IOServiceAddInterestNotification(portRef, a.service, "IOGeneralInterest", interest, &terminations, &notifier));
-
-
   const char sample[20] = "IDTS";
   CHECK(write(fd, sample, sizeof sample) == sizeof sample);
   uint32_t header[4];
@@ -232,8 +231,6 @@ int main(int argc, char** argv) {
   CHECK(terminations == 1 && !IOServiceGetMatchingService(0, IOServiceNameMatching("mouse")));
   CHECK(!IODataQueueDataAvailable(b.queue));
   struct Mouse previous = a;
-
-
   CHECK(write(fd, &first, sizeof first) == sizeof first);
   report(fd, 0, 0, 1, 2, -3, 0, 0);
   report(fd, 0, 0, 0, 0, 0, 1, -1);
@@ -241,7 +238,6 @@ int main(int argc, char** argv) {
   CHECK(recv(fd, header, sizeof header, MSG_WAITALL) == sizeof header && !memcmp(header, "IDTS", 4));
   a = open_mouse(&first);
   CHECK(a.queue != previous.queue);
-
   io_service_t old = IOIteratorNext(terminated);
   uint64_t oldID;
   CHECK(old && !IORegistryEntryGetRegistryEntryID(old, &oldID));
@@ -255,8 +251,6 @@ int main(int argc, char** argv) {
   expect(&a, 17, 0, 0, 0);
   expect(&a, 6, 0, -1, -1);
   CHECK(!IOServiceClose(previous.connection));
-
-
   for (int i = 0; i < 2000; ++i) report(fd, 0, 0, 1, 1, -2, 0, 0);
   report(fd, 0, 0, 0, 0, 0, 0, 0);
   CHECK(write(fd, sample, sizeof sample) == sizeof sample);

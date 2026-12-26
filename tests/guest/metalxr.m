@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
@@ -46,7 +42,6 @@ static int render(IOSurfaceRef surface, enum Case test) {
     id<MTLTexture> alpha = alias ? [device newTextureWithDescriptor:desc iosurface:surface plane:1] : nil;
     desc.pixelFormat = (MTLPixelFormat)550;
     id<MTLTexture> reader = nil;
-
     if (test == LegacyReader) desc.usage = (MTLTextureUsage)0x8;
     if (test == ReaderFirst || test == SameFormatView || test == LegacyReader) {
       reader = [device newTextureWithDescriptor:desc iosurface:surface plane:0];

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -26,8 +27,6 @@ static int listed_id(const char* path, const char* name, uint64_t expected) {
   return ok;
 }
 
-
-
 static int volume_root(void) {
   struct attrlist al = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_FSID | ATTR_CMN_FILEID};
   struct __attribute__((packed)) { uint32_t len; fsid_t fsid; uint64_t ino; } r;
@@ -48,9 +47,6 @@ static int volume_root(void) {
   return ok;
 }
 
-
-
-
 static int bookmark(const char* dir) {
   char path[256], out[1024];
   snprintf(path, sizeof path, "%s/deep", dir);
@@ -65,8 +61,6 @@ static int bookmark(const char* dir) {
   if (fsgetpath(out, sizeof out, &fs, r.ino) < 0) return 0;
   if (fsgetpath(out, sizeof out, &fs, UINT64_MAX) >= 0 || errno != ENOENT) return 0;
   if (fsgetpath(out, sizeof out, &fs, r.ino) < 0) return 0;
-
-
   for (int i = 0; i < 8; ++i) {
     strcat(path, "/d");
     if (mkdir(path, 0700) || getattrlist(path, &al, &r, sizeof r, 0)) return 0;
@@ -79,8 +73,6 @@ static int bookmark(const char* dir) {
   }
   return 1;
 }
-
-
 
 static int renamed_hint(const char* dir) {
   int seen[512] = {0}, last = -1, other = -1;
@@ -162,7 +154,6 @@ int main(void) {
       if (len > buf + sizeof buf - r) { ++bad; break; }
       const unsigned start = 4 + sizeof(attribute_set_t);
       const char* nm = packed_string(r, len, start);
-
       const char* full = packed_string(r, len, start + sizeof(attrreference_t) + 4 + 8);
       static const char prefix[] = "entry-with-a-rather-long-name-";
       if (!nm || !full || strncmp(nm, prefix, sizeof prefix - 1) ||

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package main
 
 import (
@@ -14,8 +15,16 @@ import (
 
 type cameraLens struct {
 	Width, Height                       int
+	MaxFrameRate                        int
 	PixelSize, FocalLength, LensFNumber *float64
 	HasAutoFocus                        *bool
+}
+
+func lensMaxFrameRate(rate int) int {
+	if rate >= 60 {
+		return 60
+	}
+	return 30
 }
 
 const cameraProfile = "System/Library/PrivateFrameworks/CMCapture.framework/D27/AVCaptureSession.plist"
@@ -115,9 +124,6 @@ func cameraCmd(args []string) error {
 	if err = defaultCameraEncoding(root); err != nil {
 		return err
 	}
-
-
-
 	if path == filepath.Join(root, cameraProfile) && lenses["Back Camera"].Width > 0 {
 		if err = seedCameraPreference(root, "com.apple.act.plist", "robustPano.enable", false); err != nil {
 			return err
@@ -181,18 +187,20 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 			return nil, fmt.Errorf("%s has no D27 session presets", name)
 		}
 		format := fmt.Sprintf("%dx%d", lens.Width, lens.Height)
+		maxFPS := lensMaxFrameRate(lens.MaxFrameRate)
 		video := format
 		formats := map[string]any{"Common": map[string]any{}, format: map[string]any{
 			"Width": lens.Width, "Height": lens.Height, "CaptureStreamFormat": format, "MaxFrameRateOverride": 30}}
 		if lens.Width >= 1280 && lens.Height >= 720 {
 			video = "720p30"
-			formats[video] = map[string]any{"Width": 1280, "Height": 720, "CaptureStreamFormat": format, "MaxFrameRateOverride": 30}
+			formats[video] = map[string]any{"Width": 1280, "Height": 720, "CaptureStreamFormat": format, "MaxFrameRateOverride": maxFPS}
 		}
 		for p := range presets {
 			if p == "Common" {
 				continue
 			}
 			f := video
+			presetMaxFPS := 30
 			if strings.Contains(p, "Photo") {
 				f = format
 			} else {
@@ -201,15 +209,16 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 					key := fmt.Sprintf("%dx%d", w, h)
 					if strings.HasSuffix(p, key) && lens.Width >= w && lens.Height >= h {
 						f = key
-						formats[f] = map[string]any{"Width": w, "Height": h, "CaptureStreamFormat": format, "MaxFrameRateOverride": 30}
+						formats[f] = map[string]any{"Width": w, "Height": h, "CaptureStreamFormat": format, "MaxFrameRateOverride": maxFPS}
 						break
 					}
 				}
+				if p == "AVCaptureSessionPresetHigh60" {
+					presetMaxFPS = maxFPS
+				}
 			}
-			presets[p] = map[string]any{"DeviceFormat": f, "MinFrameRate": 15, "MaxFrameRate": 30}
+			presets[p] = map[string]any{"DeviceFormat": f, "MinFrameRate": 15, "MaxFrameRate": presetMaxFPS}
 		}
-
-
 		if name == "Back Camera" {
 			for _, size := range [][2]int{{1920, 1440}, {1440, 1080}} {
 				w, h := size[0], size[1]
@@ -235,7 +244,7 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 		}
 		device["stillImageNoiseReductionAndFusionScheme"] = 0
 		device["MultiStream"] = map[string]any{"AVCaptureSessionPresets": presets, "AVCaptureDeviceFormats": formats,
-			"FigCaptureStreamFormats": map[string]any{format: map[string]any{"SensorWidth": lens.Width, "SensorHeight": lens.Height, "MaxFrameRate": 30}}}
+			"FigCaptureStreamFormats": map[string]any{format: map[string]any{"SensorWidth": lens.Width, "SensorHeight": lens.Height, "MaxFrameRate": maxFPS}}}
 		if lens.HasAutoFocus != nil {
 			device["hasAutoFocus"] = *lens.HasAutoFocus
 			if !*lens.HasAutoFocus {
@@ -262,8 +271,6 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 	if len(active) == 0 || len(active) != want {
 		return nil, fmt.Errorf("no matching D27 profile for the available lenses")
 	}
-
-
 	if withMic && microphone != nil {
 		active = append(active, microphone)
 	}
@@ -325,8 +332,6 @@ func seedCameraPreference(root, file, key string, value any) error {
 	}
 	prefs[key] = value
 	if key == "CAMUserPreferenceCaptureEncodingBehavior" {
-
-
 		prefs["CAMUserPreferenceDidPerformSpatialOverCaptureHighEfficiencyUpgrade"] = true
 	}
 	out, err := plist.Marshal(prefs, plist.BinaryFormat)

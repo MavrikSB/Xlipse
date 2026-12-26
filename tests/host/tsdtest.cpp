@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -29,8 +30,6 @@ static int mprotect(void* addr, size_t len, int prot) {
 using namespace idroid;
 
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s\n", #cond); std::abort(); } } while (0)
-
-
 
 constexpr uint64_t base = vm::kSharedRegionBase;
 constexpr uint64_t span = 1ull << 27;
@@ -74,8 +73,6 @@ bool write_code(uint64_t addr, const void* data, size_t len, bool) {
 }
 }
 }
-
-
 
 struct Result { uint64_t value, x18; };
 extern "C" Result read_tsd(const void* site, ThreadHost* th, uint64_t scratch);
@@ -194,8 +191,6 @@ static void check_cache() {
                                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
   CHECK(cache == reinterpret_cast<void*>(base));
   CHECK(::mprotect(cache, vm::kPage, PROT_READ | PROT_WRITE) == 0);
-
-
   g_cache.base = base;
   g_nexec_maps = 1;
   g_exec_maps[0] = {base, base + vm::kPage};
@@ -233,7 +228,9 @@ static void check_cache() {
   code[6] = 0xaa1203e8u;
   auto selected = [&] {
     std::vector<vm::Range> text;
-    patch_shared_cache_fast_svc(text);
+    std::vector<TSDSites> cpu_reads;
+    patch_shared_cache_fast_svc(text, cpu_reads);
+    CHECK(cpu_reads.empty());
     if (text.empty()) return false;
     CHECK(text.size() == 1 && text[0].lo == pc && text[0].hi == pc + 8);
     return true;
@@ -352,6 +349,35 @@ static void check_cache() {
       CHECK(read_tsd(code + 4, &th, scratch).x18 == th.tsd);
     }
   }
+
+  constexpr uint32_t mrs = 0xd53bd048u;
+  auto write_mrs = [&] {
+    CHECK(::mprotect(cache, vm::kPage, PROT_READ | PROT_WRITE) == 0);
+    code[0] = mrs;
+    __builtin___clear_cache(reinterpret_cast<char*>(code), reinterpret_cast<char*>(code + 1));
+    CHECK(::mprotect(cache, vm::kPage, PROT_READ | PROT_EXEC) == 0);
+  };
+  CHECK(::mprotect(cache, vm::kPage, PROT_READ | PROT_WRITE) == 0);
+  strcpy(name, "/usr/lib/system/libsystem_malloc.dylib");
+  write_mrs();
+  std::vector<vm::Range> text;
+  std::vector<TSDSites> cpu_reads;
+  patch_shared_cache_fast_svc(text, cpu_reads);
+  CHECK(cpu_reads.size() == 1 && cpu_reads[0] == (TSDSites{{pc, 8}}) && code[0] == mrs);
+  threads[0].cpu_register = 0x1006;
+  threads[1].cpu_register = 0x3;
+  auto no_room = cpu_reads;
+  patch_cpu_reads(no_room);
+  CHECK(read_tsd(code, &threads[0], 0x1a7c).value == 0);
+  write_mrs();
+  used = false;
+  g_nro_ranges = 0;
+  patch_cpu_reads(cpu_reads);
+  CHECK(used && g_nro_ranges == 1 && g_ro_ranges[0].lo == stub);
+  for (auto& th : threads) {
+    Result r = read_tsd(code, &th, 0x1a7c);
+    CHECK(r.value == th.cpu_register && r.x18 == 0x1a7c);
+  }
   munmap(cache, span);
 }
 
@@ -366,6 +392,6 @@ int main() {
   }
   check_tsd_run();
   check_cache();
-  puts("ok TSD reads follow ThreadHost and preserve x18");
+  puts("ok TSD and CPU number reads follow ThreadHost and preserve x18");
   return 0;
 }

@@ -9,9 +9,6 @@
 extern "C" {
 #endif
 
-
-
-
 static inline int pkgRelocateFdAbove(int* fd, int minFd) {
   if (!fd || *fd < 0 || *fd > minFd) return 0;
   int moved = fcntl(*fd, F_DUPFD_CLOEXEC, minFd + 1);

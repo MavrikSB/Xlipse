@@ -51,7 +51,7 @@ bool present_surface(uint32_t surface, bool* copied = nullptr, uint64_t since_ns
                      uint32_t swap = 0, uint64_t not_before_ns = 0);
 using Shown = gpulink::Shown;
 int shown(int* link, Shown* out, int max, uint32_t timeout_ms, unsigned feedback);
-void frame_thread(bool compositor = false);
+bool frame_thread(bool compositor = false, bool launch = false);
 
 gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t period_ns,
                                  uint64_t wait_name, uint64_t wait_value, uint32_t timeout_ms,

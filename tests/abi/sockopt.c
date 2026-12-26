@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
 #include <errno.h>
 #include <limits.h>
 #include <netinet/in.h>
@@ -33,7 +27,6 @@ static void set_int(const char* key, int fd, int opt, int value) {
   REC(key, "r=%d errno=%d", r, r ? errno : 0);
 }
 
-
 static int stream_pair(int* out, int* in) {
   struct sockaddr_in a = {.sin_len = sizeof a, .sin_family = AF_INET};
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -48,7 +41,6 @@ static int stream_pair(int* out, int* in) {
   close(l);
   return *in < 0 ? -1 : 0;
 }
-
 
 static int readable(int fd) {
   struct pollfd p = {fd, POLLIN, 0};
@@ -68,7 +60,6 @@ int main(void) {
   get_int("NOSIGPIPE after 0 again", fd, SO_NOSIGPIPE);
   get_int("TYPE of a datagram socket", fd, SO_TYPE);
   get_int("ERROR of a new socket", fd, SO_ERROR);
-
 
   struct timeval tv;
   memset(&tv, 0xaa, sizeof tv);
@@ -106,8 +97,6 @@ int main(void) {
   r = setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &tv, 2);
   REC("set SNDBUF, 2 bytes", "r=%d errno=%d", r, r ? errno : 0);
 
-
-
   get_int("SNDLOWAT of a new socket", fd, SO_SNDLOWAT);
   set_int("set SNDLOWAT 1367", fd, SO_SNDLOWAT, 1367);
   get_int("SNDLOWAT after 1367", fd, SO_SNDLOWAT);
@@ -138,8 +127,6 @@ int main(void) {
   set_int("set SNDLOWAT 4096 of a stream socket", stream, SO_SNDLOWAT, 4096);
   get_int("SNDLOWAT of the stream socket after 4096", stream, SO_SNDLOWAT);
   close(stream);
-
-
   int out = -1, in = -1;
   REC("stream pair", "%d", stream_pair(&out, &in) == 0);
   set_int("set RCVLOWAT 4096 of the receiving end", in, SO_RCVLOWAT, 4096);

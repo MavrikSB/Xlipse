@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <sys/resource.h>
 
 #include <cstdint>
@@ -44,21 +45,16 @@ int main() {
   maps(6, RLIMIT_MEMLOCK, "RLIMIT_MEMLOCK");
   maps(7, RLIMIT_NPROC, "RLIMIT_NPROC");
   maps(8, RLIMIT_NOFILE, "RLIMIT_NOFILE");
-
   maps(9, -1, "9 is not a resource");
-
   maps(0x1000, -1, "the POSIX flag alone");
 
   constexpr uint64_t inf = idroid::rlimit::kInfinity;
-
   expect(idroid::rlimit::SetResult::kOk, 100, 200, 200, false, "lowering the soft limit");
   expect(idroid::rlimit::SetResult::kOk, 200, 200, 200, false, "soft at the hard limit");
   expect(idroid::rlimit::SetResult::kOk, 100, 100, 200, false, "lowering both");
   expect(idroid::rlimit::SetResult::kOk, inf, inf, inf, false, "infinity at infinity");
-
   expect(idroid::rlimit::SetResult::kInvalid, 201, 200, 200, false, "soft above hard");
   expect(idroid::rlimit::SetResult::kInvalid, 201, 200, 200, true, "soft above hard, as root");
-
   expect(idroid::rlimit::SetResult::kPerm, 100, 300, 200, false, "raising the hard limit");
   expect(idroid::rlimit::SetResult::kOk, 100, 300, 200, true, "raising the hard limit, as root");
   expect(idroid::rlimit::SetResult::kPerm, 300, 300, 200, false, "soft above the old hard");

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -9,7 +10,6 @@
 #include "abi.h"
 
 static void all(const char* what, int fd) {
-
   struct radvisory advice = {.ra_offset = 0, .ra_count = 8};
   struct fspecread ahead = {.fsr_offset = 0, .fsr_length = 8};
   const struct { const char* name; int cmd; void* arg; } hints[] = {

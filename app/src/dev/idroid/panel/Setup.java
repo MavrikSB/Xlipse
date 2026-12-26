@@ -2,9 +2,12 @@
 
 package dev.idroid.panel;
 
+import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.os.StatFs;
@@ -23,7 +26,8 @@ import java.util.Locale;
 
 final class Setup {
     private static final String PREFS = "setup";
-    private static final String DONE = "done", PHANTOM_ADB = "phantom-adb";
+    private static final String DONE = "done", PHANTOM_ADB = "phantom-adb",
+            BATTERY_PROMPT_DISMISSED = "battery-prompt-dismissed";
 
     static long storageNeededWhole(Context c) {
         return Device.current(c).storageNeeded;
@@ -235,13 +239,11 @@ final class Setup {
         prefs(c).edit().putBoolean(PHANTOM_ADB, true).apply();
     }
 
-    
     static void clearPhantomAdb(Context c) {
         if (prefs(c).getBoolean(PHANTOM_ADB, false))
             prefs(c).edit().remove(PHANTOM_ADB).apply();
     }
 
-    
     static String phantomSummary(Context c) {
         return phantomSummary(phantom(c));
     }
@@ -255,7 +257,6 @@ final class Setup {
         }
     }
 
-    
     static final String PHANTOM_ADB_COMMANDS =
             "adb shell device_config set_sync_disabled_for_tests persistent\n"
             + "adb shell device_config put activity_manager max_phantom_processes 2147483647\n"
@@ -267,6 +268,38 @@ final class Setup {
 
     static boolean batteryUnrestricted(Context c) {
         return c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName());
+    }
+
+    static void requestBatteryUnrestricted(Activity a) {
+        try {
+            a.startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + a.getPackageName())));
+            return;
+        } catch (RuntimeException ignored) { }
+        try {
+            a.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            return;
+        } catch (RuntimeException ignored) { }
+        try {
+            a.startActivity(new Intent(Settings.ACTION_SETTINGS));
+        } catch (RuntimeException ignored) { }
+    }
+
+    static boolean shouldPromptBatteryOnLaunch(Context c) {
+        SharedPreferences p = prefs(c);
+        boolean unrestricted = batteryUnrestricted(c);
+        boolean dismissed = p.getBoolean(BATTERY_PROMPT_DISMISSED, false);
+        boolean setupByScript = new File(Kernel.home(c), "setup-by-script").exists();
+        BatteryPrompt.LaunchDecision decision = BatteryPrompt.onLaunch(
+                unrestricted, dismissed, setupByScript, WatchActivity.companion);
+        if (decision.clearDismissed) {
+            p.edit().remove(BATTERY_PROMPT_DISMISSED).apply();
+        }
+        return decision.showPrompt;
+    }
+
+    static void dismissBatteryPrompt(Context c) {
+        prefs(c).edit().putBoolean(BATTERY_PROMPT_DISMISSED, true).apply();
     }
 
     private static String property(String name) {

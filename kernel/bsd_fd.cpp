@@ -4,7 +4,9 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -97,6 +99,24 @@ int64_t getdirentries64(int fd, uint8_t* out, size_t cap, int64_t* base, int* er
   }
   if (base) *base = start;
   return static_cast<int64_t>(used);
+}
+
+int reserve(int fd, int64_t length, int64_t* got) {
+  *got = 0;
+  if (length <= 0) return length ? d::EINVAL_ : 0;
+  struct stat st;
+  struct statfs fs;
+  if (fstat(fd, &st) != 0 || fstatfs(fd, &fs) != 0) return d::err(errno);
+  const int64_t block = fs.f_bsize > 0 ? static_cast<int64_t>(fs.f_bsize) : 4096;
+  if (st.st_size > INT64_MAX - block) return d::ENOSPC_;
+  const int64_t from = (st.st_size + block - 1) / block * block;
+  if (length > INT64_MAX - block - from) return d::ENOSPC_;
+  const int64_t room = (length + block - 1) / block * block;
+  if (static_cast<uint64_t>(room / block) > fs.f_bavail) return d::ENOSPC_;
+  while (fallocate(fd, FALLOC_FL_KEEP_SIZE, st.st_size, from + room - st.st_size) != 0)
+    if (errno != EINTR) return d::err(errno);
+  *got = room;
+  return 0;
 }
 
 }

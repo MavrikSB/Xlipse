@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
@@ -11,11 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-
 enum { kFormat = 500, kWidth = 1170, kHeight = 2610 };
 
 static bool check(IOSurfaceRef surface, int color) {
-
   static const int codes[][3] = {{81, 90, 240}, {145, 54, 34}, {41, 240, 110}};
   if (IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL)) return false;
   bool ok = true;

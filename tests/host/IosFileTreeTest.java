@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.File;
@@ -114,7 +115,6 @@ public final class IosFileTreeTest {
         Path metaA = storageA.getParent().resolve(METADATA);
         check(storageA.toFile().equals(IosFileTree.localStorage(mobile.toFile())), "should find REPL-A");
 
-
         Files.delete(metaA);
         Files.createDirectory(metaA);
         check(IosFileTree.localStorage(mobile.toFile()) == null,
@@ -127,7 +127,6 @@ public final class IosFileTreeTest {
         Path mobileUnix = tmp.resolve("homeReplaceUnix/root/private/var/mobile");
         byte[] otherPlist = ("bplist00" + OTHER_SAME_LEN_STORAGE).getBytes(StandardCharsets.ISO_8859_1);
         long fixedMtime = ((System.currentTimeMillis() / 1000L) - 60L) * 1000L;
-
 
         Path uStorageA = makeGroup(mobileUnix, "REPL-A", LOCAL_STORAGE);
         Path uMetaA = uStorageA.getParent().resolve(METADATA);
@@ -152,7 +151,6 @@ public final class IosFileTreeTest {
         check(uStorageB.toFile().equals(IosFileTree.localStorage(mobileUnix.toFile())),
                 "atomic same-length preserved-mtime replacement must invalidate cache and switch to REPL-B");
 
-
         Map<String, Object> beforeB = readUnixAttrs(uMetaB);
         waitForCtimeTick(uStorageB.getParent(), uMetaB);
         Files.write(uMetaB, otherPlist, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
@@ -174,7 +172,6 @@ public final class IosFileTreeTest {
         Path storage = makeGroup(mobile, "GOOD-1", LOCAL_STORAGE);
         check(storage.toFile().equals(IosFileTree.localStorage(mobile.toFile())),
                 label + ": initial lookup cached");
-
 
         Path[] chain = {
                 mobile.resolve("Containers"),
@@ -219,12 +216,10 @@ public final class IosFileTreeTest {
             Path outside = tmp.resolve("outside");
             Files.createDirectories(outside);
 
-
             check(IosFileTree.localStorage(null) == null, "null mobileDir");
             check(IosFileTree.localStorage(phoneMobileA.toFile()) == null, "absent storage should be null");
             makeGroup(phoneMobileA, "OTHER-1", "group.com.apple.other");
             check(IosFileTree.localStorage(phoneMobileA.toFile()) == null, "unrelated group ignored");
-
 
             Path storage1 = makeGroup(phoneMobileA, "UUID-1", LOCAL_STORAGE);
             check(storage1.toFile().equals(IosFileTree.localStorage(phoneMobileA.toFile())), "find UUID-1");
@@ -234,7 +229,6 @@ public final class IosFileTreeTest {
             if (Files.getFileStore(appGroupsA).supportsFileAttributeView("posix")) {
                 Set<PosixFilePermission> originalPerms = Files.getPosixFilePermissions(appGroupsA);
                 try {
-
                     Files.setPosixFilePermissions(appGroupsA, EnumSet.of(PosixFilePermission.OWNER_EXECUTE));
                     if (appGroupsA.toFile().listFiles() == null) {
                         check(storage1.toFile().equals(IosFileTree.localStorage(phoneMobileA.toFile())),
@@ -248,15 +242,12 @@ public final class IosFileTreeTest {
                 }
             }
 
-
             Path storage2 = makeGroup(phoneMobileA, "UUID-2", LOCAL_STORAGE);
             Files.deleteIfExists(storage1.getParent().resolve(METADATA));
             check(storage2.toFile().equals(IosFileTree.localStorage(phoneMobileA.toFile())),
                     "deleting metadata invalidates cache and finds UUID-2");
 
-
             testLocalStorageMetadataReplacement(tmp);
-
 
             Path storage2b = makeGroup(phoneMobileA, "UUID-2B", LOCAL_STORAGE);
             deleteTree(storage2);
@@ -267,13 +258,11 @@ public final class IosFileTreeTest {
             Path storage3 = makeGroup(phoneMobileA, "UUID-3", LOCAL_STORAGE);
             check(storage3.toFile().equals(IosFileTree.localStorage(phoneMobileA.toFile())), "new storage UUID-3");
 
-
             Path padStorageA = makeGroup(padMobileA, "PAD-1", LOCAL_STORAGE);
             Path phoneStorageB = makeGroup(phoneMobileB, "PHONE-B-1", LOCAL_STORAGE);
             check(padStorageA.toFile().equals(IosFileTree.localStorage(padMobileA.toFile())), "PAD under homeA");
             check(phoneStorageB.toFile().equals(IosFileTree.localStorage(phoneMobileB.toFile())), "PHONE under homeB");
             check(storage3.toFile().equals(IosFileTree.localStorage(phoneMobileA.toFile())), "PHONE under homeA");
-
 
             Path outsideStorage = outside.resolve("escaped-storage");
             Files.createDirectories(outsideStorage);
@@ -303,14 +292,12 @@ public final class IosFileTreeTest {
             Files.createSymbolicLink(sharedDir2.resolve("AppGroup"), outsideAppGroup);
             check(IosFileTree.localStorage(symMobile2.toFile()) == null, "escaping AppGroup symlink rejected");
 
-
             testMovedComponentSymlinkInvalidates(tmp, outside, "containers", 0);
             testMovedComponentSymlinkInvalidates(tmp, outside, "shared", 1);
             testMovedComponentSymlinkInvalidates(tmp, outside, "appgroup", 2);
             testMovedComponentSymlinkInvalidates(tmp, outside, "group", 3);
             testMovedComponentSymlinkInvalidates(tmp, outside, "storage", 4);
             testMovedComponentSymlinkInvalidates(tmp, outside, "metadata", 5);
-
 
             Path inRootMobile = tmp.resolve("homeInRoot/root/private/var/mobile");
             Path inRootTarget = inRootMobile.resolve("Containers/Shared/AppGroup/REAL-TARGET");
@@ -327,7 +314,6 @@ public final class IosFileTreeTest {
             Files.createSymbolicLink(inRootLink, outsideStorage);
             check(IosFileTree.localStorage(inRootMobile.toFile()) == null,
                     "repointed in-root storage symlink must be rejected");
-
 
             ExecutorService pool = Executors.newFixedThreadPool(4);
             try {
@@ -361,7 +347,6 @@ public final class IosFileTreeTest {
             Files.createDirectories(root);
             Files.createDirectories(outside);
 
-
             Path originalDir = Files.createDirectory(root.resolve("original-dir"));
             Path replaced = Files.createSymbolicLink(root.resolve("replaced-dir"), originalDir);
             check(RealPath.canonical(replaced.toFile()).equals(originalDir.toRealPath().toString()),
@@ -370,7 +355,6 @@ public final class IosFileTreeTest {
             Files.createDirectory(replaced);
             check(RealPath.canonical(replaced.toFile()).equals(replaced.toRealPath().toString()),
                     "the replacement resolves as the new directory");
-
 
             Path aliasRoot = Files.createSymbolicLink(tmp.resolve("storage-alias"), root);
             Path folder = Files.createDirectory(root.resolve("ordinary-folder"));
@@ -406,7 +390,6 @@ public final class IosFileTreeTest {
             Path outsideSecret = outside.resolve("secret.txt");
             writeText(outsideSecret, "do-not-delete");
 
-
             Files.createDirectories(root.resolve(".Trash"));
             Files.createDirectories(root.resolve(".Trashes"));
             Files.createDirectories(root.resolve(".TemporaryItems"));
@@ -437,7 +420,6 @@ public final class IosFileTreeTest {
             check(rootNames.contains("notes.txt"), "regular root file exposed");
             check(rootNames.contains("inside-link"), "in-root symlink exposed");
 
-
             boolean rejectedTraversal = false;
             try {
                 IosFileTree.inside(root.toFile(), "../outside/secret.txt", "phone.files:../outside/secret.txt");
@@ -454,7 +436,6 @@ public final class IosFileTreeTest {
             }
             check(rejectedLink, "escaping symlink must be rejected");
 
-
             Path drafts = Files.createDirectory(root.resolve("drafts"));
             String draftsId = "phone.files:drafts";
             check(IosFileTree.listChildren(root.toFile(), "drafts", draftsId).isEmpty(), "empty folder");
@@ -464,7 +445,6 @@ public final class IosFileTreeTest {
                 copyViaListing(root.toFile(), "drafts", draftsId, tmp.resolve("moved-drafts").toFile());
                 throw new AssertionError("a failed listing must not complete the copy as an empty folder");
             } catch (FileNotFoundException expected) { }
-
 
             Path project = root.resolve("vault");
             writeText(project.resolve("README.md"), "# Vault");

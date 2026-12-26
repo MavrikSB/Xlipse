@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Application;
 import android.content.Context;
 import android.content.res.Resources;
-
-
-
-
 
 public final class IdroidApp extends Application {
     private volatile String localizedTag = "";

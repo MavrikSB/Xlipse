@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.ByteArrayInputStream;
@@ -23,7 +24,6 @@ public class UpdateFeedTest {
                 + "</feed>\n";
         UpdateFeed read = UpdateFeed.read(new ByteArrayInputStream(feed.getBytes(StandardCharsets.UTF_8)));
 
-
         if (read.entries.size() != 3) throw new AssertionError(read.entries.size());
         UpdateFeed.Entry beta = read.of(UpdateSite.BETA_TAG), release = read.of("v0.9");
         if (beta == null || release == null || read.of("v0.8") == null || read.of("v0.7") != null)
@@ -34,12 +34,10 @@ public class UpdateFeedTest {
             throw new AssertionError(beta.title);
         if (!NOTES.equals(beta.html)) throw new AssertionError(beta.html);
 
-
         if (!UpdateFeed.notes(beta.html, false).equals("Built from main at b8ea481. Published without being tested."))
             throw new AssertionError(UpdateFeed.notes(beta.html, false));
         if (!UpdateFeed.notes(beta.html, true).equals("由 main 的 b8ea481 构建，未经测试。\n• #2559 gpu: blurs\n• 第二个条目"))
             throw new AssertionError(UpdateFeed.notes(beta.html, true));
-
         String once = "Only English & <b>bold</b>.\n• One\n• Two";
         if (!UpdateFeed.notes(release.html, false).equals(once) || !UpdateFeed.notes(release.html, true).equals(once))
             throw new AssertionError(UpdateFeed.notes(release.html, false));
@@ -47,17 +45,23 @@ public class UpdateFeedTest {
                 .equals("Title\na\nb & c"))
             throw new AssertionError(UpdateFeed.notes("<h2>Title</h2><p>a<br>b &amp; c</p>", false));
 
-
         try {
             UpdateFeed.read(new ByteArrayInputStream(("<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///nope\">]>" + feed)
                     .getBytes(StandardCharsets.UTF_8)));
             throw new AssertionError("a document type was read");
         } catch (org.xml.sax.SAXException expected) {
-
         }
+        try {
+            UpdateFeed.read(new ByteArrayInputStream(
+                    "<!DOCTYPE feed SYSTEM \"http://127.0.0.1:1/nope.dtd\"><feed/>".getBytes(StandardCharsets.UTF_8)));
+            throw new AssertionError("an external DTD was read");
+        } catch (org.xml.sax.SAXException expected) {
+        }
+        UpdateFeed minimal = UpdateFeed.read(new ByteArrayInputStream(
+                "<feed><entry><title>No link</title></entry></feed>".getBytes(StandardCharsets.UTF_8)));
+        if (minimal.entries.size() != 1 || minimal.of("v0.9") != null) throw new AssertionError();
         System.out.println("UpdateFeed OK");
     }
-
 
     private static String entry(String tag, String title, String html) {
         return "  <entry>\n    <id>tag:github.com,2008:Repository/1489890511/" + tag + "</id>\n"

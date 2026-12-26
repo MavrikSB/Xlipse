@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
-
-
-
-
 #include <errno.h>
 #include <poll.h>
 #include <stdint.h>
@@ -18,7 +8,6 @@
 #include <unistd.h>
 
 #include "abi.h"
-
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -37,7 +26,6 @@ static int readable(int fd) {
   return poll(&p, 1, 0) == 1 && (p.revents & POLLIN);
 }
 
-
 static uint64_t unique_id(pid_t pid) {
   uint8_t info[56] = {0};
   uint64_t unique = 0;
@@ -52,7 +40,6 @@ static size_t tlv(uint8_t* out, uint8_t type, const void* value, uint32_t length
   memcpy(out + 5, value, length);
   return 5 + length;
 }
-
 static size_t parameters(uint8_t* out, uint64_t claimer, uint32_t length) {
   size_t n = tlv(out, p_flags, &(uint32_t){0}, 4);
   if (length) n += tlv(out + n, p_delegated_upid, &claimer, length);
@@ -63,8 +50,6 @@ static int make(int fd, uint64_t claimer, uint32_t length, uint8_t* id) {
   memset(id, 0, 16);
   return action(fd, add, id, 16, p, parameters(p, claimer, length));
 }
-
-
 
 static void try(const char* key, int fd, int what, const uint8_t* id, size_t id_len, void* buf,
                 size_t len) {
@@ -78,7 +63,6 @@ int main(void) {
   int fd = syscall(sys_necp_open, 0), second = syscall(sys_necp_open, 0);
   REC("descriptors", "%d", fd >= 0 && second >= 0);
   uint64_t self = unique_id(getpid());
-
 
   memset(want, 0, sizeof want);
   size_t n = parameters(want, 0, 0);
@@ -95,7 +79,6 @@ int main(void) {
   memset(buf, 0, sizeof buf);
   for (int over = 0; over < 2; ++over) {
     uint8_t large[16] = {0};
-
     uint32_t length = 2048 + over - 5;
     buf[0] = 251;
     memcpy(buf + 1, &length, 4);
@@ -103,7 +86,6 @@ int main(void) {
     REC(over ? "add, 2049 bytes" : "add, 2048 bytes", "r=%d errno=%d", r, r ? errno : 0);
     if (!r) action(fd, remove_, large, 16, NULL, 0);
   }
-
 
   try("claim, not delegated", second, claim, id, 16, NULL, 0);
   try("claim, a null id", second, claim, none, 16, NULL, 0);
@@ -115,7 +97,6 @@ int main(void) {
   make(fd, self, 4, id);
   try("claim, delegated in 4 bytes", second, claim, id, 16, NULL, 0);
   action(fd, remove_, id, 16, NULL, 0);
-
 
   if (geteuid() == 0 && seteuid(501)) return 1;
   r = make(second, unique_id(getppid()) + 1, 8, id);

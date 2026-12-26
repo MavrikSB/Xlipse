@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -62,8 +63,6 @@ static void check(bool ok, const char* what) {
 
 static std::atomic<bool> g_stop{false};
 
-
-
 static void* mark_loop(void*) {
   constexpr uint64_t kAt = vm::kGuestLo + (1ull << 32), kLen = 1ull << 32;
   while (!g_stop.load(std::memory_order_relaxed)) {
@@ -72,8 +71,6 @@ static void* mark_loop(void*) {
   }
   return nullptr;
 }
-
-
 
 static void* share_loop(void*) {
   constexpr size_t kLen = 16u << 20;
@@ -86,8 +83,6 @@ static void* share_loop(void*) {
   }
   return nullptr;
 }
-
-
 
 static int fork_during(void* (*loop)(void*), int rounds, bool (*in_child)()) {
   g_stop = false;

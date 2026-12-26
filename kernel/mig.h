@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -16,14 +17,13 @@ Kobj kobject(uint32_t name);
 struct Request {
   uint32_t bits, size, remote, local, voucher, id;
   const uint8_t* body;
-
-
   uint64_t kobj_data = 0;
   int32_t kobj_pid = -1;
   const uint8_t* data = nullptr;
   uint32_t data_size = 0;
   uint32_t nports = 0;
   uint32_t ports[8] = {};
+  uint8_t port_disps[8] = {};
 };
 
 bool parse(Request& rq);
@@ -40,7 +40,6 @@ struct ReplySpec {
   MethodReply method;
   void method_output(const void* bytes, uint32_t len, const uint64_t* scalars, uint32_t count, uint64_t written) {
     if (ports.empty() && !has_ool && payload.empty() && method.write(bytes, len, scalars, count, written)) return;
-
     payload.reserve(16 + ((size_t{len} + 3) & ~size_t{3}) + 8ull * count);
     inband(bytes, len);
     u32(count);

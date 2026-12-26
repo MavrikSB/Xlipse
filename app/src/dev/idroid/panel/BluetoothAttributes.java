@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.nio.ByteBuffer;
@@ -13,11 +14,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-
-
-
-
-
 final class BluetoothAttributes<T> {
     static final int MTU = 23;
     static final int READ = 2, WRITE = 8, NOTIFY = 16;
@@ -27,7 +23,6 @@ final class BluetoothAttributes<T> {
     }
 
     static boolean custom(UUID uuid) {
-
         return uuid.getLeastSignificantBits() != 0x800000805f9b34fbL
                 || (uuid.getMostSignificantBits() & 0xffffffffL) != 0x1000;
     }
@@ -65,8 +60,6 @@ final class BluetoothAttributes<T> {
     private Attribute<T> pending;
     private boolean write, subscribe;
 
-
-
     static final class Declarations {
         private final ConcurrentHashMap<Integer, List<UUID>> values = new ConcurrentHashMap<>();
     }
@@ -91,8 +84,6 @@ final class BluetoothAttributes<T> {
         int handle = rows.size() + 2;
         List<UUID> definition = Arrays.asList(serviceId, uuid);
         if (definitions.containsValue(definition) && repeated.add(definition)) {
-
-
             known.values.replaceAll((key, old) -> old.equals(definition) ? Collections.emptyList() : old);
         }
         definitions.put(handle, definition);
@@ -121,18 +112,13 @@ final class BluetoothAttributes<T> {
     }
 
     private void discovered(Attribute<T> row) {
-
-
         known.values.remove(row.handle);
         List<UUID> definition = definitions.get(row.handle + 1);
         if (definition == null) return;
         Attribute<T> value = rows.get(row.handle);
         value.discovered = true;
-
-
         known.values.put(value.handle, repeated.contains(definition) ? Collections.emptyList() : definition);
     }
-
 
     private byte[] discover(byte[] p, int op, int first) {
         if (p.length < 5 || (op == 4 ? p.length != 5
@@ -164,7 +150,6 @@ final class BluetoothAttributes<T> {
         }
         return error(op, first, 0x0a);
     }
-
 
     byte[] request(byte[] p) {
         if (p.length == 0 || p.length > MTU || pending != null) throw new IllegalArgumentException();
@@ -224,8 +209,6 @@ final class BluetoothAttributes<T> {
             byte[] packet = buffer(3 + value.length).put((byte) 27)
                     .putShort((short) (row.handle - 1)).put(value).array();
             if (row.subscribed) return packet;
-
-
             if (pending == row && subscribe) {
                 if (early.size() >= 8) throw new IllegalStateException("notification overflow");
                 early.addLast(packet);

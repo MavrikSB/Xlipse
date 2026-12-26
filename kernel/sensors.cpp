@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "sensors.h"
 
 #include <atomic>
@@ -35,7 +36,6 @@ void init() { g_shared = new (shm::alloc(sizeof(Shared))) Shared(); }
 void report_location(const Report& r) {
   const Fix& f = r.fix;
   const int64_t now = boottime_ns();
-
   const int64_t at = r.boottime_ns > 0 && r.boottime_ns <= now ? r.boottime_ns : now;
   if (!g_shared || !std::isfinite(f.latitude) || !std::isfinite(f.longitude) || f.latitude < -90 ||
       f.latitude > 90 || f.longitude < -180 || f.longitude > 180 || !(f.horizontal_accuracy > 0))
@@ -44,15 +44,12 @@ void report_location(const Report& r) {
   {
     shm::Hold hold(g_shared->lock);
     first = g_shared->fix_generation.load(std::memory_order_relaxed) == 0;
-
-
     if (!first && at < g_shared->fix_at_ns) return;
     g_shared->fix = f;
     g_shared->fix_at_ns = at;
     g_shared->fix_generation.fetch_add(1, std::memory_order_release);
   }
   shm::wake_all(&g_shared->fix_wake);
-
   if (first) logf("ikernel: location: first fix (accuracy %.0f m)", f.horizontal_accuracy);
 }
 
@@ -76,8 +73,6 @@ bool wait_location(uint32_t seen_generation, int timeout_ms, Fix* out, uint32_t*
     if (th) __atomic_store_n(&th->location_wait, word, __ATOMIC_RELEASE);
     const int64_t deadline = timeout_ms < 0 ? -1 : boottime_ns() + int64_t{timeout_ms} * 1000000;
     for (;;) {
-
-
       const uint32_t seq = word->load(std::memory_order_acquire);
       const uint32_t cur = g_shared->fix_generation.load(std::memory_order_acquire);
       if ((cur != 0 && cur != seen_generation) || (th && guest_signal_has_pending(th))) break;

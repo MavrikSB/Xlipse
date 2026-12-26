@@ -83,7 +83,6 @@ void logf(const char* format, ...) {
   diagnostics += line;
   diagnostics += '\n';
 }
-
 int create_host_thread(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*) { return 1; }
 namespace iosurface {
 bool hold(uint32_t id, Props* props, void** bytes) {

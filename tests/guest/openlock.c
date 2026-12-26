@@ -52,8 +52,6 @@ static void interrupted(int reader, char *path) {
   puts("interrupted writer: ok");
 }
 
-
-
 static void killed_opener(int reader, const char *path) {
   int ready[2];
   assert(pipe(ready) == 0);
@@ -93,8 +91,6 @@ static int sockets(void) {
   return count;
 }
 
-
-
 static void denied_truncate(void) {
   char path[] = "/tmp/readonly.XXXXXX";
   mode_t old = umask(0222);
@@ -116,7 +112,6 @@ static void denied_truncate(void) {
   assert(!munmap(map, getpagesize()) && !flock(fd, LOCK_UN));
   int rc = open(path, O_RDONLY | O_EXLOCK | O_TRUNC);
   if (rc >= 0) {
-
     assert(geteuid() == 0);
     close(rc);
   } else {
@@ -363,11 +358,11 @@ static pid_t exec_probe(const char *program, int fd) {
   return child;
 }
 
-
 #define GET_CURRENT_ID _IOR('s', 103, uint64_t)
 static void watcher_exec(const char *program) {
   int device = open("/dev/fsevents", O_RDONLY), watcher = -1;
-  struct clone_args { int8_t *list; int count, depth; int *fd; } args = {NULL, 0, 1, &watcher};
+  int8_t list[1] = {0};
+  struct clone_args { int8_t *list; int count, depth; int *fd; } args = {list, 1, 1, &watcher};
   assert(device >= 0 && !ioctl(device, _IOW('s', 1, struct clone_args), &args));
   int copy = fcntl(watcher, F_DUPFD_CLOEXEC, 42);
   uint64_t id;
@@ -408,7 +403,6 @@ static void independent_close(const char *program) {
     replacement[0] = p[1];
     replacement[1] = client;
     assert(!pthread_create(&thread, NULL, replace_thread, replacement));
-
     struct stat st;
     for (int i = 0; ; ++i) {
       assert(i < 1000 && !fstat(client, &st));
@@ -459,8 +453,6 @@ static void mapped_reader(void) {
   assert(map != MAP_FAILED);
   int pair[2], free_slot[64];
   assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
-
-
   for (int i = 0; i < 64; ++i) free_slot[i] = fcntl(2000 + i, F_GETFD) < 0;
   int before = sockets();
   alarm(10);
@@ -483,7 +475,6 @@ static void mapped_reader(void) {
 static void full_table(int reader, char *path, int source) {
   struct rlimit limit;
   assert(!getrlimit(RLIMIT_NOFILE, &limit));
-
   if (limit.rlim_cur > 65536) return;
   pid_t child = fork();
   assert(child >= 0);
@@ -506,7 +497,6 @@ static void full_table(int reader, char *path, int source) {
     assert(errno == EMFILE);
     assert(!flock(reader, LOCK_UN));
     assert(!pthread_join(thread, NULL) && opened < 0 && open_error == EMFILE);
-
     int last = -1, extra;
     while ((extra = dup(source)) >= 0) last = extra;
     assert(last >= 0 && errno == EMFILE);
@@ -651,7 +641,6 @@ static void redirect_last_slot(const char *program, int source) {
     int spare = dup(source);
     assert(spare >= 0 && !posix_spawn_file_actions_addclose(&actions, spare));
     assert(!posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0));
-
     for (int i = 0; i < 32; ++i) {
       int fd = dup(source);
       assert(fd >= 0 && !posix_spawn_file_actions_addclose(&actions, fd));
@@ -672,7 +661,6 @@ int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "check-reuse")) {
     int slot = atoi(argv[2]);
     if (fcntl(slot, F_GETFD) != -1 || errno != EBADF) return 1;
-
     int p[2];
     do {
       if (pipe(p)) return 1;
@@ -720,8 +708,6 @@ int main(int argc, char **argv) {
   close(next);
   pthread_t thread;
   assert(pthread_create(&thread, NULL, writer, path) == 0);
-
-
   usleep(50000);
   int replaced = dup2(source, next);
   assert(replaced == next || (replaced < 0 && errno == EBADF));
@@ -744,8 +730,6 @@ int main(int argc, char **argv) {
     int peer = open(path, O_WRONLY | O_SHLOCK);
     assert(peer >= 0 && !pthread_join(thread, NULL));
     close(peer);
-
-
     int holder = open(path, O_RDWR | O_EXLOCK);
     assert(holder >= 0);
     assert(!pthread_create(&thread, NULL, fifo_reader, path));

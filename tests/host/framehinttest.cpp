@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
 #include <pthread.h>
 
 #include <algorithm>
@@ -24,7 +22,6 @@ static void check(bool ok, const char* what) {
 }
 
 namespace {
-
 
 struct Fake {
   std::vector<int32_t> threads;
@@ -169,7 +166,6 @@ size_t logged(const char* text) {
   return n;
 }
 
-
 void second(FrameHint& hint) {
   g->now += 1000000000;
   hint.report(5000000, 8333333);
@@ -276,7 +272,6 @@ void test_thread_cap() {
   check(fake.sets == 1 && fake.set_to[0].size() == 31 && fake.set_to[0][1] == 150,
         "a new window thread enters the capped session");
 
-
   Fake exact32;
   g = &exact32;
   exact32.self = 132;
@@ -369,7 +364,6 @@ void test_all_refused_is_not_retried() {
   check(logged("was refused") == 1, "still one refusal line");
 }
 
-
 void test_no_hal_is_not_retried() {
   Fake fake;
   g = &fake;
@@ -385,7 +379,6 @@ void test_no_hal_is_not_retried() {
   check(fake.creates == 6 && fake.scans == 2 && fake.reports.empty(),
         "and nothing more: no scan, no session, no report, even when the threads change");
 }
-
 
 void test_no_rate_but_session_taken() {
   Fake fake;
@@ -558,8 +551,6 @@ void test_workload_increase_on_idle_resume() {
         "without API 36 workload increase, idle resume still keeps boosted duration fallback");
 }
 
-
-
 void test_decoder_name() {
   Fake fake;
   g = &fake;
@@ -611,7 +602,6 @@ void test_timeout_samples() {
 }
 
 void test_library_threads_excluded_at_all_counts() {
-
   {
     Fake fake;
     g = &fake;
@@ -629,7 +619,6 @@ void test_library_threads_excluded_at_all_counts() {
     second(hint);
     check(fake.sets == 0, "spawning a kLibrary worker does not churn the ADPF session");
   }
-
   {
     Fake fake;
     g = &fake;
@@ -653,7 +642,6 @@ void test_library_threads_excluded_at_all_counts() {
 }
 
 void test_live_tid_retry_on_transient_exit() {
-
   {
     Fake fake;
     g = &fake;
@@ -670,7 +658,6 @@ void test_live_tid_retry_on_transient_exit() {
           "retried session keeps all nine live threads");
     check(logged("was refused") == 0, "recovered transient-TID refusal is not logged as a refusal");
   }
-
   {
     Fake fake;
     g = &fake;
@@ -694,9 +681,6 @@ void test_concurrent_rename_during_adpf_selection() {
   calls = 0;
   Fake fake;
   g = &fake;
-
-
-
   for (int i = 0; i < 33; ++i) fake.threads.push_back(1000 + i);
   auto seams = test_seams();
   seams.thread_kind = [](int32_t tid) {
@@ -833,8 +817,6 @@ void test_guest_work_scan() {
     fake.runtime[tid] = 0;
     hint.add_guest(tid);
   }
-
-
   bool tracked = true;
   for (int i = 0; i < 192; ++i) {
     fake.now += 42 * ms;
@@ -895,9 +877,6 @@ void test_guest_session() {
   check(fake.closes == 1, "with none of iOS's threads left, its session closes");
 }
 
-
-
-
 void test_guest_with_placement_scans() {
   Fake fake;
   g = &fake;
@@ -940,8 +919,6 @@ void test_guest_resume_and_refusal() {
   check(fake.workload_increases.size() == 2, "idle resume notifies both sessions");
 }
 
-
-
 void test_guest_capped_session_follows() {
   Fake fake;
   g = &fake;
@@ -966,7 +943,6 @@ void test_guest_capped_session_follows() {
   hint.report(5000000, 8000000);
   check(fake.set_to.back() == std::vector<int32_t>({504}), "a newly named thread takes the capped session's place");
 
-
   Fake old;
   g = &old;
   old.threads = {101};
@@ -983,8 +959,6 @@ void test_guest_capped_session_follows() {
   recreated.report(5000000, 8000000);
   check(old.made.back() == std::vector<int32_t>({500}) && old.closes == 1,
         "without setThreads a thread that stands takes the ended one's place in a new session");
-
-
 
   for (bool set_threads : {true, false}) {
     Fake late;
@@ -1018,7 +992,6 @@ void test_guest_capped_session_follows() {
           "and nothing is asked for when they are named again as what they are");
   }
 
-
   Fake all;
   g = &all;
   all.threads = {101};
@@ -1034,7 +1007,6 @@ void test_guest_capped_session_follows() {
   check(all.creates == creates && all.sets == sets && all.closes == 0,
         "a session of all of iOS's threads is not asked for again when one is named the compositor's");
 }
-
 
 void test_guest_no_retry_while_threads_stand() {
   for (bool set_threads : {true, false}) {
@@ -1089,8 +1061,6 @@ void test_guest_no_retry_while_threads_stand() {
   check(fake.made.back() == std::vector<int32_t>({501, 502, 503}), "and when one ends");
 }
 
-
-
 void test_guest_compositor_stays() {
   Fake fake;
   g = &fake;
@@ -1116,8 +1086,6 @@ void test_guest_compositor_stays() {
   check(fake.set_to.size() == 1 && fake.set_to[0] == want,
         "as apps end, those named before them have their place again beside the compositor's");
 
-
-
   for (int32_t tid = 1000; tid < 1400; ++tid) {
     fake.guests[tid] = "app";
     hint.add_guest(tid);
@@ -1138,7 +1106,6 @@ void test_guest_compositor_stays() {
   hint.report(5000000, 8000000);
   check(fake.set_to.back() == std::vector<int32_t>({400}),
         "the compositor's thread is still there after hundreds of apps were named and ended");
-
 
   Fake both;
   g = &both;
@@ -1167,10 +1134,6 @@ void test_driver_and_display_reader_classification() {
        {"ImageReader", "mali-event", "mali-utility-wo", "mali-mem-purge", "mali-cmar-backe"}) {
     check(FrameHint::classify_comm(comm) == FrameHint::ThreadKind::kHost, comm);
   }
-
-
-
-
 
   static const std::vector<FrameHint::Thread>* comm_table = nullptr;
   const std::vector<FrameHint::Thread> entries = {
@@ -1243,9 +1206,6 @@ void test_driver_and_display_reader_classification() {
               fake.made[1] == std::vector<int32_t>({950, 600, 500, 501, 502, 503, 110, 115}),
           "with slots past kFrame, ImageReader-117 and mali-event-hand outrank earlier kHost threads while rvg-event-waits remains excluded");
   }
-
-
-
 
   {
     Fake fake;
@@ -1332,8 +1292,6 @@ void test_active_vgpu_evicts_sleeping_queues_without_idle_churn() {
   fake.now = 1000000000;
   hint.report(5000000, 8333333, true, true);
 
-
-
   std::vector<FrameHint::Thread> snap = {
       {10, "display-link-rx", 4}, {11, "reims-vgpu.wind", 6}, {12, "m2v-submit", 8},
       {13, "m2v-complete", 7},    {14, "gpu-service", 5},     {15, "display-link", 3},
@@ -1356,15 +1314,12 @@ void test_active_vgpu_evicts_sleeping_queues_without_idle_churn() {
             !has_tid(fake.set_to.back(), 90),
         "initial 31-thread session records baseline ticks and excludes kLibrary workers");
 
-
   for (int window = 0; window < 2; ++window) {
     for (FrameHint::Thread& t : snap)
       if (t.tid >= 124 && t.tid < 130) t.ticks += 1;
     step();
   }
   check(fake.sets == 1, "single-tick idle rollover across windows does not churn setThreads");
-
-
 
   for (FrameHint::Thread& t : snap)
     if (t.tid == 128) t.ticks += 12;
@@ -1381,7 +1336,6 @@ void test_active_vgpu_evicts_sleeping_queues_without_idle_churn() {
             has_tid(active_set, 4203) && has_tid(active_set, 4204) &&
             has_tid(active_set, 128) && !has_tid(active_set, 123),
         "active foreground lanes, ring0 and busy queue evict sleeping boot-time rvg-queue-* threads");
-
 
   step();
   for (FrameHint::Thread& t : snap)
@@ -1403,7 +1357,6 @@ void test_same_tid_activity_and_tier_precedence() {
     return seams;
   };
 
-
   {
     Fake fake;
     g = &fake;
@@ -1421,7 +1374,6 @@ void test_same_tid_activity_and_tier_precedence() {
               fake.made.back() == std::vector<int32_t>({10, 11, 12, 13, 14, 150}),
           "6-cap fallback preserves all core threads and picks initial kControl first");
 
-
     ticks[3700] += 10;
     second(hint);
     second(hint);
@@ -1430,7 +1382,6 @@ void test_same_tid_activity_and_tier_precedence() {
     second(hint);
     second(hint);
     check(fake.sets == 1, "held kLane is not evicted by an old idle kControl when returning to idle");
-
 
     ticks[3600] += 15;
     second(hint);
@@ -1442,8 +1393,6 @@ void test_same_tid_activity_and_tier_precedence() {
     second(hint);
     check(fake.sets == 2, "idle transition preserves held kOther without ping-ponging back to idle kControl");
 
-
-
     ticks[200] = 1;
     second(hint);
     second(hint);
@@ -1453,8 +1402,6 @@ void test_same_tid_activity_and_tier_precedence() {
     second(hint);
     check(fake.sets == 3 && fake.set_to.back() == std::vector<int32_t>({10, 11, 12, 13, 14, 3500}),
           "recycled TID with >= 2 ticks promotes cleanly over held idle worker");
-
-
 
     ticks[200] = 50;
     ticks[3700] = 20;
@@ -1473,8 +1420,6 @@ void test_same_tid_activity_and_tier_precedence() {
     check(fake.set_to.back() == std::vector<int32_t>({10, 11, 12, 13, 14, 3700}),
           "idle queue recovering with identical cumulative ticks does not displace active lane");
 
-
-
     fake.threads = {10, 11, 12, 13, 14, 900};
     ticks.clear();
     second(hint);
@@ -1486,7 +1431,6 @@ void test_same_tid_activity_and_tier_precedence() {
     check(fake.set_to.back() == std::vector<int32_t>({10, 11, 12, 13, 14, 3500}),
           "clearing vgpu_ticks_ when all kVgpu exit avoids stale baseline on later TID reuse");
   }
-
 
   {
     Fake fake;
@@ -1536,8 +1480,6 @@ void test_refused_same_tid_rotation_keeps_session_size() {
     return std::find(tids.begin(), tids.end(), want) != tids.end();
   };
 
-
-
   {
     Fake fake;
     g = &fake;
@@ -1562,7 +1504,6 @@ void test_refused_same_tid_rotation_keeps_session_size() {
     check(fake.sets == 2 && fake.set_to.back().size() == 31 && has_tid(fake.set_to.back(), 129),
           "subsequent same-TID rotation keeps all 31 slots instead of shrinking to 16");
   }
-
 
   {
     Fake fake;
@@ -1595,8 +1536,6 @@ void test_reporter_handoff_with_vgpu_ticks() {
     return seams;
   };
 
-
-
   {
     Fake fake;
     g = &fake;
@@ -1625,8 +1564,6 @@ void test_reporter_handoff_with_vgpu_ticks() {
     check(fake.sets == 2 && fake.closes == 0 && fake.reports.size() == 9,
           "refused reporter handoff with tick tracking does not retry every scan");
 
-
-
     const int scans_before = fake.scans;
     for (int i = 0; i < 3; ++i) {
       ticks[201] += 10;
@@ -1644,9 +1581,6 @@ void test_reporter_handoff_with_vgpu_ticks() {
     check(fake.sets == 3 && fake.set_to.back() == std::vector<int32_t>({103, 105, 200}),
           "after a refused handoff, an active vGPU rotation ranks the current reporter first");
   }
-
-
-
 
   {
     Fake fake;
@@ -1687,7 +1621,6 @@ void test_reporter_handoff_with_vgpu_ticks() {
 
 }
 
-
 void test_no_hal_no_guest_session() {
   Fake fake;
   g = &fake;
@@ -1702,9 +1635,6 @@ void test_no_hal_no_guest_session() {
   check(fake.asked == std::vector<size_t>({1}) && logged("iOS's") == 0,
         "without a HAL, no session of iOS's threads is asked for");
 }
-
-
-
 
 void test_guest_prioritizes_springboard_without_starving_apps() {
   Fake fake;
@@ -1731,7 +1661,6 @@ void test_guest_prioritizes_springboard_without_starving_apps() {
             !std::binary_search(chosen.begin(), chosen.end(), 510),
         "all 29 remaining slots go to the most recently named apps");
 
-
   for (int32_t tid = 540; tid < 660; ++tid) {
     fake.guests[tid] = "app";
     hint.add_guest(tid);
@@ -1755,13 +1684,64 @@ void test_session_creates_with_panel_target() {
   FrameHint hint(seam_say, test_seams(), &fake);
   hint.add_guest(200, true);
   hint.add_guest(201, false);
-
   const int64_t period_120hz = 8333333;
   const int64_t want_target = (period_120hz * 3) / 4;
   hint.report(4000000, period_120hz);
   check(fake.made_targets.size() == 2 && fake.made_targets[0] == want_target &&
             fake.made_targets[1] == want_target,
         "host and guest sessions pass 75% panel refresh target to createSession");
+}
+
+void test_guest_reopens_with_live_host_target() {
+  constexpr int64_t period_120hz = 8333333, period_30hz = 33333333;
+  constexpr int64_t target_120hz = period_120hz * 3 / 4, target_30hz = period_30hz * 3 / 4;
+  for (bool exit_during_set : {false, true}) {
+    Fake fake;
+    g = &fake;
+    fake.threads = {101};
+    fake.guests[500] = "FirstApp";
+    auto seams = test_seams();
+    seams.set_threads = [](void*, const pid_t* tids, size_t size) -> int {
+      ++g->sets;
+      if (size == 1 && tids[0] == 501) {
+        g->guests.erase(501);
+        return -1;
+      }
+      return 0;
+    };
+    FrameHint hint(seam_say, seams, &fake);
+    hint.add_guest(500);
+    hint.report(4000000, period_120hz);
+    check(fake.made_targets == std::vector<int64_t>({target_120hz, target_120hz}),
+          "host and original guest start at the 120 Hz target");
+
+    fake.guests.erase(500);
+    if (exit_during_set) {
+      fake.guests[501] = "ExitingApp";
+      hint.add_guest(501);
+    }
+    fake.now += 2100000000;
+    hint.report(4000000, period_120hz);
+    check(fake.closes == 1 && fake.made.size() == 2 && fake.sets == (exit_during_set ? 1 : 0),
+          exit_during_set ? "re-pruning after setThreads refusal closes the guest session"
+                          : "pruning an empty guest roster closes the guest session");
+
+    fake.targets.clear();
+    fake.now += 10000000;
+    hint.report(4000000, period_30hz);
+    check(fake.targets == std::vector<int64_t>({target_30hz}),
+          "only the host updates to the 30 Hz target while the guest is absent");
+
+    fake.guests[502] = "NewApp";
+    hint.add_guest(502);
+    fake.now += 10000000;
+    hint.report(4000000, period_30hz);
+    check(fake.made.size() == 3 && fake.made.back() == std::vector<int32_t>({502}) &&
+              fake.made_targets.back() == target_30hz,
+          "the new guest is created at the host's 30 Hz target");
+    check(fake.targets == std::vector<int64_t>({target_30hz}),
+          "the new guest needs no corrective target update");
+  }
 }
 
 void test_snapshot_filters_exited_threads() {
@@ -2197,6 +2177,134 @@ void test_no_import_workers_and_fresh_other_priority() {
   }
 }
 
+void test_guest_cold_launch_boost() {
+  constexpr int64_t ms = 1000000;
+  constexpr int64_t period = 8333333;
+  constexpr int64_t target = (period * 3) / 4;
+
+  {
+    Fake fake;
+    g = &fake;
+    fake.threads = {101};
+    fake.guests = {{500, "SpringBoard"}, {501, "backboardd"}};
+    for (int32_t tid = 502; tid < 522; ++tid) {
+      fake.guests[tid] = "Idle" + std::to_string(tid);
+      fake.runtime[tid] = 0;
+    }
+    auto seams = test_seams();
+    seams.guest_runtime = seam_runtime;
+    FrameHint hint(seam_say, seams, &fake);
+    hint.add_guest(500);
+    hint.add_guest(501, true);
+    for (int32_t tid = 502; tid < 522; ++tid) hint.add_guest(tid);
+
+    fake.guests[599] = "EarlyApp";
+    fake.runtime[599] = 0;
+    hint.add_guest(599, false, true);
+    check(fake.creates == 0 && fake.workload_increases.empty() && fake.reports.empty(),
+          "cold-launch flag before first frame does not create sessions prematurely");
+
+    fake.now = 1000 * ms;
+    hint.report(1 * ms, period);
+    fake.workload_increases.clear();
+    fake.reports.clear();
+    fake.set_to.clear();
+    fake.runtime_reads.clear();
+
+    fake.guests[600] = "Preferences";
+    fake.runtime[600] = 100 * ms;
+    fake.now += 5 * ms;
+    hint.add_guest(600, false, true);
+
+    check(fake.set_to.size() == 1 &&
+              std::binary_search(fake.set_to.back().begin(), fake.set_to.back().end(), 600),
+          "cold-launching app joins guest ADPF session immediately without waiting for next frame");
+    check(fake.workload_increases.size() == 2 &&
+              fake.workload_increases[0].name == "idroid-launch" &&
+              fake.workload_increases[0].cpu && fake.workload_increases[0].gpu &&
+              fake.workload_increases[1].name == "idroid-launch",
+          "cold launch fires idroid-launch workload increase on both guest and host sessions");
+    check(fake.reports.size() == 1 && fake.reports.back() == target * 2,
+          "cold launch immediately reports boosted duration to guest session");
+
+    bool bridge_ok = true;
+    bool bounded = true;
+    for (int i = 0; i < 5; ++i) {
+      fake.now += period;
+      fake.runtime[600] += 7500000;
+      const size_t reads_before = fake.runtime_reads.size();
+      hint.report(1 * ms, period);
+      bounded &= fake.runtime_reads.size() - reads_before <= 2;
+      const int64_t host_ns = fake.reports[fake.reports.size() - 2];
+      const int64_t guest_ns = fake.reports.back();
+      bridge_ok &= (host_ns == 1 * ms && guest_ns == target * 2);
+    }
+    check(bridge_ok && bounded,
+          "launch floor bridges short zoom frames on guest session only while bounding schedstat reads");
+
+    fake.now += period;
+    fake.runtime[600] += 7500000;
+    hint.report(1 * ms, period);
+    fake.now += period;
+    fake.runtime[600] += 7500000;
+    hint.report(1 * ms, period);
+    check(fake.reports[fake.reports.size() - 2] == 1 * ms && fake.reports.back() == 7500000,
+          "busy cold-launching app promotes within ~58 ms and switches from floor to measured CPU");
+
+    fake.workload_increases.clear();
+    fake.reports.clear();
+    fake.guests[601] = "BurstApp";
+    fake.runtime[601] = 0;
+    fake.now += 10 * ms;
+    hint.add_guest(601, false, true);
+    check(std::binary_search(fake.set_to.back().begin(), fake.set_to.back().end(), 601) &&
+              fake.workload_increases.empty() && fake.reports.empty(),
+          "burst launch within cooldown still admits TID without spamming ADPF notifications");
+
+    fake.now += 200 * ms;
+    fake.guests[602] = "SpringBoard";
+    fake.guests[603] = "WindowServer";
+    hint.add_guest(602, false, true);
+    hint.add_guest(603, true, true);
+    check(fake.workload_increases.empty() && fake.reports.empty(),
+          "SpringBoard and compositor registrations do not trigger cold-launch boost");
+
+    fake.guests[604] = "IdleLaunch";
+    fake.runtime[604] = 0;
+    fake.runtime[600] = 0;
+    for (int i = 0; i < 70; ++i) {
+      fake.now += 10 * ms;
+      hint.report(1 * ms, period);
+    }
+    fake.workload_increases.clear();
+    fake.reports.clear();
+    hint.add_guest(604, false, true);
+    check(fake.workload_increases.size() == 2 && fake.reports.back() == target * 2,
+          "subsequent app launch after cooldown boosts immediately");
+    fake.now += 110 * ms;
+    hint.report(1 * ms, period);
+    check(fake.reports.back() == 1 * ms,
+          "idle launching app drops launch floor cleanly after 100 ms");
+  }
+
+  {
+    Fake fake;
+    g = &fake;
+    fake.rate = -1;
+    fake.refuse_above = 0;
+    fake.threads = {101};
+    fake.guests = {{500, "SpringBoard"}};
+    FrameHint hint(seam_say, test_seams(), &fake);
+    hint.add_guest(500);
+    second(hint);
+    const int creates = fake.creates;
+    fake.guests[501] = "Preferences";
+    hint.add_guest(501, false, true);
+    check(fake.creates == creates && fake.workload_increases.empty(),
+          "cold-launch flag is a no-op when power HAL has no hint sessions");
+  }
+}
+
 int main() {
   test_frame_policy();
   test_timeout_samples();
@@ -2237,10 +2345,12 @@ int main() {
   test_refused_same_tid_rotation_keeps_session_size();
   test_reporter_handoff_with_vgpu_ticks();
   test_session_creates_with_panel_target();
+  test_guest_reopens_with_live_host_target();
   test_snapshot_filters_exited_threads();
   test_guest_reprunes_on_transient_exit();
   test_live_proc_drops_vanished_host_tid();
   test_no_import_workers_and_fresh_other_priority();
+  test_guest_cold_launch_boost();
   if (failures) {
     fprintf(stderr, "%d failed\n", failures);
     return 1;

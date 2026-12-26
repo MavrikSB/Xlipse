@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -31,7 +28,6 @@ extern uint64_t g_fast_time_mul_int;
 extern uint64_t g_fast_time_mul_frac;
 extern uint32_t g_fast_time_mode;
 }
-
 
 namespace idroid {
 uint32_t g_log_mask = 0;
@@ -69,11 +65,8 @@ double ms() {
   return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
-
-
 uint64_t done_token() { return counter() << 2 | 2; }
 bool for_everybody(uint64_t token) { return counter() - (token >> 2) >= 4; }
-
 
 void test_order() {
   constexpr uint64_t kHz = 1000;
@@ -81,12 +74,10 @@ void test_order() {
   quiescent::Pace pace{0};
   quiescent::Claim a, b;
   const bool first = quiescent::claim(steps, pace, 4, kHz, &a);
-
   check(first && !quiescent::claim(steps, pace, 8, kHz, &b), "nobody steps while a step is being made");
   quiescent::publish(steps, pace, a, [] { return 8; });
   check(steps == 1 && !quiescent::claim(steps, pace, 10, kHz, &b), "a late step puts off the next one");
   check(quiescent::claim(steps, pace, 12, kHz, &b), "which is due 4 ms after it could be seen");
-
   check(!quiescent::claim(steps, pace, 500, kHz, &a) && quiescent::claim(steps, pace, 1014, kHz, &a),
         "a step left behind is taken over after a second");
   quiescent::publish(steps, pace, a, [] { return 1014; });
@@ -147,7 +138,6 @@ bool cluster_pages_match(const cpu_topo::Info& topo) {
 
 void on_wake(int) {}
 
-
 void test_wait_until() {
   const uint64_t second = commpage::kFrequency;
   auto timed = [](uint64_t deadline, uint64_t* result) {
@@ -165,7 +155,6 @@ void test_wait_until() {
   took = timed(commpage::absolute_time() + second / 10, &r);
   check(r == 0 && took >= 0.05 && took < 10, "a short wait returns success after the time");
 
-
   struct sigaction sa {};
   sa.sa_handler = on_wake;
   sigemptyset(&sa.sa_mask);
@@ -179,9 +168,6 @@ void test_wait_until() {
     double took = 0;
   };
   for (int i = 0; i < 2; ++i) {
-
-
-
     auto w = std::make_shared<Wait>();
     const uint64_t deadline = cases[i];
     std::thread waiter([w, deadline] {
@@ -210,7 +196,6 @@ void test_wait_until() {
     snprintf(what, sizeof what, "%s is ended early by a signal with 14", names[i]);
     check(w->result == 14 && w->took >= 0.1 && w->took < 30, what);
   }
-
 
   static int enters, leaves;
   threads::g_blocking_enter = [](bool* active) { ++enters; *active = true; };
@@ -327,13 +312,9 @@ int main() {
   waitpid(child, &status, 0);
   check(WIFSIGNALED(status), "the guest cannot write it");
 
-
-
   check(commpage::ticks_to_ns_saturating(0) == 0, "0 ticks are 0 ns");
   check(commpage::ticks_to_ns_saturating(3) == 125, "3 ticks are 125 ns");
   check(commpage::ticks_to_ns_saturating(commpage::kFrequency) == 1000000000ull, "one second of ticks is a second");
-
-
   const uint64_t edge = static_cast<uint64_t>(static_cast<__uint128_t>(UINT64_MAX) * 3 / 125);
   check(commpage::ticks_to_ns_saturating(edge) == static_cast<uint64_t>(static_cast<__uint128_t>(edge) * 125 / 3),
         "the largest count that fits is exact");
@@ -344,7 +325,6 @@ int main() {
   const uint64_t far[] = {edge + 2, edge + 3, 1ull << 62, 0xF000000000000000ull, UINT64_MAX - 1, UINT64_MAX};
   for (uint64_t t : far)
     check(commpage::ticks_to_ns_saturating(t) == UINT64_MAX, "a far count holds at the maximum");
-
   const uint64_t wrap = UINT64_MAX / 125 + 1;
   check(static_cast<uint64_t>(wrap * 125) / 3 == 3, "the wrapped product is the short sleep this guards against");
   check(commpage::ticks_to_ns_saturating(wrap) == static_cast<uint64_t>(static_cast<__uint128_t>(wrap) * 125 / 3),

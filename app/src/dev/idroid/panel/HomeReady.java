@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -6,27 +7,18 @@ import android.os.FileObserver;
 
 import java.io.File;
 
-
-
-
-
-
-
 final class HomeReady {
     private static final String NAME = "home-ready";
     private static final String REBOOT_REQUEST = "reboot-request";
 
     private static File dir(Context c) {
-
         return new File(Kernel.home(c), "root/private/var/idroid");
     }
-
 
     static void forget(Context c) {
         new File(dir(c), NAME).delete();
         new File(dir(c), REBOOT_REQUEST).delete();
     }
-
 
     static boolean isSince(Context c, long ms) {
         long at = new File(dir(c), NAME).lastModified();
@@ -53,7 +45,6 @@ final class HomeReady {
         this.onHomeReady = onHomeReady;
         this.activity = c instanceof android.app.Activity ? (android.app.Activity) c : null;
     }
-
 
     @SuppressWarnings("deprecation")
     synchronized void start() {
@@ -87,7 +78,6 @@ final class HomeReady {
         int boot = Kernel.generation();
         Context app = activity.getApplicationContext();
         new Thread(() -> {
-
             android.os.SystemClock.sleep(250);
             if (!Kernel.restartPhoneIfCurrent(app, boot)) return;
             activity.runOnUiThread(() -> {

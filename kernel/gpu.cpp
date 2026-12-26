@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "gpu.h"
 
 #include <errno.h>
@@ -48,22 +49,11 @@ constexpr int32_t kIOReturnExclusiveAccess = static_cast<int32_t>(0xE00002C5);
 constexpr int32_t kIOReturnNotReady = static_cast<int32_t>(0xE00002D8);
 constexpr int32_t kIOReturnAborted = static_cast<int32_t>(0xE00002EB);
 
-
-
-
-
-
-
 constexpr uint32_t kIOGPUDeviceClient = 1;
 constexpr uint32_t kIOGPUSelConfig = 0, kIOGPUSelDeviceInfo = 2;
 constexpr uint32_t kIOGPUConfigSize = 0x40, kIOGPUDeviceInfoSize = 0x218;
 constexpr uint32_t kIOGPUConfigSharedMemory = 0x20;
-
-
-
 constexpr uint32_t kIOGPUTrapBackgroundAppRole = 13;
-
-
 
 constexpr uint32_t kRgfxClient = 0x52474658;
 constexpr uint32_t kRgfxSelectorMap = 1;
@@ -78,14 +68,8 @@ constexpr uint64_t kRgfxAllocationsOffset = 4ull << 20;
 constexpr uint32_t kRgfxContextObjIdShift = 40;
 constexpr uint64_t kRgfxContextVaBase = 1ull << 46;
 constexpr uint64_t kRgfxContextVaSpan = 1ull << 41;
-
-
 constexpr uint64_t kRgfxFeaturesUnasked = 7;
-
-
 constexpr uint32_t kContexts = 32;
-
-
 
 struct Record {
   uint32_t magic;
@@ -101,9 +85,7 @@ struct Record {
 static_assert(sizeof(Record) == 48);
 constexpr uint32_t kRecordMagic = 0x56444749;
 
-
 bool g_present = false;
-
 constexpr int kMaxKept = 16;
 char g_kept[kMaxKept][64];
 int g_nkept = 0;
@@ -112,13 +94,8 @@ int g_nallowed = 0;
 Record g_record;
 std::vector<uint8_t> g_info;
 
-
-
 constexpr uint32_t kSurfaceRowsLeast = 64;
 constexpr uint32_t kSurfaceRowsMost = 4096;
-
-
-
 constexpr uint32_t kDeviceInfoVersion = 3;
 constexpr size_t kDeviceInfoArchNameLenAt = 8;
 constexpr size_t kDeviceInfoRowAlignmentAt = 0x454;
@@ -168,7 +145,6 @@ bool parse_pci_ids(const std::vector<uint8_t>& info, uint32_t info_size,
   return true;
 }
 
-
 uint32_t row_alignment_of(const std::vector<uint8_t>& info, uint32_t info_size) {
   uint32_t version = 0, host = 0;
   if (info_size < kDeviceInfoRowAlignmentAt + sizeof host || info.size() < info_size) return kSurfaceRowsLeast;
@@ -180,21 +156,15 @@ uint32_t row_alignment_of(const std::vector<uint8_t>& info, uint32_t info_size) 
   return host;
 }
 
-
-
-
-
 struct Table {
   shm::Lock lock;
   int32_t holder[kContexts];
 };
 Table* g_table = nullptr;
 
-
 std::mutex g_lock;
 int g_slot = -1;
 uint64_t g_window = 0;
-
 std::atomic<uint32_t> g_closes{0};
 
 void give_back() {
@@ -203,7 +173,6 @@ void give_back() {
   if (g_table->holder[g_slot] == getpid()) g_table->holder[g_slot] = 0;
   g_slot = -1;
 }
-
 
 bool adopt(const char* from, const std::vector<uint8_t>& bytes) {
   Record r{};
@@ -239,25 +208,14 @@ bool adopt(const char* from, const std::vector<uint8_t>& bytes) {
   return true;
 }
 
-
-
-
-
-
-
-
-
 std::string g_host;
 std::atomic<uint32_t>* g_refusals = nullptr;
 int g_host_pidfd = -1;
 pid_t g_host_pid = -1;
 
-
-
 std::mutex g_plain_lock;
 std::vector<int> g_plain;
 std::vector<int> g_plain_all;
-
 
 std::mutex g_ram_lock;
 int g_ram_fd = -1;
@@ -266,28 +224,19 @@ bool g_ram_polling = false;
 dev_t g_ram_dev;
 ino_t g_ram_ino;
 
-
-
 bool owns_low_ram_fd() {
   struct stat st;
   return g_ram_fd >= 0 && !fstat(g_ram_fd, &st) && st.st_dev == g_ram_dev && st.st_ino == g_ram_ino;
 }
 
-
 uint64_t g_client = 0, g_key = 0;
 int g_region_fd = -1;
 std::vector<int> g_idle, g_busy;
-
-
 std::vector<int> g_connecting;
-
-
 std::mutex g_connect_lock;
 uint32_t g_generation = 0;
 std::map<uint64_t, uint64_t> g_blocks;
 int g_opens = 0;
-
-
 
 struct CallStats {
   uint64_t since_us = 0, calls = 0, calls_us = 0, submits = 0, submits_us = 0, longest_us = 0, failed = 0;
@@ -310,8 +259,6 @@ void note_call(uint32_t selector, int32_t result, uint64_t now_us, uint64_t us) 
       s.longest_us = us;
       s.longest_selector = selector;
     }
-
-
     if (now_us < s.since_us || now_us - s.since_us < 1000000) return;
     report = s;
     s = {};
@@ -344,8 +291,6 @@ int dial() {
   }
   return fd;
 }
-
-
 
 bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink::Reply& rp,
               std::vector<uint8_t>& bytes, int* passed = nullptr, bool* submitted = nullptr) {
@@ -381,9 +326,26 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   while (n < 0 && errno == EINTR && !thread_ending());
   if (n < 0) return false;
   int got = -1;
-  for (cmsghdr* cm = CMSG_FIRSTHDR(&reply); cm; cm = CMSG_NXTHDR(&reply, cm))
-    if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) memcpy(&got, CMSG_DATA(cm), sizeof got);
-  bool ok = n >= static_cast<ssize_t>(sizeof rp) && (reply.msg_flags & MSG_TRUNC) == 0;
+  bool cmsg_bad = false;
+  for (cmsghdr* cm = CMSG_FIRSTHDR(&reply); cm; cm = CMSG_NXTHDR(&reply, cm)) {
+    if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS) continue;
+    if (cm->cmsg_len < CMSG_LEN(0)) {
+      cmsg_bad = true;
+      continue;
+    }
+    const size_t count = (cm->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+    for (size_t i = 0; i < count; ++i) {
+      int fd_in = -1;
+      memcpy(&fd_in, CMSG_DATA(cm) + i * sizeof(int), sizeof fd_in);
+      if (got < 0) got = fd_in;
+      else if (fd_in >= 0) {
+        ::close(fd_in);
+        cmsg_bad = true;
+      }
+    }
+  }
+  bool ok = n >= static_cast<ssize_t>(sizeof rp) && !cmsg_bad &&
+            (reply.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) == 0;
   if (ok) {
     memcpy(&rp, recv_buf, sizeof rp);
     ok = sizeof rp + rp.struct_out_size == static_cast<size_t>(n) && rp.scalars_out <= gpulink::kScalars;
@@ -396,8 +358,6 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   else if (got >= 0) ::close(got);
   return ok;
 }
-
-
 
 int take_connection(uint32_t* generation, uint64_t* owner, bool require_open) {
   {
@@ -412,8 +372,6 @@ int take_connection(uint32_t* generation, uint64_t* owner, bool require_open) {
       return fd;
     }
   }
-
-
   std::lock_guard<std::mutex> making(g_connect_lock);
   uint64_t client = 0, key = 0;
   {
@@ -467,7 +425,6 @@ int take_connection(uint32_t* generation, uint64_t* owner, bool require_open) {
     return -1;
   }
   if (*generation != g_generation) {
-
     if (region >= 0) ::close(region);
     ::close(fd);
     return -2;
@@ -492,20 +449,13 @@ void give_connection(int fd, uint32_t generation, bool good) {
     *it = g_busy.back();
     g_busy.pop_back();
   }
-
-
-
   if (good && generation == g_generation) g_idle.push_back(fd);
   else ::close(fd);
 }
 
-
-
 void end_client() {
   for (int fd : g_idle) ::close(fd);
   g_idle.clear();
-
-
   for (int fd : g_busy) shutdown(fd, SHUT_RDWR);
   for (int fd : g_connecting) shutdown(fd, SHUT_RDWR);
   g_connecting.clear();
@@ -516,16 +466,12 @@ void end_client() {
   g_generation++;
 }
 
-
-
 struct GonePorts {
   shm::Lock lock;
   uint32_t count;
   uint64_t names[512];
 };
 GonePorts* g_gone = nullptr;
-
-
 
 int32_t plain_call(int fd, gpulink::Op op, std::initializer_list<uint64_t> in, uint64_t* out0 = nullptr) {
   gpulink::Request rq{};
@@ -548,8 +494,6 @@ void close_plain() {
   g_plain.clear();
 }
 
-
-
 constexpr size_t kMaxIdlePlain = 1;
 
 void give_plain(int fd, bool good) {
@@ -561,8 +505,6 @@ void give_plain(int fd, bool good) {
   std::erase(g_plain_all, fd);
   ::close(fd);
 }
-
-
 
 int prefer_private(int fd) {
   if (fd >= fileport::kPrivate) return fd;
@@ -581,10 +523,8 @@ int take_plain() {
       g_plain.pop_back();
       return fd;
     }
-
     fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
-
     fd = prefer_private(fd);
     g_plain_all.push_back(fd);
   }
@@ -598,11 +538,9 @@ int32_t any_call(gpulink::Op op, std::initializer_list<uint64_t> in, uint64_t* o
   const int fd = take_plain();
   if (fd < 0) return kIOReturnNotReady;
   const int32_t r = plain_call(fd, op, in, out0);
-
   give_plain(fd, r != kIOReturnNotReady);
   return r;
 }
-
 
 void tell_gone_ports() {
   if (!g_gone) return;
@@ -613,7 +551,6 @@ void tell_gone_ports() {
     names.assign(g_gone->names, g_gone->names + g_gone->count);
     g_gone->count = 0;
   }
-
   int fd = -1;
   for (uint64_t name : names) {
     if (fd < 0) fd = take_plain();
@@ -640,8 +577,6 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
   }
   if (bad_args) return kIOReturnBadArgument;
   if (need_surface_prep) {
-
-
     shm::QuiesceGuard quiesce;
     uint64_t at = 0, length = 0;
     if (!iosurface::pages_for_gpu(static_cast<uint32_t>(in[4]), in[0], in[1], &at, &length))
@@ -654,7 +589,6 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
     return result;
   }
   if (selector == kRgfxSelFree && in.size() == 1) {
-
     std::lock_guard<std::mutex> hold(g_lock);
     if (require_open && g_opens == 0) return kIOReturnNotOpen;
     auto it = g_blocks.find(in[0]);
@@ -684,14 +618,10 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
   gpulink::Reply rp{};
   bool submitted = false;
   const bool answered = exchange(fd, rq, struct_in.data(), rp, struct_out, nullptr, &submitted);
-
-
-
   if (unconfirmed && submitted && (!answered || rp.result == kIOReturnAborted))
     *unconfirmed = owner;
   give_connection(fd, generation, answered);
   if (!answered) {
-
     struct_out.clear();
     return selector == kRgfxSelWaitCompletions ? kIOReturnNotOpen : kIOReturnAborted;
   }
@@ -702,7 +632,6 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
   std::lock_guard<std::mutex> hold(g_lock);
   if (generation != g_generation) return kIOReturnNotOpen;
   if (selector == kRgfxSelOpenContext) {
-
     if (!g_window) g_window = vm::allocate(g_record.region_size);
     if (!g_window) return kIOReturnNoMemory;
     if (out.size() > 4) {
@@ -765,7 +694,6 @@ bool use_host(const char* socket_path) {
   socklen_t len = sizeof peer;
   if (ok && getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.pid > 0) {
     g_host_pid = peer.pid;
-
     const int pfd = pidfd::open(peer.pid);
     if (pfd >= fileport::kPrivate) {
       g_host_pidfd = pfd;
@@ -900,7 +828,6 @@ void close(uint32_t type) {
   std::lock_guard<std::mutex> hold(g_lock);
   if (g_opens > 0) g_opens--;
   if (!g_host.empty()) {
-
     if (g_opens > 0) return;
     end_client();
     if (g_window) vm::release(g_window, g_record.region_size);
@@ -932,7 +859,6 @@ void reset() {
 
 void before_fork() {
   g_plain_lock.lock();
-
   g_ram_lock.lock();
 }
 
@@ -943,15 +869,11 @@ void after_fork(bool child) {
 }
 
 void reset_after_fork() {
-
-
   new (&g_lock) std::mutex();
   new (&g_connect_lock) std::mutex();
   new (&g_plain_lock) std::mutex();
   close_plain();
   new (&g_ram_lock) std::mutex();
-
-
   if (g_ram_fd < fileport::kPrivate) {
     if (owns_low_ram_fd()) ::close(g_ram_fd);
     g_ram_fd = -1;
@@ -985,15 +907,12 @@ int32_t method(uint32_t type, uint32_t selector, std::span<const uint64_t> in,
   if (!g_present) return kIOReturnUnsupported;
 
   if (type != kRgfxClient) {
-
     if (!in.empty() || !out.empty() || !struct_in.empty()) return kIOReturnUnsupported;
     if (selector == kIOGPUSelDeviceInfo && struct_out_max == kIOGPUDeviceInfoSize) {
-
       struct_out.assign(kIOGPUDeviceInfoSize, 0);
       return 0;
     }
     if (selector == kIOGPUSelConfig && struct_out_max == kIOGPUConfigSize) {
-
       struct_out.assign(kIOGPUConfigSize, 0);
       memcpy(struct_out.data() + kIOGPUConfigSharedMemory, &g_record.region_size, 8);
       return 0;
@@ -1018,25 +937,18 @@ int32_t method(uint32_t type, uint32_t selector, std::span<const uint64_t> in,
 
   switch (selector) {
     case kRgfxSelFeatures:
-
-
       if (!in.empty() || out.size() != 3) return kIOReturnBadArgument;
       out[0] = (g_record.features & kRgfxFeaturesUnasked) | (g_record.taken & ~kRgfxFeaturesUnasked);
       out[1] = 0;
       out[2] = kRgfxSelectorMap;
       return 0;
     case kRgfxSelDeviceInfo:
-
       if (!in.empty() || !struct_in.empty()) return kIOReturnBadArgument;
       if (struct_out_max != g_record.device_info_size && struct_out_max != g_info.size())
         return kIOReturnBadArgument;
       struct_out.assign(g_info.begin(), g_info.begin() + static_cast<ptrdiff_t>(struct_out_max));
       return 0;
     case kRgfxSelOpenContext: {
-
-
-
-
       if (!in.empty() || out.size() != 5) return kIOReturnBadArgument;
       std::lock_guard<std::mutex> hold(g_lock);
       if (g_slot >= 0) return kIOReturnExclusiveAccess;
@@ -1045,7 +957,6 @@ int32_t method(uint32_t type, uint32_t selector, std::span<const uint64_t> in,
         shm::Hold table(g_table->lock);
         for (uint32_t i = 0; i < kContexts && slot < 0; ++i) {
           int32_t pid = g_table->holder[i];
-
           if (pid == 0 || (kill(pid, 0) != 0 && errno == ESRCH)) slot = static_cast<int>(i);
         }
         if (slot >= 0) g_table->holder[slot] = getpid();
@@ -1066,8 +977,6 @@ int32_t method(uint32_t type, uint32_t selector, std::span<const uint64_t> in,
       return 0;
     }
     case kRgfxSelWaitCompletions: {
-
-
       if (in.empty() || out.size() != 1) return kIOReturnBadArgument;
       uint32_t closes;
       {
@@ -1089,8 +998,6 @@ int32_t trap(uint32_t type, uint32_t index, const uint64_t*) {
   return kIOReturnUnsupported;
 }
 
-
-
 uint64_t event_port_open() {
   if (g_host.empty()) return 0;
   tell_gone_ports();
@@ -1100,16 +1007,12 @@ uint64_t event_port_open() {
 
 int32_t event_method(uint64_t name, uint32_t selector, std::span<const uint64_t> in,
                      std::span<uint64_t> out) {
-
-
-
   constexpr uint32_t kExport = 10, kImport = 11;
   if (g_host.empty()) return kIOReturnUnsupported;
   const bool exporting = selector == kExport;
   if ((!exporting && selector != kImport) || in.size() != 3 || out.size() != (exporting ? 1u : 2u))
     return kIOReturnUnsupported;
   {
-
     std::lock_guard<std::mutex> hold(g_lock);
     if (g_opens == 0) return kIOReturnBadArgument;
   }
@@ -1127,7 +1030,6 @@ void event_port_gone(uint64_t name) {
 }
 
 namespace {
-
 int g_display_fd = -1;
 int g_display_pid = 0;
 
@@ -1159,8 +1061,6 @@ gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t p
                                  uint64_t wait_name, uint64_t wait_value, uint32_t timeout_ms,
                                  uint64_t signal_name, uint64_t signal_value, uint32_t swap,
                                  uint64_t not_before_ns) {
-
-
   static std::atomic<bool> g_plain_swaps{false};
   uint64_t out = 0;
   bool plain = g_plain_swaps.load(std::memory_order_relaxed);
@@ -1179,19 +1079,18 @@ gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t p
   if (plain && !g_plain_swaps.exchange(true, std::memory_order_relaxed))
     logf("ikernel: the GPU's host takes a swap without its id and time: an older one, which tells no swap's time");
   if (result == kIOReturnUnsupported) return gpulink::SwapResult::Separate;
-
-
   return gpulink::swap_reply(result == 0, out);
 }
 
-void frame_thread(bool compositor) {
-  if (g_host.empty()) return;
-
-
+bool frame_thread(bool compositor, bool launch) {
+  if (g_host.empty()) return false;
   const int fd = dial();
-  if (fd < 0) return;
-  plain_call(fd, gpulink::kFrameThread, {static_cast<uint64_t>(syscall(SYS_gettid)), compositor ? 1ull : 0ull});
+  if (fd < 0) return false;
+  const uint64_t kind = compositor ? 1ull : launch ? 2ull : 0ull;
+  const int32_t r =
+      plain_call(fd, gpulink::kFrameThread, {static_cast<uint64_t>(syscall(SYS_gettid)), kind});
   ::close(fd);
+  return r == 0;
 }
 
 bool present_surface(uint32_t surface, bool* copied, uint64_t since_ns, uint64_t period_ns, uint32_t swap,

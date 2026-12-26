@@ -20,9 +20,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 
-
 final class MotionLink implements SensorEventListener {
-    
     private static final int[] TYPES = {Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE,
             Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_GRAVITY, Sensor.TYPE_LINEAR_ACCELERATION,
             Sensor.TYPE_ROTATION_VECTOR};
@@ -43,16 +41,12 @@ final class MotionLink implements SensorEventListener {
     private Runnable expire;
 
     private synchronized void expire(Handler owner) {
-        
         if (!listening || worker != owner) return;
         long left = until - SystemClock.uptimeMillis();
         if (left > 0) owner.postDelayed(expire, left);
         else stop();
     }
 
-    
-    
-    
     private MotionLink(SensorManager manager, LocalServerSocket socket) {
         this.manager = manager;
         new Thread(() -> serve(socket), "motion-link").start();
@@ -89,7 +83,7 @@ final class MotionLink implements SensorEventListener {
                     byte[] data = sample();
                     if (data != null) client.getOutputStream().write(data);
                 }
-            } catch (IOException ignored) { }  
+            } catch (IOException ignored) { }
         }
     }
 
@@ -134,12 +128,10 @@ final class MotionLink implements SensorEventListener {
         for (int i = 0; i < times.length; i++) {
             if (times[i] != 0 && now - times[i] <= 1000000000L) mask |= 1 << i;
         }
-        
         if (magnetic) mask |= 1 << 6;
         ByteBuffer data = ByteBuffer.allocate(152).order(ByteOrder.LITTLE_ENDIAN);
         data.putInt(mask).putInt(accuracy).putLong(now);
         for (long time : times) data.putLong(time);
-        
         int rotation = MotionSensors.portraitSensorRotation(display);
         for (int i = 0; i < 15; i += 3) {
             float x = values[i], y = values[i + 1];

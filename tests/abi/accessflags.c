@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -30,8 +31,6 @@ int main(void) {
   CALL("a file, itself, to run", "file", X_OK, AT_SYMLINK_NOFOLLOW);
   CALL("a file, itself", "file", F_OK, AT_SYMLINK_NOFOLLOW);
   CALL("no name, itself", "absent", F_OK, AT_SYMLINK_NOFOLLOW);
-
-
 
   CALL("a link to nothing and a slash, itself", "dangling/", F_OK, AT_SYMLINK_NOFOLLOW);
   CALL("a link to a file and a slash, itself", "link/", F_OK, AT_SYMLINK_NOFOLLOW);

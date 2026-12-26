@@ -15,12 +15,12 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   CMVideoFormatDescriptionRef _format;
   size_t _width, _height;
   double _lastPreview;
+  double _lastPts;
+  double _frameInterval;
 }
 - (BOOL)shouldSkipPreview:(CMSampleBufferRef)sample;
 - (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source;
 @end
-
-
 
 static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
   CFTypeRef matrix = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, NULL);
@@ -53,11 +53,15 @@ static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
 
 @implementation IDroidPreviewConverter
 - (BOOL)shouldSkipPreview:(CMSampleBufferRef)sample {
-
-
   double now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()));
   double pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
-  if (now - pts > 0.100 && now - _lastPreview < 0.060) return YES;
+  if (_lastPts > 0.0 && pts > _lastPts && pts - _lastPts < 0.2) {
+    double dt = pts - _lastPts;
+    _frameInterval = _frameInterval > 0.0 ? (_frameInterval * 0.75 + dt * 0.25) : dt;
+  }
+  _lastPts = pts;
+  double cadence = (_frameInterval > 0.010 && _frameInterval < 0.025) ? 0.030 : 0.060;
+  if (now - pts > 0.100 && now - _lastPreview < cadence) return YES;
   _lastPreview = now;
   return NO;
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
@@ -36,7 +37,6 @@ static uint32_t be32(const uint8_t* p) {
   return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 
-
 static int read_self(void) {
   char path[1024];
   uint32_t size = sizeof path;
@@ -69,8 +69,6 @@ static int read_self(void) {
   return 0;
 }
 
-
-
 static void install(const char* path, char tag, char* expect, size_t cap) {
   const char saved = ident[0];
   ident[0] = tag;
@@ -83,7 +81,6 @@ static void install(const char* path, char tag, char* expect, size_t cap) {
   ident[0] = saved;
   check(ok && rename(tmp, path) == 0, expect);
 }
-
 
 static pid_t start(const char* path, int* hold) {
   int in[2], ready[2];
@@ -145,10 +142,6 @@ int main(int argc, char** argv, char** envp, char** apple) {
   check(has_identity(new1, new_id), "it has the new signature");
   check(has_identity(old2, old_id), "the old ones keep theirs beside it");
 
-
-
-
-
   {
     uint8_t want_self[20] = {0}, want_old1[20] = {0};
     check(csops(0, CS_OPS_CDHASH, want_self, sizeof want_self) == 0, "parent self CDHash");
@@ -156,11 +149,9 @@ int main(int argc, char** argv, char** envp, char** apple) {
     pid_t emfile_child = fork();
     check(emfile_child >= 0, "fork EMFILE deferred-csops child");
     if (emfile_child == 0) {
-
       uint8_t idbuf[300] = {0};
       if (csops(0, CS_OPS_IDENTITY, idbuf, sizeof idbuf) != 0) _exit(10);
       if (csops(old1, CS_OPS_IDENTITY, idbuf, sizeof idbuf) != 0) _exit(11);
-
       int prev_dup = -1, last_dup = -1;
       for (;;) {
         int d = dup(0);
@@ -171,7 +162,6 @@ int main(int argc, char** argv, char** envp, char** apple) {
         prev_dup = last_dup;
         last_dup = d;
       }
-
       uint8_t got[20] = {0};
       if (csops(0, CS_OPS_CDHASH, got, sizeof got) != 0 || memcmp(got, want_self, 20) != 0)
         _exit(13);
@@ -181,22 +171,17 @@ int main(int argc, char** argv, char** envp, char** apple) {
       uint8_t* blob = malloc(blen);
       if (!blob || csops(0, CS_OPS_BLOB, blob, blen) != 0 || be32(blob) != 0xfade0cc0) _exit(15);
       free(blob);
-
       errno = 0;
       if (csops(old1, CS_OPS_CDHASH, got, sizeof got) != -1 || errno != EMFILE) _exit(16);
       errno = 0;
       uint8_t rblob[65536];
       if (csops(old1, CS_OPS_BLOB, rblob, sizeof rblob) != -1 || errno != EMFILE) _exit(17);
-
-
       uint32_t rflags = 0, rcat = 0;
       errno = 0;
       if (csops(new1, CS_OPS_STATUS, &rflags, sizeof rflags) != -1 || errno != EMFILE) _exit(19);
       errno = 0;
       if (csops(new1, CS_OPS_VALIDATION_CATEGORY, &rcat, sizeof rcat) != -1 || errno != EMFILE)
         _exit(20);
-
-
       if (prev_dup >= 0) close(prev_dup);
       if (last_dup >= 0) close(last_dup);
       if (csops(old1, CS_OPS_CDHASH, got, sizeof got) != 0 || memcmp(got, want_old1, 20) != 0)
@@ -224,7 +209,6 @@ int main(int argc, char** argv, char** envp, char** apple) {
   waitpid(new1, &status, 0);
   unlink(path);
   rmdir(dir);
-
 
   {
     uint32_t flags = 0;

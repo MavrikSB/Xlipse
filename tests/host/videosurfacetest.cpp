@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "../../kernel/fsevents.h"
 #include "../../kernel/video_surface.h"
 #include "../../kernel/fileport.h"
 #include "../../kernel/trap.h"
@@ -13,6 +15,8 @@
 #include <thread>
 
 using namespace idroid::avc;
+
+uint64_t idroid::fsevents::watcher(int) { return 0; }
 
 enum class End { Normal, BeforeClaim, BetweenPlanes, Timeout, Fork };
 
@@ -32,8 +36,6 @@ static void transfer(End end) {
     assert(pwrite(ram, "new", 3, 4) == 3 && pwrite(ram, "new", 3, 12) == 3);
     reused = true;
   });
-
-
 
   int gate[2];
   pid_t child = -1;

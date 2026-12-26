@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.view.InputDevice;
@@ -7,7 +8,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 
 import dev.idroid.panel.GamepadPairing.Device;
-
 
 public final class GamepadPairingTest {
     private static void check(boolean value, String message) {

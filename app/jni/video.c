@@ -6,8 +6,6 @@
 #include <sys/mman.h>
 #include <string.h>
 
-
-
 static inline uint8x16_t blend(uint8x16_t a, uint8x16_t b) {
   return vrhaddq_u8(a, vhaddq_u8(a, b));
 }
@@ -55,8 +53,6 @@ static void scale(uint8_t* dst, const uint8_t* src, int w, int h, int uv) {
   }
 }
 
-
-
 static inline void video_row(uint8_t* dst, const uint8_t* src, size_t bytes,
     int ten, int full, int chroma) {
   if (!full) {
@@ -75,8 +71,6 @@ static inline void video_row(uint8_t* dst, const uint8_t* src, size_t bytes,
       dst[i] = (uint8_t)(16 + (src[i] * span + 127) / 255);
   }
 }
-
-
 
 JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_AvcProtocol_packNative(JNIEnv* env, jclass type,
     jobject dst, jint offset, jobject y, jint ry, jobject u, jint ru, jobject v, jint rv,
@@ -120,7 +114,6 @@ JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_CameraYuv_sameBytes(JNIEnv* env
   const uint8_t* u = (*env)->GetDirectBufferAddress(env, a);
   const uint8_t* v = (*env)->GetDirectBufferAddress(env, b);
   if (!u || !v) return JNI_FALSE;
-
   return u + first == v + second || memcmp(u + first, v + second, (size_t)length) == 0;
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -69,7 +70,6 @@ static std::string make_temp_dir(const char* prefix) {
 }
 
 int main() {
-
   device_id::Data a{}, b{};
   check(device_id::generate(&a), "generate A");
   check(device_id::generate(&b), "generate B");
@@ -96,7 +96,6 @@ int main() {
             memcmp(parsed.mac_bt, a.mac_bt, 6) == 0 && memcmp(parsed.mac_eth, a.mac_eth, 6) == 0,
         "format/parse round-trip matches exactly");
 
-
   const char* bad_multicast =
       "serial=C7K3M9Q4R2T8\nmlb=C07H4N8P2Q6R9T3VW\nuuid=9A3F4E1B-2C8D-4A7E-9B12-4F8C3D2E1A09\n"
       "ecid=004A9F2C18B7E301\nmac_wifi=03:9A:3F:4E:1B:2C\nmac_bt=02:9A:3F:4E:1B:2D\nmac_eth=02:9A:3F:4E:1B:2E\n";
@@ -112,14 +111,12 @@ int main() {
   const char* incomplete = "serial=C7K3M9Q4R2T8\nmlb=C07H4N8P2Q6R9T3VW\n";
   check(!device_id::parse(incomplete, strlen(incomplete), &parsed), "reject incomplete identity");
 
-
   std::string bare = make_temp_dir("deviceid-bare");
   device_id::reset_for_test();
   path::set_root(bare.c_str());
   bool created = true;
   device_id::init(&created);
   check(!device_id::active() && !created, "bare root without /private/var stays inactive");
-
 
   std::string root1 = make_temp_dir("deviceid-root1");
   mkdir((root1 + "/private").c_str(), 0755);
@@ -143,14 +140,12 @@ int main() {
   check(stat((root1 + "/private/xarts/" + uuid1 + ".gl").c_str(), &st) == 0,
         "matching xART gigalocker created");
 
-
   device_id::reset_for_test();
   device_id::init(&created);
   check(device_id::active() && !created, "second boot loads existing identity without recreating");
   check(serial1 == device_id::serial() && mlb1 == device_id::mlb() && uuid1 == device_id::uuid_str() &&
             ecid1 == device_id::ecid() && memcmp(wifi1, device_id::mac_wifi(), 6) == 0,
         "identity persisted identically across boots");
-
 
   std::string root2 = make_temp_dir("deviceid-root2");
   mkdir((root2 + "/private").c_str(), 0755);
@@ -161,7 +156,6 @@ int main() {
   check(device_id::active() && created, "second root creates its own identity");
   check(serial1 != device_id::serial() && uuid1 != device_id::uuid_str() && ecid1 != device_id::ecid(),
         "two roots have unique identities");
-
 
   if (geteuid() != 0) {
     std::string id_path = root1 + "/private/var/db/idroid/device-identity";
@@ -177,12 +171,10 @@ int main() {
           "unreadable identity was preserved intact");
   }
 
-
   {
     std::string ro_root = make_temp_dir("deviceid-ro");
     mkdir((ro_root + "/private").c_str(), 0755);
     mkdir((ro_root + "/private/var").c_str(), 0755);
-
     if (FILE* f = fopen((ro_root + "/private/var/db").c_str(), "w")) {
       fputs("blocker\n", f);
       fclose(f);
@@ -215,7 +207,6 @@ int main() {
     std::error_code ro_ec;
     std::filesystem::remove_all(ro_dir_root, ro_ec);
   }
-
 
   {
     std::string race_root = make_temp_dir("deviceid-race");
@@ -268,8 +259,6 @@ int main() {
     std::filesystem::remove_all(race_root, race_ec);
   }
 
-
-
   {
     std::string home = make_temp_dir("deviceid-mg");
     std::string mg_root = home + "/root";
@@ -283,13 +272,11 @@ int main() {
         fclose(f);
       }
     };
-
     device_id::reset_for_test();
     path::set_root(mg_root.c_str());
     device_id::init(&created);
     check(device_id::active() && created, "mg test pre-created identity");
     write_plist();
-
 
     device_id::reset_for_test();
     device_id::init(&created);
@@ -298,7 +285,6 @@ int main() {
     struct stat mst{};
     check(stat(mg_plist.c_str(), &mst) != 0 && errno == ENOENT, "stale MobileGestalt cache unlinked");
     check(stat((home + "/device-identity.applied").c_str(), &mst) == 0, "applied marker exists beside root");
-
 
     write_plist();
     check(!device_id::sync_mobilegestalt_cache(mg_root.c_str()), "unchanged identity skips cache invalidation");

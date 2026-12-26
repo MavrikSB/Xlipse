@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The terms of the sources named on standard input, one path a line, that name no license
-(no SPDX identifier) but carry their own: the comment their first copyright line is in, from that
-line on, its copyright notices whole (a notice wrapped over lines too), each distinct text of
-terms once (the notices aside), under the first source that carries it. For the bundled Mesa
-drivers' notices (build-gpu.sh, mesa_notices). An optional root argument strips that prefix
-from the printed source path."""
-
 import os
 import re
 import sys
@@ -19,25 +12,39 @@ TERMS = re.compile(r'(?i)permission|redistribution|licen[cs]e')
 
 
 def terms(text):
-    """The comment of `text`'s (a source's start) terms and what tells them apart, or None where
-    it names a license or has none."""
     if 'SPDX-License-Identifier' in text:
         return None
-    m = re.search(r'(?im)^.*copyright', text)
-    if not m:
+    start = None
+    in_block = False
+    pos = 0
+    for line in text.splitlines(True):
+        if re.search(r'(?i)copyright', line) or (
+            (in_block or COMMENT.match(line)) and HOLDER.match(MARKER.sub('', line))
+        ):
+            start = pos
+            break
+        opened = line.rfind('/*')
+        closed = line.rfind('*/')
+        if opened >= 0 and closed < opened:
+            in_block = True
+        elif closed >= 0:
+            in_block = False
+        pos += len(line)
+    if start is None:
         return None
-    start = text.rfind('\n', 0, m.start()) + 1
-    opened = text.rfind('/*', 0, m.start())
-    in_block = opened >= 0 and text.find('*/', opened, m.start()) < 0
+    line_end = text.find('\n', start)
+    first_line = text[start:] if line_end < 0 else text[start:line_end]
+    in_block = in_block or first_line.lstrip().startswith('/*')
     lines = []
     for line in text[start:].splitlines():
         if not in_block and not COMMENT.match(line):
             break
+        end = line.find('*/') if in_block else -1
+        if end != -1:
+            line = line[:end + 2]
         lines.append(MARKER.sub('', re.sub(r'\s*\*+/\s*$', '', line)).rstrip())
-        if in_block and '*/' in line:
+        if end != -1:
             break
-
-
     rest, notice = [], False
     for line in lines:
         notice = bool(HOLDER.match(line)) or (

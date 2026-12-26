@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef IDROID_ADHOC_SIGN_H
 #define IDROID_ADHOC_SIGN_H
 
@@ -63,7 +64,6 @@ enum AdhocSignResult {
 #define ADHOC_CS_EXECSEG_MAIN_BINARY 1ULL
 #define ADHOC_BLOB_HEADER_SIZE 8u
 #define ADHOC_REQUIREMENTS_SIZE 12u
-
 
 struct AdhocSignInfo {
   const char* identifier;
@@ -187,8 +187,6 @@ static inline void adhoc_sha256(const uint8_t* data, size_t len, uint8_t out[32]
   for (unsigned i = 0; i < 8; ++i) adhoc_put_be32(out + i * 4u, state[i]);
 }
 
-
-
 struct AdhocBytes {
   uint8_t* data;
   size_t len, cap;
@@ -214,7 +212,6 @@ static inline void adhoc_bytes_put(struct AdhocBytes* b, const void* p, size_t n
 
 static inline void adhoc_bytes_str(struct AdhocBytes* b, const char* s) { adhoc_bytes_put(b, s, strlen(s)); }
 
-
 static inline void adhoc_bytes_xml_text(struct AdhocBytes* b, const char* s) {
   for (; *s; ++s) {
     if (*s == '&') adhoc_bytes_str(b, "&amp;");
@@ -223,7 +220,6 @@ static inline void adhoc_bytes_xml_text(struct AdhocBytes* b, const char* s) {
     else adhoc_bytes_put(b, s, 1u);
   }
 }
-
 
 static inline void adhoc_bytes_der(struct AdhocBytes* b, uint8_t tag, const uint8_t* content, size_t n) {
   uint8_t head[6] = {tag};
@@ -256,7 +252,6 @@ static inline void adhoc_bytes_der_int(struct AdhocBytes* b, int64_t v) {
   }
   adhoc_bytes_der(b, 0x02u, buf + start, (size_t)(8 - start));
 }
-
 
 static inline void adhoc_bytes_der_entry(struct AdhocBytes* b, const char* key, const struct AdhocBytes* value) {
   struct AdhocBytes pair = {NULL, 0, 0, false};
@@ -404,7 +399,6 @@ static inline bool adhoc_plist_arr_push(struct AdhocPlistVal* arr, struct AdhocP
   arr->u.arr.items[arr->u.arr.count++] = item;
   return true;
 }
-
 
 static inline bool adhoc_plist_dict_put(struct AdhocPlistVal* dict, const char* key,
                                         struct AdhocPlistVal* val) {
@@ -1140,8 +1134,6 @@ static inline bool adhoc_plist_emit(const struct AdhocPlistVal* root, uint8_t** 
   return true;
 }
 
-
-
 static inline void adhoc_track_end(uint64_t* max_end, uint64_t off, uint64_t sz) {
   if (sz == 0 || off > UINT64_MAX - sz) return;
   if (off + sz > *max_end) *max_end = off + sz;
@@ -1177,9 +1169,6 @@ enum AdhocEntsPrep {
   ADHOC_ENTS_SKIP = 2,
   ADHOC_ENTS_ERROR = 3,
 };
-
-
-
 
 static inline enum AdhocEntsPrep adhoc_prepare_resign_entitlements(
     const uint8_t* slice, size_t slice_len, uint32_t cs_off, uint32_t cs_size,
@@ -1227,7 +1216,6 @@ static inline enum AdhocEntsPrep adhoc_prepare_resign_entitlements(
   if (has_der && (!adhoc_plist_parse_der(der_p, der_n, &der_dict) || adhoc_plist_has_keychain(der_dict))) {
     goto done;
   }
-
 
   if (has_xml && (!adhoc_plist_parse_xml(xml_p, xml_n, &xml_dict) ||
                   (has_der && adhoc_plist_has_keychain(xml_dict)))) {
@@ -1279,7 +1267,6 @@ done:
   adhoc_plist_free(caller_dict);
   return res;
 }
-
 
 static inline enum AdhocSignResult adhoc_sign_slice(const uint8_t* slice, size_t slice_len,
                                                     const struct AdhocSignInfo* info,
@@ -1415,7 +1402,6 @@ static inline enum AdhocSignResult adhoc_sign_slice(const uint8_t* slice, size_t
   size_t use_der_len = info ? info->ents_der_len : 0u;
 
   if (replacing) {
-
     if (old_cs_off < le_fileoff || old_cs_off < max_le_end || old_cs_off > slice_len ||
         old_cs_size > slice_len - old_cs_off) {
       return ADHOC_SIGN_SKIPPED;
@@ -1474,8 +1460,6 @@ static inline enum AdhocSignResult adhoc_sign_slice(const uint8_t* slice, size_t
     free(merged_der);
     return ADHOC_SIGN_ERROR;
   }
-
-
   bool has_ents = xml_len > 0 || der_len > 0;
   uint32_t n_special = der_len ? ADHOC_CSSLOT_DER_ENTITLEMENTS : (has_ents ? ADHOC_CSSLOT_ENTITLEMENTS : 0u);
   uint32_t n_blobs = 1u + (has_ents ? 1u : 0u) + (xml_len ? 1u : 0u) + (der_len ? 1u : 0u);
@@ -1524,7 +1508,6 @@ static inline enum AdhocSignResult adhoc_sign_slice(const uint8_t* slice, size_t
     return ADHOC_SIGN_ERROR;
   }
   memcpy(buf, slice, (size_t)copy_len);
-
 
   if (has_cs_cmd) {
     adhoc_put_le32(buf + cs_cmd_off + 8, (uint32_t)dataoff);
@@ -1767,10 +1750,6 @@ static inline bool adhoc_read_all(int fd, uint8_t* buf, size_t len) {
   return true;
 }
 
-
-
-
-
 static inline enum AdhocSignResult adhoc_sign_file_info(const char* path, const struct AdhocSignInfo* info) {
   struct stat st;
   if (lstat(path, &st) != 0) return ADHOC_SIGN_ERROR;
@@ -1839,11 +1818,6 @@ static inline enum AdhocSignResult adhoc_sign_file_info(const char* path, const 
   free(tmp);
   return ok ? ADHOC_SIGN_SIGNED : ADHOC_SIGN_ERROR;
 }
-
-
-
-
-
 
 static inline bool adhoc_app_entitlements_with_group(const char* team, const char* bundle_id,
                                                       const char* group, uint8_t** xml,
@@ -1923,7 +1897,6 @@ static inline bool adhoc_app_entitlements(const char* team, const char* bundle_i
                                           size_t* xml_len, uint8_t** der, size_t* der_len) {
   return adhoc_app_entitlements_with_group(team, bundle_id, NULL, xml, xml_len, der, der_len);
 }
-
 
 static inline enum AdhocSignResult adhoc_sign_file(const char* path, const char* identifier) {
   struct AdhocSignInfo info = {identifier, NULL, NULL, 0, NULL, 0, false};

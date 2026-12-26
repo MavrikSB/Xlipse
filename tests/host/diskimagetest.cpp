@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -49,7 +50,6 @@ void logf(const char* fmt, ...) {
 }
 }
 
-
 namespace idroid::trap {
 bool copy_in(void* dst, uint64_t src, size_t n) {
   memcpy(dst, reinterpret_cast<const void*>(src), n);
@@ -83,7 +83,6 @@ static void check(bool ok, const char* what) {
   }
 }
 
-
 static bool valid_utf8(const char* s) {
   for (const unsigned char* p = reinterpret_cast<const unsigned char*>(s); *p;) {
     size_t len = *p < 0x80 ? 1 : (*p & 0xe0) == 0xc0 ? 2 : (*p & 0xf0) == 0xe0 ? 3 : (*p & 0xf8) == 0xf0 ? 4 : 0;
@@ -94,7 +93,6 @@ static bool valid_utf8(const char* s) {
   }
   return true;
 }
-
 
 static bool whole_escapes(const char* s) {
   for (const char* p = strchr(s, '%'); p; p = strchr(p + 1, '%'))
@@ -115,13 +113,11 @@ static void test_mount_source() {
   check(source("a\xff" "b") == "idroid-dmg:a%FFb", "a byte of no character is escaped");
   check(source("a\xe4\xb8") == "idroid-dmg:a%E4%B8", "a cut character in the name is escaped");
 
-
   std::string han;
   for (int i = 0; i < 39; ++i) han += "\xe4\xb8\xad";
   std::string s = source(han);
   check(s.size() == 11 + 38 * 3, "39 CJK characters: 38 fit");
   check(valid_utf8(s.c_str()), "39 CJK characters: valid UTF-8");
-
 
   for (int pad = 0; pad < 4; ++pad) {
     std::string name(static_cast<size_t>(pad), 'x');
@@ -133,7 +129,6 @@ static void test_mount_source() {
           what);
   }
 
-
   for (int pad = 0; pad < 3; ++pad) {
     std::string name(static_cast<size_t>(pad), 'x');
     name += std::string(60, ' ');
@@ -143,7 +138,6 @@ static void test_mount_source() {
     check(whole_escapes(s.c_str()) && s.size() < diskimage::kSourceMax && s.size() + 3 >= diskimage::kSourceMax - 1,
           what);
   }
-
 
   std::string exact(diskimage::kSourceMax - 1 - 11, 'a');
   check(source(exact) == "idroid-dmg:" + exact, "a name that fits exactly is whole");
@@ -169,7 +163,6 @@ static bool exists(const std::string& p) {
   return lstat(p.c_str(), &st) == 0;
 }
 
-
 static void mark(const std::string& dir, const char* token) {
   if (setxattr(dir.c_str(), "user.idroid.volume", token, strlen(token), 0) != 0)
     fatal("setxattr %s: %s", dir.c_str(), strerror(errno));
@@ -179,7 +172,6 @@ static ino_t inode(const std::string& p) {
   struct stat st;
   return lstat(p.c_str(), &st) == 0 ? st.st_ino : 0;
 }
-
 
 static int count_prefixed(const std::string& dir, const char* prefix) {
   int n = 0;
@@ -201,7 +193,6 @@ static std::string read_file(const std::string& p) {
   return all;
 }
 
-
 static int hold_list_lock(const std::string& top) {
   int fd = open((top + "/attached-volumes.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
   if (fd < 0 || flock(fd, LOCK_EX) != 0) fatal("attached-volumes.lock: %s", strerror(errno));
@@ -214,8 +205,6 @@ static void write_list(const std::string& top, const std::string& content) {
   fputs(content.c_str(), l);
   fclose(l);
 }
-
-
 
 static void test_reuse_during_eject(const std::string& top) {
   std::string root = top + "/root", volumes = root + "/Volumes", vol = volumes + "/Big";
@@ -238,14 +227,11 @@ static void test_reuse_during_eject(const std::string& top) {
       detached = diskimage::detach("/Volumes/Big", true);
       ended = true;
     });
-
-
     bool in_window = false;
     for (time_t deadline = time(nullptr) + 30; !ended && time(nullptr) < deadline;) {
       if ((in_window = !exists(vol) && count_prefixed(volumes, ".idroid-detach-") > 0)) break;
     }
     if (in_window) {
-
       int fd = hold_list_lock(top);
       mkdir(vol.c_str(), 0755);
       int lf = open(list.c_str(), O_WRONLY | O_APPEND);
@@ -271,9 +257,6 @@ static void test_reuse_during_eject(const std::string& top) {
   check(false, "an eject's deletion was seen in progress");
 }
 
-
-
-
 static void test_eject_waits_for_lock(const std::string& top) {
   std::string volumes = top + "/root/Volumes", vol = volumes + "/Empty";
   mkdir(vol.c_str(), 0755);
@@ -292,8 +275,6 @@ static void test_eject_waits_for_lock(const std::string& top) {
   check(read_file(top + "/attached-volumes").empty(), "and its record is gone");
 }
 
-
-
 static void test_list_write_fails(const std::string& top) {
   std::string volumes = top + "/root/Volumes", vol = volumes + "/Vol2", other = volumes + "/Other";
   make_tree(vol);
@@ -301,7 +282,6 @@ static void test_list_write_fails(const std::string& top) {
     fatal("add_volume Vol2");
   std::string before = "t3 " + other + "\nt4 " + vol + "\n";
   write_list(top, before);
-
   std::string blocker = top + "/attached-volumes.new";
   mkdir(blocker.c_str(), 0755);
   put_file(blocker + "/x", 1);
@@ -309,7 +289,6 @@ static void test_list_write_fails(const std::string& top) {
   check(read_file(top + "/attached-volumes") == before, "the list that could not be written is whole");
   unlink((blocker + "/x").c_str());
   rmdir(blocker.c_str());
-
   mkdir(vol.c_str(), 0755);
   put_file(vol + "/mine", 10);
   diskimage::boot();
@@ -321,8 +300,6 @@ static void test_list_write_fails(const std::string& top) {
 namespace idroid::trap {
 int clone_tree(char (&src)[path::kMax], char (&dst)[path::kMax], bool own);
 }
-
-
 
 static const char* clone_pause;
 static bool clone_busy;
@@ -338,9 +315,6 @@ extern "C" DIR* __wrap_opendir(const char* name) {
   return __real_opendir(name);
 }
 
-
-
-
 static void test_busy_after_lock(const std::string& top) {
   std::string volumes = top + "/root/Volumes", vol = volumes + "/Busy";
   make_tree(vol);
@@ -352,8 +326,6 @@ static void test_busy_after_lock(const std::string& top) {
           "an open before fd publication prevents eject");
   }
   {
-
-
     trap::VolumeAccess scan(vol.c_str(), trap::VolumeAccess::Kind::Eject);
     if (!scan) fatal("begin busy scan");
     pid_t opener = fork();
@@ -405,7 +377,6 @@ static void test_busy_after_lock(const std::string& top) {
   check(diskimage::detach("/Volumes/Busy", false) == 0 && !exists(vol), "once closed, it ejects");
 }
 
-
 static std::string fake_fwprep(const std::string& top) {
   const char* sh = access("/system/bin/sh", X_OK) == 0 ? "/system/bin/sh" : "/bin/sh";
   const char* mk = access("/system/bin/mkdir", X_OK) == 0 ? "/system/bin/mkdir" : "/bin/mkdir";
@@ -418,9 +389,6 @@ static std::string fake_fwprep(const std::string& top) {
   chmod(p.c_str(), 0755);
   return p;
 }
-
-
-
 
 static void test_pending_slot(const std::string& top) {
   std::string place = top + "/root/Volumes/Pending";
@@ -443,7 +411,6 @@ static void test_pending_slot(const std::string& top) {
   check(!darwin::is_read_only_host_path((place + "/new").c_str()), "a cancelled slot's place is writable again");
 }
 
-
 static pid_t reserve_and_exit(const char* on, uint64_t ino) {
   pid_t child = fork();
   if (child == 0) {
@@ -458,13 +425,11 @@ static bool reaped_ok(pid_t child) {
   return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-
 static char proc_state(pid_t pid) {
   std::string stat = read_file("/proc/" + std::to_string(pid) + "/stat");
   size_t paren = stat.rfind(')');
   return paren != std::string::npos && paren + 2 < stat.size() ? stat[paren + 2] : 0;
 }
-
 
 static int free_slots() {
   std::vector<std::string> fillers;
@@ -477,20 +442,15 @@ static int free_slots() {
   return static_cast<int>(fillers.size());
 }
 
-
-
-
 static void test_stale_pending(const std::string& top) {
   std::string place = top + "/root/Volumes/Orphan";
   check(reaped_ok(reserve_and_exit("/Volumes/Orphan", 78)), "a killed attach reserved a slot");
   check(!darwin::is_read_only_host_path((place + "/new").c_str()), "its place is writable once its process is gone");
   check(free_slots() == 8, "and its slot is free again");
 
-
   check(reaped_ok(reserve_and_exit("/Volumes/Orphan", 78)), "another killed attach reserved a slot");
   check(free_slots() == 8, "add_volume frees a dead process's reservation");
   check(!darwin::is_read_only_host_path((place + "/new").c_str()), "and its place is writable");
-
 
   pid_t zombie = reserve_and_exit("/Volumes/Orphan", 78);
   for (int i = 0; i < 500 && proc_state(zombie) != 'Z'; ++i) usleep(10 * 1000);
@@ -503,8 +463,6 @@ static void test_stale_pending(const std::string& top) {
         "a live process's reservation stays");
   trap::remove_volume("/Volumes/Mine");
 }
-
-
 
 static void test_reattach_same_place(const std::string& top) {
   std::string place = top + "/root/Volumes/Same";
@@ -528,9 +486,6 @@ static void test_reattach_same_place(const std::string& top) {
         "and nothing is left reserved");
 }
 
-
-
-
 static void test_killed_after_placing(const std::string& top) {
   std::string volumes = top + "/root/Volumes", place = volumes + "/Placed";
   const char* token = "0123456789abcdef0123456789abcdef";
@@ -552,7 +507,6 @@ static void test_killed_after_placing(const std::string& top) {
   check(diskimage::detach("/Volumes/Placed", true) == 0 && !exists(place) && !trap::is_volume("/Volumes/Placed"),
         "and ejects");
 
-
   child = fork();
   if (child == 0) {
     int r = trap::add_volume("/Volumes/Placed", "idroid-dmg:P", "P", 0x1, "/Users/u/Placed.dmg", 7, 91, 1 << 20, 0,
@@ -568,7 +522,6 @@ static void test_killed_after_placing(const std::string& top) {
   check(seen == 1, "a query lists it too");
   check(diskimage::detach("/Volumes/Placed", true) == 0 && !exists(place), "and it ejects");
 
-
   child = fork();
   if (child == 0) {
     int r = trap::add_volume("/Volumes/Placed", "idroid-dmg:P", "P", 0x1, "/Users/u/Placed.dmg", 7, 92, 1 << 20, 0,
@@ -583,10 +536,6 @@ static void test_killed_after_placing(const std::string& top) {
         "a reservation killed before placing is freed, whatever folder is there");
   rmdir(place.c_str());
 }
-
-
-
-
 
 static void test_settle_by_mount_list_and_unreadable_mark(const std::string& top) {
   std::string volumes = top + "/root/Volumes", place = volumes + "/Late";
@@ -626,10 +575,6 @@ static void test_settle_by_mount_list_and_unreadable_mark(const std::string& top
   check(diskimage::detach("/Volumes/Late", true) == 0 && !exists(place) && free_slots() == 8, "and it ejects");
 }
 
-
-
-
-
 static void test_create_during_attach(const std::string& top) {
   std::string root = top + "/root", volumes = root + "/Volumes", mp = volumes + "/Race";
   static std::string fwprep;
@@ -662,8 +607,6 @@ static void test_create_during_attach(const std::string& top) {
   unlink(file.c_str());
   rmdir(mp.c_str());
 
-
-
   mkdir(mp.c_str(), 0755);
   e = diskimage::attach("/Users/u/Race.dmg", "/Volumes/Race", true, on, sizeof on, msg, sizeof msg);
   check(e == 0 && strcmp(on, "/Volumes/Race") == 0, "an attach with no guest call in the way takes the mount point");
@@ -674,8 +617,6 @@ static void test_create_during_attach(const std::string& top) {
   check(diskimage::detach("/Volumes/Race", true) == 0 && !exists(mp), "it ejects");
   diskimage::g_fwprep = nullptr;
 }
-
-
 
 static void test_rename_swap_holds(const std::string& top) {
   std::string root = top + "/root", mp = root + "/Volumes/Swap", outside = root + "/Users/u/Work";
@@ -700,10 +641,6 @@ static void test_rename_swap_holds(const std::string& top) {
   diskimage::g_fwprep = nullptr;
 }
 
-
-
-
-
 static void test_pinned_open(const std::string& top) {
   std::string root = top + "/root", volumes = root + "/Volumes", mp = volumes + "/Pin";
   static std::string fwprep;
@@ -711,7 +648,6 @@ static void test_pinned_open(const std::string& top) {
   diskimage::g_fwprep = fwprep.c_str();
   put_file(root + "/Users/u/Pin.dmg", 4096);
   mkdir(mp.c_str(), 0755);
-
   struct rlimit rl;
   if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < 4096) {
     rl.rlim_cur = rl.rlim_max == RLIM_INFINITY || rl.rlim_max >= 4096 ? 4096 : rl.rlim_max;
@@ -732,7 +668,6 @@ static void test_pinned_open(const std::string& top) {
   char other[1024];
   check(trap::pin_volume_path((root + "/Users/u/x").c_str(), other, sizeof other, &err) == -1,
         "a path outside /Volumes pins nothing");
-
   int e = diskimage::attach("/Users/u/Pin.dmg", "/Volumes/Pin", true, on, sizeof on, msg, sizeof msg);
   check(e == 0 && strcmp(on, "/Volumes/Pin") == 0, "an attach places a volume at the pinned folder");
   errno = 0;
@@ -747,12 +682,9 @@ static void test_pinned_open(const std::string& top) {
         "in a volume, the check refuses it");
   check(diskimage::detach("/Volumes/Pin", true) == 0, "the volume ejects");
 
-
   std::string fifo_dir = volumes + "/Fifo", fifo = fifo_dir + "/p";
   mkdir(fifo_dir.c_str(), 0755);
   if (mkfifo(fifo.c_str(), 0644) != 0) {
-
-
     if (errno == EACCES) {
       printf("skip a FIFO open under /Volumes (EACCES: no FIFO in %s)\n", fifo_dir.c_str());
     } else {
@@ -778,7 +710,6 @@ static void test_pinned_open(const std::string& top) {
   mkdir(mp.c_str(), 0755);
   e = diskimage::attach("/Users/u/Pin.dmg", "/Volumes/Pin", true, on, sizeof on, msg, sizeof msg);
   check(e == 0 && !opened.load(), "an attach goes ahead while a FIFO open under /Volumes waits");
-
   int r = open(fifo.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
   for (int i = 0; i < 500 && !done.load(); ++i) usleep(10 * 1000);
   check(done.load() && pinned.load() && opened.load(), "and the FIFO opens once it has a reader");
@@ -790,8 +721,6 @@ static void test_pinned_open(const std::string& top) {
   rmdir(fifo_dir.c_str());
   diskimage::g_fwprep = nullptr;
 }
-
-
 
 static void test_indeterminate_owner(const std::string& top) {
   std::string place = top + "/root/Volumes/Live";
@@ -809,7 +738,6 @@ static void test_indeterminate_owner(const std::string& top) {
   for (int i = 0; i < 500 && !darwin::is_read_only_host_path((place + "/x").c_str()); ++i) usleep(10 * 1000);
   pid_t checker = fork();
   if (checker == 0) {
-
     std::vector<int> fds;
     for (int fd; (fd = dup(0)) >= 0;) fds.push_back(fd);
     errno = 0;
@@ -825,10 +753,6 @@ static void test_indeterminate_owner(const std::string& top) {
   check(reaped_ok(owner) && !darwin::is_read_only_host_path((place + "/x").c_str()), "once its process ends it is freed");
 }
 
-
-
-
-
 static void test_eject_open_directory(const std::string& top) {
   std::string volumes = top + "/root/Volumes", vol = volumes + "/Held";
   make_tree(vol);
@@ -837,8 +761,6 @@ static void test_eject_open_directory(const std::string& top) {
     fatal("add_volume Held");
   int dir = open((vol + "/sub").c_str(), O_RDONLY | O_DIRECTORY);
   if (dir < 0) fatal("open sub");
-
-
   pid_t child = fork();
   if (child == 0) {
     std::string gone = volumes + "/.idroid-detach-" + std::to_string(getpid()) + "-0";
@@ -863,8 +785,6 @@ static void test_eject_open_directory(const std::string& top) {
   diskimage::boot();
   check(count_prefixed(volumes, ".idroid-detach-") == 0, "a boot removes the killed eject's folder");
 
-
-
   make_tree(vol);
   if (trap::add_volume("/Volumes/Held", "idroid-dmg:H", "H", 0x1, "/Users/u/H.dmg", 1, 9, 1 << 20, 0) < 0)
     fatal("add_volume Held again");
@@ -887,8 +807,6 @@ static void test_eject_open_directory(const std::string& top) {
   check(kept && count_prefixed(volumes, ".idroid-detach-") == 0, "the folders in the way are untouched, and its own gone");
   check(!trap::volumes_attached(), "and no slot is left");
 }
-
-
 
 static void test_eject_cannot_move(const std::string& top) {
   std::string volumes = top + "/root/Volumes", vol = volumes + "/Stuck";
@@ -925,7 +843,6 @@ static void test_attach_mount_point(const std::string& top) {
   ino_t was = inode(mp);
   char on[1024], msg[1024];
 
-
   std::string blocker = top + "/attached-volumes.new";
   mkdir(blocker.c_str(), 0755);
   put_file(blocker + "/x", 1);
@@ -935,7 +852,6 @@ static void test_attach_mount_point(const std::string& top) {
   check(count_prefixed(volumes, ".idroid-attach-") == 0, "and its unpacked volume is gone");
   unlink((blocker + "/x").c_str());
   rmdir(blocker.c_str());
-
 
   std::vector<std::string> fillers;
   for (int i = 0; i < 64; ++i) {
@@ -949,8 +865,6 @@ static void test_attach_mount_point(const std::string& top) {
   check(read_file(top + "/attached-volumes").find(mp) == std::string::npos, "and it is not listed");
   for (const std::string& f : fillers) trap::remove_volume(f.c_str());
 
-
-
   put_file(mp + "/user-file", 10);
   e = diskimage::attach("/Users/u/Fake.dmg", "/Volumes/MP", true, on, sizeof on, msg, sizeof msg);
   check(e != 0 && !trap::is_volume("/Volumes/MP"), "an attach at a mount point with a file in it fails");
@@ -958,7 +872,6 @@ static void test_attach_mount_point(const std::string& top) {
   check(inode(mp) == was && exists(mp + "/user-file") && !exists(mp + "/App.app"),
         "the file in the mount point survives the attach and a boot");
   unlink((mp + "/user-file").c_str());
-
 
   e = diskimage::attach("/Users/u/Fake.dmg", "/Volumes/MP", true, on, sizeof on, msg, sizeof msg);
   check(e == 0 && strcmp(on, "/Volumes/MP") == 0 && trap::is_volume("/Volumes/MP"), "an attach at an empty mount point");
@@ -969,8 +882,6 @@ static void test_attach_mount_point(const std::string& top) {
   check(n == 32 && read_file(top + "/attached-volumes").find(std::string(token) + " " + mp + "\n") != std::string::npos,
         "it is marked and listed with the same token");
   check(diskimage::detach("/Volumes/MP", true) == 0 && !exists(mp), "and ejects");
-
-
   bool was_mac = darwin::g_macos_ssv;
   darwin::g_macos_ssv = true;
   const char* attach[] = {"hdiutil", "attach", "-mountpoint", "/Volumes/MP", "/Users/u/Fake.dmg", nullptr};
@@ -1026,10 +937,7 @@ static void test_eject_and_boot(const std::string& top) {
   path::set_root(root.c_str());
   trap::init_ino_cache();
 
-
   make_tree(volumes + "/Vol");
-
-
   const bool was_mac = darwin::g_macos_ssv;
   darwin::g_macos_ssv = true;
   char file[1024] = "/Volumes/Vol/readme";
@@ -1058,8 +966,6 @@ static void test_eject_and_boot(const std::string& top) {
   check(count_prefixed(volumes, ".idroid-detach-") == 0, "no eject folder is left in /Volumes");
   check(count_prefixed(top, ".detached") == 0, "nothing is left beside the root");
 
-
-
   make_tree(volumes + "/.idroid-detach-4242-0");
   make_tree(volumes + "/.idroid-attach-4243");
   make_tree(volumes + "/Old");
@@ -1081,12 +987,10 @@ static void test_eject_and_boot(const std::string& top) {
   check(!exists(volumes + "/Old"), "boot removes a volume left attached");
   check(exists(volumes + "/Kept/readme"), "boot leaves other folders of /Volumes alone");
 
-
   make_tree(volumes + "/.idroid-detach-4244-3");
   diskimage::boot();
   check(!exists(volumes + "/.idroid-detach-4244-3"), "boot removes an eject cut short with no list");
 }
-
 
 static void test_quarantine_container(const std::string& top) {
   const std::string root = top + "/root";

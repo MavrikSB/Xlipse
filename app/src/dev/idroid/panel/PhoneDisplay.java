@@ -83,6 +83,27 @@ final class PhoneDisplay {
         return fillTall || ratio <= 21f / 9;
     }
 
+    static String cameraHole(int width, int height, int scale, int navigation, int turns,
+            int panelWidth, int panelHeight, float left, float top, float right, float bottom) {
+        if (turns > 0) {
+            return cameraHole(width, height, scale, navigation, turns - 1, panelHeight, panelWidth,
+                    panelHeight - bottom, left, panelHeight - top, right);
+        }
+        if (width <= 0 || height <= 0 || scale <= 0 || panelWidth <= 0 || panelHeight <= panelWidth) return null;
+        int area = panelHeight - navigation;
+        if (area <= 0) return null;
+        float ratio = Math.min((float) panelWidth / width, (float) area / height);
+        float point = scale * ratio;
+        if (area - height * ratio > 2 * point || panelWidth - width * ratio > 2 * point) return null;
+        float across = right - left;
+        if (top <= 0) top = Math.max(0, bottom - across);
+        if (across <= 0 || across > panelWidth * 0.3f || bottom <= top
+                || bottom > panelHeight * 0.08f
+                || Math.abs((left + right) / 2 - panelWidth / 2f) > 2 * point) return null;
+        return String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f",
+                (top + bottom) / 2 / point, across / point, (bottom - top) / point);
+    }
+
     String spec() { return mode() + "@" + scale; }
 
     static boolean navigationSeam(int width, int height, float fittedWidth) {
@@ -128,6 +149,10 @@ final class PhoneDisplay {
             }
         }
         return found;
+    }
+
+    static boolean panel(java.util.List<String> args) {
+        return scan(args).panel;
     }
 
     static boolean overrides(java.util.List<String> args) {

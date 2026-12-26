@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.hardware.BatteryState;
@@ -27,8 +28,6 @@ import java.util.concurrent.Executors;
 
 import static dev.idroid.panel.GamepadPairing.SLOTS;
 
-
-
 final class Gamepad {
     private static final int BATTERY_INTERVAL_MS = 60_000;
     private static final int PULSE_MS = 35;
@@ -49,7 +48,6 @@ final class Gamepad {
     }
 
     static boolean controller(InputDevice d) {
-
         if (d == null || d.isVirtual() || d.getControllerNumber() <= 0 || (Build.VERSION.SDK_INT >= 27 && !d.isEnabled())) return false;
         if (d.supportsSource(InputDevice.SOURCE_GAMEPAD)) return true;
         if (!d.supportsSource(InputDevice.SOURCE_JOYSTICK)) return false;
@@ -91,8 +89,6 @@ final class Gamepad {
         return next;
     }
 
-
-
     private static int battery(InputDevice d) {
         if (Build.VERSION.SDK_INT >= 31) {
             try {
@@ -102,7 +98,6 @@ final class Gamepad {
                     if (capacity >= 0 && capacity <= 1) return 1 + Math.round(100 * capacity);
                 }
             } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-
             }
         }
         return 0;
@@ -124,7 +119,6 @@ final class Gamepad {
         Slot[] next = devices(slots, handler);
         if (slots != null) for (Slot old : slots) {
             if (old == null || next[old.index] == old) continue;
-
             old.extras.stop(null);
             old.closeOutputs(false);
             if (online) link.gamepadDevice(old.index, 0, 0, null, null, 0);
@@ -133,8 +127,6 @@ final class Gamepad {
         publish(false);
     }
 
-
-
     private synchronized void publish(boolean snapshot) {
         handler.removeCallbacks(batteries);
         if (!online) return;
@@ -142,7 +134,6 @@ final class Gamepad {
         for (int i = 0; i < SLOTS; i++) {
             Slot s = slots[i];
             if (s == null) {
-
                 if (snapshot) link.gamepadDevice(i, 0, 0, null, null, 0);
                 continue;
             }
@@ -153,7 +144,6 @@ final class Gamepad {
         }
         if (attached && focused && Build.VERSION.SDK_INT >= 31) handler.postDelayed(batteries, BATTERY_INTERVAL_MS);
     }
-
 
     synchronized void bind(PanelLink panel) {
         if (online) disconnected(link);
@@ -244,8 +234,6 @@ final class Gamepad {
         scheduledAt = handler.postAtTime(rumbleFrame, at) ? at : 0;
     }
 
-
-
     private synchronized void flushRumble() {
         scheduledAt = 0;
         long now = SystemClock.uptimeMillis(), next = Long.MAX_VALUE;
@@ -267,8 +255,6 @@ final class Gamepad {
         if (s != null) return s;
         InputDevice device = event.getDevice();
         if (!controller(device)) return null;
-
-
         int side = GamepadPairing.Device.side(device.getVendorId(), device.getProductId(), device.getName());
         for (Slot pad : slots) if (pad == null || pad.missing() || pad.accepts(side)) {
             devicesChanged();
@@ -291,14 +277,11 @@ final class Gamepad {
         InputDevice d = pad.device;
         int code = e.getKeyCode(), scan = e.getScanCode();
         if (!GamepadInput.keySource(e.getSource(), d.getKeyboardType(), code, scan)) return false;
-
         int bit = pad.paddleCandidate ? GamepadInput.paddle(d.getVendorId(), d.getProductId(), code, scan) : 0;
         if (bit == 0) {
             bit = GamepadInput.button(code, scan, pad.nintendo);
             if (bit == 0 && code != KeyEvent.KEYCODE_BUTTON_L2 && code != KeyEvent.KEYCODE_BUTTON_R2) return false;
         } else if (!pad.paddles) {
-
-
             pad.paddles = true;
             if (online) s.publish(link, s.sentFlags | PADDLES);
         }
@@ -404,8 +387,6 @@ final class Gamepad {
         InputDevice device;
         GamepadInput input;
         boolean paddleCandidate, paddles;
-
-
         private static final Executor lightsWorker = Executors.newSingleThreadExecutor(r -> new Thread(r, "pad-lights"));
         private LightsManager.LightsSession lights;
         private InputDevice lightDevice;
@@ -433,11 +414,8 @@ final class Gamepad {
             else if (!paddles) try {
                 for (boolean present : d.hasKeys(EXTRA_KEYS)) if (present) paddles = true;
             } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-
             }
         }
-
-
 
         GamepadInput input() {
             if (input == null) input = new GamepadInput(id -> {
@@ -471,8 +449,6 @@ final class Gamepad {
             controls.hat = (hx < -0.5f ? GamepadInput.LEFT : hx > 0.5f ? GamepadInput.RIGHT : 0)
                     | (hy < -0.5f ? GamepadInput.UP : hy > 0.5f ? GamepadInput.DOWN : 0);
         }
-
-
 
         synchronized void playerLights(int playerMask, int rgb) {
             if (Build.VERSION.SDK_INT < 31 || nintendo || (requestedPlayer == playerMask && requestedColor == rgb)) return;
@@ -559,8 +535,6 @@ final class Gamepad {
                 cancelRumble();
             }
         }
-
-
 
         private static VibrationEffect effect(int motors, int pulses, int index, int count) {
             int level = GamepadRumble.amplitude(motors, index, count);

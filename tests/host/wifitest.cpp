@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <arpa/inet.h>
 #include <poll.h>
 #include <pthread.h>
@@ -7,6 +8,7 @@
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -90,7 +92,6 @@ bool net_en0_ipv4(uint32_t* addr, uint32_t* mask) {
   if (mask) *mask = m;
   return a != 0;
 }
-
 bool copy_in(void* dst, uint64_t src, size_t n) {
   if (!vm::range_in_guest(src, n)) return false;
   iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
@@ -200,7 +201,6 @@ trap::Sys a80211_set(uint32_t type, void* buf, uint32_t len) {
   check(handled, "SIOCSA80211 handled");
   return res;
 }
-
 
 trap::Sys a80211_set_at(uint32_t type, uint64_t data, uint32_t len) {
   auto* req = reinterpret_cast<A80211Req*>(g_guest_mem);
@@ -323,7 +323,6 @@ void test_socket_and_security() {
   check(send_framed_report(pair[1], wpa2), "send WPA2 report over socket");
   check(wifi::wait_for_report(), "wait_for_report woke up");
 
-
   wifi::Report bad = wpa2;
   bad.security = 99;
   bad.rssi = -99;
@@ -335,7 +334,6 @@ void test_socket_and_security() {
   wifi::current(&cur);
   check(cur.rssi == -42 && cur.security == wifi::kSecWpa2Psk,
         "invalid security report ignored");
-
 
   int32_t st_data[2] = {};
   int32_t st_val = 0;
@@ -357,7 +355,6 @@ void test_socket_and_security() {
             bounds[0] == 1 && bounds[1] == -100 && bounds[2] == -20 && bounds[3] == -80,
         "RSSI_BOUNDS returns {1, -100, -20, -80}");
 
-
   uint32_t auth[4] = {};
   check(!a80211_get(2, auth, sizeof auth).err && auth[1] == 1 && auth[2] == 8,
         "WPA2-PSK AUTH_TYPE upper is 8");
@@ -371,7 +368,6 @@ void test_socket_and_security() {
   check((cap & 0x0010) != 0 && has_ie(scan.data() + 0x8c, ie_len, 48, &akm) && akm == 2,
         "WPA2 scan sets Privacy bit and PSK RSN IE");
 
-
   wifi::report(make_report("CafeOpen", wifi::kSecOpen, 5240, htonl(0xc0a80132u)));
   memset(auth, 0, sizeof auth);
   check(!a80211_get(2, auth, sizeof auth).err && auth[1] == 1 && auth[2] == 0,
@@ -383,7 +379,6 @@ void test_socket_and_security() {
   memcpy(&ie_len, scan.data() + 0x8a, 2);
   check((cap & 0x0010) == 0 && !has_ie(scan.data() + 0x8c, ie_len, 48),
         "Open scan clears Privacy bit and omits RSN IE");
-
 
   wifi::report(make_report("UnknownNet", wifi::kSecUnknown, 5240, htonl(0xc0a80132u)));
   memset(auth, 0, sizeof auth);
@@ -397,7 +392,6 @@ void test_socket_and_security() {
   check((cap & 0x0010) == 0 && !has_ie(scan.data() + 0x8c, ie_len, 48),
         "Unknown security clears Privacy bit and omits RSN IE");
 
-
   wifi::report(make_report("HomeWPA3", wifi::kSecWpa3Sae, 5240, htonl(0xc0a80132u)));
   memset(auth, 0, sizeof auth);
   check(!a80211_get(2, auth, sizeof auth).err && auth[2] == 64,
@@ -410,7 +404,6 @@ void test_socket_and_security() {
   akm = 0;
   check((cap & 0x0010) != 0 && has_ie(scan.data() + 0x8c, ie_len, 48, &akm) && akm == 8,
         "WPA3 scan sets Privacy bit and SAE RSN IE");
-
 
   std::vector<uint8_t> scan_req(0x48 + 2 * sizeof(A80211Channel), 0);
   uint32_t ch_n = 2;
@@ -437,13 +430,9 @@ void test_events_and_handover() {
   int fd_dl = open_filtered_kev(1, 2);
   int fd_inet = open_filtered_kev(1, 1);
 
-
   KevMsg msg{};
   check(recv_kev(fd_80211, &msg) && msg.event_code == 4,
         "initial 802.11 LINK_CHANGED delivered on filter setup");
-
-
-
 
   int scan_done = 0;
   auto drain = [&](int* power_events, bool* down, bool* assoc_done) {
@@ -475,20 +464,17 @@ void test_events_and_handover() {
   drain(&guest_power, &guest_down, &guest_assoc);
   check(guest_power == 1, "one POWER_CHANGED for the guest's off");
   check(guest_down, "802.11 LINK_CHANGED down for the guest's off");
-
   check(!recv_kev(fd_dl, &msg, 100), "no KEV_DL_LINK_OFF for the guest's off while en0 has an address");
 
   check(!a80211_set(19, power, sizeof power).err, "POWER off again acknowledged");
   drain(&guest_power, &guest_down, &guest_assoc);
   check(guest_power == 0 && !guest_down, "POWER off while off makes no event");
 
-
   wifi::report(make_report("Elsewhere", wifi::kSecWpa2Psk, 2437, htonl(0xc0a80132u)));
   check(!a80211_get(19, seen, sizeof seen).err && seen[2] == 0, "POWER stays off across Android's report");
   drain(&guest_power, &guest_down, &guest_assoc);
   check(guest_power == 0 && !guest_assoc, "Android's report makes no 802.11 event while the guest is off");
   check(a80211_set(10, nullptr, 0).err == darwin::ENXIO_, "no scan while the guest is off");
-
   wifi::ScanEntry heard{};
   heard.rssi = -50;
   heard.frequency = 2437;
@@ -501,7 +487,6 @@ void test_events_and_handover() {
   check(scan_done == 0, "Android's scan makes no SCAN_DONE while the guest is off");
   wifi::report_scans(2, nullptr, 0);
 
-
   uint32_t on_state[6] = {1, 1, 1};
   check(a80211_set(19, on_state, 8).err == darwin::EINVAL_, "POWER with a short payload is EINVAL");
   check(a80211_set_at(19, 0x1000, sizeof on_state).err == darwin::EFAULT_,
@@ -510,13 +495,10 @@ void test_events_and_handover() {
   drain(&guest_power, &guest_down, &guest_assoc);
   check(guest_power == 0, "nor made an event");
 
-
-
   const uint32_t reported_en0 = g_mock_en0_addr.load(std::memory_order_acquire);
   const uint32_t unreported_en0 = htonl(0x0a000003u);
   check(unreported_en0 != reported_en0, "the unreported address differs from the reported one");
   g_mock_en0_addr.store(unreported_en0, std::memory_order_release);
-
 
   power[2] = 1;
   check(!a80211_set(19, power, sizeof power).err, "POWER on acknowledged after off");
@@ -532,7 +514,6 @@ void test_events_and_handover() {
   check(recv_kev(fd_dl, &msg, 100) && msg.event_code == 13, "KEV_DL_LINK_ON for the guest's on");
   check(!recv_kev(fd_inet, &msg, 100), "no address event for an address Android has not reported");
   g_mock_en0_addr.store(reported_en0, std::memory_order_release);
-
 
   power[2] = 0;
   check(!a80211_set(19, power, sizeof power).err, "POWER off before Android's radio goes off");
@@ -554,7 +535,6 @@ void test_events_and_handover() {
   while (recv_kev(fd_dl, &msg, 100)) {
   }
 
-
   check(!a80211_set(19, nullptr, 0).err && !wifi::powered(), "POWER with no payload and req_val 0 is off");
   check(!a80211_set(19, power, sizeof power).err && wifi::powered(), "and on again");
   drain(&guest_power, &guest_down, &guest_assoc);
@@ -564,7 +544,6 @@ void test_events_and_handover() {
   while (recv_kev(fd_dl, &msg, 100)) {
   }
   check(!recv_kev(fd_inet, &msg, 100), "the guest's POWER requests leave en0's address alone");
-
 
   const uint32_t old_eff = g_mock_en0_addr.load(std::memory_order_acquire);
   const uint32_t vpn_eff = htonl(0xc6120005u);
@@ -590,8 +569,6 @@ void test_events_and_handover() {
   memcpy(&add_ip, add_msg.data + 24, 4);
   check(add_ip == vpn_eff, "KEV_INET_NEW_ADDR announces effective VPN IP, not raw Wi-Fi IP");
 
-
-
   const uint32_t cell_ip = htonl(0x0a6b0109u);
   g_mock_en0_addr.store(cell_ip, std::memory_order_release);
   wifi::Report wifi_off{};
@@ -614,7 +591,6 @@ void test_events_and_handover() {
   check(saw_80211_down, "802.11 LINK_CHANGED down emitted when Wi-Fi turns off");
   check(!recv_kev(fd_dl, &msg, 100),
         "no KEV_DL_LINK_OFF while cellular keeps en0 active");
-
 
   wifi::report(make_report("Rejoined", wifi::kSecWpa2Psk, 5240, htonl(0xc0a80132u)));
   power_events = 0;
@@ -657,7 +633,6 @@ void test_scans_and_commands() {
     close(fd);
   });
 
-
   wifi::Report init_r = make_report("HomeNet", wifi::kSecWpa2Psk, 5240, htonl(0xc0a80132u));
   check(send_framed_report(pair[1], init_r), "send initial report on full-duplex link");
   std::this_thread::sleep_for(std::chrono::milliseconds(40));
@@ -667,8 +642,6 @@ void test_scans_and_commands() {
   check(recv_kev(fd_80211, &msg) && msg.event_code == 4,
         "initial LINK_CHANGED delivered for scan/command test");
 
-
-
   check(!a80211_set(10, nullptr, 0).err, "SCAN_REQ succeeds");
   check(recv_kev(fd_80211, &msg, 200) && msg.event_code == 10,
         "SCAN_DONE delivered immediately when no scan table exists yet");
@@ -676,8 +649,6 @@ void test_scans_and_commands() {
   check(recv_command(pair[1], &cmd) && cmd.magic == wifi::kCommandMagic &&
             cmd.op == wifi::kCmdScan && cmd.seq > 0,
         "host receives kCmdScan over full-duplex socket");
-
-
   std::vector<uint8_t> fallback_scan(2280, 0);
   check(!a80211_get(11, fallback_scan.data(), static_cast<uint32_t>(fallback_scan.size())).err &&
             fallback_scan[0x60] == 7 && memcmp(fallback_scan.data() + 0x61, "HomeNet", 7) == 0,
@@ -699,7 +670,6 @@ void test_scans_and_commands() {
             darwin::EIO_,
         "follow-up fallback SCAN_RESULT drains to EIO");
 
-
   wifi::ScanEntry ap1{};
   ap1.rssi = -45;
   ap1.frequency = 5240;
@@ -708,7 +678,6 @@ void test_scans_and_commands() {
   memcpy(ap1.ssid, "HomeNet", 7);
   uint8_t b1[6] = {0x02, 0xd2, 0x7a, 0x11, 0x22, 0x33};
   memcpy(ap1.bssid, b1, 6);
-
   static constexpr uint8_t kRawIes[] = {
       45, 4, 0xef, 0x01, 0x17, 0xff,
       48, 20, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04,
@@ -727,8 +696,6 @@ void test_scans_and_commands() {
   memcpy(ap2.ssid, "GuestAP2", 8);
   uint8_t b2[6] = {0x02, 0xd2, 0x7a, 0x44, 0x55, 0x66};
   memcpy(ap2.bssid, b2, 6);
-
-
 
   check(!a80211_set(10, nullptr, 0).err, "start fallback while waiting for first batch");
   check(recv_kev(fd_80211, &msg, 200) && msg.event_code == 10, "fallback scan done");
@@ -766,7 +733,6 @@ void test_scans_and_commands() {
             has_ie(ie_ptr, ie_len, 48, &akm) && akm == 2,
         "first AP prepends missing SSID IE before exact raw HT+RSN IEs");
 
-
   wifi::ScanEntry ap3{};
   ap3.rssi = -50;
   ap3.frequency = 5180;
@@ -787,8 +753,6 @@ void test_scans_and_commands() {
   check(a80211_get(11, scan.data(), static_cast<uint32_t>(scan.size())).err == darwin::EIO_,
         "SCAN_RESULT returns EIO after last AP");
 
-
-
   check(!a80211_set(10, nullptr, 0).err, "next SCAN_REQ succeeds");
   check(recv_kev(fd_80211, &msg, 200) && msg.event_code == 10,
         "cached SCAN_DONE emitted immediately on next SCAN_REQ");
@@ -805,7 +769,6 @@ void test_scans_and_commands() {
   check(!recv_kev(fd_80211, &msg, 60), "no duplicate SCAN_DONE when IDWS arrives before EIO");
   check(a80211_get(11, scan.data(), static_cast<uint32_t>(scan.size())).err == darwin::EIO_,
         "single-AP SCAN_RESULT still terminates with EIO despite IDWS before EIO");
-
 
   check(!a80211_set(10, nullptr, 0).err, "post-EIO SCAN_REQ succeeds");
   check(recv_kev(fd_80211, &msg, 200) && msg.event_code == 10,
@@ -938,10 +901,27 @@ void test_carplay() {
   wifi::report(r);
   strcpy(g_exe_path, "/usr/libexec/another");
   check(!wifi::carplay_link(), "unrelated processes keep Android's normal route");
+  strcpy(g_exe_path, "/usr/libexec/configd");
+  check(wifi::carplay_link().local == r.ipv4_addr && !wifi::carplay_link().mdns_responder,
+        "configd observes CarPlay IPv4 for SCDynamicStore updates");
+  strcpy(g_exe_path, "/usr/sbin/wifid");
+  check(wifi::carplay_link().local == r.ipv4_addr && !wifi::carplay_link().mdns_responder &&
+            wifi::control_plane(),
+        "wifid observes CarPlay IPv4 and control-plane media when CarPlay is enabled");
+  strcpy(g_exe_path, "/usr/sbin/mediaserverd");
+  check(wifi::carplay_link().local == r.ipv4_addr && !wifi::carplay_link().mdns_responder,
+        "mediaserverd observes CarPlay IPv4 for wireless audio routing");
+  strcpy(g_exe_path, "/usr/libexec/audiomxd");
+  check(wifi::carplay_link().local == r.ipv4_addr && !wifi::carplay_link().mdns_responder,
+        "audiomxd observes CarPlay IPv4 for wireless audio routing");
+  strcpy(g_exe_path, "/usr/sbin/mDNSResponder");
+  check(wifi::carplay_link().local == r.ipv4_addr && wifi::carplay_link().mdns_responder,
+        "mDNSResponder observes CarPlay IPv4 with mdns_responder flag");
   strcpy(g_exe_path, "/usr/libexec/airplayd");
   auto link = wifi::carplay_link();
   check(link.local == r.ipv4_addr && link.mask == r.ipv4_mask && link.peer == r.carplay_peer &&
-        link.session == r.carplay_session, "session keeps real local address and negotiated peer");
+        link.session == r.carplay_session && !link.mdns_responder,
+        "session keeps real local address and negotiated peer");
   for (uint32_t ip : {0u, 0x7f000001u, 0xc0a80100u, 0xc0a801ffu, 0xc0a80132u, 0xc0a80216u, 0xe00000fbu}) {
     auto bad = r;
     bad.carplay_peer = htonl(ip);
@@ -1010,8 +990,160 @@ void test_carplay() {
   }
   wifi::set_client_connected(true);
   check(!wifi::carplay_link(), "panel reconnect waits for a new report");
+
+  {
+    const uint32_t cell1 = htonl(0x0a6b0109u);
+    const uint32_t cell2 = htonl(0x0a6b010au);
+    const uint32_t cell_mask = htonl(0xffffff00u);
+    const uint32_t cp_ip = htonl(0xc0a80132u);
+    const uint32_t cp_peer = htonl(0xc0a80116u);
+    const uint32_t cp_mask = htonl(0xffffff00u);
+
+    trap::route = {cell1, cell_mask, 0, 0x2d, true};
+    g_mock_en0_addr.store(cell1, std::memory_order_release);
+    g_mock_en0_mask.store(cell_mask, std::memory_order_release);
+    wifi::Report base_r = make_report("Home", wifi::kSecWpa2Psk, 5180, cell1);
+    base_r.ipv4_mask = cell_mask;
+    wifi::report(base_r);
+
+    auto run_subscriber = [&](const char* exe, int phase_in, int ack_out) -> int {
+      strcpy(g_exe_path, exe);
+      int kfd = open_filtered_kev(1, 1);
+      auto read_ip = [](const KevMsg& m) {
+        uint32_t ip = 0;
+        memcpy(&ip, m.data + 24, 4);
+        return ip;
+      };
+      auto expect_ev = [&](uint32_t code, uint32_t ip) {
+        KevMsg m{};
+        return recv_kev(kfd, &m, 1000) && m.event_code == code && read_ip(m) == ip;
+      };
+      auto expect_quiet = [&]() {
+        KevMsg m{};
+        return !recv_kev(kfd, &m, 120);
+      };
+      const bool is_other = !strcmp(exe, "/usr/libexec/another");
+      const bool is_mdns = !strcmp(exe, "/usr/sbin/mDNSResponder");
+      char c = 'R';
+      if (write(ack_out, &c, 1) != 1) return 10;
+
+      if (read(phase_in, &c, 1) != 1) return 11;
+      bool ok = true;
+      if (is_other) {
+        ok = expect_quiet();
+      } else if (is_mdns) {
+        ok = expect_ev(3, cell1) && expect_ev(1, cp_ip) && expect_quiet();
+      } else {
+        ok = expect_ev(1, cp_ip) && expect_quiet();
+      }
+      if (!ok) return 12;
+      if (write(ack_out, &c, 1) != 1) return 13;
+
+      if (read(phase_in, &c, 1) != 1) return 21;
+      if (is_mdns) {
+        ok = expect_quiet();
+      } else {
+        ok = expect_ev(3, cell1) && expect_ev(1, cell2) && expect_quiet();
+      }
+      if (!ok) return 22;
+      if (write(ack_out, &c, 1) != 1) return 23;
+
+      if (read(phase_in, &c, 1) != 1) return 31;
+      if (is_other) {
+        ok = expect_ev(1, cell2) && expect_quiet();
+      } else if (is_mdns) {
+        ok = expect_ev(1, cp_ip) && expect_quiet();
+      } else {
+        KevMsg m1{}, m2{};
+        ok = recv_kev(kfd, &m1, 1000) && recv_kev(kfd, &m2, 1000) &&
+             m1.event_code == 1 && m2.event_code == 1 &&
+             ((read_ip(m1) == cp_ip && read_ip(m2) == cell2) ||
+              (read_ip(m1) == cell2 && read_ip(m2) == cp_ip)) &&
+             expect_quiet();
+      }
+      if (!ok) return 32;
+      if (write(ack_out, &c, 1) != 1) return 33;
+
+      if (read(phase_in, &c, 1) != 1) return 41;
+      if (is_other) {
+        ok = expect_quiet();
+      } else if (is_mdns) {
+        ok = expect_ev(3, cp_ip) && expect_ev(1, cell2) && expect_quiet();
+      } else {
+        ok = expect_ev(3, cp_ip) && expect_quiet();
+      }
+      if (!ok) return 42;
+      if (write(ack_out, &c, 1) != 1) return 43;
+      wifi::on_fd_closed(kfd);
+      close(kfd);
+      return 0;
+    };
+
+    const char* roles[3] = {"/usr/libexec/another", "/usr/libexec/airplayd", "/usr/sbin/mDNSResponder"};
+    int to_child[3][2]{}, from_child[3][2]{};
+    pid_t pids[3]{-1, -1, -1};
+    for (int i = 0; i < 3; ++i) {
+      check(pipe(to_child[i]) == 0 && pipe(from_child[i]) == 0, "carplay scope pipes");
+      wifi::before_fork();
+      pid_t pid = fork();
+      wifi::after_fork(pid == 0);
+      if (pid == 0) {
+        alarm(10);
+        shm::reset_after_fork();
+        for (int j = 0; j <= i; ++j) {
+          close(to_child[j][1]);
+          close(from_child[j][0]);
+        }
+        int rc = run_subscriber(roles[i], to_child[i][0], from_child[i][1]);
+        if (rc != 0) fprintf(stderr, "subscriber %s failed rc=%d\n", roles[i], rc);
+        _exit(rc);
+      }
+      pids[i] = pid;
+      close(to_child[i][0]);
+      close(from_child[i][1]);
+      char rdy = 0;
+      check(read(from_child[i][0], &rdy, 1) == 1 && rdy == 'R', "carplay scope subscriber ready");
+    }
+    auto step_all = [&](char tag) {
+      for (int i = 0; i < 3; ++i) check(write(to_child[i][1], &tag, 1) == 1, "signal subscriber");
+      for (int i = 0; i < 3; ++i) {
+        char ack = 0;
+        check(read(from_child[i][0], &ack, 1) == 1 && ack == tag, "subscriber verified phase");
+      }
+    };
+
+    wifi::Report cp_r = make_report("Car", wifi::kSecWpa2Psk, 5180, cp_ip);
+    cp_r.ipv4_mask = cp_mask;
+    cp_r.carplay_peer = cp_peer;
+    cp_r.carplay_session = 900;
+    wifi::report(cp_r);
+    step_all('1');
+
+    g_mock_en0_addr.store(cell2, std::memory_order_release);
+    wifi::report(cp_r);
+    step_all('2');
+
+    check(!a80211_set(20, nullptr, 0).err, "ASSOCIATE during CarPlay");
+    step_all('3');
+
+    wifi::Report after_r = make_report("Home", wifi::kSecWpa2Psk, 5180, cell2);
+    after_r.ipv4_mask = cell_mask;
+    wifi::report(after_r);
+    step_all('4');
+
+    for (int i = 0; i < 3; ++i) {
+      close(to_child[i][1]);
+      close(from_child[i][0]);
+      int st = 0;
+      check(waitpid(pids[i], &st, 0) == pids[i] && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+            "scoped CarPlay IPv4 subscriber exited cleanly");
+    }
+  }
+
   wifi::set_client_connected(false);
   g_carplay = false;
+  strcpy(g_exe_path, "/usr/sbin/wifid");
+  check(!wifi::control_plane(), "control_plane stays off when CarPlay is disabled");
   g_exe_path[0] = 0;
 }
 
@@ -1079,6 +1211,33 @@ void test_bad_guest_pointers() {
   check(call_get(103, bad, 0x100) == darwin::EFAULT_, "CURRENT_NETWORK bad req_data returns EFAULT");
   check(call_get(103, ro, 0x100) == darwin::EFAULT_, "CURRENT_NETWORK ro req_data returns EFAULT");
 
+  for (uint32_t type : {27u, 254u}) {
+    check(call_get(type, bad, 0xffffffffu) == darwin::EFAULT_,
+          "SUPPORTED_CHANNELS huge req_len on bad page returns EFAULT");
+    check(call_get(type, g_guest_mem + 256, 0xffffffffu) == darwin::EFAULT_,
+          "SUPPORTED_CHANNELS huge req_len on guest page returns EFAULT");
+    check(call_get(type, g_guest_mem + 256, 0x80000000u) == darwin::EFAULT_,
+          "SUPPORTED_CHANNELS 2GiB req_len returns EFAULT");
+    check(call_get(type, bad, 512) == darwin::EFAULT_,
+          "SUPPORTED_CHANNELS bad req_data returns EFAULT");
+    check(call_get(type, ro, 512) == darwin::EFAULT_,
+          "SUPPORTED_CHANNELS ro req_data returns EFAULT");
+
+    uint8_t chan_buf[1024];
+    memset(chan_buf, 0xaa, sizeof chan_buf);
+    trap::Sys ok_res = a80211_get(type, chan_buf, sizeof chan_buf);
+    uint32_t ver = 0, count = 0;
+    memcpy(&ver, chan_buf + 0, 4);
+    memcpy(&count, chan_buf + 4, 4);
+    size_t payload_end = 8 + static_cast<size_t>(count) * sizeof(A80211Channel);
+    bool tail_zero = payload_end < sizeof chan_buf;
+    for (size_t i = payload_end; tail_zero && i < sizeof chan_buf; ++i) {
+      if (chan_buf[i] != 0) tail_zero = false;
+    }
+    check(!ok_res.err && ver == 1 && count > 0 && tail_zero,
+          "SUPPORTED_CHANNELS fills channel list and zero-pads trailing bytes");
+  }
+
   check(a80211_set_at(10, reinterpret_cast<uint64_t>(bad), 0x80).err == darwin::EFAULT_,
         "SCAN_REQ bad req_data returns EFAULT");
 
@@ -1094,6 +1253,101 @@ void test_bad_guest_pointers() {
   check(mprotect(ro, page, PROT_READ | PROT_WRITE) == 0, "restore ro page");
 }
 
+void test_kev_filter_and_concurrency() {
+  wifi::Report rep = make_report("KevRaceNet", 2, 5180, 0x0a000002u);
+  wifi::report(rep);
+
+  auto set_filter = [](int fd, uint32_t vendor, uint32_t cls, uint32_t sub, size_t off) {
+    auto* f = reinterpret_cast<KevFilter*>(g_guest_mem + off);
+    *f = KevFilter{vendor, cls, sub};
+    trap::Sys res{};
+    return wifi::set_kev_filter(fd, reinterpret_cast<uint64_t>(f), &res) && !res.err;
+  };
+
+  {
+    int fd_bad_vendor = wifi::open_kev_socket();
+    int fd_bad_sub = wifi::open_kev_socket();
+    int fd_wild = wifi::open_kev_socket();
+    check(fd_bad_vendor >= 0 && fd_bad_sub >= 0 && fd_wild >= 0, "open_kev_socket for filter checks");
+    check(set_filter(fd_bad_vendor, 2, 6, 1, 256), "set non-matching vendor filter");
+    check(set_filter(fd_bad_sub, 1, 6, 99, 288), "set non-matching subclass filter");
+    check(set_filter(fd_wild, 0, 6, 0, 320), "set wildcard vendor/subclass 802.11 filter");
+    KevMsg msg{};
+    check(!recv_kev(fd_bad_vendor, &msg, 30), "non-matching vendor gets no initial LINK_CHANGED");
+    check(!recv_kev(fd_bad_sub, &msg, 30), "non-matching subclass gets no initial LINK_CHANGED");
+    bool got = false;
+    while ((got = recv_kev(fd_wild, &msg, 200)) && msg.event_code != 4) {}
+    check(got, "wildcard vendor/subclass 802.11 filter gets initial LINK_CHANGED");
+    for (int fd : {fd_bad_vendor, fd_bad_sub, fd_wild}) {
+      wifi::on_fd_closed(fd);
+      close(fd);
+    }
+  }
+
+  auto* filter_mem = reinterpret_cast<KevFilter*>(g_guest_mem + 512);
+  *filter_mem = KevFilter{1, 6, 1};
+  const uint64_t filter_addr = reinterpret_cast<uint64_t>(filter_mem);
+
+  std::atomic<bool> stop{false};
+  std::thread reporter([&] {
+    int i = 0;
+    while (!stop.load(std::memory_order_relaxed)) {
+      wifi::Report r = make_report("KevRaceNet", 2, 5180, 0x0a000002u);
+      r.rssi = (i++ & 1) ? -48 : -62;
+      wifi::report(r);
+      std::this_thread::yield();
+    }
+  });
+
+  for (int iter = 0; iter < 200; ++iter) {
+    int fd = wifi::open_kev_socket();
+    check(fd >= 0, "open_kev_socket in concurrency stress");
+    if (fd < 0) break;
+    std::atomic<bool> go{false};
+    std::thread closer([&] {
+      while (!go.load(std::memory_order_acquire)) {}
+      wifi::on_fd_closed(fd);
+    });
+    go.store(true, std::memory_order_release);
+    trap::Sys res{};
+    check(wifi::set_kev_filter(fd, filter_addr, &res) && !res.err,
+          "set_kev_filter during concurrent close");
+    closer.join();
+    close(fd);
+  }
+
+  stop.store(true, std::memory_order_relaxed);
+  reporter.join();
+}
+
+void test_idle_bssid_noise_suppressed() {
+  wifi::Report idle{};
+  idle.powered = 1;
+  idle.associated = 0;
+  idle.rssi = -52;
+  idle.frequency = 5180;
+  idle.link_speed = 866;
+  wifi::report(idle);
+
+  int fd = open_filtered_kev(6 , 1);
+  KevMsg ev{};
+  while (recv_kev(fd, &ev, 20)) {}
+
+  idle.frequency = 2462;
+  idle.bssid[0] = 0x02;
+  idle.bssid[1] = 0xd2;
+  idle.bssid[5] = 0x02;
+  wifi::report(idle);
+
+  idle.frequency = 5180;
+  memset(idle.bssid, 0, sizeof idle.bssid);
+  wifi::report(idle);
+
+  check(!recv_kev(fd, &ev, 80), "idle->idle BSSID/freq noise emits no 802.11 events");
+  wifi::on_fd_closed(fd);
+  close(fd);
+}
+
 }
 
 int main() {
@@ -1107,6 +1361,8 @@ int main() {
   test_scans_and_commands();
   test_carplay();
   test_bad_guest_pointers();
+  test_kev_filter_and_concurrency();
+  test_idle_bssid_noise_suppressed();
 
   if (g_failures) {
     fprintf(stderr, "wifitest: %d failure(s)\n", g_failures);

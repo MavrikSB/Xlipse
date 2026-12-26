@@ -52,9 +52,14 @@ final class GuestFiles {
         }
         if (device.tvos()) {
             new File(root, "private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount").delete();
-            timeZone(root, device);
+            tvDaemon(c, root, "idroid-dns");
+            if (device == Device.TV) {
+                tvAudio(c, root);
+                tvDaemon(c, root, "idroid-installd");
+            }
         }
         if (!device.ios()) {
+            timeZone(root, device);
             daemonJobs(c, root, false, null, null);
             registry(c, root);
             return;
@@ -172,7 +177,7 @@ final class GuestFiles {
         File extractLog = new File(home, "fwprep-cryptex.log");
         try {
             cryptexesDir.mkdirs();
-            Process p = new ProcessBuilder(fwprep.getPath(), "extract", dmg.getPath(), staging.getPath())
+            Process p = new ProcessBuilder(Pin.wrap(fwprep.getPath(), "extract", dmg.getPath(), staging.getPath()))
                     .redirectErrorStream(true)
                     .redirectOutput(extractLog)
                     .start();
@@ -296,8 +301,8 @@ final class GuestFiles {
                 || !inventory.isFile()) {
             return null;
         }
-        ProcessBuilder camera = new ProcessBuilder(fwprep.getPath(), "camera", root.getPath(),
-                provider.getPath(), inventory.getPath());
+        ProcessBuilder camera = new ProcessBuilder(Pin.wrap(fwprep.getPath(), "camera", root.getPath(),
+                provider.getPath(), inventory.getPath()));
         if (microphone) camera.command().add("-microphone");
         return camera;
     }
@@ -368,6 +373,7 @@ final class GuestFiles {
         java.util.List<String> cmd = new java.util.ArrayList<>(
                 Arrays.asList(fwprep.getPath(), "registry", "-root", root.getPath()));
         if (tree.exists()) cmd.add(tree.getPath());
+        Pin.wrap(cmd);
         try {
             Process p = new ProcessBuilder(cmd)
                     .redirectErrorStream(true)
@@ -415,6 +421,8 @@ final class GuestFiles {
                     java.util.Arrays.asList(fwprep.getPath(), "job", "-root", root.getPath()));
             if (packages) command.add("-packages");
             if (CarPlay.enabled(c)) command.add("-carplay");
+            if (Device.current(c) == Device.PHONE && Device.WATCH.installed(c))
+                command.add("-watch-companion");
             if (islandFill != null) {
                 command.add("-island-fill");
                 command.add(islandFill);
@@ -423,6 +431,7 @@ final class GuestFiles {
                 command.add("-lockscreen");
                 command.add(lockScreen);
             }
+            Pin.wrap(command);
             Process p = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))
@@ -472,6 +481,16 @@ final class GuestFiles {
         return copy(c, prefix, to, false);
     }
 
+    static boolean stopwatch(Context c, Device device, File root) {
+        if (device != Device.PHONE && device != Device.WATCH) return false;
+        String prefix = device == Device.PHONE ? "native-clock-phone/" : "native-clock-watch/";
+        try (java.io.InputStream ignored = c.getAssets().open(prefix + "idroid-stopwatch.dylib")) {
+            return copyCached(c, "assets/" + prefix, new File(root, "usr/libexec")) > 0;
+        } catch (IOException missing) {
+            return false;
+        }
+    }
+
     private static void cellular(Context c, File root) {
         boolean on = CellularLink.optedIn(c);
         File daemon = new File(root, "usr/libexec/idroid-cellular");
@@ -479,6 +498,92 @@ final class GuestFiles {
             new File(root, "private/var/mobile/Library/SpringBoard/StatusBarOverrides.archive").delete();
         if (on) copyCached(c, "assets/cellular/", daemon.getParentFile());
         else daemon.delete();
+    }
+
+    private static void tvAudio(Context c, File root) {
+        File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+        if (!fwprep.exists()) return;
+        File dest = new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver");
+        File stage = new File(root.getParentFile(), "iDroidAudio.ios");
+        File target = new File(dest, "iDroidAudio");
+        File plist = new File(dest, "Info.plist");
+        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
+            ZipEntry binEntry = apk.getEntry("assets/audio/iDroidAudio.driver/iDroidAudio");
+            ZipEntry plistEntry = apk.getEntry("assets/audio/iDroidAudio.driver/Info.plist");
+            if (binEntry == null || plistEntry == null) return;
+            if (!dest.isDirectory() && !dest.mkdirs()) throw new IOException("cannot create " + dest);
+            chmod(dest, 0755);
+
+            byte[] rawInfo;
+            try (InputStream in = apk.getInputStream(plistEntry)) {
+                rawInfo = readAll(in);
+            }
+            String infoXml = new String(rawInfo, java.nio.charset.StandardCharsets.UTF_8)
+                    .replace("<string>iPhoneOS</string>", "<string>AppleTVOS</string>");
+            byte[] infoBytes = infoXml.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (!plist.isFile() || plist.length() != infoBytes.length || !Arrays.equals(readAll(plist), infoBytes)) {
+                File tmp = new File(plist.getPath() + ".new");
+                try (OutputStream out = new FileOutputStream(tmp)) {
+                    out.write(infoBytes);
+                }
+                chmod(tmp, 0644);
+                if (!tmp.renameTo(plist)) throw new IOException("cannot install " + plist);
+            }
+
+            byte[] src;
+            try (InputStream in = apk.getInputStream(binEntry)) {
+                src = readAll(in);
+            }
+            if (!stage.isFile() || stage.length() != src.length || !Arrays.equals(readAll(stage), src)) {
+                File tmp = new File(stage.getPath() + ".new");
+                try (OutputStream out = new FileOutputStream(tmp)) {
+                    out.write(src);
+                }
+                if (!tmp.renameTo(stage)) throw new IOException("cannot stage " + stage);
+            }
+            Process p = new ProcessBuilder(Pin.wrap(fwprep.getPath(), "tv-binary", stage.getPath(), target.getPath()))
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(root.getParentFile(), "fwprep-tv-audio.log"))
+                    .start();
+            if (!BootWait.exited(p, 30)) p.destroy();
+            else if (p.exitValue() != 0) Log.w(TAG, "fwprep tv-binary iDroidAudio failed");
+        } catch (IOException e) {
+            Log.w(TAG, "cannot install tvOS audio driver", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void tvDaemon(Context c, File root, String name) {
+        File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+        if (!fwprep.exists()) return;
+        File stage = new File(root.getParentFile(), name + ".ios");
+        File target = new File(root, "usr/libexec/" + name);
+        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
+            ZipEntry entry = apk.getEntry("assets/daemons/" + name);
+            if (entry == null) return;
+            byte[] src;
+            try (InputStream in = apk.getInputStream(entry)) {
+                src = readAll(in);
+            }
+            if (!stage.isFile() || stage.length() != src.length || !Arrays.equals(readAll(stage), src)) {
+                File tmp = new File(stage.getPath() + ".new");
+                try (OutputStream out = new FileOutputStream(tmp)) {
+                    out.write(src);
+                }
+                if (!tmp.renameTo(stage)) throw new IOException("cannot stage " + stage);
+            }
+            Process p = new ProcessBuilder(Pin.wrap(fwprep.getPath(), "tv-binary", stage.getPath(), target.getPath()))
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(root.getParentFile(), "fwprep-tv-" + name + ".log"))
+                    .start();
+            if (!BootWait.exited(p, 30)) p.destroy();
+            else if (p.exitValue() != 0) Log.w(TAG, "fwprep tv-binary " + name + " failed");
+        } catch (IOException e) {
+            Log.w(TAG, "cannot install tvOS " + name, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static int copyCached(Context c, String prefix, File to) {

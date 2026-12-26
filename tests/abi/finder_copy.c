@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
@@ -36,7 +32,6 @@ int main(void) {
   char dir[PATH_MAX];
   if (!realpath(raw_dir, dir)) return 1;
 
-
   char ro[PATH_MAX];
   snprintf(ro, sizeof ro, "%s/ro", dir);
   if (mkdir(ro, 0755) != 0 || chmod(ro, 0555) != 0) return 1;
@@ -46,7 +41,6 @@ int main(void) {
   rec_access("access rperm", ro, _RPERM_OK);
   rec_access("access read rattr rext rperm", ro, _READ_OK | _RATTR_OK | _REXT_OK | _RPERM_OK);
   rec_access("access write", ro, _WRITE_OK);
-
 
   char lnk[PATH_MAX];
   snprintf(lnk, sizeof lnk, "%s/lnk", dir);

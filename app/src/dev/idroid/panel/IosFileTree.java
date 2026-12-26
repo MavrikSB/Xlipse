@@ -23,13 +23,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-
-
-
-
-
-
-
 final class IosFileTree {
     private static final String LOCAL_STORAGE = "group.com.apple.FileProvider.LocalStorage";
     private static final String METADATA = ".com.apple.mobile_container_manager.metadata.plist";
@@ -79,8 +72,6 @@ final class IosFileTree {
         }
 
         boolean valid() {
-
-
             if (!allRealDirs(realDirs)) return false;
             try {
                 BasicFileAttributes st = Files.readAttributes(
@@ -94,13 +85,7 @@ final class IosFileTree {
         }
     }
 
-
-
     private static final ConcurrentHashMap<String, CachedStorage> LOCAL_STORAGE_CACHE = new ConcurrentHashMap<>();
-
-
-
-
     private static final Set<String> ROOT_BOOKKEEPING = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             ".Trash",
             ".Trashes",
@@ -121,8 +106,6 @@ final class IosFileTree {
         return atRoot && ROOT_BOOKKEEPING.contains(name);
     }
 
-
-
     static File macDownloads(File files, File home) {
         File dir = new File(home, "root/Users/darwin/Downloads");
         for (File path = dir; !files.equals(path); path = path.getParentFile())
@@ -130,7 +113,6 @@ final class IosFileTree {
         return dir;
     }
 
-    
     static File localStorage(File mobileDir) {
         if (mobileDir == null) return null;
         String key = mobileDir.getPath();
@@ -157,7 +139,6 @@ final class IosFileTree {
                     (FileTime) attrs.get("lastModifiedTime"),
                     (FileTime) attrs.get("ctime"));
         } catch (UnsupportedOperationException | IllegalArgumentException e) {
-
             try {
                 BasicFileAttributes attrs = Files.readAttributes(
                         meta, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -232,7 +213,6 @@ final class IosFileTree {
         for (File g : groups) {
             File storage = new File(g, "File Provider Storage");
             if (!storage.isDirectory() || !staysInside(basePrefix, storage)) continue;
-
             File meta = new File(g, METADATA);
             if (!meta.isFile() || !staysInside(basePrefix, meta)) continue;
             Path metaPath = meta.toPath();
@@ -241,7 +221,6 @@ final class IosFileTree {
             if (metaStamp != null) {
                 size = metaStamp.size;
             } else {
-
                 try {
                     BasicFileAttributes attrs = Files.readAttributes(metaPath, BasicFileAttributes.class);
                     if (!attrs.isRegularFile()) continue;
@@ -269,20 +248,16 @@ final class IosFileTree {
         return null;
     }
 
-    
     static File inside(File base, String rel, String id) throws FileNotFoundException {
         return inside(base, rel, id, false);
     }
 
-    
     static File forDeletion(File base, String rel, String id) throws FileNotFoundException {
         return inside(base, rel, id, true);
     }
 
     private static File inside(File base, String rel, String id, boolean forDeletion)
             throws FileNotFoundException {
-
-
         if (!rel.isEmpty()) {
             for (String part : rel.split("/", -1))
                 if (part.isEmpty() || part.equals(".") || part.equals(".."))
@@ -296,7 +271,6 @@ final class IosFileTree {
                 p = RealPath.canonical(f);
             } catch (NoSuchFileException e) {
                 if (!forDeletion || rel.isEmpty() || !Files.isSymbolicLink(f.toPath())) throw e;
-
                 String parent = f.getParentFile().toPath().toRealPath().toString();
                 f = new File(parent, f.getName());
                 p = f.getPath();
@@ -310,10 +284,6 @@ final class IosFileTree {
         return f;
     }
 
-    
-
-
-
     static List<File> listChildren(File base, String parentRel, String parentId) throws FileNotFoundException {
         File dir = inside(base, parentRel, parentId);
         String baseCanon;
@@ -325,7 +295,6 @@ final class IosFileTree {
             throw new FileNotFoundException(parentId + ": " + e.getMessage());
         }
         File[] children = dir.listFiles();
-
         if (children == null) throw new FileNotFoundException("cannot list " + parentId);
         boolean atRoot = dirCanon.equals(baseCanon);
         String basePrefix = baseCanon.endsWith(File.separator) ? baseCanon : baseCanon + File.separator;
@@ -343,7 +312,6 @@ final class IosFileTree {
         return visible;
     }
 
-    
     static boolean delete(File f) {
         if (Files.isDirectory(f.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             File[] all = f.listFiles();

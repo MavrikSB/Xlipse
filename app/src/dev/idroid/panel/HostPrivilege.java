@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.annotation.SuppressLint;
@@ -33,16 +34,6 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass;
 import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuBinderWrapper;
 import rikka.shizuku.SystemServiceHelper;
-
-
-
-
-
-
-
-
-
-
 
 @SuppressLint({"PrivateApi", "NewApi", "SoonBlockedPrivateApi", "BlockedPrivateApi", "DiscouragedPrivateApi"})
 final class HostPrivilege {
@@ -170,6 +161,10 @@ final class HostPrivilege {
         }
     }
 
+    static boolean isAutoRootAuthorized() {
+        return autoRootAuthorized;
+    }
+
     private static void setAutoRootAuthorized(boolean authorized) {
         autoRootAuthorized = authorized;
         Context ctx = appContext;
@@ -226,9 +221,6 @@ final class HostPrivilege {
             }
             return;
         }
-
-
-
         if (isDirectRootAlive()) {
             setAutoRootAuthorized(true);
             onPrivilegeReady();
@@ -305,7 +297,6 @@ final class HostPrivilege {
             if (!isShizukuGranted()) return Tier.NONE;
             return shizukuUid() == 0 ? Tier.SHIZUKU_ROOT : Tier.SHIZUKU_ADB;
         }
-
         if (isDirectRootAlive()) return Tier.DIRECT_ROOT;
         if (isShizukuGranted()) {
             return shizukuUid() == 0 ? Tier.SHIZUKU_ROOT : Tier.SHIZUKU_ADB;

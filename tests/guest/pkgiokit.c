@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
@@ -28,9 +29,6 @@ static int all(int fd, void *p, size_t n, int out) {
   }
   return 1;
 }
-
-
-
 
 static void daemon_serve(int listener, pid_t client) {
   int status = 0;
@@ -94,7 +92,6 @@ int main(void) {
   if (!service) {
     return fail("no such service (is it published? see this file's head)", 0);
   }
-
   int32_t answer = 0;
   CFTypeRef number = IORegistryEntryCreateCFProperty(service, CFSTR("Answer"), NULL, 0);
   if (!number || CFGetTypeID(number) != CFNumberGetTypeID() || !CFNumberGetValue(number, kCFNumberSInt32Type, &answer) ||
@@ -105,7 +102,6 @@ int main(void) {
       !CFEqual(client_class, CFSTR(CLASS "UserClient")))
     return fail("IOUserClientClass", 0);
 
-
   io_connect_t refused = MACH_PORT_NULL;
   kern_return_t kr = IOServiceOpen(service, mach_task_self(), 7, &refused);
   if (kr != (kern_return_t)0xe00002c1) return fail("a refused client", kr);
@@ -113,7 +109,6 @@ int main(void) {
   io_connect_t conn = MACH_PORT_NULL;
   kr = IOServiceOpen(service, mach_task_self(), 0, &conn);
   if (kr || !conn) return fail("IOServiceOpen", kr);
-
 
   const uint64_t in[3] = {30, 10, 2};
   uint64_t out[1] = {0};
@@ -125,7 +120,6 @@ int main(void) {
   if (nout != 1 || out[0] != 42) return fail("the scalar", (long)out[0]);
   if (size != 6 || memcmp(text, "fedcba", 6)) return fail("the structure", (long)size);
 
-
   static char big[20000], back[20000];
   for (size_t i = 0; i < sizeof big; ++i) big[i] = (char)('a' + i % 26);
   size = sizeof back;
@@ -135,17 +129,14 @@ int main(void) {
   for (size_t i = 0; i < sizeof big; ++i)
     if (back[i] != big[sizeof big - 1 - i]) return fail("a large structure's bytes", (long)i);
 
-
   kr = IOConnectCallMethod(conn, 2, NULL, 0, NULL, 0, NULL, NULL, NULL, NULL);
   if (kr != (kern_return_t)0xe00002e2) return fail("the daemon's error", kr);
-
 
   IOServiceClose(conn);
   int status = 0;
   if (waitpid(child, &status, 0) != child) return fail("the daemon's end", 0);
   g_daemon = 0;
   if (!WIFEXITED(status) || WEXITSTATUS(status)) return fail("what the daemon was asked", status);
-
 
   kr = IOServiceOpen(service, mach_task_self(), 0, &conn);
   if (kr != (kern_return_t)0xe00002d8) return fail("open without the daemon", kr);

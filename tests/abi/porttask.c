@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <mach/mach.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -18,8 +19,6 @@ static mach_port_t with_send(mach_port_t p) {
   mach_port_insert_right(self, p, p, MACH_MSG_TYPE_MAKE_SEND);
   return p;
 }
-
-
 
 static void as_task(const char* what, mach_port_t task) {
   mach_port_t own = with_send(receive_right()), n = MACH_PORT_NULL, out = MACH_PORT_NULL;
@@ -55,8 +54,6 @@ static void extract(const char* what, mach_port_t name, mach_msg_type_name_t dis
   else REC(key, "kr=0 dead %d type %u", out == MACH_PORT_DEAD, out_type);
 }
 
-
-
 struct blocked {
   mach_port_t name;
   thread_act_t thread;
@@ -75,8 +72,6 @@ static void* receive_on(void* arg) {
   b->kr = mach_msg(&m.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, b->name, 10000, MACH_PORT_NULL);
   return NULL;
 }
-
-
 
 static pthread_t block_on(const char* what, struct blocked* b, mach_port_t name) {
   pthread_t t;
@@ -112,7 +107,6 @@ static void blocked_gets(const char* what, struct blocked* b, pthread_t t) {
   mach_port_deallocate(self, b->thread);
 }
 
-
 static kern_return_t send_receive_right(mach_port_t to, mach_port_t right) {
   struct {
     mach_msg_header_t h;
@@ -139,9 +133,6 @@ static void set_status(const char* key, mach_port_t port) {
 int main(void) {
   self = mach_task_self();
 
-
-
-
   mach_port_t dead = MACH_PORT_NULL, task_name = MACH_PORT_NULL;
   mach_port_allocate(self, MACH_PORT_RIGHT_DEAD_NAME, &dead);
   as_task("MACH_PORT_NULL", MACH_PORT_NULL);
@@ -156,7 +147,6 @@ int main(void) {
   mach_port_t thread = mach_thread_self();
   as_task("this thread's port", thread);
   as_task("mach_task_self", self);
-
 
   mach_port_t r = receive_right(), s = with_send(receive_right());
   extract("bad disposition", r, 5);
@@ -195,8 +185,6 @@ int main(void) {
   mach_port_deallocate(self, thread);
   mach_port_deallocate(self, self);
 
-
-
   mach_port_t carrier = receive_right();
   struct blocked b;
   pthread_t t = block_on("sent away", &b, receive_right());
@@ -221,9 +209,6 @@ int main(void) {
   blocked_gets("its port set destroyed", &b, t);
   mach_port_mod_refs(self, carrier, MACH_PORT_RIGHT_RECEIVE, -1);
 
-
-
-
   mach_port_t member = with_send(receive_right()), out = MACH_PORT_NULL;
   mach_msg_type_name_t out_type = 0;
   REC("insert member", "kr=%#x", mach_port_insert_member(self, member, set));
@@ -247,8 +232,6 @@ int main(void) {
       mach_msg(&m.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, set, 0, MACH_PORT_NULL));
   REC("the port receives", "kr=%#x id %#x",
       mach_msg(&m.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, member, 0, MACH_PORT_NULL), m.h.msgh_id);
-
-
 
   mach_port_t pinned[2] = {self, mach_thread_self()};
   const char* pinned_what[2] = {"task port", "thread port"};

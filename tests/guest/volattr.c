@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/attr.h>
+#include <sys/fsgetpath.h>
+#include <sys/mount.h>
 #include <unistd.h>
 
 static int check(const char* what, attrgroup_t vol, int nrefs_expected) {
@@ -14,8 +18,6 @@ static int check(const char* what, attrgroup_t vol, int nrefs_expected) {
   if (getattrlist("/private/var", &al, buf, sizeof buf, 0) != 0) { printf("%s: getattrlist failed\n", what); return 1; }
   unsigned len;
   memcpy(&len, buf, 4);
-
-
   static const unsigned char order[] = {0, 1, 2, 3, 4, 23, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
                                         18, 19, 28, 29, 30, 20, 22, 21};
   static const unsigned char size[31] = {4, 4, 8, 8, 8, 8, 8, 4, 4, 4, 4, 4, 8, 8, 4, 8, 8, 32, 16, 4, 8, 4, 4, 8,
@@ -41,8 +43,6 @@ static int check(const char* what, attrgroup_t vol, int nrefs_expected) {
   return bad || refs != (unsigned)nrefs_expected;
 }
 
-
-
 static int check_relpath(const char* path, const char* expected) {
   struct attrlist al = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME,
                         .forkattr = ATTR_CMNEXT_RELPATH};
@@ -62,6 +62,29 @@ static int check_relpath(const char* path, const char* expected) {
   return pos + r.rel.attr_length > r.len || memcmp((const char*)&r + pos, expected, r.rel.attr_length) != 0;
 }
 
+static int check_root_parent(const char* path) {
+  struct attrlist al = {.bitmapcount = ATTR_BIT_MAP_COUNT,
+                        .commonattr = ATTR_CMN_FSID | ATTR_CMN_PAROBJID | ATTR_CMN_FILEID | ATTR_CMN_PARENTID};
+  struct __attribute__((packed)) {
+    uint32_t len;
+    fsid_t fsid;
+    uint64_t legacy_parent, object, parent;
+  } by_path = {0}, by_fd = {0};
+  int fd = open(path, O_RDONLY | O_DIRECTORY);
+  int fd_error = fd < 0 ? -1 : fgetattrlist(fd, &al, &by_fd, sizeof by_fd, 0);
+  if (fd >= 0) close(fd);
+  int path_error = getattrlist(path, &al, &by_path, sizeof by_path, 0);
+  fsid_t fs = by_path.fsid;
+  char resolved[1024];
+  int ok = !path_error && !fd_error && by_path.len == sizeof by_path && by_fd.len == sizeof by_fd &&
+           by_path.object != 0 && by_path.object == by_path.parent && by_path.legacy_parent == by_path.parent &&
+           memcmp(&by_path, &by_fd, sizeof by_path) == 0 &&
+           fsgetpath(resolved, sizeof resolved, &fs, by_path.parent) > 0 && strcmp(resolved, path) == 0;
+  printf("  %s root parent: %s (object %llu, parent %llu)\n",
+         path, ok ? "ok" : "failed", (unsigned long long)by_path.object, (unsigned long long)by_path.parent);
+  return !ok;
+}
+
 int main(void) {
   int bad = 0;
   bad += check_relpath("/", "/");
@@ -72,6 +95,12 @@ int main(void) {
                           ATTR_VOL_MOUNTFLAGS | ATTR_VOL_MOUNTEDDEVICE | ATTR_VOL_CAPABILITIES | ATTR_VOL_UUID |
                           ATTR_VOL_MOUNTEXTFLAGS | ATTR_VOL_FSTYPENAME | ATTR_VOL_FSSUBTYPE | ATTR_VOL_OWNER |
                           ATTR_VOL_SPACEUSED | ATTR_VOL_QUOTA_SIZE | ATTR_VOL_RESERVED_SIZE | ATTR_VOL_ATTRIBUTES, 4);
+  const char* data_root = "/System/Volumes/Data";
+  struct statfs data;
+  if (statfs(data_root, &data) == 0 && strcmp(data.f_mntonname, data_root) == 0) {
+    bad += check_root_parent("/");
+    bad += check_root_parent(data_root);
+  }
   printf(bad ? "FAILED\n" : "done\n");
   return 0;
 }

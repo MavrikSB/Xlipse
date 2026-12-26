@@ -1,3 +1,53 @@
+# Xlipse 0.12-xlipse48
+
+HOLY CRAP, this one goes after the big one: iOS that starts out smooth and then gets slower and slower! 48 brings 285 changes from iDroid, and the best of them are about exactly that.
+
+**Test build, not tried on a phone yet.** It builds and passes the tests that can run on a PC. How much smoother it feels still has to be measured on a Galaxy S24. Keep the 47 APK in case you want to go back. Only for Exynos phones with an Xclipse GPU.
+
+## New in 48
+
+- **Apps you leave really stop!** Apps in the background kept using the processor even when iOS had paused them. The more you opened, the slower everything got. Now a paused app stops completely.
+- **Low memory help!** When memory fills up, Xlipse closes the apps you have not used for the longest time and keeps the latest ones. If Android itself runs out, it is told to pick a background app before the one you are using. A closed app starts fresh the next time you open it.
+- **A steady 60 when the phone is hot!** When Android says the phone is hot, iOS goes to 60 frames a second instead of fighting for 120 and stuttering. It goes back up once the phone has cooled.
+- **A faster iOS kernel!** Quicker file lookups and locks, fewer needless wake-ups, idle background services close by themselves, and apps get a push while they open.
+- **A slow leak plugged!** iOS worker threads that had ended were still counted, for as long as an app ran.
+- **Xlipse and the official iDroid can be installed side by side.** They claimed the same internal names, and Android refused the second one.
+- Everything else in iDroid's main branch up to December 26.
+
+## Good to know
+
+- AirDrop, the stopwatch link with the watch and some other new iDroid features need parts that run inside iOS. Those are not in this build.
+- The graphics driver is the same as in 47, so the picture should stay as clean.
+
+Everything from 47 and earlier is included.
+
+---
+
+# Xlipse 0.12-xlipse48（中文）
+
+太激动了，这次直奔大问题：iOS 刚启动时很流畅，然后越来越慢！48 带来 iDroid 的 285 项改动，其中最棒的正是针对这一点。
+
+**测试版，尚未在手机上试用。** 它可以正常构建，并通过了能在电脑上运行的测试。实际流畅了多少，还需要在 Galaxy S24 上测量。请保留 47 的 APK，以便需要时退回。仅适用于搭载 Xclipse GPU 的 Exynos 手机。
+
+## 48 的新内容
+
+- **离开的应用真正停下来了！** 以前即使 iOS 已暂停后台应用，它们仍在占用处理器，打开得越多就越慢。现在暂停的应用会完全停止。
+- **内存不足时自动处理！** 内存快满时，Xlipse 会关闭最久没用的应用，保留最近使用的。如果 Android 自身内存耗尽，也会先选择后台应用，而不是您正在使用的应用。被关闭的应用下次打开时会重新启动。
+- **手机发热时稳定 60 帧！** 当 Android 报告手机过热时，iOS 会改为每秒 60 帧，而不是勉强追求 120 帧而卡顿。降温后会自动恢复。
+- **更快的 iOS 内核！** 文件查找和锁更快，减少不必要的唤醒，空闲的后台服务会自行关闭，应用打开时会得到加速。
+- **堵住了一处缓慢的泄漏！** 已经结束的 iOS 工作线程，过去在应用运行期间会一直被计数。
+- **Xlipse 可以和官方 iDroid 同时安装。** 以前两者占用相同的内部名称，Android 会拒绝安装第二个。
+- 以及 iDroid 主分支截至 12 月 26 日的其他全部改动。
+
+## 须知
+
+- AirDrop、与手表联动的秒表等 iDroid 新功能需要在 iOS 内部运行的组件，本版本不包含这些组件。
+- 图形驱动与 47 相同，画面应当同样干净。
+
+包含 47 及更早版本的全部内容。
+
+---
+
 # Xlipse 0.12-xlipse47
 
 HOLY CRAP, we found it! The noise and part of the lag came from the same place: the GPU's image compression. 47 stays clean AND gives the GPU less to do!

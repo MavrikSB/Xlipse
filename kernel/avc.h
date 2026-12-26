@@ -6,10 +6,8 @@
 #include <string_view>
 
 namespace idroid::avc {
-
 inline constexpr unsigned kAvc = 1, kHevc = 2, kAerial = 4, kVp9 = 8, kAv1 = 16, kSurfaces = 64;
 inline constexpr unsigned kVideo = kAvc | kHevc | kVp9 | kAv1;
-
 constexpr bool admitted(uint8_t reply, unsigned codec) {
   return (codec & kVideo) && (reply & ~(kVideo | kAerial | kSurfaces)) == 0x80 &&
          (reply & codec) == codec;
@@ -36,9 +34,6 @@ inline unsigned device_codec(const char* path) {
   return 0;
 }
 
-
-
-
 struct VideoSurface {
   uint64_t y, uv;
   uint32_t id, luma;
@@ -49,8 +44,6 @@ inline unsigned mac_codecs(const char* exe) {
   if (!exe) return 0;
   std::string_view path(exe);
   if (path == kMacAerial) return kHevc;
-
-
   if (path.ends_with(kMacWebKitGpuSuffix) ||
       path == "/System/Applications/QuickTime Player.app/Contents/MacOS/QuickTime Player" ||
       path == "/System/Applications/Photos.app/Contents/MacOS/Photos" ||
@@ -77,24 +70,15 @@ struct Target {
   unsigned panel_width = 0, panel_height = 0;
 };
 
-
-
-
 inline constexpr Target kTargets[] = {
     {false, 0x8f9fb4f80a791a26ull, 0x18e93db08, 0x18046058c, 0x245fc5234, 0x246181c98, 0},
     {true, 0x26908b8edcb12448ull, 0x196e24f9c, 0x180461bcc, 0, 0, 0x196c23444},
 };
 
-
 inline Target active{};
-
 
 int create(unsigned codec, void* allocator, void** decoder);
 int create_hevc(unsigned codec, void* allocator, void** decoder);
-
-
-
 int register_ios_hevc(unsigned codec, void* info, void* original_factory);
-
 int mac_create_session(void* a0, void* a1, void* a2, void* a3, void* a4, void* a5, void* a6);
 }

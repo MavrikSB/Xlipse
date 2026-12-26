@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "abi.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -22,7 +23,6 @@ static const struct kinfo_proc* find(const struct kinfo_proc* kp, size_t n, pid_
   return 0;
 }
 
-
 static int stat_of(pid_t pid) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
   struct kinfo_proc kp;
@@ -42,7 +42,6 @@ int main(int argc, char** argv) {
   REC("all, length asked", "%d errno %d", r, r ? e : 0);
   REC("all, length is whole kinfo_procs", "%d", len > 0 && len % sizeof(struct kinfo_proc) == 0);
   REC("kinfo_proc size", "%zu", sizeof(struct kinfo_proc));
-
 
   int pfd[2], back[2];
   pipe(pfd);
@@ -108,7 +107,6 @@ int main(int argc, char** argv) {
   REC("uid nobody has", "errno %d count %zu", err, n);
   free(kp);
 
-
   struct kinfo_proc one[2];
   len = sizeof one[0];
   errno = 0;
@@ -119,7 +117,6 @@ int main(int argc, char** argv) {
   close(pfd[1]);
   int st;
   waitpid(child, &st, 0);
-
 
   pid_t gone = fork();
   if (gone == 0) _exit(0);

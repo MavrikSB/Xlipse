@@ -16,16 +16,24 @@ final class AmbientLight implements SensorEventListener {
     private static final float DAYLIGHT_K = 6504;
     private static final String[] CCT_TYPES = {"xiaomi.sensor.front_cct_strm", "xiaomi.sensor.front_cct"};
 
+    interface Sink {
+        void sensor(long nanos, int sensor, float x, float y, float z);
+    }
+
     private final SensorManager manager;
-    private final PanelLink link;
+    private final Sink sink;
     private final Handler handler;
     private final Sensor lux, cct;
     private int micros;
     private float lastLux = -1, lastKelvin = DAYLIGHT_K;
 
     AmbientLight(SensorManager manager, PanelLink link, Handler handler) {
+        this(manager, link::sensor, handler);
+    }
+
+    AmbientLight(SensorManager manager, Sink sink, Handler handler) {
         this.manager = manager;
-        this.link = link;
+        this.sink = sink;
         this.handler = handler;
         lux = manager.getDefaultSensor(Sensor.TYPE_LIGHT);
         Sensor colour = null;
@@ -46,8 +54,11 @@ final class AmbientLight implements SensorEventListener {
     synchronized void rate(int us) {
         if (lux == null || micros == us) return;
         if (micros != 0) manager.unregisterListener(this);
+        if (us == 0) {
+            resetState();
+            return;
+        }
         micros = us;
-        if (us == 0) return;
         int at = Math.max(us, FASTEST_US);
         manager.registerListener(this, lux, at, handler);
         if (cct != null) manager.registerListener(this, cct, at, handler);
@@ -55,21 +66,36 @@ final class AmbientLight implements SensorEventListener {
 
     synchronized void off() {
         manager.unregisterListener(this);
+        resetState();
+    }
+
+    private void resetState() {
         micros = 0;
+        lastLux = -1;
+        lastKelvin = DAYLIGHT_K;
     }
 
     @Override
     public void onSensorChanged(SensorEvent e) {
-        if (e.sensor == cct) {
-            if (e.values[0] >= 1000 && e.values[0] <= 25000) lastKelvin = e.values[0];
-            if (lastLux < 0) return;
+        if (e == null || e.values == null || e.values.length == 0) return;
+        float[] xyz = updateSample(cct != null && e.sensor == cct, e.values[0]);
+        if (xyz == null) return;
+        long nanos = e.timestamp - (SystemClock.elapsedRealtimeNanos() - System.nanoTime());
+        sink.sensor(nanos, MotionSensors.AMBIENT_LIGHT, xyz[0], xyz[1], xyz[2]);
+    }
+
+    synchronized float[] updateSample(boolean isCct, float value) {
+        if (micros == 0) return null;
+        if (isCct) {
+            if (value >= 1000 && value <= 25000) lastKelvin = value;
+            if (lastLux < 0) return null;
         } else {
-            lastLux = Math.max(0, e.values[0]);
+            if (!Float.isFinite(value)) return null;
+            lastLux = Math.max(0, value);
         }
         float[] xy = chromaticity(lastKelvin);
         float y = lastLux;
-        long nanos = e.timestamp - (SystemClock.elapsedRealtimeNanos() - System.nanoTime());
-        link.sensor(nanos, MotionSensors.AMBIENT_LIGHT, xy[0] / xy[1] * y, y, (1 - xy[0] - xy[1]) / xy[1] * y);
+        return new float[] {xy[0] / xy[1] * y, y, (1 - xy[0] - xy[1]) / xy[1] * y};
     }
 
     @Override

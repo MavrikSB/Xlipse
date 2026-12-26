@@ -58,6 +58,7 @@
 #include "RgfxUserClientABI.hpp"
 
 #include "gpu_link.h"
+#include "mem_warm.hpp"
 
 #include "control_wait.hpp"
 #include "display_events.hpp"
@@ -295,10 +296,10 @@ struct SurfaceBlock {
   bool releasing = false;
   uint64_t cpu_gen = 0;
   bool syncing = false;
+  int warm_pins = 0;
   bool written = false;
   SurfaceWrites::List writes;
 };
-
 
 
 struct Client {
@@ -354,6 +355,11 @@ class Host {
           [](void* ctx, uint64_t name) {
             return static_cast<Host*>(ctx)->display_event_admit(name);
           });
+      display_out_->set_showing_callback(
+          [](void* ctx, bool showing) {
+            static_cast<Host*>(ctx)->warm_.on_visibility(showing);
+          },
+          this);
     }
     RvgMemoryRange ram_range = {};
     RvgMemoryMap ram_map = {&ram_range, 1};
@@ -368,6 +374,7 @@ class Host {
         if (ram_fd_ >= 0) close(ram_fd_);
         ram_fd_ = -1;
       } else {
+        ram_base_ = at;
         ram_size_ = surface_ram_bytes;
         ram_range.physical_address = kSurfaceRamBase;
         ram_range.physical_length = surface_ram_bytes;
@@ -457,6 +464,21 @@ class Host {
         surfaces_in_place_ ? "in place, cached" : "copied", (unsigned long long)(ram_size_ >> 20),
         info.version == RGFX_DEVICE_INFO_VERSION ? info.min_linear_alignment_bgra8 : 0);
     apply_placement();
+    MemWarm::SurfaceProvider surface_provider{};
+    surface_provider.ctx = this;
+    surface_provider.snapshot = [](void* ctx, int* fd, uint64_t* base, uint64_t* size,
+                                   std::vector<idroid::swap_warm::MemfdRange>* out) {
+      return static_cast<Host*>(ctx)->snapshot_live_surfaces(fd, base, size, out);
+    };
+    surface_provider.pin = [](const idroid::swap_warm::MemfdRange& r, void* ctx) {
+      return static_cast<Host*>(ctx)->pin_surface_for_warm(r.id, r.serial);
+    };
+    surface_provider.unpin = [](const idroid::swap_warm::MemfdRange& r, void* ctx) {
+      static_cast<Host*>(ctx)->unpin_surface_for_warm(r.id, r.serial);
+    };
+    warm_.set_surface_provider(surface_provider);
+    warm_.start();
+    warm_.trigger_start();
     return true;
   }
 
@@ -713,10 +735,12 @@ class Host {
         case gpulink::kSurfaceGone:
           rp.result = surface_gone(fd, static_cast<uint32_t>(rq.in[0]));
           break;
-        case gpulink::kFrameThread:
+        case gpulink::kFrameThread: {
+          const uint64_t kind = rq.scalars_in > 1 ? rq.in[1] : 0;
           rp.result = frame_thread(fd, rq.scalars_in ? static_cast<int32_t>(rq.in[0]) : 0,
-                                   rq.scalars_in > 1 && rq.in[1] == 1);
+                                   kind == 1, kind == 2);
           break;
+        }
         case gpulink::kEventExport:
         case gpulink::kEventImport:
         case gpulink::kMethod:
@@ -919,7 +943,6 @@ class Host {
     }
     size_cache_cur_.try_emplace(key, val);
   }
-
 
   uint32_t read_reg(uint32_t offset) { return rvg_graphics_device_mmio_read(device_, offset); }
   void write_reg(uint32_t offset, uint32_t value) {
@@ -1394,17 +1417,16 @@ class Host {
     return complete.status;
   }
 
-  int32_t frame_thread(int fd, int32_t tid, bool compositor) {
+  int32_t frame_thread(int fd, int32_t tid, bool compositor, bool launch = false) {
     ucred cred = {};
     socklen_t len = sizeof cred;
     char task[64];
     if (tid <= 0 || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) return kIOReturnBadArgument;
     snprintf(task, sizeof task, "/proc/%d/task/%d", cred.pid, tid);
     if (access(task, F_OK) != 0) return kIOReturnBadArgument;
-    if (g_frame_hint) frame_hint_.add_guest(tid, compositor);
+    if (g_frame_hint) frame_hint_.add_guest(tid, compositor, launch);
     return kIOReturnSuccess;
   }
-
 
   static std::string peer_name(int fd) {
     ucred cred = {};
@@ -1616,7 +1638,6 @@ class Host {
     }
   }
 
-
   struct BlockDeadline {
     std::chrono::steady_clock::time_point until{};
     uint64_t through = UINT64_MAX;
@@ -1727,7 +1748,6 @@ class Host {
     --it;
     return offset - it->first <= it->second && length <= it->second - (offset - it->first);
   }
-
 
   bool destroy_queue_if_tracked(Client& c, uint64_t obj_id) {
     {
@@ -2408,7 +2428,6 @@ class Host {
     }
   }
 
-
   template <typename Gone>
   int32_t event_call(Client& c, const gpulink::Request& rq, gpulink::Reply& rp, Gone gone) {
     const bool exporting = rq.op == gpulink::kEventExport;
@@ -2494,7 +2513,6 @@ class Host {
     }
     if (e.exported || e.exporting) post(bytes_of(rgfxSharedEventUnnameMessage(name)));
   }
-
 
   static double trace_now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -3160,7 +3178,7 @@ class Host {
     b.releasing = true;
     const uint32_t surface = b.surface;
     const uint64_t offset = b.offset;
-    while (b.syncing) surface_changed_.wait(hold);
+    while (b.syncing || b.warm_pins > 0) surface_changed_.wait(hold);
     hold.unlock();
     surface_release(c, surface, offset);
   }
@@ -3209,7 +3227,7 @@ class Host {
         ++it;
         continue;
       }
-      if (b.syncing) {
+      if (b.syncing || b.warm_pins > 0) {
         ++surface_retire_waiters_;
         surface_changed_.wait(hold);
         --surface_retire_waiters_;
@@ -3345,7 +3363,6 @@ class Host {
     }
     return kIOReturnSuccess;
   }
-
 
   bool display_start() {
     if (display_queue_) return true;
@@ -3629,6 +3646,7 @@ class Host {
          0, nullptr, &seqno, [] { return false; });
     presents_[seqno] = surface;
     shown_surface_ = surface;
+    shown_surface_hint_.store(surface, std::memory_order_relaxed);
     shown_seqno_ = seqno;
     return seqno;
   }
@@ -3761,7 +3779,66 @@ class Host {
   std::atomic<uint64_t> display_complete_{0};
   uint64_t display_consumed_ = 0;
 
+  bool snapshot_live_surfaces(int* fd, uint64_t* base, uint64_t* size,
+                              std::vector<idroid::swap_warm::MemfdRange>* out) {
+    if (!surfaces_in_place_ || ram_fd_ < 0 || !ram_base_ || !ram_size_ || !out) return false;
+    *fd = ram_fd_;
+    *base = reinterpret_cast<uint64_t>(ram_base_);
+    *size = ram_size_;
+    const uint32_t shown = shown_surface_hint_.load(std::memory_order_relaxed);
+    struct Entry {
+      uint32_t id;
+      uint64_t serial;
+      uint64_t off;
+      uint64_t len;
+    };
+    std::vector<Entry> live;
+    {
+      std::lock_guard<std::mutex> hold(surface_lock_);
+      live.reserve(surfaces_.size());
+      for (const auto& [id, b] : surfaces_) {
+        if (b.making || b.releasing || b.holds.empty() || !b.length) continue;
+        if (b.ram_offset >= ram_size_ || b.length > ram_size_ - b.ram_offset) continue;
+        live.push_back({id, b.serial, b.ram_offset, b.length});
+      }
+    }
+    if (live.empty()) return false;
+    std::sort(live.begin(), live.end(), [shown](const Entry& a, const Entry& b) {
+      const bool a_shown = (a.id == shown);
+      const bool b_shown = (b.id == shown);
+      if (a_shown != b_shown) return a_shown;
+      return a.serial > b.serial;
+    });
+    out->clear();
+    out->reserve(live.size());
+    for (const auto& e : live) out->push_back({e.off, e.len, e.id, e.serial});
+    return true;
+  }
+
+  bool pin_surface_for_warm(uint32_t id, uint64_t serial) {
+    std::lock_guard<std::mutex> hold(surface_lock_);
+    auto it = surfaces_.find(id);
+    if (it == surfaces_.end()) return false;
+    SurfaceBlock& b = it->second;
+    if (b.making || b.releasing || b.holds.empty() || b.serial != serial) return false;
+    ++b.warm_pins;
+    return true;
+  }
+
+  void unpin_surface_for_warm(uint32_t id, uint64_t serial) {
+    bool notify = false;
+    {
+      std::lock_guard<std::mutex> hold(surface_lock_);
+      auto it = surfaces_.find(id);
+      if (it != surfaces_.end() && it->second.serial == serial && it->second.warm_pins > 0) {
+        if (--it->second.warm_pins == 0) notify = true;
+      }
+    }
+    if (notify) surface_changed_.notify_all();
+  }
+
   int ram_fd_ = -1;
+  void* ram_base_ = nullptr;
   uint64_t ram_size_ = 0;
   bool surfaces_in_place_ = false;
   std::mutex surface_lock_;
@@ -3778,7 +3855,7 @@ class Host {
   DisplayOut* display_out_ = nullptr;
   static constexpr uint32_t kPresentCopied = 0x49444350;
   static constexpr uint64_t kSwapWaitMaxMs = 60000;
-  static constexpr int kHiddenPresentWaitMs = 500;
+  static constexpr int kHiddenPresentWaitMs = 100;
   int present_drawn_ms_ = kPresentDrawnMs;
   std::atomic<uint64_t> presents_not_drawn_{0};
   FrameHint frame_hint_{say, g_guest_work_hint};
@@ -3791,6 +3868,7 @@ class Host {
   std::map<uint64_t, uint32_t> presents_;
   uint32_t refused_surface_ = 0;
   uint32_t shown_surface_ = 0;
+  std::atomic<uint32_t> shown_surface_hint_{0};
   uint64_t shown_seqno_ = 0;
   uint64_t shown_block_ = 0;
   uint32_t presents_refused_ = 0;
@@ -3798,6 +3876,7 @@ class Host {
   std::mutex size_cache_lock_;
   std::unordered_map<SizeDescKey, RgfxSizeAndAlign, SizeDescHash> size_cache_cur_, size_cache_prev_;
   GpuPerf perf_{say};
+  MemWarm warm_{say};
   const int placement_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   PeerWatcher peers_;
 };

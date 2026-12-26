@@ -1,4 +1,3 @@
-
 <resources>
     <string name="safe_start">Güvenli modda başlat</string>
     <string name="safe_detail">Önce çalışmanızı kaydedin. Bu başlatma CPU ile çizim kullanır, kamera kurulumunu atlar ve özel çekirdek bağımsız değişkenlerini ve başlangıç komutlarını yok sayar. Sonraki yeniden başlatma normal ayarlarınızı kullanır.</string>

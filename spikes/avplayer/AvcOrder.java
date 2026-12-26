@@ -18,13 +18,11 @@ import java.nio.ByteBuffer;
 import java.util.Locale;
 import java.util.zip.CRC32;
 
-
 public final class AvcOrder {
     private static final String AVC = MediaFormat.MIMETYPE_VIDEO_AVC;
     private static final String ORDER = "vendor.qti-ext-dec-picture-order.enable";
 
     private static int picture(MediaCodec codec, int tag) throws IOException {
-        
         long deadline = SystemClock.elapsedRealtime() + 250;
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         long left;

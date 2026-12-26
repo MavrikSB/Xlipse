@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-
 <resources>
     <string name="settings_advanced_graphics">고급 그래픽</string>
     <string name="settings_developer_diagnostics">개발자 진단</string>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -95,6 +96,10 @@ inline bool has_nofollow_prefix(const char* guest) {
 void set_root(const char* host_root);
 const char* root();
 size_t root_len();
+void init_shared_cache_gen(std::atomic<uint32_t>* shared_gen);
+bool init_root_cache_gen(std::atomic<uint32_t>* fallback_gen = nullptr);
+void invalidate_sys_cache();
+void maybe_invalidate_sys_cache_host(const char* host_path);
 
 inline bool strip_root(const char* host_path, char* guest_out) {
   const size_t rl = root_len();

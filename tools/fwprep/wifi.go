@@ -157,29 +157,27 @@ func syncWifiService(root string, enable bool) error {
 				changed = true
 			}
 		}
-		if netMap != nil {
-			if setSvc, _ := netMap["Service"].(map[string]any); setSvc != nil {
-				if _, ok := setSvc[wifiServiceID]; ok {
-					delete(setSvc, wifiServiceID)
-					changed = true
-				}
+		for _, rawSet := range sets {
+			set, _ := rawSet.(map[string]any)
+			netMap, _ := set["Network"].(map[string]any)
+			setSvc, _ := netMap["Service"].(map[string]any)
+			if _, ok := setSvc[wifiServiceID]; ok {
+				delete(setSvc, wifiServiceID)
+				changed = true
 			}
-			if global, _ := netMap["Global"].(map[string]any); global != nil {
-				if ipv4, _ := global["IPv4"].(map[string]any); ipv4 != nil {
-					if curOrder, _ := ipv4["ServiceOrder"].([]any); len(curOrder) > 0 {
-						newOrder := make([]any, 0, len(curOrder))
-						for _, item := range curOrder {
-							if s, ok := item.(string); ok && s == wifiServiceID {
-								continue
-							}
-							newOrder = append(newOrder, item)
-						}
-						if len(newOrder) != len(curOrder) {
-							ipv4["ServiceOrder"] = newOrder
-							changed = true
-						}
-					}
+			global, _ := netMap["Global"].(map[string]any)
+			ipv4, _ := global["IPv4"].(map[string]any)
+			curOrder, _ := ipv4["ServiceOrder"].([]any)
+			newOrder := make([]any, 0, len(curOrder))
+			for _, item := range curOrder {
+				if s, ok := item.(string); ok && s == wifiServiceID {
+					continue
 				}
+				newOrder = append(newOrder, item)
+			}
+			if len(newOrder) != len(curOrder) {
+				ipv4["ServiceOrder"] = newOrder
+				changed = true
 			}
 		}
 	}

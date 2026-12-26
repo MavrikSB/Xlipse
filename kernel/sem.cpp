@@ -33,4 +33,4 @@ void post(std::atomic<uint32_t>* value) {
   shm::futex_wake_all(value);
 }
 
-}  
+}

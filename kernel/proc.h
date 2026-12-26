@@ -52,7 +52,8 @@ uint32_t watch_signal(int32_t dsig);
 void record_exec_image(const char* guest_path, char* canonical_out, size_t canonical_cap,
                        int argc = 0, const char* const* argv = nullptr);
 
-int read_spawn_attr(uint64_t attr, uint64_t attr_size, uint8_t out[16], uint32_t& proc_type);
+int read_spawn_attr(uint64_t attr, uint64_t attr_size, uint8_t out[16], uint32_t& proc_type,
+                    uint16_t* jetsam_flags = nullptr, int32_t* jetsam_priority = nullptr);
 
 int resolve_spawn_path(const char* gpath, uint64_t fa, uint64_t fa_size,
                        char* host_out, char* canonical_out,
@@ -70,6 +71,7 @@ void stay_if_ending();
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a);
 bool spawned_as_app();
+bool frame_thread_sent();
 trap::Sys execve(trap::Ctx& c, const uint64_t* a);
 [[noreturn]] void exec_replace(const char* path, const char* const* argv);
 trap::Sys fork();
@@ -99,6 +101,85 @@ struct DirtyState {
   uint32_t get() const;
 };
 trap::Sys dirty_control(int32_t pid, int flavor, uint32_t arg);
+struct MemoryStatus {
+  static constexpr int32_t kPrioIdleHead = -2;
+  static constexpr int32_t kPrioDefaultAlias = -1;
+  static constexpr int32_t kPrioIdle = 0;
+  static constexpr int32_t kPrioAgingBand2 = 20;
+  static constexpr int32_t kPrioBackground = 30;
+  static constexpr int32_t kPrioElevatedInactive = 40;
+  static constexpr int32_t kPrioDriverApple = 150;
+  static constexpr int32_t kPrioDefault = 180;
+  static constexpr int32_t kPrioMax = 210;
+
+  static constexpr uint8_t kRelaunchUnknown = 0;
+  static constexpr uint8_t kRelaunchLow = 1;
+  static constexpr uint8_t kRelaunchMed = 2;
+  static constexpr uint8_t kRelaunchHigh = 4;
+
+  static constexpr uint32_t kManaged = 1u << 0;
+  static constexpr uint32_t kPriorityUpdated = 1u << 1;
+  static constexpr uint32_t kPriorityAssertion = 1u << 2;
+  static constexpr uint32_t kElevatedInactive = 1u << 3;
+  static constexpr uint32_t kEffectiveInit = 1u << 4;
+
+  static constexpr uint16_t kSpawnJetsamSet = 0x8000;
+  static constexpr uint16_t kSpawnJetsamUseEffective = 0x0001;
+  static constexpr uint16_t kSpawnRelaunchMask = 0x0030;
+  static constexpr uint16_t kSpawnRelaunchLow = 0x0010;
+  static constexpr uint16_t kSpawnRelaunchMed = 0x0020;
+  static constexpr uint16_t kSpawnRelaunchHigh = 0x0030;
+
+  static constexpr uint32_t kCmdGetPriorityList = 1;
+  static constexpr uint32_t kCmdSetPriorityProperties = 2;
+  static constexpr uint32_t kCmdGetJetsamSnapshot = 3;
+  static constexpr uint32_t kCmdElevatedInactiveEnable = 14;
+  static constexpr uint32_t kCmdElevatedInactiveDisable = 15;
+  static constexpr uint32_t kCmdSetProcessIsManaged = 16;
+  static constexpr uint32_t kCmdGetProcessIsManaged = 17;
+  static constexpr uint32_t kCmdGrpSetProperties = 100;
+  static constexpr uint32_t kFlagSetPriorityAssertion = 0x1;
+  static constexpr uint32_t kFlagGrpSetPriority = 0x8;
+
+  int32_t requested_priority;
+  int32_t effective_priority;
+  int32_t assertion_priority;
+  int64_t idle_since_ns;
+  uint64_t user_data;
+  uint32_t state;
+  uint8_t relaunch_flags;
+
+  bool managed() const { return (state & kManaged) != 0; }
+  bool has_assertion() const {
+    return (state & kPriorityAssertion) != 0 && assertion_priority > kPrioIdle;
+  }
+  bool elevated_inactive() const { return (state & kElevatedInactive) != 0; }
+  int32_t effective_requested_priority() const {
+    return (state & kPriorityUpdated) ? requested_priority : kPrioDefault;
+  }
+  int32_t current_effective_priority() const {
+    return (state & kEffectiveInit) ? effective_priority : kPrioDefault;
+  }
+  bool in_idle_band() const {
+    return !(state & kEffectiveInit) || effective_priority == kPrioIdle;
+  }
+  bool relaunch_reapable() const {
+    return relaunch_flags == kRelaunchUnknown || relaunch_flags == kRelaunchLow;
+  }
+
+  static bool normalize_priority(int32_t in, int32_t& out);
+  void apply_effective(int32_t target, const DirtyState& dirty, int64_t now_ns,
+                       bool allow_elevated = true);
+  int set_priority(int32_t priority, uint64_t data, bool is_assertion, const DirtyState& dirty,
+                   int64_t now_ns, bool is_effective = false);
+  void on_dirty_transition(const DirtyState& dirty, int64_t now_ns);
+  void set_managed(bool on);
+  void set_elevated_inactive(bool on, bool effective_now, const DirtyState& dirty, int64_t now_ns);
+  void apply_spawn(uint16_t jetsam_flags, int32_t priority, uint32_t proc_type,
+                   const DirtyState& dirty, int64_t now_ns);
+};
+trap::Sys memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, uint64_t buffer,
+                               uint64_t buffersize);
 trap::Sys getppid();
 bool path_of(int32_t pid, char* out, size_t cap);
 bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out, size_t cap,
@@ -147,9 +228,57 @@ struct ShedLevels {
   long critical_pct;
 };
 ShedLevels shed_levels(long total_kb);
+int oom_score_adj(const char* path, bool suspended);
 int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy = false);
 int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                 int early_appex);
+struct SwapPressurePolicy {
+  int keep_suspended_apps = -1;
+  int64_t min_suspended_ns = 0;
+  bool shed_idle_daemons = false;
+  int early_appex_limit = 16;
+  int swap_budget = 0;
+  bool elevated_pressure = false;
+};
+SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_total_kb,
+                                        long swap_free_kb, int64_t hidden_for_ns, bool is_mac,
+                                        int live_procs = 0);
+bool is_sheddable_suspended_app(const char* path, bool held, int64_t held_since_ns,
+                                int64_t now_ns, int64_t min_suspended_ns);
+bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_t now_ns,
+                               const MemoryStatus& memstat = {});
+struct IdleExitPolicy {
+  int64_t min_idle_ns = 0;
+  int budget = 0;
+};
+IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int live_procs,
+                                bool is_mac);
+bool is_reapable_idle_exit(const char* path, const DirtyState& dirty, const MemoryStatus& memstat,
+                           int64_t now_ns, int64_t min_idle_ns, bool allow_early_appex = true);
+bool is_reapable_idle_managed_appex(const char* path, const DirtyState& dirty,
+                                    const MemoryStatus& memstat, bool held, int64_t held_since_ns,
+                                    int64_t now_ns, int64_t min_idle_ns);
+class IdleExitHistory {
+ public:
+  static constexpr int64_t kFastRespawnNs = 300000000000LL;
+  bool may_reap(const char* path, int64_t clean_at_ns);
+  void reaped(const char* path, int64_t now_ns);
+
+ private:
+  static constexpr int kCap = 256;
+  struct Entry {
+    uint64_t hash;
+    int64_t last_reap_ns;
+    bool pinned;
+  };
+  static uint64_t hash(const char* path);
+  Entry entries_[kCap] = {};
+};
+void set_panel_visible(bool visible);
+void notify_panel_resume(pid_t skip_host_pid = 0);
+bool is_resume_warm_shell(const char* path);
+bool should_run_shell_resume_warm(uint32_t seen_gen, uint32_t cur_gen, bool hidden,
+                                  pid_t skip_host_pid, pid_t self_host_pid);
 class ShedHistory {
  public:
   static constexpr int64_t kBaseNs = 20000000000LL;
@@ -295,6 +424,8 @@ bool set_container(int32_t pid, const char* path);
 bool container_of_pid(int32_t pid, char* out, size_t cap);
 bool self_container(char* out, size_t cap);
 bool has_container();
+bool container_expected();
+bool is_bootstrap_tool(const char* path);
 bool update_dyld_info(uint64_t addr, uint64_t size);
 bool dyld_info_of_pid(int32_t pid, uint64_t* addr, uint64_t* size);
 void issue_container(int32_t pid, const char* path);
@@ -327,6 +458,7 @@ struct TaskSuppressionPolicy {
 bool task_suppression_of_pid(int32_t pid, TaskSuppressionPolicy* out);
 bool set_task_suppression_of_pid(int32_t pid, const TaskSuppressionPolicy& policy);
 trap::Sys suspend_resume(int32_t pid, bool suspend);
+trap::Sys pid_suspend_resume(int32_t pid, bool suspend);
 int task_suspend_resume(int task, bool suspend);
 
 int darwin_signal_to_linux(int sig);

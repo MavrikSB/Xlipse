@@ -13,8 +13,6 @@ static double now_ms(void) {
   return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
-
-
 static int fail(pid_t child, const char* what) {
   printf("%s\n", what);
   fflush(stdout);
@@ -45,7 +43,6 @@ int main(void) {
         return 1;
       }
       if (!child) {
-
         int ok = setpgid(0, 0) == 0;
         write(ready[1], ok ? "x" : "e", 1);
         if (!ok) _exit(1);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.DataOutputStream;
@@ -31,8 +32,6 @@ public final class NetworkSummaryTest {
             check(file, "via gateway");
             write(file, address, mask, gateway, 1, 0xc6336401, 0xffffff00, gateway, 1);
             check(file, "via gateway");
-
-
             write(file, address, mask, 0, 0x0707);
             check(file, "direct");
             write(file, address, mask, gateway, 0x0727);

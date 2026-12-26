@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
-
-
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -26,6 +19,7 @@
 #include "../../kernel/sandbox.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/trap.h"
+#include "../../kernel/vm.h"
 
 namespace idroid {
 uint32_t g_log_mask = 0;
@@ -95,19 +89,23 @@ static Sys call_ffsctl(int fd, uint32_t req, void* data, uint64_t opts = 0) {
   return out;
 }
 
+static uint8_t* guest_buf;
+
 static bool query_vol_spaceused(const char* guest_path, uint64_t* used_out) {
-  uint32_t al[6] = {5 , 0, 0x80000000u  | 0x800000u , 0, 0, 0};
-  uint8_t buf[32] = {};
-  Sys out = getattrlist_path(guest_path, reinterpret_cast<uint64_t>(al), reinterpret_cast<uint64_t>(buf), sizeof buf, 0);
+  uint32_t al[6] = {5 , 0, 0x80000000u | 0x800000u , 0, 0, 0};
+  uint8_t* buf = guest_buf;
+  memset(buf, 0, 32);
+  Sys out = getattrlist_path(guest_path, reinterpret_cast<uint64_t>(al), reinterpret_cast<uint64_t>(buf), 32, 0);
   if (out.err != 0) return false;
   memcpy(used_out, buf + 4, sizeof *used_out);
   return true;
 }
 
 static bool query_vol_caps(const char* guest_path, uint32_t* fmt_caps_out) {
-  uint32_t al[6] = {5 , 0, 0x80000000u  | 0x20000u , 0, 0, 0};
-  uint8_t buf[64] = {};
-  Sys out = getattrlist_path(guest_path, reinterpret_cast<uint64_t>(al), reinterpret_cast<uint64_t>(buf), sizeof buf, 0);
+  uint32_t al[6] = {5 , 0, 0x80000000u | 0x20000u , 0, 0, 0};
+  uint8_t* buf = guest_buf;
+  memset(buf, 0, 64);
+  Sys out = getattrlist_path(guest_path, reinterpret_cast<uint64_t>(al), reinterpret_cast<uint64_t>(buf), 64, 0);
   if (out.err != 0) return false;
   memcpy(fmt_caps_out, buf + 4, sizeof *fmt_caps_out);
   return true;
@@ -132,6 +130,10 @@ static bool parse_dir_stats(const uint8_t resp[272], DirStatsResp* r) {
 int main() {
   shm::init();
   proc::init_first(getpid());
+  void* page = mmap(reinterpret_cast<void*>(vm::kGuestLo), vm::kPage, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  if (page != reinterpret_cast<void*>(vm::kGuestLo)) fatal("mmap guest memory: %s", strerror(errno));
+  guest_buf = static_cast<uint8_t*>(page);
 
   const char* tmp = getenv("TMPDIR");
   if (!tmp || !*tmp) tmp = access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
@@ -157,12 +159,9 @@ int main() {
 
   path::set_root(root);
 
-
   uint32_t fmt_caps = 0;
   check(query_vol_caps("/private/var", &fmt_caps) && (fmt_caps & 0x04000000u) != 0,
         "ATTR_VOL_CAPABILITIES advertises VOL_CAP_FMT_CLONE_MAPPING");
-
-
 
   check(write_file(outside + "/big.bin", 2 * 1024 * 1024), "create outside file");
   check(symlink("/private/var/outside", (app + "/escape").c_str()) == 0, "create symlink to outside dir");
@@ -176,7 +175,11 @@ int main() {
   std::string leaf = deep + "/payload.bin";
   std::string hlink = deep + "/payload_hardlink.bin";
   check(write_file(leaf, 512 * 1024), "create payload beyond depth 64");
-  check(link(leaf.c_str(), hlink.c_str()) == 0, "create hard link to payload");
+  const bool linked = link(leaf.c_str(), hlink.c_str()) == 0;
+  if (!linked && (errno == EACCES || errno == EPERM))
+    printf("skip hard link deduplication (link: %s)\n", strerror(errno));
+  else
+    check(linked, "create hard link to payload");
 
   struct stat leaf_st{}, app_st{};
   check(stat(leaf.c_str(), &leaf_st) == 0 && stat(app.c_str(), &app_st) == 0, "stat test files");
@@ -190,12 +193,9 @@ int main() {
   parse_dir_stats(req_buf, &ds);
   check(r.err == 0 && ds.flags == 0x4ull && ds.attrs == 0xbu && ds.key == static_cast<uint64_t>(app_st.st_ino),
         "APFSIOC_DIR_STATS_OP succeeds with consistent SAF mode flags and inode key");
-
-  check(ds.count == static_cast<uint64_t>(kDepth + 3), "dir-stats counts all entries beyond depth 64");
-
+  check(ds.count == static_cast<uint64_t>(kDepth + 2 + linked), "dir-stats counts all entries beyond depth 64");
   check(leaf_alloc > 0 && ds.bytes >= leaf_alloc && ds.bytes < 2 * leaf_alloc,
         "dir-stats includes deep payload, deduplicates hard link, and ignores symlink target");
-
 
   std::string held_dir = mk("/private/var/held");
   check(write_file(held_dir + "/only.bin", 32 * 1024), "create file inside held dir");
@@ -217,7 +217,6 @@ int main() {
             ds.count == 1 && ds.bytes == only_alloc,
         "ffsctl APFSIOC_DIR_STATS_OP keeps descriptor identity after rename/symlink replacement");
 
-
   if (geteuid() != 0) {
     std::string partial = mk("/private/var/partial");
     std::string locked = mk("/private/var/partial/locked");
@@ -232,7 +231,6 @@ int main() {
           "unreadable subdirectory marks APFSIOC_DIR_STATS_OP flags possibly inconsistent");
   }
 
-
   memset(req_buf, 0, sizeof req_buf);
   uint32_t op1 = 1;
   memcpy(req_buf, &op1, 4);
@@ -244,7 +242,6 @@ int main() {
   check(call_fsctl_path("/private/var", 0xc0f84a7eu, dummy, 0).err == darwin::ENOTSUP_,
         "APFSIOC_SPEC_TELEM_OP returns ENOTSUP");
 
-
   auto check_role = [&](const char* p, uint16_t want, const char* what) {
     uint16_t role = 0xffff;
     Sys sr = call_fsctl_path(p, 0x40024a6cu, &role, 0);
@@ -254,7 +251,6 @@ int main() {
   check_role("/private/var", 0x0040, "role of /private/var is Data (0x0040)");
   check_role("/private/preboot", 0x0010, "role of /private/preboot is Preboot (0x0010)");
   check_role("/private/var/hardware", 0x0140, "role of /private/var/hardware is Hardware (0x0140)");
-
 
   std::string pb_file = std::string(root) + "/private/preboot/Cryptexes/os.dmg";
   std::string hw_file = std::string(root) + "/private/var/hardware/sub/hw.bin";

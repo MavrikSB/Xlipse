@@ -17,6 +17,9 @@ struct Identity {
   uint32_t panel_width = 1170, panel_height = 2532, panel_ppi = 460;
 };
 
+bool configure_device_model(const char* model);
+bool model_overridden();
+bool sync_mobilegestalt_mode(const char* root, unsigned width, unsigned height, bool dynamic_island);
 bool configure_display(const char* spec);
 unsigned display_scale();
 

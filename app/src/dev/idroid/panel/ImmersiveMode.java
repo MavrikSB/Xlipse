@@ -12,19 +12,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
-
-
-
-
-
-
-
-
-
-
-
 final class ImmersiveMode {
-    
     private static final long REHIDE_DELAY_MS = 2000L;
 
     static ImmersiveMode attach(Activity activity, View content) {
@@ -47,7 +35,6 @@ final class ImmersiveMode {
         this.activity = activity;
         this.decor = activity.getWindow().getDecorView();
         this.content = content;
-        
         this.basePaddingLeft = content.getPaddingLeft();
         this.basePaddingTop = content.getPaddingTop();
         this.basePaddingRight = content.getPaddingRight();
@@ -73,9 +60,6 @@ final class ImmersiveMode {
         content.setOnApplyWindowInsetsListener((v, insets) -> {
             int left, top, right, bottom;
             if (Build.VERSION.SDK_INT >= 30) {
-                
-                
-                
                 Insets navigation = insets.getInsetsIgnoringVisibility(
                         WindowInsets.Type.navigationBars());
                 Insets cutout = insets.getInsets(WindowInsets.Type.displayCutout());
@@ -84,8 +68,6 @@ final class ImmersiveMode {
                 right = Math.max(navigation.right, cutout.right);
                 bottom = Math.max(navigation.bottom, cutout.bottom);
             } else {
-                
-                
                 left = insets.getStableInsetLeft();
                 top = insets.getStableInsetTop();
                 right = insets.getStableInsetRight();
@@ -112,7 +94,6 @@ final class ImmersiveMode {
         content.requestApplyInsets();
     }
 
-    
     void apply() {
         if (activity.isFinishing()) return;
         Window window = activity.getWindow();
@@ -144,7 +125,6 @@ final class ImmersiveMode {
         }
     }
 
-    
     void cancel() {
         decor.removeCallbacks(rehide);
     }

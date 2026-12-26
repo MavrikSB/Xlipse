@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -11,13 +12,6 @@ constexpr size_t kContextIdSize = 16;
 constexpr size_t kPrefixSize = kHeaderSize + kContextIdSize;
 
 constexpr uint32_t kRatchetStateSize = 0x200;
-
-
-
-
-
-
-
 
 constexpr uint32_t kUnsatisfiedPasscode[] = {0, 1, 1, 1, 4, 0};
 
@@ -109,27 +103,12 @@ inline bool device_owner_policy(const void* request, size_t size) {
   return memchr(name, 0, size - kName) && !strncmp(name, kPrefix, sizeof kPrefix - 1);
 }
 
-
-
-
-
-
-
 inline bool absent_env_variable(const void* request, size_t size) {
   if (size < 8 + 4) return false;
   uint32_t id = 0;
   memcpy(&id, static_cast<const uint8_t*>(request) + 8, 4);
   return id == 16 || id == 20;
 }
-
-
-
-
-
-
-
-
-
 
 inline bool sep_control(const void* request, size_t size, uint32_t& length) {
   const auto* in = static_cast<const uint8_t*>(request);

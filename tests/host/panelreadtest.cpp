@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
 #include <algorithm>
 #include <cstdio>
 #include <vector>
@@ -63,8 +60,6 @@ static bool pointer_samples() {
   if (sent != std::vector<uint64_t>{10000000, 13500000, 14000000, 15000000} ||
       pacer.deadline(0)) return false;
 
-
-
   sent.clear();
   send(15100, 1);
   send(15200, 1);
@@ -78,7 +73,6 @@ static bool pointer_samples() {
   if (sent.size() != 8 || pacer.deadline(0)) return false;
   for (size_t i = 0; i < sent.size(); ++i)
     if (sent[i] != (15100 + i * 100) * 1000) return false;
-
 
   sent.clear();
   send(20000, 0, 1, 11000);
@@ -146,8 +140,6 @@ static bool shared_pointer() {
   if (sent.size() != 7 || sent[3].x != 30000 || sent[4].x != 31000 ||
       sent[5].x != 32000 || sent[6].kind != Input::kDisconnected) return false;
 
-
-
   send(1, 34000, 0, Input::kTrackpad, 0);
   send(1, 35000, 0, Input::kTrackpad);
   send(1, 36000);
@@ -167,7 +159,6 @@ int main() {
   if (!pointer_samples() || !shared_pointer()) return 1;
   std::vector<uint8_t> stream;
   std::vector<size_t> sizes;
-
   struct Record {
     uint32_t magic;
     size_t size;
@@ -219,8 +210,6 @@ int main() {
     }
     if (reader.next(read)) return 1;
   }
-
-
   for (int tail = 0; tail < 48; ++tail) {
     PanelReader reader;
     int calls = 0;
@@ -233,7 +222,6 @@ int main() {
       if (!reader.next(read) || calls != 1) return 1;
     if (reader.next(read) || calls != 2) return 1;
   }
-
   constexpr size_t kPrefix = 20 + 20 + 20 + 48;
   for (int tail = 0; tail < 80; ++tail) {
     PanelReader reader;
@@ -247,7 +235,6 @@ int main() {
       if (!reader.next(read) || calls != 1) return 1;
     if (reader.next(read) || calls != 2) return 1;
   }
-
   {
     PanelReader reader;
     int calls = 0;

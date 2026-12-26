@@ -26,7 +26,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-
 final class GuestQuickActions {
     static final String ACTION = "dev.idroid.panel.GUEST_QUICK_ACTIONS";
     private final MainActivity activity;
@@ -132,7 +131,6 @@ final class GuestQuickActions {
         try {
             if (android.media.MediaRouter2.getInstance(activity).showSystemOutputSwitcher()) return;
         } catch (SecurityException denied) {
-
         }
         unavailable();
     }
@@ -203,6 +201,15 @@ final class GuestQuickActions {
         ImageButton pin = button(mediaRow, R.drawable.nav_pin,
                 pinned ? R.string.nav_unpin : R.string.nav_pin, activity::toggleScreenPin);
         if (pinned) pin.setColorFilter(activity.getColor(R.color.accent));
+        if (WatchActivity.available(activity)) {
+            LinearLayout companion = row(box);
+            button(companion, R.drawable.nav_watch, R.string.companion_open, () -> {
+                activity.unpinIfPinned();
+                activity.startActivity(new Intent(activity, WatchActivity.class));
+            });
+            button(companion, R.drawable.nav_remote, R.string.companion_remote,
+                    () -> CompanionRemote.show(activity, Device.WATCH));
+        }
         LinearLayout bottom = row(box);
         button(bottom, R.drawable.nav_switch, R.string.nav_switch, () -> {
             activity.unpinIfPinned();
@@ -233,7 +240,6 @@ final class GuestQuickActions {
         }, "restart guest").start();
     }
 
-
     private final class HoldPower extends ImageButton {
         private static final long HOLD_MS = 1500;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -242,7 +248,8 @@ final class GuestQuickActions {
             if (since == 0 || !isShown()) return;
             cancel();
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            restart();
+            if (Kernel.companionRunning(activity)) confirm(true);
+            else restart();
         };
 
         HoldPower() {
@@ -255,11 +262,14 @@ final class GuestQuickActions {
                     activity.getColor(R.color.quick_tile_stroke)));
             setImageResource(R.drawable.nav_restart);
             setColorFilter(activity.getColor(R.color.quick_power_icon));
+            setOnClickListener(v -> confirm(Kernel.companionRunning(activity)));
+        }
 
-            setOnClickListener(v -> Dialogs.danger(Dialogs.builder(activity)
-                    .setMessage(R.string.nav_confirm_restart)
+        private void confirm(boolean both) {
+            Dialogs.danger(Dialogs.builder(activity)
+                    .setMessage(both ? R.string.companion_restart : R.string.nav_confirm_restart)
                     .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok, (d, which) -> restart()).show()));
+                    .setPositiveButton(android.R.string.ok, (d, which) -> restart()).show());
         }
 
         private void cancel() {

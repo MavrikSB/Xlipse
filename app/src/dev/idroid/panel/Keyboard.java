@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.hardware.lights.Light;
@@ -15,8 +16,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
-
-
 final class Keyboard {
     private static final int SLOTS = 8;
     private final PanelLink link;
@@ -26,8 +25,6 @@ final class Keyboard {
     Keyboard(PanelLink link) {
         this.link = link;
     }
-
-
 
     private static final int KEYBOARD = 7 << 16, CONSUMER = 12 << 16;
     private static final int FN = 0xff0003;
@@ -44,8 +41,6 @@ final class Keyboard {
             map(scan + i, KeyEvent.KEYCODE_A + letter, KEYBOARD + 4 + letter);
         }
     }
-
-
 
     static {
         map(1, KeyEvent.KEYCODE_ESCAPE, KEYBOARD | 0x29);
@@ -78,7 +73,6 @@ final class Keyboard {
         for (int i = 0; i < 10; ++i) map(59 + i, KeyEvent.KEYCODE_F1 + i, KEYBOARD + 0x3A + i);
         map(69, KeyEvent.KEYCODE_NUM_LOCK, KEYBOARD | 0x53);
         map(70, KeyEvent.KEYCODE_SCROLL_LOCK, KEYBOARD | 0x47);
-
         for (int i = 0; i < 3; ++i) {
             map(71 + i, KeyEvent.KEYCODE_NUMPAD_7 + i, KEYBOARD + 0x5F + i);
             map(75 + i, KeyEvent.KEYCODE_NUMPAD_4 + i, KEYBOARD + 0x5C + i);
@@ -117,13 +111,11 @@ final class Keyboard {
         map(113, KeyEvent.KEYCODE_VOLUME_MUTE, CONSUMER | 0xE2);
         map(114, KeyEvent.KEYCODE_VOLUME_DOWN, CONSUMER | 0xEA);
         map(115, KeyEvent.KEYCODE_VOLUME_UP, CONSUMER | 0xE9);
-
         map(117, KeyEvent.KEYCODE_NUMPAD_EQUALS, KEYBOARD | 0x67);
         SCANS[118] = KEYBOARD | 0xD7;
         map(119, KeyEvent.KEYCODE_BREAK, KEYBOARD | 0x48);
         map(120, KeyEvent.KEYCODE_RECENT_APPS, CONSUMER | 0x29F);
         map(121, KeyEvent.KEYCODE_NUMPAD_COMMA, KEYBOARD | 0x85);
-
         map(122, KeyEvent.KEYCODE_KANA, KEYBOARD | 0x90);
         map(123, KeyEvent.KEYCODE_EISU, KEYBOARD | 0x91);
         map(124, KeyEvent.KEYCODE_YEN, KEYBOARD | 0x89);
@@ -219,7 +211,6 @@ final class Keyboard {
         SCANS[584] = SCANS[368];
         map(585, KeyEvent.KEYCODE_EMOJI_PICKER, CONSUMER | 0xD9);
         map(586, KeyEvent.KEYCODE_DICTATE, CONSUMER | 0xD8);
-
         for (int i = 0; i < 6; ++i) SCANS[0x260 + i] = CONSUMER + 0x2C7 + i;
 
         USAGES[KeyEvent.KEYCODE_SCREENSHOT] = CONSUMER | 0x65;
@@ -228,8 +219,6 @@ final class Keyboard {
         USAGES[KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK] = CONSUMER | 0x173;
         USAGES[KeyEvent.KEYCODE_MUSIC] = CONSUMER | 0x1C7;
     }
-
-
 
     static int usage(int code, int scan) {
         if (scan >= 0 && scan < SCANS.length && SCANS[scan] != 0) return SCANS[scan];
@@ -241,8 +230,6 @@ final class Keyboard {
         KeyEvent.KEYCODE_CTRL_RIGHT, KeyEvent.KEYCODE_SHIFT_RIGHT, KeyEvent.KEYCODE_ALT_RIGHT, KeyEvent.KEYCODE_META_RIGHT,
         KeyEvent.KEYCODE_CAPS_LOCK, KeyEvent.KEYCODE_FUNCTION, KeyEvent.KEYCODE_LANGUAGE_SWITCH,
     };
-
-
 
     static int flags(boolean[] keys) {
         int flags = keys[10] ? 3 : 1;
@@ -285,8 +272,6 @@ final class Keyboard {
                 || (Build.VERSION.SDK_INT >= 27 && !d.isEnabled()) || (Build.VERSION.SDK_INT >= 29 && !d.isExternal()))
             return false;
         if (d.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) return true;
-
-
         if (d.getKeyboardType() != InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC
                 || d.supportsSource(InputDevice.SOURCE_GAMEPAD) || d.supportsSource(InputDevice.SOURCE_JOYSTICK))
             return false;
@@ -299,8 +284,6 @@ final class Keyboard {
         return -1;
     }
 
-
-
     private static String identity(Slot[] slots, InputDevice device) {
         for (int n = 0; ; ++n) {
             String uuid = uuid(device.getDescriptor(), n);
@@ -309,8 +292,6 @@ final class Keyboard {
             if (!used) return uuid;
         }
     }
-
-
 
     private static Slot[] devices(Slot[] previous) {
         Slot[] next = new Slot[SLOTS];
@@ -352,8 +333,6 @@ final class Keyboard {
         }
     }
 
-
-
     private void announce(int i, Slot s, boolean force) {
         int flags = s.capabilities();
         if (!force && flags == s.sentFlags) return;
@@ -379,7 +358,6 @@ final class Keyboard {
     synchronized void connected() {
         online = true;
         if (slots == null) return;
-
         slots = devices(slots);
         for (int i = 0; i < SLOTS; ++i) {
             Slot s = slots[i];
@@ -397,8 +375,6 @@ final class Keyboard {
             closeLights(s);
         }
     }
-
-
 
     synchronized boolean key(KeyEvent e) {
         if (slots == null || !e.isFromSource(InputDevice.SOURCE_KEYBOARD)) return false;
@@ -439,7 +415,6 @@ final class Keyboard {
     }
 
     private void release(int i, Slot s) {
-
         for (int pass = 0; pass < 2; ++pass) {
             for (int j = s.held.size() - 1; j >= 0; --j) {
                 int key = s.held.valueAt(j);
@@ -449,8 +424,6 @@ final class Keyboard {
             }
         }
     }
-
-
 
     synchronized void focus(boolean active) {
         if (focused == active) return;
@@ -466,9 +439,6 @@ final class Keyboard {
             } else if (s.requested >= 0) leds(i, s.requested);
         }
     }
-
-
-
 
     static int lockBit(String name) {
         switch (name.substring(name.lastIndexOf(':') + 1)) {

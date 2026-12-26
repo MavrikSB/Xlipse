@@ -2,25 +2,12 @@
 
 package dev.idroid.panel;
 
-
-
-
-
-
-
-
 final class AudioIdlePolicy {
-    
     static final int BASE_HOLD_MS = 100;
-    
     static final int MAX_HOLD_MS = 400;
-    
     static final int CHURN_WINDOW_MS = 2000;
-    
     static final int STABLE_PLAY_MS = 5000;
-    
     static final int HOLD_CHUNK_MS = 10;
-    
     static final int HOLD_KEEP_MS = 20;
 
     private long holdMs = BASE_HOLD_MS;
@@ -39,10 +26,6 @@ final class AudioIdlePolicy {
         return holding;
     }
 
-    
-
-
-
     long beginHold(long nowMs) {
         if (!holding) {
             holding = true;
@@ -56,7 +39,6 @@ final class AudioIdlePolicy {
         return holding && nowMs < holdDeadlineMs;
     }
 
-    
     int nextWaitMs(long nowMs, int maxWaitMs) {
         int cap = Math.max(1, maxWaitMs);
         if (!holding) return cap;
@@ -65,7 +47,6 @@ final class AudioIdlePolicy {
         return (int) Math.min(cap, remaining);
     }
 
-    
     void onRealAudio(long nowMs) {
         if (holding) {
             holding = false;
@@ -99,7 +80,6 @@ final class AudioIdlePolicy {
         }
     }
 
-    
     void onStopped(long nowMs) {
         holding = false;
         holdDeadlineMs = 0;
@@ -108,7 +88,6 @@ final class AudioIdlePolicy {
         lastStopMs = nowMs;
     }
 
-    
     void reset() {
         holdMs = BASE_HOLD_MS;
         holding = false;
@@ -119,10 +98,6 @@ final class AudioIdlePolicy {
         activeSinceMs = 0;
     }
 
-    
-
-
-
     static int silencePadFrames(long aheadFrames, int keepFrames) {
         if (keepFrames <= 0) return 0;
         long clampedAhead = Math.max(0L, aheadFrames);
@@ -130,7 +105,6 @@ final class AudioIdlePolicy {
         return (int) Math.min(keepFrames, keepFrames - clampedAhead);
     }
 
-    
     static boolean isRealAudioRemaining(long realEndFrame, long playedFrames) {
         return realEndFrame > playedFrames;
     }

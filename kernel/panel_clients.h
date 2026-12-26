@@ -5,8 +5,6 @@
 #include "trap.h"
 
 namespace idroid::panel {
-
-
 inline bool motion_client(const char* path) {
   const std::string_view exe(path);
   const char* expected;
@@ -16,4 +14,4 @@ inline bool motion_client(const char* path) {
   return trap::entitlement(path, "application-identifier", identifier, sizeof identifier) &&
          std::string_view(identifier) == expected;
 }
-}  
+}

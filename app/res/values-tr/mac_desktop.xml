@@ -1,4 +1,3 @@
-
 <resources>
     <string name="mac_desktop_title">Bilgisayarda masaüstü</string>
     <string name="mac_desktop_summary_off">scrcpy veya harici ekran ile macOS\'u bilgisayarda tam ekran kullanın</string>

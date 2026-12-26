@@ -8,8 +8,6 @@
 namespace {
 using idroid::SurfaceWrites;
 
-
-
 void test_backlog() {
   for (unsigned depth : {1u, 2u, 8u, 64u}) {
     SurfaceWrites::List writes;
@@ -46,8 +44,6 @@ void test_backlog() {
     assert(probes == 2 && wakes == 1);
   }
 }
-
-
 
 void test_targets() {
   std::mt19937_64 random(9377);
@@ -90,7 +86,6 @@ int main() {
   using List = idroid::SurfaceWrites::List;
   idroid::SurfaceWrites index;
   std::map<unsigned, List> actual, expected, snapshots;
-
   auto& a = actual[0];
   index.add(a, 1, 9);
   index.add(a, 1, 9);
@@ -103,7 +98,6 @@ int main() {
   assert((a == List{{1, 10}}));
   index.retire(1, 10);
   assert(a.empty());
-
   expected[0] = {};
   std::mt19937 random(402);
   for (unsigned step = 0; step < 20000; ++step) {

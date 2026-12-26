@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -25,17 +26,6 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
-
-
-
-
-
-
-
-
-
-
-
 
 final class Ui {
     final Activity a;
@@ -79,10 +69,6 @@ final class Ui {
         return Color.argb(a, r, g, b);
     }
 
-
-
-
-
     void column(LinearLayout body) {
         if (a.getResources().getConfiguration().screenWidthDp <= 600) return;
         int width = dp(600);
@@ -105,13 +91,9 @@ final class Ui {
         }
     }
 
-
     CharSequence words(CharSequence s) {
         return Device.current(a).words(s);
     }
-
-
-
 
     TextView label(LinearLayout parent, CharSequence s, float sp, int color) {
         TextView t = new TextView(a);
@@ -123,7 +105,6 @@ final class Ui {
         return t;
     }
 
-
     TextView text(LinearLayout parent, CharSequence s, float sp, int color, int top) {
         TextView t = new TextView(a);
         t.setText(words(s));
@@ -134,22 +115,14 @@ final class Ui {
         return t;
     }
 
-
     void paragraph(LinearLayout parent, CharSequence s) {
         TextView t = label(parent, s, 14, textSecondary);
         t.setPadding(dp(4), dp(16), dp(4), 0);
     }
 
-
-
-
     LinearLayout card(LinearLayout body, String heading) {
         return card(body, heading, 0);
     }
-
-
-
-
 
     LinearLayout card(LinearLayout body, String heading, int stroke) {
         if (heading != null) {
@@ -246,14 +219,12 @@ final class Ui {
         return row(group, label, detail, 0, click);
     }
 
-
     TextView row(LinearLayout group, String label, String detail, int help, View.OnClickListener click) {
         LinearLayout r = createRow(label, detail, null, dp(12), dp(16), click);
         TextView d = detail != null ? (TextView) ((LinearLayout) r.getChildAt(0)).getChildAt(1) : null;
         if (help == 0) {
             addRowToGroup(group, r);
         } else {
-
             LinearLayout actions = new LinearLayout(a);
             if (label != null) actions.setTag("setting:" + label);
             actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -274,15 +245,10 @@ final class Ui {
         return d;
     }
 
-
-
-
-
     void controlRow(LinearLayout group, String label, String detail, View control,
                     View.OnClickListener click) {
         addRowToGroup(group, createRow(label, detail, control, dp(10), dp(16), click));
     }
-
 
     TextView leadingRow(LinearLayout group, int iconRes, int color,
                         String title, String detail, String value, View.OnClickListener click) {
@@ -338,11 +304,6 @@ final class Ui {
         return r;
     }
 
-
-
-
-
-
     Switch switchRow(LinearLayout group, String label, String detail, boolean on,
                      CompoundButton.OnCheckedChangeListener changed) {
         Switch toggle = new Switch(a);
@@ -351,7 +312,6 @@ final class Ui {
         controlRow(group, label, detail, toggle, v -> toggle.toggle());
         return toggle;
     }
-
 
     void footer(LinearLayout card, CharSequence note) {
         TextView t = label(card, note, 12, textSecondary);
@@ -409,7 +369,6 @@ final class Ui {
         addRowToGroup(group, r);
     }
 
-
     TextView code(LinearLayout parent, String s) {
         TextView t = new TextView(a);
         t.setText(s);
@@ -427,7 +386,6 @@ final class Ui {
         return t;
     }
 
-
     ProgressBar progress(LinearLayout parent, int top) {
         ProgressBar p = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         p.setMax(1000);
@@ -436,9 +394,6 @@ final class Ui {
         parent.addView(p, wrap(top));
         return p;
     }
-
-
-
 
     Button button(LinearLayout parent, String label, View.OnClickListener click) {
         Button b = new Button(a);
@@ -455,7 +410,6 @@ final class Ui {
         return b;
     }
 
-
     void primary(Button b) {
         b.setAllCaps(false);
         b.setBackgroundTintList(ColorStateList.valueOf(accent));
@@ -463,15 +417,11 @@ final class Ui {
         b.setMinWidth(dp(120));
     }
 
-
     void flat(Button b) {
         b.setAllCaps(false);
         b.setBackgroundTintList(ColorStateList.valueOf(bg));
         b.setTextColor(textSecondary);
     }
-
-
-
 
     LinearLayout.LayoutParams wrap(int top) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -479,7 +429,6 @@ final class Ui {
         lp.topMargin = top;
         return lp;
     }
-
 
     private void separator(LinearLayout group) {
         separator(group, dp(16));
@@ -501,7 +450,6 @@ final class Ui {
         chevron.setColorFilter(textSecondary);
         chevron.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         chevron.setPadding(dp(8), 0, 0, dp(2));
-
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return chevron;
     }
@@ -512,19 +460,10 @@ final class Ui {
                 new ColorDrawable(textPrimary));
     }
 
-
-
-
-
-
-
     GradientDrawable sheet(int radius) {
         return glass(radius, a.getColor(R.color.glass_top), a.getColor(R.color.glass_bottom),
                 a.getColor(R.color.glass_line));
     }
-
-
-
 
     static GradientDrawable glass(int radius, int top, int bottom) {
         return glass(radius, top, bottom, 0x77ffffff);
@@ -537,11 +476,6 @@ final class Ui {
         bgDrawable.setStroke(1, stroke);
         return bgDrawable;
     }
-
-
-
-
-
 
     android.app.Dialog choose(CharSequence title, String[] labels, int checked, ChoiceChoice picked) {
         final android.app.Dialog dialog = new android.app.Dialog(a, R.style.Idroid_Dialog_Transparent);

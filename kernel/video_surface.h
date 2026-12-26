@@ -10,8 +10,6 @@
 
 namespace idroid::trap {
 
-
-
 struct VideoFence {
   int reader = -1, writer = -1;
   VideoFence();
@@ -24,12 +22,6 @@ struct VideoFence {
 }
 
 namespace idroid::avc {
-
-
-
-
-
-
 
 enum class Transfer { Fallback, Complete, Failed };
 
@@ -63,8 +55,6 @@ inline Transfer write_surface(int socket, int ram, uint32_t start, uint32_t uv) 
       n = read(fence.reader, &token, 1);
     } while (n < 0 && errno == EINTR);
     if (n != 1) {
-
-
       fence.drop_reader();
       pollfd writer{fence.writer, 0, 0};
       while (poll(&writer, 1, -1) < 0 && errno == EINTR) {}

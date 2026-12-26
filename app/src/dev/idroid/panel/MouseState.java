@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.view.InputDevice;
@@ -9,30 +10,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 
-
-
-
 final class MouseState {
     private static final int SLOTS = 8;
     private static final int MOTION_BUTTONS = MotionEvent.BUTTON_PRIMARY | MotionEvent.BUTTON_SECONDARY
             | MotionEvent.BUTTON_TERTIARY | MotionEvent.BUTTON_BACK | MotionEvent.BUTTON_FORWARD;
 
     static boolean mouseSource(int sources) {
-
-
-
         if ((sources & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) return false;
         return (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
                 || (sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE;
     }
 
-
+    static boolean isMouseDevice(boolean virtual, boolean enabled, boolean external, int sources) {
+        return !virtual && enabled && external && mouseSource(sources);
+    }
 
     static boolean mouseEventSource(int source) {
         return source == InputDevice.SOURCE_MOUSE || source == InputDevice.SOURCE_MOUSE_RELATIVE;
     }
-
-    
 
     static boolean mouseTool(int toolType) {
         return toolType != MotionEvent.TOOL_TYPE_STYLUS && toolType != MotionEvent.TOOL_TYPE_ERASER;
@@ -43,13 +38,10 @@ final class MouseState {
         final String descriptor, name;
         String uuid;
         private int keys, buttons;
-
-
         private final boolean keyboard;
         private boolean published, positioned;
+        private boolean pen;
         private float lastX, lastY;
-
-
 
         private int buttonCount = 5;
         private boolean vertical, horizontal;
@@ -71,8 +63,15 @@ final class MouseState {
             this.name = name;
         }
 
+        static Device pen(int id, int vendor, int product, String descriptor, String name) {
+            Device d = new Device(id, vendor, product, descriptor, name,
+                    InputDevice.KEYBOARD_TYPE_NONE, false, false);
+            d.pen = true;
+            return d;
+        }
+
         private boolean same(Device d) {
-            return id == d.id && keyboard == d.keyboard && vendor == d.vendor && product == d.product
+            return id == d.id && pen == d.pen && keyboard == d.keyboard && vendor == d.vendor && product == d.product
                     && descriptor.equals(d.descriptor) && name.equals(d.name);
         }
     }
@@ -92,11 +91,9 @@ final class MouseState {
 
     boolean active() { return online && focused; }
 
-
-
     boolean shouldCapture() {
         if (!focused) return false;
-        for (Device d : slots) if (d != null && d.published) return true;
+        for (Device d : slots) if (d != null && d.published && !d.pen) return true;
         return false;
     }
 
@@ -104,8 +101,6 @@ final class MouseState {
         for (int i = 0; i < SLOTS; i++) if (slots[i] != null && slots[i].id == id) return i;
         return -1;
     }
-
-
 
     private static String identity(Device[] slots, String descriptor) {
         for (int n = 0; ; n++) {
@@ -117,8 +112,6 @@ final class MouseState {
         }
     }
 
-
-
     private static Device[] inventory(List<Device> devices, Device[] previous) {
         Device[] next = new Device[SLOTS];
         if (previous != null) for (int i = 0; i < SLOTS; i++) {
@@ -126,7 +119,6 @@ final class MouseState {
             if (old == null || !old.published) continue;
             for (Device d : devices) if (old.same(d)) { next[i] = old; break; }
         }
-
         int free = 0;
         for (int pass = 0; pass < 2; pass++) for (Device d : devices) {
             if (d.published != (pass == 0)) continue;
@@ -172,7 +164,6 @@ final class MouseState {
     void connect(boolean connected) {
         online = connected;
         if (!online) reset();
-
         else for (int i = 0; i < SLOTS; i++) {
             Device d = slots[i];
             out.mouseDevice(i, d != null && d.published ? d : null);
@@ -195,19 +186,13 @@ final class MouseState {
         d.positioned = false;
     }
 
-
-
     static int button(int source, int code, int scan) {
         boolean mouse = mouseEventSource(source);
-
-
         if (!mouse) {
             if (source != InputDevice.SOURCE_KEYBOARD) return 0;
             if (code != KeyEvent.KEYCODE_UNKNOWN && code != KeyEvent.KEYCODE_BACK && code != KeyEvent.KEYCODE_FORWARD
                     && (code < KeyEvent.KEYCODE_BUTTON_1 || code > KeyEvent.KEYCODE_BUTTON_16)) return 0;
         }
-
-
         if (scan >= 0x110 && scan <= 0x114) return 1 << (scan - 0x110);
         if (code == KeyEvent.KEYCODE_BACK && (mouse || scan == 0x116)) return MotionEvent.BUTTON_BACK;
         if (code == KeyEvent.KEYCODE_FORWARD && (mouse || scan == 0x115)) return MotionEvent.BUTTON_FORWARD;
@@ -221,30 +206,16 @@ final class MouseState {
         emit(nanos, i, down ? d.buttons | bit : d.buttons & ~bit, 0, 0, 0, 0);
     }
 
-
-
-    static float panelX(int o, float x, float y) {
-        return o == 3 ? -y : o == 4 ? y : o == 2 ? -x : x;
-    }
-
-    static float panelY(int o, float x, float y) {
-        return o == 3 ? x : o == 4 ? -x : o == 2 ? -y : y;
-    }
-
-    void sample(long nanos, int i, int action, int button, int state, int orientation,
+    void sample(long nanos, int i, int action, int button, int state,
                 boolean relative, float x, float y, float rx, float ry, float sx, float sy) {
         if (!active()) return;
         Device d = slots[i];
         if (action == MotionEvent.ACTION_CANCEL) { release(i); return; }
         if (action == MotionEvent.ACTION_HOVER_EXIT) { d.positioned = false; return; }
         if (action == MotionEvent.ACTION_HOVER_ENTER) d.positioned = false;
-
-
         if (action == MotionEvent.ACTION_BUTTON_PRESS) state |= d.buttons | button;
         if (action == MotionEvent.ACTION_BUTTON_RELEASE) state &= ~button;
         if (action != MotionEvent.ACTION_SCROLL) sx = sy = 0;
-
-
 
         boolean move = action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE
                 || action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP;
@@ -260,9 +231,8 @@ final class MouseState {
             d.lastY = y;
             d.positioned = true;
         }
-
         int buttons = (state & MOTION_BUTTONS) | d.keys;
-        emit(nanos, i, buttons, panelX(orientation, dx, dy), panelY(orientation, dx, dy), sx, sy);
+        emit(nanos, i, buttons, dx, dy, sx, sy);
     }
 
     private void emit(long nanos, int i, int buttons, float x, float y, float sx, float sy) {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -65,7 +66,6 @@ int main() {
   socket_path = address.sun_path;
   int server = socket(AF_UNIX, SOCK_SEQPACKET, 0);
   assert(server >= 0);
-
   bool bound = bind(server, reinterpret_cast<sockaddr*>(&address), sizeof address) == 0;
   if (!bound && (errno == EACCES || errno == EPERM)) {
     puts("bluetoothtest: socket unavailable to shell, run under the app uid");
@@ -123,13 +123,11 @@ int main() {
   assert(ready(server));
   int peer = accept(server, nullptr, nullptr);
   assert(peer >= 0);
-
   send_bytes(peer, Bytes(72, 0));
   send_bytes(peer, {1,2,3,4,5,6,2,0,197,2,1,6});
   send_bytes(peer, {1,2,3,4,5,6,0,0,197,2,1,6,4,9});
   send_bytes(peer, {1,2,3,4,5,6,1,1,197,2,1,6,0,0});
   assert(event(rx) == Bytes({4,62,15,2,1,0,1,6,5,4,3,2,1,3,2,1,6,197}));
-
   Bytes record{1,2,3,4,5,6,0,0,180,30,255};
   record.resize(9 + 31);
   record.insert(record.end(), {3,9,'B','T'});
@@ -143,8 +141,6 @@ int main() {
   send_bytes(peer, record);
   assert(event(rx) == Bytes({4,62,15,2,1,2,0,6,5,4,3,2,1,3,2,1,6,180}));
   assert(event(rx) == Bytes({4,62,16,2,1,4,0,6,5,4,3,2,1,4,3,9,'B','T',180}));
-
-
   record[9] = record[10] = record[11] = 0;
   send_bytes(peer, Bytes(record.begin(), record.end() - 4));
   send_bytes(peer, Bytes(record.begin(), record.end() - 1));
@@ -208,14 +204,12 @@ int main() {
   Bytes expected{4,47,255,1,6,5,4,3,2,1,1,0,0x18,4,0x24,0,0,200,3,9,'B','T'};
   expected.resize(258);
   assert(event(rx) == expected);
-
   Bytes large(audio.begin(), audio.begin() + 10);
   large.resize(10 + 237, 'X');
   large.insert(large.end(), {0xe9,0x9f,0xb3});
   send_bytes(br, large);
   auto eir = event(rx);
   assert(eir.size() == 258 && eir[18] == 238 && eir[19] == 8 && eir[256] == 'X' && !eir[257]);
-
   command(0x2001, {2,0,0,0,0,0,0,0});
   command(0x200c, {1,0});
   assert(ready(server));
@@ -247,8 +241,6 @@ int main() {
   br = accept_inquiry();
   assert(event(rx) == Bytes({4,1,1,0}));
   ended(br);
-
-
   auto accept_offer = [&] {
     assert(ready(server));
     int fd = accept(server, nullptr, nullptr);
@@ -276,8 +268,6 @@ int main() {
   assert(event(rx) == Bytes({4,1,1,0}));
   ended(br);
   assert(!ready(offer, 25));
-
-
   inquiry(4);
   br = accept_inquiry();
   command(0x0402);
@@ -290,9 +280,6 @@ int main() {
   ended(br);
   ended(offer);
   command(0x0c1a, {0});
-
-
-
   command(0x0c01, {0x5f,0,0xc0,0,2,64,0x27,32});
   const Bytes bond{1,2,3,4,5,6,12,1,0x38,'P','C'};
   auto visible = [&] {
@@ -343,7 +330,6 @@ int main() {
     command(0x042b, {6,5,4,3,2,1,1,0,255}, 0x12);
     command(0x042b, {6,5,4,3,2,1,1,0,4});
     assert(event(rx) == Bytes({4,0x33,10,6,5,4,3,2,1,0,0,0,0}));
-
     inquiry(4);
     int search = accept_inquiry();
     command(0x0402);
@@ -406,8 +392,6 @@ int main() {
   assert(event(rx) == Bytes({4,15,4,0,1,6,4}));
   assert(event(rx) == down);
   assert(!ready(rx, 25));
-
-
   auto createClassic = [&](unsigned status) {
     send_bytes(tx, {1,5,4,13,6,5,4,3,2,1,0x18,0xcc,1,0,0,0,1});
     assert(event(rx) == Bytes({4,15,4,uint8_t(status),1,5,4}));
@@ -587,7 +571,6 @@ int main() {
   assert(!ready(rx, 25));
   command(0x0c01, {3,0,0,0,2,64,0,32});
   command(0x0c45, {2});
-
   inquiry(4);
   br = accept_inquiry();
   command(0x0c1a, {1});

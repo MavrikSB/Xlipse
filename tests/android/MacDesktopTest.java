@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.util.Collections;
@@ -17,7 +18,6 @@ public final class MacDesktopTest {
     }
 
     public static void main(String[] args) {
-
         check(MacDesktop.Mode.defaultModeForApi(26) == MacDesktop.Mode.MIRROR_SDK, "API 26");
         check(MacDesktop.Mode.defaultModeForApi(28) == MacDesktop.Mode.MIRROR_SDK, "API 28");
         check(MacDesktop.Mode.defaultModeForApi(29) == MacDesktop.Mode.VIRTUAL_SDK, "API 29");
@@ -25,7 +25,6 @@ public final class MacDesktopTest {
         check(MacDesktop.Mode.defaultModeForApi(34) == MacDesktop.Mode.MIRROR_UHID, "API 34");
         check(MacDesktop.Mode.defaultModeForApi(35) == MacDesktop.Mode.VIRTUAL_UHID, "API 35");
         check(MacDesktop.Mode.defaultModeForApi(36) == MacDesktop.Mode.VIRTUAL_UHID, "API 36");
-
 
         check(!MacDesktop.Mode.supportsVirtualDisplay(28), "no virtual display on API 28");
         check(MacDesktop.Mode.supportsVirtualDisplay(29), "virtual display on API 29");
@@ -39,7 +38,6 @@ public final class MacDesktopTest {
         checkEq(MacDesktop.Mode.supportedModesForApi(35).length, 5, "API 35 supported modes (+VIRTUAL_UHID)");
         check(MacDesktop.Mode.fromName("VIRTUAL_UHID", 28) == MacDesktop.Mode.MIRROR_SDK, "unsupported saved mode fallback API 28");
         check(MacDesktop.Mode.fromName("VIRTUAL_UHID", 29) == MacDesktop.Mode.VIRTUAL_SDK, "unsupported saved mode fallback API 29");
-
 
         MacDesktop.Config cfg = new MacDesktop.Config();
         check(cfg.preset == MacDesktop.Preset.AUTO, "default preset AUTO");
@@ -62,14 +60,12 @@ public final class MacDesktopTest {
         checkEq(MacDesktop.Preset.fromName(null), MacDesktop.Preset.AUTO, "fromName(null)");
         checkEq(MacDesktop.Preset.fromName("UNKNOWN"), MacDesktop.Preset.AUTO, "fromName(unknown)");
 
-
         int[] autoPhone = MacDesktop.resolveGeometry(cfg, 1080, 2400, 420);
         checkEq(MacDesktop.panelSpec(autoPhone), "2400x1080@420", "AUTO portrait phone -> landscape");
         int[] autoSmall = MacDesktop.resolveGeometry(cfg, 800, 600, 240);
         checkEq(MacDesktop.panelSpec(autoSmall), "1920x1080@240", "AUTO small fallback");
         int[] auto4k = MacDesktop.resolveGeometry(cfg, 3840, 2160, 300);
         checkEq(MacDesktop.panelSpec(auto4k), "2560x1440@300", "AUTO 4K capped keeping 16:9");
-
 
         checkEq(MacDesktop.panelSpec(MacDesktop.resolveLocalGeometry(0, 1800, 2880, 320)),
                 "2560x1600@320", "local AUTO 16:10 tablet preserves 2560 cap and display DPI");
@@ -86,7 +82,6 @@ public final class MacDesktopTest {
         checkEq(MacDesktop.panelSpec(MacDesktop.resolveLocalGeometry(0, 800, 600, 240)),
                 "1920x1080@240", "local AUTO small display fallback");
 
-
         MacDesktop.Config localOff = new MacDesktop.Config();
         localOff.enabled = false;
         checkEq(MacDesktop.panelSpec(MacDesktop.resolvePanelGeometry(localOff, false, 1440, 1800, 2880, 320)),
@@ -99,7 +94,16 @@ public final class MacDesktopTest {
         checkEq(MacDesktop.panelSpec(MacDesktop.resolvePanelGeometry(desktopOn, false, 1440, 1800, 2880, 320)),
                 "1920x1080@160", "desktop mode overrides local cap");
 
-
+        checkEq(MacDesktop.panelSpec(MacDesktop.resolveLocalGeometry(1440, 1800, 2880, 320, true)),
+                "900x1440@144", "portrait local cap");
+        checkEq(MacDesktop.panelSpec(MacDesktop.resolveLocalGeometry(0, 1800, 2880, 320, true)),
+                "1600x2560@320", "portrait AUTO preserves DPI");
+        checkEq(MacDesktop.panelSpec(MacDesktop.resolvePanelGeometry(localOff, false, 1440, 1800, 2880, 320, true)),
+                "900x1440@144", "portrait on local display");
+        checkEq(MacDesktop.panelSpec(MacDesktop.resolvePanelGeometry(localOff, true, 1440, 3840, 2160, 300, true)),
+                "2560x1440@300", "external display overrides portrait");
+        checkEq(MacDesktop.panelSpec(MacDesktop.resolvePanelGeometry(desktopOn, false, 1440, 1800, 2880, 320, true)),
+                "1920x1080@160", "Desktop overrides portrait");
         int[] allCaps = {0, 1920, 1600, 1440, 1280};
         int[] tabletChoices = MacDesktop.localResolutionChoiceCaps(allCaps, 1800, 2880, 320);
         checkEq(tabletChoices.length, 5, "2880x1800 tablet exposes all 5 caps");
@@ -117,14 +121,12 @@ public final class MacDesktopTest {
         checkEq(MacDesktop.selectedLocalResolutionIndex(narrowChoices, 1600, 800, 1280, 240), 1,
                 "saved 1600 on 1280x800 maps to 1280");
 
-
         cfg.preset = MacDesktop.Preset.FHD_16_9;
         checkEq(MacDesktop.panelSpec(MacDesktop.resolveGeometry(cfg, 1080, 2400, 420)),
                 "1920x1080@160", "FHD 16:9");
         cfg.preset = MacDesktop.Preset.WQXGA_16_10;
         checkEq(MacDesktop.panelSpec(MacDesktop.resolveGeometry(cfg, 1080, 2400, 420)),
                 "2560x1600@220", "WQXGA 16:10");
-
 
         cfg.preset = MacDesktop.Preset.CUSTOM;
         cfg.customWidth = 769;
@@ -139,12 +141,10 @@ public final class MacDesktopTest {
         check(customClamped[0] == MacDesktop.MAX_WIDTH && customClamped[1] == MacDesktop.MIN_HEIGHT,
                 "custom landscape clamping");
 
-
         checkEq(MacDesktop.HostOs.MACOS.installCommand(),
                 "brew install scrcpy && brew install --cask android-platform-tools", "macOS install");
         checkEq(MacDesktop.HostOs.WINDOWS.installCommand(), "winget install Genymobile.scrcpy", "Windows install");
         checkEq(MacDesktop.HostOs.LINUX.installCommand(), "sudo apt install scrcpy", "Linux install");
-
 
         check(MacDesktop.VideoCodec.fromMimeType("video/hevc") == MacDesktop.VideoCodec.H265, "mime hevc");
         check(MacDesktop.VideoCodec.fromMimeType("video/avc") == MacDesktop.VideoCodec.H264, "mime avc");
@@ -160,7 +160,6 @@ public final class MacDesktopTest {
                 MacDesktop.VideoCodec.H264, MacDesktop.VideoCodec.H265, MacDesktop.VideoCodec.AV1);
         Set<MacDesktop.VideoCodec> av1NoHevc = EnumSet.of(MacDesktop.VideoCodec.H264, MacDesktop.VideoCodec.AV1);
 
-
         check(MacDesktop.VideoCodec.defaultCodec(avcOnly) == MacDesktop.VideoCodec.H264, "AVC-only default H264");
         check(MacDesktop.VideoCodec.defaultCodec(emptySet) == MacDesktop.VideoCodec.H264, "empty set default H264");
         checkEq(MacDesktop.VideoCodec.supportedCodecs(avcOnly).length, 1, "AVC-only supported count");
@@ -169,7 +168,6 @@ public final class MacDesktopTest {
         check(MacDesktop.VideoCodec.fromName(null, avcOnly) == MacDesktop.VideoCodec.H264, "AVC-only null fallback");
         check(MacDesktop.VideoCodec.fromName("H265", avcOnly) == MacDesktop.VideoCodec.H264, "AVC-only H265 fallback");
         check(MacDesktop.VideoCodec.fromName("AV1", avcOnly) == MacDesktop.VideoCodec.H264, "AVC-only AV1 fallback");
-
 
         check(MacDesktop.VideoCodec.parseSaved("H265") == MacDesktop.VideoCodec.H265, "parseSaved H265");
         check(MacDesktop.VideoCodec.parseSaved("H264") == MacDesktop.VideoCodec.H264, "parseSaved H264");
@@ -188,7 +186,6 @@ public final class MacDesktopTest {
         check(MacDesktop.VideoCodec.resolve(MacDesktop.VideoCodec.AV1, allCodecs) == MacDesktop.VideoCodec.AV1,
                 "available saved AV1 preserved");
 
-
         check(MacDesktop.VideoCodec.defaultCodec(hevcCapable) == MacDesktop.VideoCodec.H265, "HEVC default H265");
         checkEq(MacDesktop.VideoCodec.supportedCodecs(hevcCapable).length, 2, "HEVC+AVC supported count");
         check(MacDesktop.VideoCodec.supportedCodecs(hevcCapable)[0] == MacDesktop.VideoCodec.H265, "HEVC first");
@@ -199,10 +196,8 @@ public final class MacDesktopTest {
         check(MacDesktop.VideoCodec.fromName("H264", hevcCapable) == MacDesktop.VideoCodec.H264, "explicit H264 kept");
         check(MacDesktop.VideoCodec.fromName("UNKNOWN", hevcCapable) == MacDesktop.VideoCodec.H265, "unknown -> H265");
 
-
         checkEq(MacDesktop.VideoCodec.supportedCodecs(allCodecs).length, 3, "all codecs supported count");
         check(MacDesktop.VideoCodec.fromName("AV1", allCodecs) == MacDesktop.VideoCodec.AV1, "AV1 preserved");
-
 
         check(MacDesktop.VideoCodec.defaultCodec(av1NoHevc) == MacDesktop.VideoCodec.H264, "AV1+AVC default H264");
         check(MacDesktop.VideoCodec.fromName("H265", av1NoHevc) == MacDesktop.VideoCodec.H264, "H265 -> H264 without HEVC");
@@ -215,35 +210,32 @@ public final class MacDesktopTest {
         check(MacDesktop.VideoBitRate.fromName(null) == MacDesktop.VideoBitRate.M40, "null bitrate fallback");
         check(MacDesktop.VideoBitRate.fromName("UNKNOWN") == MacDesktop.VideoBitRate.M40, "unknown bitrate fallback");
 
-
         cfg.preset = MacDesktop.Preset.FHD_16_9;
         cfg.mode = MacDesktop.Mode.VIRTUAL_UHID;
         cfg.hostOs = MacDesktop.HostOs.MACOS;
         cfg.forwardAudio = true;
         cfg.videoCodec = MacDesktop.VideoCodec.H265;
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 35, avcOnly),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
                 "AVC-only falls back to H264 for saved H265");
         cfg.videoCodec = MacDesktop.VideoCodec.AV1;
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 35, avcOnly),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
                 "AVC-only falls back to H264 for saved AV1");
-
         cfg.videoCodec = MacDesktop.VideoCodec.H265;
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 35),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
                 "5-arg overload defaults to AVC-only");
-
 
         cfg.videoCodec = MacDesktop.VideoCodec.fromName(null, hevcCapable);
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 35, hevcCapable),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-codec=h265 --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-codec=h265 --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
                 "macOS VIRTUAL_UHID");
 
         cfg.hostOs = MacDesktop.HostOs.WINDOWS;
         cfg.forwardAudio = false;
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 35, hevcCapable),
-                "scrcpy.exe --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-codec=h265 --video-bit-rate=40M \"--video-codec-options=color-range=1,color-standard=1,color-transfer=3\" --shortcut-mod=rctrl --stay-awake --no-audio",
+                "scrcpy.exe --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-codec=h265 --video-bit-rate=40M \"--video-codec-options=color-range=1,color-standard=1,color-transfer=3\" --shortcut-mod=rctrl --stay-awake --no-audio",
                 "Windows VIRTUAL_UHID no-audio");
 
         cfg.hostOs = MacDesktop.HostOs.LINUX;
@@ -262,7 +254,7 @@ public final class MacDesktopTest {
         cfg.mode = MacDesktop.Mode.VIRTUAL_SDK;
         cfg.forwardAudio = false;
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 29, hevcCapable),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --video-codec=h265 --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=rctrl --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --video-codec=h265 --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=rctrl --stay-awake",
                 "Linux VIRTUAL_SDK API 29 omits --no-audio");
 
         cfg.mode = MacDesktop.Mode.MIRROR_SDK;
@@ -272,7 +264,6 @@ public final class MacDesktopTest {
                 "scrcpy --fullscreen --turn-screen-off --video-codec=h265 --video-bit-rate=40M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=rctrl --stay-awake",
                 "Linux MIRROR_SDK API 28 omits --no-audio");
 
-
         cfg.mode = MacDesktop.Mode.VIRTUAL_UHID;
         cfg.hostOs = MacDesktop.HostOs.MACOS;
         cfg.forwardAudio = true;
@@ -280,24 +271,23 @@ public final class MacDesktopTest {
         cfg.videoBitRate = MacDesktop.VideoBitRate.M24;
         cfg.fullRangeColor = false;
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 35, hevcCapable),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=24M --shortcut-mod=ralt --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=24M --shortcut-mod=ralt --stay-awake",
                 "H264 24M without color options");
-
 
         cfg.videoCodec = MacDesktop.VideoCodec.AV1;
         cfg.videoBitRate = MacDesktop.VideoBitRate.M60;
         cfg.fullRangeColor = true;
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 34, allCodecs),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-codec=av1 --video-bit-rate=60M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-codec=av1 --video-bit-rate=60M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
                 "AV1 60M when AV1 available");
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 34, hevcCapable),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=60M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-bit-rate=60M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
                 "saved AV1 falls back to H264 when AV1 unavailable");
 
         cfg.videoCodec = MacDesktop.VideoCodec.H265;
         cfg.videoBitRate = MacDesktop.VideoBitRate.M80;
         checkEq(MacDesktop.buildCommand(cfg, 1080, 2400, 420, 35, hevcCapable),
-                "scrcpy --new-display=1920x1080/160 --start-app=dev.idroid.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-codec=h265 --video-bit-rate=80M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
+                "scrcpy --new-display=1920x1080/160 --start-app=dev.xlipse.panel --no-vd-system-decorations --fullscreen --keyboard=uhid --mouse=uhid --video-codec=h265 --video-bit-rate=80M --video-codec-options=color-range=1,color-standard=1,color-transfer=3 --shortcut-mod=ralt --stay-awake",
                 "H265 80M");
 
         cfg.mode = MacDesktop.Mode.EXTERNAL_DISPLAY;

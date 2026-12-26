@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "abi.h"
 #include <stdint.h>
 #include <sys/resource.h>
@@ -23,7 +24,6 @@ int main(void) {
     REC(kLimits[i].cur, "%s", say(rl.rlim_cur));
     REC(kLimits[i].max, "%s", say(rl.rlim_max));
   }
-
   struct rlimit rl, set;
   getrlimit(RLIMIT_DATA, &rl);
   set = rl;

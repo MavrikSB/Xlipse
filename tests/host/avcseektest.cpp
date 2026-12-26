@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "../../kernel/avc.cpp"
 
 #include <cassert>
@@ -34,8 +35,6 @@ Ref resolve(Ref, const char* name) {
           (s == Dependent && key == depends)) return dict;
       return nullptr;
     });
-
-
   if (!strcmp(name, "CMFormatDescriptionGetExtension"))
     return reinterpret_cast<Ref>(+[](Ref, Ref) -> Ref { return nullptr; });
   return &cfFalse;
@@ -54,8 +53,6 @@ void seek(unsigned codec, bool preview, Sample after, unsigned expected) {
   v.api.close = [](int) { return 0; };
   v.api.send = [](int, const void*, Size n, int) { return static_cast<long>(n); };
   v.api.read = [](int, void* dst, Size n) {
-
-
     memset(dst, 0, n);
     if (n == 4 && nextTag && nextTag <= lastTag)
       static_cast<uint8_t*>(dst)[3] = static_cast<uint8_t>(nextTag++);

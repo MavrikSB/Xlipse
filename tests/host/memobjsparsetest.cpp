@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #define main existing_memobjtest_main
 #include "memobjtest.cpp"
 #undef main
@@ -41,13 +42,10 @@ static ssize_t snapshot_pread(int fd, void* bytes, size_t size, off_t off) {
     return -1;
   }
   if (page_read == PageRead::kInterruptedShort && call == 2) size /= 2;
-
   if (page_read == PageRead::kError && call == 1) size = std::min<size_t>(size, sizeof(uint64_t));
   const ssize_t n = ::pread(fd, bytes, size, off);
   if (n > 0 && call == 1) {
     if (page_read == PageRead::kSwap) {
-
-
       auto* entries = static_cast<uint64_t*>(bytes);
       entries[0] = (entries[0] & ~(1ull << 63)) | (1ull << 62);
     } else if (page_read == PageRead::kWriter) {
@@ -69,7 +67,6 @@ static ssize_t snapshot_pread(int fd, void* bytes, size_t size, off_t off) {
   }
   return n;
 }
-
 
 #define open snapshot_open
 #define pread snapshot_pread
@@ -148,7 +145,6 @@ int main(int argc, char**) {
       if (mmap(reinterpret_cast<void*>(src), len, PROT_READ | PROT_WRITE,
                MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
         fatal("map sparse snapshot source");
-
       const bool bounded_holes = bound_huge_pages(src, len);
       const uint64_t offsets[] = {0, std::min<uint64_t>(511, len / hpage / 2) * hpage, len - hpage};
       for (uint64_t off : offsets) *reinterpret_cast<uint8_t*>(src + off) = 0x69;
@@ -173,13 +169,10 @@ int main(int argc, char**) {
         if (mmap(reinterpret_cast<void*>(dst), len, PROT_READ | PROT_WRITE,
                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED ||
             memobj::vm_copy(src, len, dst)) fatal("make sparse vm_copy snapshot");
-
-
         memobj::LocalMap snapshot;
         if (!memobj::find_local_covering(dst, len, &snapshot)) fatal("find sparse snapshot");
         id = static_cast<uint64_t>(snapshot.entry_id);
       }
-
 
       int fd = memobj::fd_for(static_cast<int>(id), true);
       struct stat st {};

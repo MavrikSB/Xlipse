@@ -72,13 +72,10 @@ int main() {
     close(server);
     const pid_t owner = direct_parent("1", relay);
     assert(owner == getppid());
-
     const auto disabled = connect_parent(direct_parent("0", relay), name);
     assert(disabled.fd == -1 && !disabled.retry);
     const auto retired = connect_parent(getpid(), name);
     assert(retired.fd == -1 && !retired.retry);
-
-
 
     struct rlimit saved;
     assert(getrlimit(RLIMIT_NOFILE, &saved) == 0);
@@ -91,7 +88,6 @@ int main() {
     memset(too_long, 'x', sizeof too_long - 1);
     too_long[sizeof too_long - 1] = 0;
     assert(connect_parent(owner, too_long).retry);
-
 
     char other[80];
     snprintf(other, sizeof other, "display-other-%d", getpid());

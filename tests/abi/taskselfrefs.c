@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "abi.h"
 #include <mach/mach.h>
 #include <stdio.h>
@@ -12,8 +13,6 @@ static void after(const char* key) {
   kern_return_t ki = task_info(self, TASK_BASIC_INFO, (task_info_t)&info, &count);
   REC(key, "type kr=%#x send %d, task_info %#x", kt, !!(type & MACH_PORT_TYPE_SEND), ki);
 }
-
-
 
 static void one_reference(const char* key) {
   mach_port_t self = mach_task_self();
@@ -38,10 +37,6 @@ int main(void) {
   after("after deallocate");
   REC("task_self_trap names it", "%d", task_self_trap() == self);
   after("after task_self_trap");
-
-
-
-
 
   mach_port_t rcv;
   mach_port_allocate(self, MACH_PORT_RIGHT_RECEIVE, &rcv);
@@ -72,8 +67,6 @@ int main(void) {
       mach_msg_port_descriptor_t d;
       mach_msg_trailer_t t;
     } r = {0};
-
-
     kern_return_t kr = mach_msg(&r.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof r, rcv, 0, 0);
     if (last) {
       int send = -1, task = -1;

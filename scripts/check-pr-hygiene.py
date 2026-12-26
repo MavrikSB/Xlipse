@@ -23,19 +23,15 @@ import subprocess
 import sys
 
 
-
 DCO_LINE_RE = re.compile(
     r"^Signed-off-by:\s+\S.*?\s+<[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>\s*$"
 )
-
 
 SPDX_LINE_RE = re.compile(
     r"SPDX-License-Identifier:\s*(.+?)\s*(?:\*/|-->)?\s*$"
 )
 
-
 LEGACY_PATCH_PREFIX_RE = re.compile(r"^\d{4}-.*\.patch$")
-
 
 TRAILER_LINE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:\s+\S.*$")
 UPSTREAM_STATUS_LINE_RE = re.compile(r"^Upstream-Status:(.*)$")
@@ -136,7 +132,6 @@ def is_generated_source(lines: list[str]) -> bool:
 
 
 def extract_spdx(lines: list[str], *, is_xml: bool) -> tuple[str | None, bool]:
-    """Return (spdx_expression_or_None, misplaced_later_in_file)."""
     if not lines:
         return None, False
     first = lines[0].lstrip("\ufeff")
@@ -246,7 +241,6 @@ def is_real_diff_git_line(lines: list[str], idx: int) -> bool:
 
 
 def split_patch_header_and_diff(patch_text: str) -> tuple[str, list[str]]:
-    """Split a git format-patch file into (header_text, diff_lines), handling CRLF and body '---'."""
     lines = patch_text.splitlines()
     n = len(lines)
     for k, line in enumerate(lines):
@@ -269,9 +263,7 @@ def is_trailer_line(line: str) -> bool:
 
 
 def extract_patch_trailer_lines(header: str) -> list[str]:
-    """Return trailer lines from the final trailer block of a git format-patch header."""
     lines = header.splitlines()
-
     first_blank: int | None = None
     for idx, line in enumerate(lines):
         if line == "":
@@ -294,8 +286,6 @@ def extract_patch_trailer_lines(header: str) -> list[str]:
     if not paragraphs:
         return []
 
-
-
     last_para = paragraphs[-1]
     trailers: list[str] = []
     idx = len(last_para) - 1
@@ -303,9 +293,6 @@ def extract_patch_trailer_lines(header: str) -> list[str]:
         trailers.append(last_para[idx])
         idx -= 1
     trailers.reverse()
-
-
-
 
     if idx < 0:
         for para in reversed(paragraphs[:-1]):
@@ -317,7 +304,6 @@ def extract_patch_trailer_lines(header: str) -> list[str]:
 
 
 def parse_patch_new_files(patch_text: str) -> list[tuple[str, list[str]]]:
-    """Return [(new_rel_path, first_added_lines), ...] for newly added files in a git patch."""
     _, lines = split_patch_header_and_diff(patch_text)
     results: list[tuple[str, list[str]]] = []
     i = 0
@@ -481,8 +467,6 @@ def check_diff_spdx(
                 errors.append(err)
 
         if code in ("M", "R") and requires_spdx(entry.path):
-
-
             blob = run_git(repo, ["show", f"{head}:{entry.path}"], binary=True)
             if b"\x00" in blob[:8192]:
                 continue
@@ -510,7 +494,6 @@ def check_diff_spdx(
             and entry.path.startswith("gpu/patches/")
             and entry.path.endswith(".patch")
         ):
-
             if entry.status == "R100":
                 continue
 
@@ -532,7 +515,6 @@ def check_diff_spdx(
             for inner_path, added_lines in parse_patch_new_files(patch_text):
                 if not is_inner_patch_source(inner_path):
                     continue
-
                 if inner_path in base_inner and base_inner[inner_path] == added_lines:
                     continue
                 err = check_spdx_lines(
@@ -712,7 +694,6 @@ def check_gpu_patches_tree(patches_dir: Path) -> tuple[int, int, list[str]]:
 
 
 def _repo_root() -> Path:
-    """The repository this script sits in, however deep in it the script is."""
     here = Path(__file__).resolve()
     for parent in here.parents:
         if (parent / ".git").exists():

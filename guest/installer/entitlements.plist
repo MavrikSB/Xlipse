@@ -4,7 +4,6 @@
 <dict>
   <key>com.apple.springboard.opensensitiveurl</key><true/>
   <key>com.apple.springboard.deliveropenurlusingworkspace</key><true/>
-  
   <key>com.apple.accessibility.physicalinteraction.client</key><true/>
   <!-- Let BluetoothManager turn off the guest when Android cannot share the radio. -->
   <key>com.apple.bluetooth.system</key><true/>

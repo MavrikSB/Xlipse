@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -49,9 +50,6 @@ bool prepare_write(uint64_t, uint64_t) { return false; }
 void forget_region(uint64_t, uint64_t) {}
 void note_fresh(uint64_t, uint64_t) {}
 void on_unmap(uint64_t addr, uint64_t len) {
-
-
-
   uint64_t want = g_hook_target.load(std::memory_order_acquire);
   if (want && addr == want && len == vm::kPage) {
     g_hook_target.store(0, std::memory_order_release);
@@ -105,7 +103,6 @@ static void test_claim_if_free_unit() {
   vm::mark(base, 3 * vm::kPage, false);
 }
 
-
 static void test_deterministic_fixed_claim_toctou() {
   uint64_t pair = 0;
   int kr = vm::map_anon(&pair, 2 * vm::kPage, 0, 1 , PROT_READ | PROT_WRITE);
@@ -127,7 +124,6 @@ static void test_deterministic_fixed_claim_toctou() {
 
   vm::deallocate(pair, 2 * vm::kPage);
 }
-
 
 struct FixedRaceCtx {
   uint64_t target = 0;
@@ -182,9 +178,6 @@ static void test_concurrent_fixed_exclusivity() {
         "exactly one fixed map_anon racer wins per round");
 }
 
-
-
-
 struct MonoStressCtx {
   std::mutex mu;
   std::unordered_set<uint64_t> owned_pages;
@@ -230,7 +223,6 @@ static void* mono_stress_worker(void* arg) {
       if (!track_acquire(ctx, p1)) ctx->overlaps.fetch_add(1, std::memory_order_relaxed);
     }
 
-
     if (*reinterpret_cast<volatile uint64_t*>(p0) != cookie)
       ctx->corruptions.fetch_add(1, std::memory_order_relaxed);
 
@@ -258,9 +250,6 @@ static void test_mono_trampoline_stress() {
         "multithreaded Mono allocate/deallocate/fixed-remap stress has zero overlaps");
 }
 
-
-
-
 static void test_fault_classification() {
   uint64_t base = vm::allocate(2 * vm::kPage, vm::kAllocHint);
   check(base != 0, "allocate 2-page range for fault classification");
@@ -278,9 +267,6 @@ static void test_fault_classification() {
   vm::mark(base, vm::kPage, false);
   check(!vm::fault_is_protection(SEGV_ACCERR, base), "nor a page once released");
 }
-
-
-
 
 static void test_exec_reservations() {
   constexpr uint64_t lo = vm::kGuestLo + 65 * vm::kPage;

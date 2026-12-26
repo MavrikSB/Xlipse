@@ -76,7 +76,6 @@ final class InstallHistory {
         scroll.addView(rows, -1, -2);
         card.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
         label(card, activity.getString(R.string.ipa_note), 12, ui.textSecondary);
-
         LinearLayout actions = new LinearLayout(activity);
         actions.setGravity(Gravity.END);
         actions.setPadding(0, dp(4), 0, dp(4));
@@ -150,7 +149,6 @@ final class InstallHistory {
         progress.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
     }
 
-
     private int stageColor(String stage) {
         switch (stage) {
             case "installed": return ui.ok;
@@ -158,7 +156,6 @@ final class InstallHistory {
             default: return ui.warn;
         }
     }
-
 
     static int executableProblem(String s) {
         if (s.startsWith("Its executable is missing") || s.equals("Its executable is cut short."))

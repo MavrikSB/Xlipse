@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-
 #import "../../guest/panel/Motion.m"
 #include <stdio.h>
 
@@ -36,9 +35,8 @@ int main(void) {
         }
       }
     }
-    
     MotionSample s = {.valid = 1 << Rotation, .w = 1};
-    if ([reader convert:s uptime:10]) return 1;  
+    if ([reader convert:s uptime:10]) return 1;
     reader.frame = CMAttitudeReferenceFrameXArbitraryZVertical;
     for (int resume = 0; resume < 2; ++resume) {
       s.readTime = (86400ull + resume * 3600ull) * 1000000000ull;

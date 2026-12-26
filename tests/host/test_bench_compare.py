@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Exercise the benchmark gate with synthetic timing output, without ikernel."""
 
 import contextlib
 import io
@@ -72,8 +71,6 @@ class BenchCompare(unittest.TestCase):
 
     def test_even_median_at_limit(self):
         main = runpy.run_path(str(BENCH))["main"]
-
-
         samples = ("1.00", "100.00", "115.01", "116.37", "101.20")
         runs = [subprocess.CompletedProcess([], 0, f"probe {ms} ms\ndone\n") for ms in samples]
         with mock.patch.object(sys, "argv", [str(BENCH), "--rounds", "2", "root", "base", "head"]), \

@@ -29,7 +29,7 @@ final class MicLink {
     private final MainActivity panel;
     private volatile Thread worker;
     private final Object gate = new Object();
-    private FileDescriptor wakeWriter;  
+    private FileDescriptor wakeWriter;
 
     static boolean optedIn(Context c) {
         return c.getSharedPreferences("panel", 0).getBoolean(KEY, false);
@@ -50,7 +50,6 @@ final class MicLink {
 
     MicLink(MainActivity panel) { this.panel = panel; }
 
-    
     static void prepare(Context c, File home) {
         if (!enabled(c)) {
             removePipes(home);
@@ -111,7 +110,6 @@ final class MicLink {
                 Thread old = worker;
                 worker = null;
                 if (old != null) old.interrupt();
-                
                 close(wakeWriter);
                 wakeWriter = null;
             } else if (worker == null) {
@@ -126,7 +124,6 @@ final class MicLink {
     }
 
     private FileDescriptor pipe(String name) throws Exception {
-        
         File file = new File(panel.getFilesDir(), name);
         FileDescriptor fd = Os.open(file.getPath(), OsConstants.O_RDWR | OsConstants.O_CLOEXEC |
                 OsConstants.O_NOFOLLOW | OsConstants.O_NONBLOCK, 0);
@@ -155,7 +152,6 @@ final class MicLink {
         }
     }
 
-    
     private synchronized void serve() {
         Thread current = Thread.currentThread();
         try {
@@ -206,7 +202,7 @@ final class MicLink {
             demand = pipe(DEMAND);
             StructPollfd[] wait = {readable(demand), readable(wake[0])};
             byte[] requests = new byte[65536];
-            read(demand, requests); 
+            read(demand, requests);
             short[] samples = new short[480];
             int lead = samples.length * 4;
             byte[] data = new byte[lead * 2];
@@ -214,7 +210,6 @@ final class MicLink {
             long last = 0, nextCheck = 0;
             while (worker == Thread.currentThread()) {
                 if (last == 0) {
-                    
                     Os.poll(wait, -1);
                     if (worker != Thread.currentThread() || wait[1].revents != 0) return;
                     if ((wait[0].revents & OsConstants.POLLIN) == 0) throw new IOException("Mic poll failed");
@@ -238,7 +233,6 @@ final class MicLink {
                 if (recorder == null) {
                     if (!enabled(panel)) return;
                     pcm = pipe(PCM);
-                    
                     read(pcm, requests);
                     fade = 0;
                     int min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO,
@@ -252,10 +246,8 @@ final class MicLink {
                         throw new IOException("AudioRecord did not start");
                     echo = echoCanceller(recorder);
                 }
-                
                 int n = recorder.read(samples, 0, samples.length, AudioRecord.READ_NON_BLOCKING);
                 if (worker != Thread.currentThread()) return;
-                
                 now = SystemClock.elapsedRealtime();
                 if (now >= nextCheck) {
                     if (!enabled(panel)) return;
@@ -266,17 +258,13 @@ final class MicLink {
                     Thread.sleep(5);
                     continue;
                 }
-                
-                
                 for (int i = 0; i < n; i++) {
-                    
                     int v = samples[i] / 8;
                     if (fade + i < 48) v = v * (fade + i) / 48;
                     int offset = lead + 4 * i;
                     data[offset] = data[offset + 2] = (byte)v;
                     data[offset + 1] = data[offset + 3] = (byte)(v >> 8);
                 }
-                
                 synchronized (gate) {
                     if (worker != Thread.currentThread()) return;
                     try {
@@ -289,7 +277,6 @@ final class MicLink {
             }
         } finally {
             synchronized (gate) {
-                
                 close(wakeWriter);
                 wakeWriter = null;
             }

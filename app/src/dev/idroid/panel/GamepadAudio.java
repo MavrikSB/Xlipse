@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -14,7 +15,6 @@ import android.view.InputDevice;
 
 import java.util.Collection;
 
-
 final class GamepadAudio {
     static AudioDeviceInfo headset(Context context) {
         try {
@@ -22,8 +22,6 @@ final class GamepadAudio {
             Collection<UsbDevice> devices = null;
             AudioDeviceInfo selected = null;
             for (AudioDeviceInfo output : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-
-
                 if (output.getType() != AudioDeviceInfo.TYPE_USB_HEADSET) continue;
                 if (devices == null) {
                     UsbManager usb = context.getSystemService(UsbManager.class);
@@ -46,13 +44,9 @@ final class GamepadAudio {
             }
             return selected;
         } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-
             return null;
         }
     }
-
-
-
 
     static boolean identifies(String address, String name, String path, String maker, String product) {
         if (address.startsWith("/dev/bus/usb/")) return address.equals(path);
@@ -90,7 +84,6 @@ final class GamepadAudio {
     }
 
     static boolean playback(int direction, int attributes) {
-
         return direction == UsbConstants.USB_DIR_OUT
                 && (attributes & UsbConstants.USB_ENDPOINT_XFERTYPE_MASK) == UsbConstants.USB_ENDPOINT_XFER_ISOC
                 && (attributes & 0x30) != 0x10;

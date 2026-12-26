@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf16"
 
 	apfs "github.com/blacktop/go-apfs"
 	"github.com/blacktop/go-apfs/types"
@@ -167,6 +169,28 @@ func TestHFSNeedCountsLinks(t *testing.T) {
 	}
 }
 
+func TestHFSNeedBoundsNestedLinks(t *testing.T) {
+	u := &hfsUnpack{children: map[uint32][]*hfsEntry{}, dirs: map[uint32]*hfsEntry{}}
+	for i := uint32(0); i < 40; i++ {
+		id := 100 + i
+		if i == 0 {
+			id = hfsRootID
+		}
+		u.dirs[i] = &hfsEntry{id: id, folder: true}
+		u.children[id] = []*hfsEntry{{name: "a", kind: "fdrpMACS", special: i + 1}, {name: "b", kind: "fdrpMACS", special: i + 1}}
+	}
+	need := make(chan int64, 1)
+	go func() { need <- u.need(nil) }()
+	select {
+	case n := <-need:
+		if err := checkSpace(filepath.Join(t.TempDir(), "none", "out"), n); err == nil {
+			t.Errorf("%d bytes accepted", n)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("still walking after a minute")
+	}
+}
+
 func TestAPFSNeedCountsLinks(t *testing.T) {
 	reg := func(name string, id uint64) apfs.Entry {
 		return apfs.Entry{Name: name, ID: id, Type: uint16(types.DT_REG)}
@@ -181,6 +205,21 @@ func TestAPFSNeedCountsLinks(t *testing.T) {
 	wantNeed, wantUsed := int64(5*4096+3*(1<<20)+4096), int64(5*4096+(1<<20)+4096)
 	if need, used, err := apfsNeed(v, 2); err != nil || need != wantNeed || used != wantUsed {
 		t.Errorf("need %d, used %d, %v; want %d, %d", need, used, err, wantNeed, wantUsed)
+	}
+}
+
+func TestAPFSNeedDoesNotWrap(t *testing.T) {
+	v := testVolume{dirs: map[uint64][]apfs.Entry{}, files: map[uint64]*apfs.File{}}
+	for id := uint64(3); id < 7; id++ {
+		v.dirs[2] = append(v.dirs[2], apfs.Entry{Name: string(rune('a' + id)), ID: id, Type: uint16(types.DT_REG)})
+		v.files[id] = &apfs.File{Size: 1 << 62}
+	}
+	need, _, err := apfsNeed(v, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSpace(filepath.Join(t.TempDir(), "out"), need); err == nil {
+		t.Errorf("4 files of 2^62 bytes: %d bytes accepted", need)
 	}
 }
 
@@ -221,7 +260,6 @@ func TestFinderInfoHiddenFields(t *testing.T) {
 	if finderInfo(fi) != nil {
 		t.Error("Finder info with only hidden fields kept")
 	}
-
 	fi = make([]byte, 32)
 	copy(fi[10:14], []byte{0xff, 0xff, 0xff, 0xff})
 	if finderInfo(fi) != nil {
@@ -358,5 +396,332 @@ func TestHelperDMG(t *testing.T) {
 	}
 	if err := dmgCmd(args); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHFSWalkLeavesRejectsMalformedNodes(t *testing.T) {
+	makeTree := func(node []byte) *hfsFork {
+		buf := make([]byte, 2*512)
+		binary.BigEndian.PutUint32(buf[24:], 1)
+		binary.BigEndian.PutUint16(buf[32:], 512)
+		binary.BigEndian.PutUint32(buf[36:], 2)
+		copy(buf[512:], node)
+		return &hfsFork{
+			v:       &hfsVolume{disk: bytes.NewReader(buf), size: int64(len(buf)), blockSize: 512},
+			size:    int64(len(buf)),
+			extents: []hfsExtent{{start: 0, count: 2}},
+		}
+	}
+	noop := func(key, data []byte) error { return nil }
+
+	node := make([]byte, 512)
+	node[8] = 0xff
+	binary.BigEndian.PutUint16(node[10:], 0x7fff)
+	if err := hfsWalkLeaves(makeTree(node), noop); err == nil {
+		t.Error("expected error for oversized record count")
+	}
+
+	node = make([]byte, 512)
+	node[8] = 0xff
+	binary.BigEndian.PutUint16(node[10:], 1)
+	binary.BigEndian.PutUint16(node[510:], 4)
+	if err := hfsWalkLeaves(makeTree(node), noop); err == nil {
+		t.Error("expected error for record offset inside descriptor")
+	}
+
+	node = make([]byte, 512)
+	node[8] = 0xff
+	binary.BigEndian.PutUint16(node[10:], 1)
+	binary.BigEndian.PutUint16(node[510:], 501)
+	binary.BigEndian.PutUint16(node[501:], 6)
+	if err := hfsWalkLeaves(makeTree(node), noop); err == nil {
+		t.Error("expected error for key extending past end")
+	}
+
+	bad := make([]byte, 1024)
+	binary.BigEndian.PutUint16(bad[32:], 600)
+	fk := &hfsFork{
+		v:       &hfsVolume{disk: bytes.NewReader(bad), size: int64(len(bad)), blockSize: 512},
+		size:    int64(len(bad)),
+		extents: []hfsExtent{{start: 0, count: 2}},
+	}
+	if err := hfsWalkLeaves(fk, noop); err == nil {
+		t.Error("expected error for non-power-of-two node size")
+	}
+
+	loopBuf := make([]byte, 2*512)
+	binary.BigEndian.PutUint32(loopBuf[24:], 1)
+	binary.BigEndian.PutUint16(loopBuf[32:], 512)
+	binary.BigEndian.PutUint32(loopBuf[36:], 0xffffffff)
+	binary.BigEndian.PutUint32(loopBuf[512:], 1)
+	loopBuf[512+8] = 0xff
+	loopFork := &hfsFork{
+		v:       &hfsVolume{disk: bytes.NewReader(loopBuf), size: int64(len(loopBuf)), blockSize: 512},
+		size:    int64(len(loopBuf)),
+		extents: []hfsExtent{{start: 0, count: 2}},
+	}
+	if err := hfsWalkLeaves(loopFork, noop); err == nil || !strings.Contains(err.Error(), "loops") {
+		t.Errorf("expected loop error for self-looping leaf with forged totalNodes, got %v", err)
+	}
+
+	cycleBuf := make([]byte, 3*512)
+	binary.BigEndian.PutUint32(cycleBuf[24:], 1)
+	binary.BigEndian.PutUint16(cycleBuf[32:], 512)
+	binary.BigEndian.PutUint32(cycleBuf[36:], 0xffffffff)
+	binary.BigEndian.PutUint32(cycleBuf[512:], 2)
+	cycleBuf[512+8] = 0xff
+	binary.BigEndian.PutUint32(cycleBuf[1024:], 1)
+	cycleBuf[1024+8] = 0xff
+	cycleFork := &hfsFork{
+		v:       &hfsVolume{disk: bytes.NewReader(cycleBuf), size: int64(len(cycleBuf)), blockSize: 512},
+		size:    int64(len(cycleBuf)),
+		extents: []hfsExtent{{start: 0, count: 3}},
+	}
+	if err := hfsWalkLeaves(cycleFork, noop); err == nil || !strings.Contains(err.Error(), "loops") {
+		t.Errorf("expected loop error for 2-node leaf cycle with forged totalNodes, got %v", err)
+	}
+}
+
+func TestHFSRejectsNegativeForkSizeAndBadBlockSize(t *testing.T) {
+	img := make([]byte, 2048)
+	binary.BigEndian.PutUint32(img[1024+40:], 0x80000000)
+	binary.BigEndian.PutUint64(img[1024+272:], 4096)
+	if _, err := openHFS(bytes.NewReader(img), int64(len(img))); err == nil || !strings.Contains(err.Error(), "bad block size") {
+		t.Errorf("expected bad block size error, got %v", err)
+	}
+
+	img = make([]byte, 2048)
+	binary.BigEndian.PutUint32(img[1024+40:], 512)
+	binary.BigEndian.PutUint64(img[1024+272:], 1<<63)
+	if _, err := openHFS(bytes.NewReader(img), int64(len(img))); err == nil {
+		t.Error("expected error for negative catalog size")
+	}
+
+	attr := &hfsAttr{name: "bad", fork: &hfsFork{size: -1}}
+	if _, err := attr.attrValue(); err == nil {
+		t.Error("expected error for negative attr fork size")
+	}
+
+	fk := &hfsFork{size: -5}
+	var buf [8]byte
+	if _, err := fk.ReadAt(buf[:], 0); err == nil {
+		t.Error("expected error for negative fork ReadAt")
+	}
+
+	if err := checkSpace(filepath.Join(t.TempDir(), "out"), -1); err == nil {
+		t.Error("expected error for negative need")
+	}
+	if err := checkSpace(filepath.Join(t.TempDir(), "out"), (1<<63)-1); err == nil {
+		t.Error("expected error for overflowing need")
+	}
+}
+
+func TestHFSExtractPreventsCyclesAndSymlinkEscapes(t *testing.T) {
+	be := binary.BigEndian
+	const bs = 512
+	const nodeSize = 2048
+
+	type catRec struct {
+		key  []byte
+		data []byte
+	}
+	makeKey := func(parent uint32, name string) []byte {
+		u := utf16.Encode([]rune(name))
+		k := make([]byte, 8+2*len(u))
+		be.PutUint16(k[0:], uint16(len(k)-2))
+		be.PutUint32(k[2:], parent)
+		be.PutUint16(k[6:], uint16(len(u)))
+		for i, c := range u {
+			be.PutUint16(k[8+2*i:], c)
+		}
+		return k
+	}
+	makeFolder := func(id uint32) []byte {
+		d := make([]byte, 88)
+		be.PutUint16(d[0:], 1)
+		be.PutUint32(d[8:], id)
+		be.PutUint16(d[42:], 0o040755)
+		return d
+	}
+	makeFile := func(id uint32, kind string, block uint32, size uint64) []byte {
+		d := make([]byte, 248)
+		be.PutUint16(d[0:], 2)
+		be.PutUint32(d[8:], id)
+		be.PutUint16(d[42:], 0o100644)
+		copy(d[48:56], kind)
+		be.PutUint64(d[88:], size)
+		if size > 0 {
+			blocks := uint32((size + bs - 1) / bs)
+			be.PutUint32(d[88+12:], blocks)
+			be.PutUint32(d[88+16:], block)
+			be.PutUint32(d[88+20:], blocks)
+		}
+		return d
+	}
+
+	outside := t.TempDir()
+	outsideFile := filepath.Join(t.TempDir(), "target.txt")
+	if err := os.WriteFile(outsideFile, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	disk := make([]byte, 24*bs)
+	putBlock := func(blk int, s string) { copy(disk[blk*bs:], []byte(s)) }
+	putBlock(16, outside)
+	putBlock(17, outsideFile)
+	putBlock(18, "hello")
+	putBlock(19, "pwned")
+
+	recs1 := []catRec{
+		{makeKey(hfsRootID, "dirA"), makeFolder(20)},
+		{makeKey(20, "dirB"), makeFolder(21)},
+		{makeKey(21, "dirA"), makeFolder(20)},
+		{makeKey(hfsRootID, "ok.txt"), makeFile(30, "", 18, 5)},
+	}
+	recs2 := []catRec{
+		{makeKey(hfsRootID, "escape"), makeFile(31, "slnkrhap", 16, uint64(len(outside)))},
+		{makeKey(hfsRootID, "escape"), makeFolder(33)},
+		{makeKey(hfsRootID, "filelink"), makeFile(32, "slnkrhap", 17, uint64(len(outsideFile)))},
+		{makeKey(33, "pwned.txt"), makeFile(34, "", 19, 5)},
+	}
+	writeLeaf := func(buf []byte, next uint32, recs []catRec) {
+		be.PutUint32(buf[0:], next)
+		buf[8] = 0xff
+		be.PutUint16(buf[10:], uint16(len(recs)))
+		off := 14
+		for i, r := range recs {
+			be.PutUint16(buf[nodeSize-2*(i+1):], uint16(off))
+			copy(buf[off:], r.key)
+			off += len(r.key)
+			if off&1 != 0 {
+				off++
+			}
+			copy(buf[off:], r.data)
+			off += len(r.data)
+		}
+		be.PutUint16(buf[nodeSize-2*(len(recs)+1):], uint16(off))
+	}
+
+	cat := make([]byte, 3*nodeSize)
+	be.PutUint32(cat[24:], 1)
+	be.PutUint16(cat[32:], nodeSize)
+	be.PutUint32(cat[36:], 3)
+	writeLeaf(cat[nodeSize:2*nodeSize], 2, recs1)
+	writeLeaf(cat[2*nodeSize:3*nodeSize], 0, recs2)
+	copy(disk[4*bs:], cat)
+
+	hdr := disk[1024 : 1024+512]
+	copy(hdr[0:2], "H+")
+	be.PutUint32(hdr[40:], bs)
+	be.PutUint32(hdr[44:], uint32(len(disk)/bs))
+	be.PutUint64(hdr[272:], uint64(len(cat)))
+	be.PutUint32(hdr[272+12:], uint32(len(cat)/bs))
+	be.PutUint32(hdr[272+16:], 4)
+	be.PutUint32(hdr[272+20:], uint32(len(cat)/bs))
+
+	v, err := openHFS(bytes.NewReader(disk), int64(len(disk)))
+	if err != nil {
+		t.Fatalf("openHFS: %v", err)
+	}
+	dest := filepath.Join(t.TempDir(), "out")
+	if err := v.extract(dest, nil); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "ok.txt")); err != nil || string(b) != "hello" {
+		t.Fatalf("ok.txt = %q, %v; want hello", b, err)
+	}
+
+	u := &hfsUnpack{
+		v:        v,
+		children: map[uint32][]*hfsEntry{},
+		inodes:   map[uint32]*hfsEntry{},
+		dirs:     map[uint32]*hfsEntry{},
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	colFile := filepath.Join(dest, "filelink")
+	if err := u.writeFile(&hfsEntry{id: 34, name: "filelink", data: makeFile(34, "", 9, 5)[88:168]}, colFile); err == nil {
+		t.Fatalf("expected O_NOFOLLOW error when writing over symlink %s", colFile)
+	}
+	if got, err := os.ReadFile(outsideFile); err != nil || string(got) != "original" {
+		t.Fatalf("outsideFile was modified: %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "pwned.txt")); err == nil {
+		t.Fatal("escape symlink allowed creating pwned.txt outside dest")
+	}
+
+	dest2 := filepath.Join(t.TempDir(), "out2")
+	if err := os.MkdirAll(dest2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dest2, "dirA")); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.extract(dest2, nil); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("expected not a directory error for symlinked dirA, got %v", err)
+	}
+	u.children[hfsRootID] = []*hfsEntry{{id: 20, parent: hfsRootID, name: "dirA", folder: true}}
+	u.children[20] = []*hfsEntry{{id: 21, parent: 20, name: "dirB", folder: true}}
+	u.children[21] = []*hfsEntry{{id: 20, parent: 21, name: "dirA", folder: true}}
+	if got := u.need(map[string]bool{}); got != 12288 {
+		t.Fatalf("cyclic need() = %d; want 12288", got)
+	}
+}
+
+func TestHFSFileLinkToFolder(t *testing.T) {
+	be := binary.BigEndian
+	const block, node = 512, 4096
+	disk := make([]byte, 4*block+2*node)
+	hdr := disk[1024:]
+	copy(hdr, "H+")
+	be.PutUint32(hdr[40:], block)
+	be.PutUint32(hdr[44:], uint32(len(disk)/block))
+	be.PutUint64(hdr[272:], 2*node)
+	be.PutUint32(hdr[272+16:], 4)
+	be.PutUint32(hdr[272+20:], 2*node/block)
+	head, leaf := disk[4*block:], disk[4*block+node:]
+	be.PutUint32(head[24:], 1)
+	be.PutUint16(head[32:], node)
+	be.PutUint32(head[36:], 2)
+	leaf[8] = 0xff
+	at := 14
+	for i, r := range []struct {
+		parent, id uint32
+		name, kind string
+	}{
+		{hfsRootID, 16, "\x00\x00\x00\x00HFS+ Private Data", ""},
+		{16, 17, "iNode5", ""},
+		{hfsRootID, 18, "link", "hlnkhfs+"},
+	} {
+		units := utf16BE(r.name)
+		be.PutUint16(leaf[10:], uint16(i+1))
+		be.PutUint16(leaf[node-2*(i+1):], uint16(at))
+		be.PutUint16(leaf[at:], uint16(6+len(units)))
+		be.PutUint32(leaf[at+2:], r.parent)
+		be.PutUint16(leaf[at+6:], uint16(len(units)/2))
+		copy(leaf[at+8:], units)
+		data := leaf[at+8+len(units):]
+		data[1] = 1
+		at += 8 + len(units) + 88
+		if r.kind != "" {
+			data[1] = 2
+			be.PutUint32(data[44:], 5)
+			at += 248 - 88
+		}
+		be.PutUint32(data[8:], r.id)
+		copy(data[48:], r.kind)
+		be.PutUint16(leaf[node-2*(i+2):], uint16(at))
+	}
+	v, err := openHFS(bytes.NewReader(disk), int64(len(disk)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "out")
+	if err := v.extract(dest, nil); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
+		t.Errorf("unpacked %v, %v", entries, err)
 	}
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "../../kernel/workqueue_pending.h"
 
 #include <chrono>
@@ -11,7 +12,6 @@ namespace {
 
 using namespace idroid::threads;
 #if __cplusplus >= 202002L
-
 [[maybe_unused]] constinit PendingRequests initial_queue{};
 #endif
 constexpr unsigned kCapacity = PendingRequests::kCapacity;
@@ -20,7 +20,6 @@ constexpr unsigned kIterations = 100000;
 void check(bool ok) {
   if (!ok) std::abort();
 }
-
 
 struct Linear {
   Request pending[kCapacity];
@@ -60,8 +59,6 @@ void test_pending() {
     check(queue.pop(allow, b) == expected);
     check(a.upcall_flags == b.upcall_flags && a.wl_id == b.wl_id);
   };
-
-
   auto recheck = [&] {
     check(queue.push({0, 99}));
     queue.undo_constrained_push();
@@ -77,8 +74,6 @@ void test_pending() {
   pop(true);
   pop(true);
 
-
-
   for (uint32_t flags : {0u, kFlagKevent, kFlagManager, kFlagWorkloop, kFlagOvercommit}) {
     for (unsigned i = 0; i < kCapacity; ++i) push({flags, i});
     push({kFlagWorkloop, 10001});
@@ -88,8 +83,6 @@ void test_pending() {
     for (unsigned i = 0; i < kCapacity; ++i) pop(true);
     pop(false);
   }
-
-
 
   for (unsigned i = 0; i < 12; ++i) push({(i & 1) ? kFlagKevent : 0, i});
   for (unsigned i = 0; i < 140000; ++i) {
@@ -123,7 +116,6 @@ void test_event_overflow() {
   auto pop = [&](bool allow) { return events.pop(q, allow, r, requested); };
   for (unsigned i = 0; i < kCapacity; ++i) check(q.push({0, i}));
   check(!events.push(q, {kFlagOvercommit}));
-
   constexpr unsigned wl = kFlagKevent | kFlagWorkloop | 6;
   check(events.push(q, {kFlagKevent}));
   check(events.push(q, {wl, 41}));
@@ -135,8 +127,6 @@ void test_event_overflow() {
   check(pop(false) && (r.upcall_flags & kFlagManager));
   check(pop(false) && r.wl_id == 42 && !pop(false));
   check(q.size() == kCapacity && events.size() == 0);
-
-
 
   for (unsigned i = 0; i < kCapacity; ++i) {
     requested[0] = true;
@@ -191,8 +181,6 @@ void test_fresh_reservation() {
         check(events.push(q, {wl, 42}));
       }
 
-
-
       requested[manager] = false;
       check(pop(true) && r.constrained());
       if (!full) check(pop(true) && r.constrained());
@@ -212,8 +200,6 @@ void test_fresh_reservation() {
   }
   puts("workqueue: fresh normal and manager reservations retain arrival order");
 }
-
-
 
 template <class Queue>
 __attribute__((noinline)) uint64_t cycle(Queue& q, Request rq, bool allow_constrained) {

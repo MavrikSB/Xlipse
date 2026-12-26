@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.SharedPreferences;
-
 
 enum MacTouchMode {
     TOUCHSCREEN(R.string.settings_mac_touchscreen),

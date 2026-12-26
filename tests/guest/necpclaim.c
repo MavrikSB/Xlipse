@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
-
-
 #include <errno.h>
 #include <poll.h>
 #include <stdint.h>
@@ -34,7 +26,6 @@ static int readable(int fd) {
   struct pollfd p = {fd, POLLIN, 0};
   return poll(&p, 1, 0) == 1 && (p.revents & POLLIN);
 }
-
 static int gone(int fd, int what, const uint8_t* id) {
   uint8_t buf[2048];
   return action(fd, what, id, buf, sizeof buf) == -1 && errno == ENOENT;
@@ -62,7 +53,6 @@ struct ids {
   uint8_t claimed[16], other[16], removed[16], closed[16], orphaned[16], late[16], unread[16], shared[16];
 };
 static int to_child[2], to_parent[2];
-
 static int shared = -1;
 static void tell(int fd, const void* p, size_t n) { if (write(fd, p, n) != (ssize_t)n) _exit(9); }
 static void hear(int fd, void* p, size_t n) { if (read(fd, p, n) != (ssize_t)n) _exit(9); }
@@ -84,15 +74,12 @@ static int claimer(void) {
   size_t n = parameters(want, self);
   CHECK(action(fd, copy_parameters, ids.claimed, buf, sizeof buf) == (int)n && !memcmp(buf, want, n));
   CHECK(action(fd, copy_result, ids.claimed, buf, sizeof buf) > 0);
-
   int fresh = syscall(sys_necp_open, 0);
   CHECK(fresh >= 0 && !readable(fresh));
   CHECK(action(fresh, claim, ids.unread, NULL, 0) == 0);
   CHECK(readable(fresh));
   CHECK(action(fresh, copy_updated, any, buf, sizeof buf) > 0);
   CHECK(!readable(fresh));
-
-
   CHECK(action(shared, copy_parameters, ids.shared, buf, sizeof buf) > 0);
   CHECK(action(fresh, claim, ids.shared, NULL, 0) == 0);
   CHECK(gone(shared, copy_parameters, ids.shared));
@@ -139,18 +126,13 @@ int main(void) {
   waitpid(orphaning, NULL, 0);
   tell(to_child[1], &ids, sizeof ids);
   hear(to_parent[0], &step, 1);
-
-
-
   for (int tenth = 0; tenth < 50 && readable(handing); ++tenth) usleep(100000);
   CHECK(!readable(handing));
   CHECK(gone(handing, copy_updated, any));
-
   CHECK(gone(fd, copy_result, ids.claimed));
   CHECK(gone(fd, copy_parameters, ids.claimed));
   CHECK(gone(fd, remove_, ids.claimed));
   CHECK(action(fd, copy_result, ids.late, buf, sizeof buf) > 0);
-
   for (int i = 0; i < 200; ++i) {
     uint8_t id[16];
     if (make(fd, theirs, id) || action(fd, remove_, id, NULL, 0)) { CHECK(!"an offer"); break; }

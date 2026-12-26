@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -23,6 +24,7 @@
 #include "log.h"
 #include "maps_reader.h"
 #include "path.h"
+#include "proc_stat_parse.h"
 #include "trap.h"
 #include "tcp_endpoints.h"
 #include "proc.h"
@@ -43,45 +45,15 @@ const char* exe_name(const char* path) {
   return s ? s + 1 : path;
 }
 
+void copy_comm(uint8_t* dst, size_t cap, const char* src) {
+  size_t len = strnlen(src, cap - 1);
+  memcpy(dst, src, len);
+  dst[len] = '\0';
+}
+
 time_t g_start = time(nullptr);
 
-bool next_stat_tok(const char*& p, const char* e, const char** s_out, const char** e_out) {
-  while (p < e && (*p == ' ' || *p == '\t')) ++p;
-  if (p >= e || *p == '\n' || *p == '\r') return false;
-  *s_out = p;
-  while (p < e && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') ++p;
-  *e_out = p;
-  return true;
 }
-
-bool parse_u64_tok(const char* s, const char* e, uint64_t* out) {
-  if (s >= e) return false;
-  uint64_t v = 0;
-  for (; s < e; ++s) {
-    if (*s < '0' || *s > '9') return false;
-    v = v * 10 + static_cast<uint64_t>(*s - '0');
-  }
-  *out = v;
-  return true;
-}
-
-bool parse_i64_tok(const char* s, const char* e, int64_t* out) {
-  if (s >= e) return false;
-  bool neg = false;
-  if (*s == '-') {
-    neg = true;
-    ++s;
-  }
-  uint64_t v = 0;
-  if (!parse_u64_tok(s, e, &v)) return false;
-  *out = neg ? -static_cast<int64_t>(v) : static_cast<int64_t>(v);
-  return true;
-}
-
-}
-
-
-
 
 void task_counters(int hp, uint8_t (&b)[96], bool want_vsize) {
   if (hp <= 0) return;
@@ -105,30 +77,30 @@ void task_counters(int hp, uint8_t (&b)[96], bool want_vsize) {
   const char* lim = line + nr;
   for (int field = 3; field <= 24; ++field) {
     const char *ts = nullptr, *te = nullptr;
-    if (!next_stat_tok(p, lim, &ts, &te)) return;
+    if (!proc_stat::next_stat_tok(p, lim, &ts, &te)) return;
     switch (field) {
-      case 10: if (!parse_u64_tok(ts, te, &minor)) return; break;
-      case 12: if (!parse_u64_tok(ts, te, &major)) return; break;
-      case 14: if (!parse_u64_tok(ts, te, &user)) return; break;
-      case 15: if (!parse_u64_tok(ts, te, &system)) return; break;
+      case 10: if (!proc_stat::parse_u64_tok(ts, te, &minor)) return; break;
+      case 12: if (!proc_stat::parse_u64_tok(ts, te, &major)) return; break;
+      case 14: if (!proc_stat::parse_u64_tok(ts, te, &user)) return; break;
+      case 15: if (!proc_stat::parse_u64_tok(ts, te, &system)) return; break;
       case 20: {
         int64_t t = 0;
-        if (!parse_i64_tok(ts, te, &t)) return;
-        threads = static_cast<int>(t);
+        if (!proc_stat::parse_i64_tok(ts, te, &t)) return;
+        threads = proc_stat::clamp_thread_count(t);
         break;
       }
-      case 23: if (!parse_u64_tok(ts, te, &size)) return; break;
-      case 24: if (!parse_i64_tok(ts, te, &pages)) return; break;
+      case 23: if (!proc_stat::parse_u64_tok(ts, te, &size)) return; break;
+      case 24: if (!proc_stat::parse_i64_tok(ts, te, &pages)) return; break;
       default: break;
     }
   }
-  if (pages < 0) pages = 0;
-  if (threads < 0) threads = 0;
   const uint64_t hz = static_cast<uint64_t>(clk_tck);
   const uint64_t freq = commpage::frequency();
-  uint64_t rsz = static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size);
+  uint64_t rsz = proc_stat::pages_to_bytes(pages, static_cast<uint64_t>(page_size));
   uint64_t gv = want_vsize ? proc::guest_vsize(hp) : 0;
-  uint64_t values[] = {gv ? gv : rsz, rsz, user * freq / hz, system * freq / hz};
+  uint64_t values[] = {gv ? gv : rsz, rsz,
+                       proc_stat::ticks_to_counter(user, freq, hz),
+                       proc_stat::ticks_to_counter(system, freq, hz)};
   memcpy(b, values, sizeof values);
   uint32_t faults[] = {static_cast<uint32_t>(minor + major), static_cast<uint32_t>(major)};
   memcpy(b + 52, faults, sizeof faults);
@@ -269,7 +241,6 @@ Sys proc_info_extended_id(Ctx& c, const uint64_t* a) {
   return proc_info(c, b);
 }
 
-
 Sys proc_info(Ctx&, const uint64_t* a) {
   int call = static_cast<int>(a[0]);
   int pid = static_cast<int>(a[1]);
@@ -280,7 +251,6 @@ Sys proc_info(Ctx&, const uint64_t* a) {
   int32_t target_ppid = 0;
   char target_path[path::kMax] = {};
   if (call == 2) {
-
     int32_t t = pid ? pid : self;
     if (!proc::path_of(t, target_path, sizeof target_path)) return Sys::fail(d::ESRCH_);
     target_ppid = proc::ppid_of(t);
@@ -290,8 +260,6 @@ Sys proc_info(Ctx&, const uint64_t* a) {
   switch (call) {
     case 1: {
       int32_t bufsize = static_cast<int32_t>(cap);
-
-
       if ((!identity::ios() || proc::cred().euid == 0) &&
           (pid == 1 || pid == 2 || pid == 4 || pid == 5 || pid == 6)) {
         int32_t pids[proc::kMaxProcs];
@@ -312,22 +280,19 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       if (pid != self && pid != 0) return Sys::fail(d::ESRCH_);
       proc::Cred cr{};
       proc::cred_of_pid(pid, &cr);
-
-
       auto bsdinfo = [&](uint8_t* b) {
         uint32_t v[12] = {0x10 , 2 , 0, static_cast<uint32_t>(self),
                           static_cast<uint32_t>(target_ppid), cr.euid, cr.egid, cr.ruid, cr.rgid, cr.svuid,
                           cr.svgid};
         memcpy(b, v, 48);
-        strncpy(reinterpret_cast<char*>(b + 48), exe_name(target_path), 16);
-        strncpy(reinterpret_cast<char*>(b + 64), exe_name(target_path), 32);
+        copy_comm(b + 48, 16, exe_name(target_path));
+        copy_comm(b + 64, 32, exe_name(target_path));
         if (d::g_macos_ssv) {
           uint32_t nfiles = visible_fd_count(pid, caller);
           memcpy(b + 96, &nfiles, 4);
         }
         uint32_t pgid = static_cast<uint32_t>(self);
         memcpy(b + 100, &pgid, 4);
-
         int64_t sec;
         int32_t usec;
         if (!proc::start_time_of(self, &sec, &usec)) {
@@ -400,7 +365,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           uint32_t v[4] = {static_cast<uint32_t>(self), static_cast<uint32_t>(target_ppid),
                            static_cast<uint32_t>(self), 2};
           memcpy(b, v, 16);
-          strncpy(reinterpret_cast<char*>(b + 16), exe_name(target_path), 16);
+          copy_comm(b + 16, 16, exe_name(target_path));
           uint32_t tail[7] = {0x10 , cr.euid, cr.egid, cr.ruid, cr.rgid, cr.svuid, cr.svgid};
           memcpy(b + 32, tail, sizeof tail);
           return copy_out(buf, cap, b, sizeof b);
@@ -440,9 +405,6 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           return copy_out(buf, cap, b, sizeof b);
         }
         case 8: case 22: case 23: case 31: {
-
-
-
           int hp = proc::host_pid_of(pid);
           if (hp <= 0) return Sys::fail(d::ESRCH_);
           if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
@@ -710,12 +672,8 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       return Sys::ok(fit);
     }
     case 7: {
-
-
-
       if (pid <= 0) return Sys::fail(d::EINVAL_);
       if (pid == caller) return Sys::fail(d::EPERM_);
-
       if (proc::host_pid_of(pid) <= 0) return Sys::fail(d::ESRCH_);
       if (!proc::may_signal(pid, 9 )) return Sys::fail(d::EPERM_);
       int error = proc::terminate_process(pid);
@@ -728,7 +686,6 @@ Sys proc_info(Ctx&, const uint64_t* a) {
     case 0xe:
       return Sys::ok();
     case 0xf:
-
       if (pid != self || !proc::update_dyld_info(buf, static_cast<uint32_t>(cap)))
         return Sys::fail(d::EINVAL_);
       return Sys::ok();

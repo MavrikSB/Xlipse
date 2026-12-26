@@ -1,7 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -u
-
 cd "$(dirname "$0")/../.." || exit 1
 
 fail=0

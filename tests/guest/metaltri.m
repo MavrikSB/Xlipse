@@ -111,8 +111,6 @@ int main(void) {
       rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
       id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
       [re setRenderPipelineState:pipelines[i]];
-
-
       if (i == 0) {
         SEL reference = NSSelectorFromString(@"setAlphaTestReferenceValue:");
         if (![re respondsToSelector:reference]) return fail("missing setAlphaTestReferenceValue:", nil);
@@ -156,8 +154,6 @@ int main(void) {
     printf("metaltri: compute: %d of %d words wrong; word 1000 is %u\n", bad_words, kWords, w[1000]);
     if (bad || bad_words) return 1;
 
-    
-    
     MTLTextureDescriptor* up_td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                      width:16
                                                                                     height:16
@@ -201,8 +197,6 @@ int main(void) {
     printf("metaltri: cross-queue replaceRegion: %s\n", bad_upload ? "FAIL" : "ok");
     if (bad_upload) return 1;
 
-    
-    
     enum { kWorkers = 4, kWorkerIters = 16 };
     _Atomic int bad_concurrent = 0;
     _Atomic int* bad_concurrent_p = &bad_concurrent;
@@ -249,8 +243,6 @@ int main(void) {
     printf("metaltri: concurrent replaceRegion: %s\n", bad_concurrent ? "FAIL" : "ok");
     if (bad_concurrent) return 1;
 
-    
-    
     NSMutableArray<id<MTLCommandQueue>>* hold_queues = [NSMutableArray arrayWithCapacity:260];
     for (int qi = 0; qi < 260; ++qi) {
       id<MTLCommandQueue> q = [device newCommandQueue];

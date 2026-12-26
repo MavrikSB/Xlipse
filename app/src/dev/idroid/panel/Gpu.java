@@ -21,42 +21,26 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-
-
-
-
-
-
-
-
 final class Gpu {
     private static final String TAG = "iDroid";
-    
+
     private static final String SOCKET = "@dev.idroid.panel.gpu";
-    
+
     private static final String BUNDLE = "assets/gpu/reims-graphics.bundle/";
     private static final String WATCH_BUNDLE = "assets/gpu-watch/reims-graphics.bundle/";
     private static final String MAC_BUNDLE = "assets/gpu-mac/reims-graphics.bundle/";
-    
     static final String HOST = "libgpuhost.so";
     static final String[] PROGRAMS = {HOST, "libreims_vgpu_compile.so", "libidroidrelay.so"};
 
     private Gpu() { }
 
-
     static boolean supportsHost() {
         return Build.VERSION.SDK_INT >= 30;
     }
 
-    
-
-
-
-
     static final String TURNIP = "libvulkan_freedreno.so";
     static final String PANVK = "libvulkan_panfrost.so";
     private static final String SHIM = "libidroid_vulkan.so";
-    
     static final String DRIVER = "gpu-driver";
 
     enum Driver {
@@ -81,7 +65,7 @@ final class Gpu {
         }
 
         static DriverMode current(Context c) {
-            String saved = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getString(PREF, AUTO.name());
+            String saved = WatchSettings.string(c, PREF, AUTO.name());
             try { return valueOf(saved); }
             catch (IllegalArgumentException e) { return AUTO; }
         }
@@ -96,14 +80,6 @@ final class Gpu {
         String soc = android.os.Build.SOC_MODEL;
         return "SM6475".equalsIgnoreCase(soc);
     }
-
-    
-
-
-
-
-
-
 
     static boolean supportsRenderBoxGpu(Attempt a) {
         return a != null && !a.small && !a.adapt
@@ -127,7 +103,7 @@ final class Gpu {
         }
 
         static TurnipMode current(Context c) {
-            String saved = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getString(PREF, SAFE.name());
+            String saved = WatchSettings.string(c, PREF, SAFE.name());
             try { return valueOf(saved); }
             catch (IllegalArgumentException e) { return SAFE; }
         }
@@ -137,7 +113,6 @@ final class Gpu {
         }
     }
 
-    
     static final class DriverPolicy {
         final Device device;
         final DriverMode driver;
@@ -160,44 +135,23 @@ final class Gpu {
         }
     }
 
-    
     private static final String CPU_PREF = "cpu_rendering";
 
     static boolean cpuChosen(Context c) {
-        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CPU_PREF, false);
+        return WatchSettings.flag(c, CPU_PREF, false);
     }
 
     static void chooseCpu(Context c, boolean on) {
         c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(CPU_PREF, on).apply();
     }
 
-    
-
-
-
-
-
-
-
     static boolean cpuAllowed(Context c, File home) {
         return cpuChosen(c) || new File(home, "no-gpu").exists();
     }
 
-    
-
-
-
-
-
     static List<String> start(Context c, File home, PhoneDisplay display, PhoneDisplay lighter, boolean enableCamera) {
         return start(c, home, display, lighter, enableCamera, null);
     }
-
-    
-
-
-
-
 
     static List<String> start(Context c, File home, PhoneDisplay display, PhoneDisplay lighter,
             boolean enableCamera, Runnable beforeOptions) {
@@ -220,7 +174,6 @@ final class Gpu {
                 if (!hasMacBundle) return Collections.emptyList();
             }
             invalidateStaleCache(c, dir, host, bundleDst);
-
             List<Attempt> order = attempts(c, home, policy);
             log.delete();
             boolean prepDone = false;
@@ -230,11 +183,6 @@ final class Gpu {
             }
             boolean timedOut = false;
             for (Attempt a : order) {
-
-
-
-
-
                 List<String> cmd = a.command(libs, host, policy.turnip);
                 cmd.addAll(hostFlags(home));
                 if (device.ios() && fastPathsThisBoot(c)) {
@@ -247,9 +195,6 @@ final class Gpu {
                     }
                 }
                 PhoneDisplay drawn = a.probe.cpuRendering() ? lighter : display;
-
-
-
                 if (device == Device.MAC) {
                     int[] geom = Device.macPanelGeometry(c);
                     Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);
@@ -292,7 +237,6 @@ final class Gpu {
                 if (p.isAlive()) timedOut = true;
                 boolean ended = end(p);
                 Log.w(TAG, "the GPU's host did not start with " + a.name());
-
                 if (!ended) break;
             }
             Log.w(TAG, "no GPU's host (files/gpu-host.log): drawing on the CPU");
@@ -313,8 +257,6 @@ final class Gpu {
     static List<String> serviceOptions(File home, boolean restricted, boolean enableCamera) {
         List<String> options = new ArrayList<>();
         Collections.addAll(options, "--gpu", SOCKET);
-
-
         boolean capture = enableCamera && hasCameraProvider(home);
         if (restricted) {
             Collections.addAll(options, "--gpu-only", "MercuryPosterExtension", "--gpu-only", "CollectionsPoster");
@@ -325,14 +267,8 @@ final class Gpu {
         return options;
     }
 
-    
-
-
-
-
     enum Probe {
         YES, EXPERIMENTAL, APPS, SERVICES, NO_HOST, REFUSED, FAILED;
-
 
         boolean cpuRendering() {
             return this == SERVICES || this == NO_HOST || this == REFUSED || this == FAILED;
@@ -353,12 +289,6 @@ final class Gpu {
             }
         }
     }
-
-    
-
-
-
-
 
     static Probe probe(Context c) {
         if (!supportsHost()) return Probe.NO_HOST;
@@ -393,7 +323,6 @@ final class Gpu {
         return Probe.REFUSED;
     }
 
-    
     static final class Attempt {
         final Driver driver;
         final boolean small, adapt;
@@ -405,8 +334,6 @@ final class Gpu {
             this.adapt = adapt;
             this.probe = probe;
         }
-
-
 
         Probe effectiveProbe(Device device, boolean appsOnly, File log, long from) {
             boolean full = probe == Probe.APPS && adapt && device == Device.PHONE
@@ -445,7 +372,6 @@ final class Gpu {
         return order;
     }
 
-    
     static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly, boolean cpu) {
         List<Attempt> order = attempts(device, drivers, shim, appsOnly);
         if (!cpu) order.removeIf(a -> a.probe.cpuRendering());
@@ -472,13 +398,6 @@ final class Gpu {
             Probe mode = driver == Driver.PANVK ? Probe.EXPERIMENTAL : Probe.YES;
             order.add(new Attempt(driver, false, false, appsOnly ? Probe.APPS : mode));
         }
-
-
-
-
-
-
-
         boolean panvkBeforeSystem = drivers.indexOf(Driver.PANVK) >= 0
                 && drivers.indexOf(Driver.PANVK) < drivers.indexOf(Driver.SYSTEM);
         if (device != Device.WATCH) {
@@ -489,9 +408,6 @@ final class Gpu {
                     order.add(new Attempt(driver, true, false, appsOnly ? Probe.APPS : Probe.EXPERIMENTAL));
             }
         }
-
-
-
         if (shim && device == Device.PHONE)
             order.add(new Attempt(Driver.SYSTEM, true, true, Probe.APPS));
         for (Driver driver : drivers) {
@@ -516,12 +432,10 @@ final class Gpu {
         return new File(libs, lib).exists();
     }
 
-    
     static boolean hasMaliKbase() {
         return new File("/dev/mali0").exists() || new File("/dev/mali").exists();
     }
 
-    
     static List<DriverMode> driverModes(Context c) {
         List<DriverMode> modes = new ArrayList<>();
         modes.add(DriverMode.AUTO);
@@ -577,13 +491,6 @@ final class Gpu {
         }
     }
 
-    
-
-
-
-
-
-
     private static List<Driver> drivers(Context c, File home, DriverPolicy policy,
                                         List<String> saved, String currentStamp) {
         List<Driver> available = new ArrayList<>();
@@ -594,17 +501,9 @@ final class Gpu {
         return orderDrivers(available, pref, preferTurnip, saved, currentStamp);
     }
 
-    
-
-
-
     static boolean includePanvk(boolean packaged, boolean maliKbase, DriverMode mode) {
         return packaged && (maliKbase || mode == DriverMode.PANVK);
     }
-
-    
-
-
 
     static List<Driver> orderDrivers(List<Driver> available, DriverMode pref, boolean preferTurnip,
                                      List<String> saved, String currentStamp) {
@@ -648,8 +547,6 @@ final class Gpu {
         boolean stamped = record.size() >= 2 && stamp.equals(record.get(1));
         if (preferSoc && !stamped) return true;
         if (stamped && "turnip".equals(record.get(0))) return true;
-
-
         return home != null && device == Device.MAC
                 && stamped && "system".equals(record.get(0))
                 && says(new File(home, "gpu-host.log"), 0, "(rt-device-lost)");
@@ -703,7 +600,6 @@ final class Gpu {
         return a.driver.id + "\n" + stamp + "\n" + (mode.isEmpty() ? "" : mode + "\n");
     }
 
-    
     private static void remember(Context c, File home, Attempt a, DriverMode mode, boolean persistMode) {
         if (home == null) return;
         String record = formatRecord(a, stamp(c, mode), persistMode);
@@ -714,16 +610,10 @@ final class Gpu {
         }
     }
 
-    
-
-
-
-
     static String driverStamp(String baseStamp, DriverMode mode) {
         return baseStamp + " " + mode.name();
     }
 
-    
     private static String stamp(Context c, DriverMode mode) {
         long installed = 0;
         try {
@@ -734,13 +624,6 @@ final class Gpu {
         return driverStamp(installed + " " + android.os.Build.FINGERPRINT, mode);
     }
 
-    
-
-
-
-
-
-
     private static boolean end(Process p) throws InterruptedException {
         p.destroy();
         if (p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) return true;
@@ -748,7 +631,6 @@ final class Gpu {
         return p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
     }
 
-    
     private static Process launch(List<String> cmd, File dir, File log, boolean small) throws IOException {
         File mesaCache = new File(dir, ".cache/mesa");
         mesaCache.mkdirs();
@@ -756,6 +638,7 @@ final class Gpu {
                 .directory(dir)
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
+        if (WatchActivity.companion) b.environment().put("IDROID_COMPANION_DISPLAY", "1");
         b.environment().put("HOME", dir.getPath());
         b.environment().put("XDG_CACHE_HOME", new File(dir, ".cache").getPath());
         b.environment().put("MESA_SHADER_CACHE_DIR", mesaCache.getPath());
@@ -766,21 +649,11 @@ final class Gpu {
         return b.start();
     }
 
-    
-
-
-
-
-
     private static boolean listens(Process p, File log, long from, String socket)
             throws InterruptedException {
         String ready = "gpu-host: listening on " + socket + "\n";
         return BootWait.await(p, 15, () -> says(log, from, ready));
     }
-
-    
-
-
 
     private static int[] panel(File home) {
         int w = 0, h = 0;
@@ -795,10 +668,8 @@ final class Gpu {
         return w > 0 && h > 0 ? new int[]{w, h} : null;
     }
 
-    
     static String probeDetail(Context c, Probe outcome) {
         StringBuilder detail = new StringBuilder();
-
         if (outcome != Probe.NO_HOST) {
             File log = new File(Kernel.home(c), "gpu-probe.log");
             try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
@@ -818,21 +689,17 @@ final class Gpu {
                     if (detail.length() >= 4096) break;
                 }
             } catch (IOException e) {
-
             }
         }
         return outcome.name() + "\n" + (detail.length() == 0
                 ? c.getString(R.string.gpu_detail_missing) : detail.toString());
     }
 
-    
     static void addRenderingEnvironment(List<String> o, Context c, Device device, Attempt a) {
         if (device != Device.MAC) {
             Collections.addAll(o, "--system-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1");
             Collections.addAll(o, "--system-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1");
         }
-
-
         if (device.ios() && (a.probe == Probe.YES || a.probe == Probe.EXPERIMENTAL))
             Collections.addAll(o, "--system-env", "CA_VIBRANT_CLAMP_LIMIT=1");
         String rbDisable = supportsRenderBoxGpu(a) ? "RB_DISABLE_GPU=0" : "RB_DISABLE_GPU=1";
@@ -846,19 +713,6 @@ final class Gpu {
     private static List<String> options(Context c, File home, Device device, Attempt a, boolean enableCamera) {
         List<String> o = serviceOptions(home, false, enableCamera);
         addRenderingEnvironment(o, c, device, a);
-
-
-
-
-
-
-
-
-
-
-
-
-
         float allowed = allowedRate(c, device, a.small);
         int limit = RefreshMode.current(c).hz;
         if (limit > 0 && allowed > limit) allowed = limit;
@@ -866,22 +720,15 @@ final class Gpu {
         return o;
     }
 
-    
-
-
-
-
     enum RefreshMode {
         AUTO(R.string.settings_refresh_auto, R.string.settings_refresh_auto_detail, 0),
         HZ60(R.string.settings_refresh_60, R.string.settings_refresh_60_detail, 60),
         HZ30(R.string.settings_refresh_30, R.string.settings_refresh_30_detail, 30);
 
         private static final String PREF = "refresh_mode";
-        
         private static final String LEGACY_CAP_60 = "cap-60hz";
         final int label;
         final int detail;
-        
         final int hz;
 
         RefreshMode(int label, int detail, int hz) {
@@ -891,9 +738,8 @@ final class Gpu {
         }
 
         static RefreshMode current(Context c) {
-            android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
-            String saved = prefs.getString(PREF, null);
-            if (saved == null) return prefs.getBoolean(LEGACY_CAP_60, false) ? HZ60 : AUTO;
+            String saved = WatchSettings.string(c, PREF, null);
+            if (saved == null) return WatchSettings.flag(c, LEGACY_CAP_60, false) ? HZ60 : AUTO;
             try { return valueOf(saved); }
             catch (IllegalArgumentException e) { return AUTO; }
         }
@@ -903,23 +749,12 @@ final class Gpu {
         }
     }
 
-    
-
-
-
     static int limitedRate(Context c) {
         int limit = RefreshMode.current(c).hz;
         if (limit <= 0) return 0;
         float rate = Math.min(limit, allowedRate(c, false));
         return rate >= 10 ? Math.round(rate) : 0;
     }
-
-    
-
-
-
-
-
 
     static float allowedRate(Context c, boolean saver) {
         return allowedRate(c, Device.current(c), saver);
@@ -940,8 +775,6 @@ final class Gpu {
         float peak = Settings.System.getFloat(c.getContentResolver(), "peak_refresh_rate", 0);
         if (saver) peak = Math.min(peak == 0 ? 60 : peak, 60);
         float allowed = 0;
-
-
         for (Display.Mode m : d.getSupportedModes())
             if (m.getPhysicalWidth() == now.getPhysicalWidth()
                     && m.getPhysicalHeight() == now.getPhysicalHeight()
@@ -951,7 +784,6 @@ final class Gpu {
         return allowed;
     }
 
-    
     private static void invalidateStaleCache(Context c, File dir, File host, File bundleDst) {
         File bundleBin = new File(bundleDst, "reims-graphics");
         if (!bundleBin.exists()) bundleBin = new File(bundleDst, "Contents/MacOS/reims-graphics");
@@ -978,7 +810,6 @@ final class Gpu {
 
     static void updateCaches(File dir, File marker, List<String> prev, String fp, String key) throws IOException {
         if (key == null || prev.size() != 2 || !key.equals(prev.get(1))) {
-
             Files.deleteIfExists(marker.toPath());
             resetCaches(dir);
             ShaderPrecompile.start(ShaderPrecompile.dir(dir));
@@ -1007,7 +838,6 @@ final class Gpu {
         Files.deleteIfExists(f.toPath());
     }
 
-    
     private static boolean installBundle(Context c, String from, File to) throws IOException {
         File stamp = BundleAssets.stampFile(new File(c.getFilesDir(), "bundle-stamps"), from, to);
         return BundleAssets.install(
@@ -1017,8 +847,9 @@ final class Gpu {
     private static boolean installTvBundle(Context c, File watch, File to) throws IOException, InterruptedException {
         if (!installBundle(c, WATCH_BUNDLE, watch)) return false;
         File output = new File(watch.getParentFile(), "tv-graphics.log");
-        Process p = new ProcessBuilder(c.getApplicationInfo().nativeLibraryDir + "/libfwprep.so", "tv-graphics",
-                watch.getPath(), to.getPath())
+        Process p = new ProcessBuilder(Pin.wrap(
+                c.getApplicationInfo().nativeLibraryDir + "/libfwprep.so", "tv-graphics",
+                watch.getPath(), to.getPath()))
                 .redirectErrorStream(true)
                 .redirectOutput(output)
                 .start();

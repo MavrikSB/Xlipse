@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "../../kernel/vm.h"
 
 #include <signal.h>
@@ -36,9 +37,7 @@ void check_range(Range got, uint64_t lo, uint64_t hi, const char* msg) {
 
 void test_tail_ranges() {
   constexpr uint64_t kHost4k = 4096;
-
   check_range(private_file_tail(0, kPage, kHost4k), 0, 0, "empty file has no tail");
-
   check_range(private_file_tail(1, kPage, kHost4k), 0x1000, 0x4000, "1-byte file fills 4K..16K");
   check_range(private_file_tail(4095, kPage, kHost4k), 0x1000, 0x4000, "4095-byte file fills 4K..16K");
   check_range(private_file_tail(4096, kPage, kHost4k), 0x1000, 0x4000, "4 KiB file fills 4K..16K");
@@ -50,15 +49,11 @@ void test_tail_ranges() {
               "12289-byte file already reaches final 4 KiB sub-page");
   check_range(private_file_tail(16384, 2 * kPage, kHost4k), 0, 0,
               "16 KiB-aligned file needs no tail; second guest page stays SIGBUS");
-
   check_range(private_file_tail(kPage + 8192, 4 * kPage, kHost4k), 0x6000, 0x8000,
               "24 KiB file fills 24K..32K only");
-
   check_range(private_file_tail(2 * kPage, 2 * kPage, kHost4k), 0, 0, "in_file == len");
   check_range(private_file_tail(3 * kPage, 2 * kPage, kHost4k), 0, 0, "in_file > len");
-
   check_range(private_file_tail(8192, 2 * kPage, kPage), 0, 0, "16 KiB host needs no tail");
-
   check_range(private_file_tail(8192, 2 * kPage, 0), 0, 0, "host_page == 0");
   check_range(private_file_tail(8192, 2 * kPage, 3000), 0, 0, "non-power-of-two host_page");
 }

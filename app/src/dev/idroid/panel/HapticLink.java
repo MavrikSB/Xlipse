@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -20,13 +21,6 @@ import java.io.FileDescriptor;
 import java.io.IOException;
 import java.util.function.IntSupplier;
 
-
-
-
-
-
-
-
 final class HapticLink implements Closeable {
     private static final String TAG = "iDroidHaptic";
     private static final int RATE = 48000;
@@ -39,7 +33,6 @@ final class HapticLink implements Closeable {
     private final DelayedSink sink;
     private volatile boolean closed;
     private LocalSocket current;
-
 
     static HapticLink open(Context c, IntSupplier audioLatencyMs) {
         Device device = Device.current(c);
@@ -93,10 +86,6 @@ final class HapticLink implements Closeable {
                         if (closed) break;
                         current = peer;
                     }
-
-
-
-
                     if (peer.getPeerCredentials().getUid() == android.os.Process.myUid())
                         play(peer.getFileDescriptor());
                 } catch (ErrnoException | IOException e) {
@@ -112,10 +101,6 @@ final class HapticLink implements Closeable {
             try { bound.close(); } catch (IOException ignored) { }
         }
     }
-
-
-
-
 
     private void play(FileDescriptor fd) throws ErrnoException {
         HapticDetector detector = null;
@@ -139,21 +124,15 @@ final class HapticLink implements Closeable {
                 }
                 int n = Os.read(fd, record, 0, record.length);
                 if (n <= 0) return;
-
-
-
                 if (detector == null && HomeReady.isSince(app, STARTED_MS))
                     detector = new HapticDetector(RATE, sink);
                 if (detector != null) detector.feed(record, n);
             }
         } catch (java.io.InterruptedIOException e) {
-
         } finally {
             if (detector != null) detector.end();
         }
     }
-
-
 
     static final class DelayedSink implements HapticDetector.Sink, Closeable {
         private HapticDetector.Sink target;
@@ -168,8 +147,6 @@ final class HapticLink implements Closeable {
             this.delayMs = delayMs;
             thread.start();
             handler = new Handler(thread.getLooper());
-
-
             handler.post(() -> {
                 HapticDetector.Sink ready;
                 try {
@@ -194,8 +171,6 @@ final class HapticLink implements Closeable {
             long now = SystemClock.uptimeMillis();
             long delay = sustain && sustainDelay >= 0 ? sustainDelay : delayMs.getAsInt();
             lastDeadline = Math.max(lastDeadline, now + delay);
-
-
             if (sustain && sustainDelay < 0) sustainDelay = lastDeadline - now;
             handler.postAtTime(() -> {
                 synchronized (this) {

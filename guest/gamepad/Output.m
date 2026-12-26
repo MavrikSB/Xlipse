@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -8,7 +9,6 @@ extern unsigned IOHIDServiceGetService(id service);
 extern CFTypeRef IORegistryEntryCreateCFProperty(unsigned entry, CFStringRef key, CFAllocatorRef allocator, unsigned options);
 extern int IORegistryEntrySetCFProperty(unsigned entry, CFStringRef key, CFTypeRef value);
 extern int IORegistryEntryGetRegistryEntryID(unsigned entry, uint64_t *id);
-
 
 enum { Accelerometer = 1u << 1, RGBLight = 1u << 4, Gyroscope = 1u << 7 };
 
@@ -28,7 +28,6 @@ static unsigned level(double value) {
 - (void)driverCheckIn;
 @end
 
-
 @interface IDroidGamepadDriver : NSObject {
     unsigned char levels[4];
     BOOL usesAmplitude;
@@ -38,9 +37,6 @@ static unsigned level(double value) {
 @end
 
 @implementation IDroidGamepadDriver
-
-
-
 - (void)output:(NSUInteger)motor intensity:(double)intensity pulse:(BOOL)pulse {
     unsigned strength = level(intensity);
     if (motor == 255) {
@@ -57,9 +53,6 @@ static unsigned level(double value) {
     reply(@(self.registryID), 0);
 }
 - (void)enableHaptics {}
-
-
-
 - (void)setHapticMotor:(NSUInteger)motor frequency:(float)frequency amplitude:(float)amplitude {
     [self output:motor intensity:usesAmplitude ? amplitude : frequency pulse:NO];
 }
@@ -70,8 +63,6 @@ static unsigned level(double value) {
     [self output:255 intensity:0 pulse:NO];
 }
 - (void)invalidate { [self endHaptics]; }
-
-
 
 - (void)connectToLightServiceWithClient:(id)client reply:(void (^)(id, NSError *))reply {
     unsigned flags = [property(self.entry, CFSTR("iDroidGamepadFlags")) unsignedIntValue];
@@ -96,8 +87,6 @@ static unsigned level(double value) {
     IORegistryEntrySetCFProperty(self.entry, CFSTR("iDroidGamepadMotion"), (__bridge CFNumberRef)@((unsigned)active));
 }
 
-
-
 - (void)connectToAdaptiveTriggersServiceWithClient:(id)client reply:(void (^)(id, NSError *))reply { reply(nil, nil); }
 - (void)connectToIdleServiceWithClient:(id)client reply:(void (^)(id, NSError *))reply { reply(nil, nil); }
 - (void)connectToBatteryServiceWithClient:(id)client reply:(void (^)(id, NSError *))reply { reply(nil, nil); }
@@ -114,7 +103,6 @@ static unsigned level(double value) {
 
 @implementation IDroidGamepadOutput
 + (void)load {
-
     class_addProtocol(self, objc_getProtocol("HIDServiceFilter"));
 }
 + (BOOL)matchService:(id)service options:(NSDictionary *)options score:(NSInteger *)score {
@@ -142,14 +130,11 @@ static unsigned level(double value) {
 - (id)propertyForKey:(NSString *)key client:(id)client { return nil; }
 - (BOOL)setProperty:(id)value forKey:(NSString *)key client:(id)client { return NO; }
 - (void)activate {
-
-
     void *io = dlopen("/System/Library/PrivateFrameworks/GameControllerIO.framework/GameControllerIO", RTLD_NOW);
     NSXPCInterface *(*server)(void) = dlsym(io, "GCDriverServerInterface");
     NSXPCInterface *(*client)(void) = dlsym(io, "GCDriverClientInterface");
     if (!server || !client) return;
     [self.driver output:255 intensity:0 pulse:NO];
-
     NSXPCConnection *c = ((NSXPCConnection * (*)(id, SEL, NSString *, NSUInteger))objc_msgSend)(
         [NSXPCConnection alloc], @selector(initWithMachServiceName:options:),
         @"com.apple.GameController.gamecontrollerd.driver", 0x1000 );

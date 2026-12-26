@@ -33,7 +33,11 @@ static int ask_cores(struct answer* got) {
     sigemptyset(&ill);
     sigaddset(&ill, SIGILL);
     sigprocmask(SIG_UNBLOCK, &ill, 0);
+    cpu_set_t allowed;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof allowed, &allowed) != 0) _exit(1);
     for (int cpu = 0; cpu < kCores; ++cpu) {
+      if (!CPU_ISSET(cpu, &allowed)) continue;
       cpu_set_t one;
       CPU_ZERO(&one);
       CPU_SET(cpu, &one);

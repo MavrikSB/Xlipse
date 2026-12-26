@@ -1,39 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Makes idroid.run from site/: what .github/workflows/site.yml publishes.
-
-A page in site/ is an index.html (site/index.html is /, site/devices/index.html is /devices/)
-that holds both of its languages: an element whose class is "en" or "zh" is in that language
-alone, and an attribute data-zh-NAME gives attribute NAME its Chinese value. The build writes
-the English page at the page's address and the Chinese one under /zh/, each without the other
-language, and puts in what every page shares:
-
-  <!--#head-->    the head: canonical address, hreflang, Open Graph, the redirect of a reader
-                  whose browser (or whose earlier choice) asks for the other language
-  <!--#nav-->     site/_partials/nav.html
-  <!--#footer-->  site/_partials/footer.html
-  <!--#crumbs-->  the way back to the home page
-  <!--#docs-->    site/_partials/docs.html, the guides' own menu, with this page marked in it
-
-and the structured data a page's content gives: its WebPage, its breadcrumbs, and an FAQPage
-of its <details> questions, in its language. {{version}} and the like are the latest
-release's (CONTEXT below).
-
-The download page and the release notes come from GitHub's releases: /download/ offers the
-latest release's APK, and /releases/VERSION/ has each release's notes, its English and its
-Chinese half (the notes are English, a rule, then Chinese, as the app's UpdateFeed reads them).
-
-Names beginning with "_" in site/ are the build's own and are not published. The build ends by
-checking that every address a page links to on the site is there.
-
-  scripts/build-site.py [--out build/site] [--releases FILE] [--save-releases FILE]
-
---out is a new or empty directory, or one the script made before (it leaves a file named
-.build-site there): it is cleared and filled again, and any other is refused.
-
-GH_TOKEN or GITHUB_TOKEN, where set, is sent to GitHub's API. --releases reads the releases from
-a file --save-releases wrote, to build again without asking GitHub.
-"""
 
 import argparse
 import datetime
@@ -51,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "site"
 BASE = "https://idroid.run"
+ADSENSE = "pub-2610070972052494"
 REPO = "tiann/iDroid"
 
 LANGS = ("en", "zh")
@@ -74,29 +41,27 @@ def fail(msg):
     sys.exit(f"build-site: {msg}")
 
 
-
 TAG = re.compile(r"<!--.*?-->|<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>", re.S)
 RAW = {"script", "style"}
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 
 
 def lang_of(attrs):
-    m = re.search(r'\bclass="([^"]*)"', attrs)
+    m = re.search(r"(?:^|\s)class=(?:\"([^\"]*)\"|'([^']*)')", attrs)
     if not m:
         return None
-    classes = m.group(1).split()
+    classes = (m.group(1) if m.group(1) is not None else m.group(2)).split()
     return "en" if "en" in classes else "zh" if "zh" in classes else None
 
 
 def raw_end(text, name, start):
-    end = text.lower().find("</" + name, start)
-    if end < 0:
+    end = re.compile(rf"</{name}(?=[\t\n\f\r />])[^>]*>", re.I | re.ASCII).search(text, start)
+    if not end:
         fail(f"<{name}> without its end")
-    return text.index(">", end) + 1
+    return end.end()
 
 
 def only(text, lang):
-    """The text without the elements of the other language."""
     other, out, kept, pos = OTHER[lang], [], 0, 0
     while True:
         m = TAG.search(text, pos)
@@ -117,7 +82,10 @@ def only(text, lang):
                 if not n:
                     fail(f"<{name}> at {text[:m.start()].count(chr(10)) + 1} without its end")
                 end = n.end()
-                if n.group(2) and n.group(2).lower() == name:
+                tag = n.group(2).lower() if n.group(2) else ""
+                if not n.group(1) and tag in RAW:
+                    end = raw_end(text, tag, end)
+                elif tag == name:
                     depth += -1 if n.group(1) else 1
         else:
             pos = m.end()
@@ -131,7 +99,6 @@ def only(text, lang):
 
 
 def outside_raw(text, fn):
-    """fn applied to the text outside <script> and <style> elements."""
     parts, pos = [], 0
     for m in re.finditer(r"<(script|style)\b.*?</\1>", text, re.S | re.I):
         parts.append(fn(text[pos:m.start()]))
@@ -142,7 +109,6 @@ def outside_raw(text, fn):
 
 
 def zh_attributes(text, lang):
-    """data-zh-NAME="value": NAME's value in a Chinese page; gone from both."""
     def tag(m):
         t = m.group(0)
         zh = re.findall(r'\sdata-zh-([a-z-]+)="([^"]*)"', t)
@@ -159,7 +125,6 @@ def zh_attributes(text, lang):
 
 
 def zh_links(text, zh_paths):
-    """The site's own pages, in a Chinese page, are their Chinese ones."""
     def link(m):
         path, query, frag = m.group(1), m.group(2) or "", m.group(3) or ""
         return f'href="/zh{path}{query}{frag}"' if path in zh_paths else m.group(0)
@@ -180,11 +145,9 @@ def day(iso, lang):
 
 
 def git_date(*paths):
-    """The date of the last commit that changed any of the paths."""
     r = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%cs", "--", *map(str, paths)],
                        capture_output=True, text=True)
     return r.stdout.strip() or datetime.date.today().isoformat()
-
 
 
 def head(page, lang, title, description):
@@ -226,6 +189,8 @@ def head(page, lang, title, description):
         '<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">',
         '<link rel="alternate" type="text/plain" href="https://idroid.run/llms.txt" title="iDroid for language models (llms.txt)">',
     ]
+    h.append('<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js'
+             f'?client=ca-{ADSENSE}" crossorigin="anonymous"></script>')
     if both:
         other = "/zh" + page["path"] if lang == "en" else page["path"]
         test = ("to ? to === 'zh' : /^zh/i.test(navigator.language || '')" if lang == "en"
@@ -246,7 +211,6 @@ def crumbs_html(page, lang):
 
 
 def structured(text, page, lang, title, description):
-    """The page's JSON-LD: the source's own, and the WebPage, breadcrumbs and FAQ of this one."""
     m = re.search(r'<script type="application/ld\+json">(.*?)</script>\n?', text, re.S)
     data = json.loads(m.group(1)) if m else {"@context": "https://schema.org", "@graph": []}
     graph = data["@graph"]
@@ -310,7 +274,6 @@ def render(source, lang, page, context, zh_paths):
     return structured(t, page, lang, title, description)
 
 
-
 def fetch_releases():
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     out, n = [], 1
@@ -334,7 +297,6 @@ def chinese(fragment):
 
 
 def halves(body):
-    """The English and the Chinese notes: the parts before and from the first part in Chinese."""
     parts = re.split(r"(?i)<hr\s*/?>", body)
     k = next((i for i, p in enumerate(parts) if chinese(p)), None)
     if not k:
@@ -453,9 +415,7 @@ def releases_index_source(rels):
 """
 
 
-
 def output(arg):
-    """The output directory: a new or empty one, or one this script made (which it may clear)."""
     given = Path(arg)
     if given.is_symlink():
         fail(f"--out {given} is a symbolic link")
@@ -481,10 +441,13 @@ def main():
     ap.add_argument("--save-releases", help="write GitHub's releases to this file")
     args = ap.parse_args()
     out = output(args.out)
+    for flag, path in (("--releases", args.releases), ("--save-releases", args.save_releases)):
+        if path and Path(path).resolve().is_relative_to(out):
+            fail(f"{flag} {path} must be outside --out {out}")
 
     if args.releases:
         try:
-            raw = json.loads(Path(args.releases).read_text())
+            raw = json.loads(Path(args.releases).read_bytes())
         except OSError as error:
             fail(f"--releases {args.releases}: {error.strerror or error}")
         except ValueError as error:
@@ -575,7 +538,6 @@ def main():
 
 
 def check(out):
-    """Every page: one language, no marker or value left, JSON-LD that parses, links that are there."""
     bad = []
     for f in sorted(out.rglob("*.html")):
         t = f.read_text(encoding="utf-8")
@@ -585,8 +547,11 @@ def check(out):
             if left in t:
                 bad.append(f"{where}: {left!r} left")
         body = re.sub(r"<(script|style)\b.*?</\1>", "", t, flags=re.S | re.I)
-        if re.search(r'class="(?:[^"]* )?' + OTHER[lang] + r'(?: [^"]*)?"', body):
+        if (re.search(r'(?:^|\s)class="(?:[^"]* )?' + OTHER[lang] + r'(?: [^"]*)?"', body)
+                or re.search(r"(?:^|\s)class='(?:[^']* )?" + OTHER[lang] + r"(?: [^']*)?'", body)):
             bad.append(f"{where}: an element of the other language")
+        if f"adsbygoogle.js?client=ca-{ADSENSE}" not in t:
+            bad.append(f"{where}: no AdSense script")
         for ld in re.findall(r'<script type="application/ld\+json">(.*?)</script>', t, re.S):
             try:
                 json.loads(ld)
@@ -599,6 +564,9 @@ def check(out):
             target = out / link.lstrip("/")
             if not (target / "index.html" if link.endswith("/") else target).is_file():
                 bad.append(f"{where}: {link} is not on the site")
+    ads = out / "ads.txt"
+    if not re.search(rf"^google\.com, {ADSENSE}, DIRECT,", ads.read_text() if ads.is_file() else "", re.M):
+        bad.append(f"/ads.txt: {ADSENSE} is not a seller")
     if bad:
         fail("\n  " + "\n  ".join(bad))
 

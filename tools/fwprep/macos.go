@@ -37,6 +37,30 @@ func macVolumeUUID(bsd string) string {
 	return fmt.Sprintf("DAC0%04X-0000-4000-8000-%012X", sum>>16, sum&0xFFFF)
 }
 
+func macTrackpadService(id *ids) *regNode {
+	element := func(page, usage uint64, relative bool) value {
+		return vDict{{"UsagePage", vNum(page)}, {"Usage", vNum(usage)}, {"IsRelative", vBool(relative)}}
+	}
+	pointer := vArray{element(1, 0x30, true), element(1, 0x31, true)}
+	for button := uint64(1); button <= 5; button++ {
+		pointer = append(pointer, element(9, button, false))
+	}
+	scroll := vArray{element(1, 0x38, true), element(0x0C, 0x238, true)}
+	return hidService(id, "pointer", "Apple Internal Trackpad", 0x01, 0x02, vDict{
+		{"DeviceUsagePairs", vArray{
+			vDict{{"DeviceUsagePage", vNum(1)}, {"DeviceUsage", vNum(2)}},
+			vDict{{"DeviceUsagePage", vNum(1)}, {"DeviceUsage", vNum(1)}}}},
+		{"RelativePointer", vDict{{"Elements", pointer}}},
+		{"Scroll", vDict{{"Elements", scroll}}},
+		{"SupportedHIDEventMask", vNum(1<<17 | 1<<6)},
+		{"HIDPointerButtonCount", vU32(5)},
+		{"HIDPointerAccelerationType", vStr("HIDTrackpadAcceleration")},
+		{"HIDScrollAccelerationType", vStr("HIDTrackpadScrollAcceleration")},
+		{"HIDPointerResolution", vU32(400 << 16)},
+		{"HIDScrollResolution", vU32(9 << 16)},
+	})
+}
+
 func buildMacRegistry(dt *dtNode) *regNode {
 	return buildMacRegistryWithIdentity(dt, nil)
 }
@@ -195,6 +219,7 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 		"System": 0x1, "User": 0x2, "Recovery": 0x4, "VM": 0x8, "Preboot": 0x10,
 		"Installer": 0x20, "Data": 0x40, "Update": 0xC0, "xART": 0x100, "Hardware": 0x140,
 	}
+	bootVolGroupUUID := macVolumeUUID("disk0s1s1")
 	nextMinor := uint64(4)
 	volume := func(bsd, uuidKey, role, name string, writable, sealed bool, snapshot string) *regNode {
 		minor := nextMinor
@@ -214,6 +239,9 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 			{"Whole", vBool(false)}, {"Leaf", vBool(true)}, {"Removable", vBool(false)},
 			{"Ejectable", vBool(false)}, {"Encrypted", vBool(false)}, {"Size", vNum(64 << 30)},
 			{"Preferred Block Size", vNum(4096)}, {"Open", vBool(true)}, {"Status", vStr("Online")},
+		}
+		if role == "System" || role == "Data" {
+			props = append(props, kv{"VolGroupUUID", vStr(bootVolGroupUUID)})
 		}
 		var kids []*regNode
 		if snapshot != "" {
@@ -240,7 +268,7 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 			{"UUID", vStr("DAC00000-0000-4000-8000-0000000000C0")},
 		},
 		children: []*regNode{
-			volume("disk1s1", "disk0s1s1", "System", "Macintosh HD", false, true, "com.apple.os.update-0000000000000000"),
+			volume("disk1s1", "disk0s1s1", "System", "Macintosh HD", false, true, ""),
 			volume("disk1s2", "disk0s1s2", "Data", "Data", true, false, ""),
 			volume("disk1s3", "disk0s1s3", "Preboot", "Preboot", true, false, ""),
 			volume("disk1s4", "disk0s1s4", "VM", "VM", true, false, ""),
@@ -327,7 +355,7 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 
 	services = append(services,
 		hidService(id, "keyboard", "Apple Internal Keyboard", 0x01, 0x06, nil),
-		hidService(id, "pointer", "Apple Internal Trackpad", 0x01, 0x02, nil),
+		macTrackpadService(id),
 		hidService(id, "buttons", "Buttons", 0x0C, 0x01, nil),
 		hidService(id, "touchscreen", "Touchscreen", 0x0D, 0x04,
 			vDict{{"DisplayIntegrated", vBool(true)}, {"displayUUID", vStr(displayUUID)}}),
@@ -784,9 +812,7 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.transparencyd":                                true,
 	"com.apple.ScreenTimeAgent":                              true,
 	"com.apple.knowledge-agent":                              true,
-	"com.apple.photoanalysisd":                               true,
 	"com.apple.mediaanalysisd":                               true,
-	"com.apple.photolibraryd":                                true,
 	"com.apple.askpermissiond":                               true,
 	"com.apple.AskPermissionUI":                              true,
 	"com.apple.assistant_cdmd":                               true,
@@ -839,7 +865,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-15\n"
+const macLaunchdPruneVersion = "mac-16\n"
 
 func enableMacMenuBarHost(root string) error {
 	dir := filepath.Join(root, "Library/Preferences/FeatureFlags/Domain")
@@ -1366,11 +1392,19 @@ func pruneMacLaunchDir(root, relDir string, core map[string]bool, reabsorbDisabl
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			if reabsorbDisabled {
 				dis := dir + ".disabled"
-				if disEntries, derr := os.ReadDir(dis); derr == nil {
-					for _, e := range disEntries {
-						_ = os.Rename(filepath.Join(dis, e.Name()), filepath.Join(dir, e.Name()))
+				entries, err := os.ReadDir(dis)
+				if err != nil && !os.IsNotExist(err) {
+					return err
+				}
+				if err == nil {
+					for _, e := range entries {
+						if err := os.Rename(filepath.Join(dis, e.Name()), filepath.Join(dir, e.Name())); err != nil {
+							return err
+						}
 					}
-					_ = os.RemoveAll(dis)
+					if err := os.Remove(dis); err != nil {
+						return err
+					}
 				}
 			}
 			if err := os.Rename(dir, orig); err != nil {
@@ -1966,7 +2000,34 @@ func ensureMacFramebufferPrefs(root string) error {
 		}
 		_ = os.Chmod(dst, 0o644)
 	}
-	return nil
+	return ensureMacLinearWindowServerSurfaces(root)
+}
+
+func ensureMacLinearWindowServerSurfaces(root string) error {
+	const key = "CAEnableIOSurfaceCompression"
+	path := filepath.Join(root, "Library/Preferences/com.apple.WindowServer.plist")
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		var prefs map[string]any
+		if _, err := plist.Unmarshal(raw, &prefs); err != nil {
+			return fmt.Errorf("decode %s: %w", path, err)
+		}
+		if _, set := prefs[key]; set {
+			return nil
+		}
+		return mergePlist(path, map[string]any{key: false})
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := plist.Marshal(map[string]any{key: false}, plist.BinaryFormat)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
 }
 
 func macIdentityPanel(root string) (w, h, ppi uint32) {
@@ -2200,6 +2261,20 @@ func preferMacLoginJPEG(root string) error {
 	return os.Rename(heic, backup)
 }
 
+func ensureMacHomeDirectories(root string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	for _, name := range []string{"Pictures", ".Trash"} {
+		if err := r.Mkdir(filepath.Join("Users", macDefaultUser, name), 0o700); err != nil && !os.IsExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 func prepareMacOSData(root string) error {
 	oldMask := syscall.Umask(0)
 	defer syscall.Umask(oldMask)
@@ -2249,6 +2324,9 @@ func prepareMacOSData(root string) error {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			return err
 		}
+	}
+	if err := ensureMacHomeDirectories(root); err != nil {
+		return err
 	}
 	if _, err := ensureDeviceIdentity(root); err != nil {
 		return fmt.Errorf("device identity: %w", err)

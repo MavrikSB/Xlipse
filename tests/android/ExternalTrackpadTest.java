@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 public final class ExternalTrackpadTest {
@@ -58,8 +59,6 @@ public final class ExternalTrackpadTest {
         checkNear(ExternalTrackpad.normalizeX(50f, 100, 100, 0f), 0.5f, 1e-6f, "zero aspect fallback");
         checkNear(ExternalTrackpad.normalizeY(150f, 100, 100, 0f), 1.0f, 1e-6f, "clamped fallback");
         checkNear(ExternalTrackpad.normalizeX(10f, 0, 100, 1.5f), 0.5f, 1e-6f, "zero width fallback");
-
-
         float[] pt = new float[2];
         check(ExternalTrackpad.normalizeMouse(2608f, 1200f, 2608, 1200,
                 true, false, 0f, 0f, 3840f, 2160f, pt), "phone mouse with 4K external display");
@@ -70,8 +69,6 @@ public final class ExternalTrackpadTest {
         checkNear(pt[0], 0.5f, 1e-6f, "phone mouse center X");
         checkNear(pt[1], 0.5f, 1e-6f, "phone mouse center Y");
 
-
-
         check(ExternalTrackpad.normalizeMouse(1920f, 1080f, 3840, 2160,
                 true, true, 0f, 180f, 3840f, 1800f, pt), "external mouse center");
         checkNear(pt[0], 0.5f, 1e-6f, "external mouse letterboxed center X");
@@ -81,18 +78,15 @@ public final class ExternalTrackpadTest {
         checkNear(pt[0], 1.0f, 1e-6f, "external mouse letterboxed right edge");
         checkNear(pt[1], 1.0f, 1e-6f, "external mouse letterboxed bottom edge");
 
-
         check(ExternalTrackpad.normalizeMouse(200f, 100f, 2608, 1200,
                 false, false, 200f, 100f, 2208f, 1000f, pt), "phone-only mouse top-left");
         checkNear(pt[0], 0.0f, 1e-6f, "phone-only mouse letterboxed left");
         checkNear(pt[1], 0.0f, 1e-6f, "phone-only mouse letterboxed top");
 
-
         check(ExternalTrackpad.normalizeMouse(1920f, 1080f, 3840, 2160,
                 false, true, 0f, 0f, 2608f, 1200f, pt), "teardown race fallback");
         checkNear(pt[0], 0.5f, 1e-6f, "teardown race X");
         checkNear(pt[1], 0.5f, 1e-6f, "teardown race Y");
-
 
         check(!ExternalTrackpad.normalizeMouse(10f, 10f, 0, 0,
                 true, false, 0f, 0f, 3840f, 2160f, pt), "zero view size rejected");

@@ -62,7 +62,6 @@ func readServices(t *testing.T, path string) map[string]any {
 	return doc["NetworkServices"].(map[string]any)
 }
 
-
 var testV4 = []byte{
 	10, 0, 0, 9, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	192, 168, 1, 105, 255, 255, 255, 0, 192, 168, 1, 1, 0, 0, 0, 1,
@@ -88,7 +87,6 @@ func TestSyncMacEthernet(t *testing.T) {
 	if got := s["S2"].(map[string]any)["IPv4"].(map[string]any)["ConfigMethod"]; got != "DHCP" {
 		t.Fatalf("en1 changed: %v", got)
 	}
-
 
 	next := append([]byte{}, testV4...)
 	next[19] = 42
@@ -139,7 +137,6 @@ func TestSyncMacEthernetOffline(t *testing.T) {
 
 func TestSyncMacEthernetPrivateDNSClearsAutoDNS(t *testing.T) {
 	root, path := macNetFixture(t, map[string]any{"ConfigMethod": "DHCP"}, testV4)
-
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +157,6 @@ func TestSyncMacEthernetPrivateDNSClearsAutoDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-
 	if err := syncMacEthernet(root); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +167,6 @@ func TestSyncMacEthernetPrivateDNSClearsAutoDNS(t *testing.T) {
 	if !reflect.DeepEqual(dns[macAutoDNSKey], []any{"192.168.1.1"}) {
 		t.Fatalf("boot 1 auto-dns marker = %v", dns[macAutoDNSKey])
 	}
-
 
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-dns"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -229,7 +224,6 @@ func TestSyncMacEthernetPreservesCustomDNSOnDHCP(t *testing.T) {
 		t.Fatalf("auto-dns marker set on user DNS: %v", dns)
 	}
 
-
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-dns"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +240,6 @@ func TestSyncMacEthernetPreservesUserEditedDNS(t *testing.T) {
 	if err := syncMacEthernet(root); err != nil {
 		t.Fatal(err)
 	}
-
 
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -267,7 +260,6 @@ func TestSyncMacEthernetPreservesUserEditedDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-dns"), []byte("10.0.0.1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +273,6 @@ func TestSyncMacEthernetPreservesUserEditedDNS(t *testing.T) {
 	if _, ok := dns[macAutoDNSKey]; ok {
 		t.Fatalf("stale auto-dns marker not removed: %v", dns)
 	}
-
 
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-dns"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -344,7 +335,6 @@ func TestSyncMacEthernetSkipsUnconfiguredIPv4(t *testing.T) {
 }
 
 func TestSyncMacEthernetSelectsActiveSource(t *testing.T) {
-
 	multiV4 := []byte{
 		10, 10, 0, 2, 255, 255, 0, 0, 10, 10, 0, 1, 0, 0, 0, 1,
 		192, 168, 1, 105, 255, 255, 255, 0, 192, 168, 1, 1, 0, 0, 0, 1,
@@ -363,7 +353,6 @@ func TestSyncMacEthernetSelectsActiveSource(t *testing.T) {
 	if got := readServices(t, path)["S1"].(map[string]any)["IPv4"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("active source not selected: got %v, want %v", got, want)
 	}
-
 
 	if err := syncMacEthernetWithSource(root, func() net.IP { return nil }); err != nil {
 		t.Fatal(err)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -30,9 +31,6 @@ namespace {
 
 namespace d = idroid::darwin;
 
-
-
-
 struct FileId {
   uint64_t dev, ino, size;
   int64_t mtime_ns;
@@ -46,9 +44,6 @@ FileId file_id(const struct stat& st) {
           static_cast<uint64_t>(st.st_size),
           static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec};
 }
-
-
-
 
 struct Sig {
   codesign_parse::ParsedSig parsed;
@@ -132,8 +127,6 @@ uint32_t path_hash(const char* s) {
   return h;
 }
 
-
-
 struct SigFd {
   int fd = -1;
   bool owned = false;
@@ -160,9 +153,6 @@ struct SigFd {
   SigFd(const SigFd&) = delete;
   SigFd& operator=(const SigFd&) = delete;
 };
-
-
-
 
 SigFd open_image(const proc::ExecImage& img, const FileId& want) {
   if (img.fd < 0 || img.host_pid <= 0) return {-1, false, EBADF};
@@ -203,8 +193,6 @@ Sig* find(CacheState* st, uint32_t h, const char* guest_path, const FileId& file
   return nullptr;
 }
 
-
-
 SigFd acquire_sig_fd(const char* guest_path, const proc::ExecImage* img, const FileId& want) {
   if (img && img->fd >= 0 && img->host_pid == getpid()) {
     SigFd self_fd = open_image(*img, want);
@@ -229,10 +217,6 @@ SigFd acquire_sig_fd(const char* guest_path, const proc::ExecImage* img, const F
   }
   return {-1, false, open_err ? open_err : EIO};
 }
-
-
-
-
 
 Sig* sig_of(const char* guest_path, const proc::ExecImage* img = nullptr, int* err_out = nullptr) {
   if (err_out) *err_out = 0;
@@ -334,12 +318,8 @@ void codesign_after_fork(bool child) {
   if (g_state && !g_cache_wipe_on_fork) reset_cache_locked(g_state);
 }
 
-
-
-
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap) {
   out[0] = 0;
-
   proc::ExecImage img;
   char own[path::kMax];
   const bool self = proc::image_of(proc::self_pid(), own, sizeof own, &img) && strcmp(own, guest_path) == 0;
@@ -374,9 +354,6 @@ bool entitlement(const char* guest_path, const char* key, char* out, size_t cap)
   }
   return true;
 }
-
-
-
 
 int entitlement_strings(const char* guest_path, const char* key, char* out, size_t cap) {
   if (cap) out[0] = 0;
@@ -419,7 +396,6 @@ int entitlement_strings(const char* guest_path, const char* key, char* out, size
   return count;
 }
 
-
 Sys csops(Ctx&, const uint64_t* a, bool with_audit_token) {
   int32_t pid = static_cast<int32_t>(a[0]);
   uint32_t ops = static_cast<uint32_t>(a[1]);
@@ -437,9 +413,6 @@ Sys csops(Ctx&, const uint64_t* a, bool with_audit_token) {
   if (!proc::image_of(target_pid, gpath, sizeof gpath, &img)) return Sys::fail(d::ESRCH_);
   switch (ops) {
     case 0: {
-
-
-
       uint32_t flags = codesign_parse::kCsBaseFlags | codesign_parse::kCsPlatformBinary;
       if (!codesign_parse::is_system_binary_path(gpath)) {
         Hold lock(g_sig_mu);
@@ -544,7 +517,6 @@ Sys csops(Ctx&, const uint64_t* a, bool with_audit_token) {
       return Sys::ok();
     }
     case 17: {
-
       uint32_t cat = codesign_parse::kValidationCategoryPlatform;
       if (!codesign_parse::is_system_binary_path(gpath)) {
         Hold lock(g_sig_mu);

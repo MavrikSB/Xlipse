@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
-
 public final class MacKeyMapCharTest {
-
     private static final String CYRILLIC = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
     private static final int[] USAGE = {
         0x09, 0x36, 0x07, 0x18, 0x0F, 0x17, 0x35, 0x33, 0x13, 0x05,
@@ -41,9 +39,28 @@ public final class MacKeyMapCharTest {
         }
     }
 
-    public static void main(String[] args) {
-        check(CYRILLIC.length() == USAGE.length, "the two tables must be the same length");
+    private static void expectKeys(CharSequence text, int... expected) {
+        int next = 0;
+        for (int i = 0; i < text.length(); i++) {
+            int key = MacKeyMap.charKey(text, i);
+            if (key == 0) continue;
+            check(next < expected.length && key == expected[next], "unexpected key at index " + i);
+            next++;
+        }
+        check(next == expected.length, "missing key at position " + next);
+    }
 
+    public static void main(String[] args) {
+        int enter = MacKeyMap.HID_RETURN;
+        expectKeys(new StringBuilder("a\r\nb"), 0x04, enter, 0x05);
+        expectKeys("\r\n\r\n", enter, enter);
+        expectKeys("\r\r\n\n", enter, enter, enter);
+        expectKeys("\r\r\n", enter, enter);
+        expectKeys("\n\r", enter, enter);
+        expectKeys("\r", enter);
+        expectKeys("\n", enter);
+
+        check(CYRILLIC.length() == USAGE.length, "the two tables must be the same length");
 
         for (int i = 0; i < CYRILLIC.length(); i++) {
             char lower = CYRILLIC.charAt(i);
@@ -54,12 +71,10 @@ public final class MacKeyMapCharTest {
         check(Character.toUpperCase('ё') == 'Ё', "Ё must be the upper case of ё");
         expect('№', 0x20, true);
 
-
         for (char c = 'a'; c <= 'z'; c++) expect(c, 0x04 + (c - 'a'), false);
         for (char c = 'A'; c <= 'Z'; c++) expect(c, 0x04 + (c - 'A'), true);
         for (char c = '1'; c <= '9'; c++) expect(c, 0x1E + (c - '1'), false);
         expect('0', 0x27, false);
-
 
         expect('!', 0x1E, true);
         expect('@', 0x1F, true);
@@ -97,7 +112,6 @@ public final class MacKeyMapCharTest {
         expect('\r', MacKeyMap.HID_RETURN, false);
         expect('\t', MacKeyMap.HID_TAB, false);
         expect(' ', MacKeyMap.HID_SPACE, false);
-
 
         expectNone('中');
         expectNone('\uD83D');

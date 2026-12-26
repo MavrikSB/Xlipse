@@ -22,9 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.function.Consumer;
 
-
 final class GuestClipboard {
-
     private static final Handler ui = new Handler(Looper.getMainLooper());
     private static boolean busy;
     private static long expiresAt;
@@ -33,9 +31,7 @@ final class GuestClipboard {
         pending = null;
         busy = false;
     };
-
     private static final int HEADER = 9, LIMIT = 4096;
-
     private static final int MAC_LIMIT = 65534;
     private static final byte WAKE_OPEN = 'C', WAKE_RESTORE = 'c';
 
@@ -54,7 +50,6 @@ final class GuestClipboard {
         Dialogs.builder(a).setTitle(R.string.clip_title).setItems(items, (dialog, i) -> {
             if (busy) return;
             busy = true;
-
             whenFocused(panel -> {
                 if (panel != a || Device.current(panel) != Device.MAC) busy = false;
                 else transfer(panel, i == 0, Device.MAC);
@@ -74,7 +69,6 @@ final class GuestClipboard {
         Consumer<MainActivity> action = pending;
         pending = null;
         ui.removeCallbacks(expire);
-
         if (SystemClock.elapsedRealtime() >= expiresAt) {
             busy = false;
             return;
@@ -89,7 +83,6 @@ final class GuestClipboard {
             transfer(a, true, Device.PHONE);
             return;
         }
-
         whenFocused(panel -> transfer(panel, false, Device.PHONE));
         if (a instanceof MainActivity) {
             if (a.hasWindowFocus()) onPanelFocus((MainActivity) a);
@@ -142,8 +135,6 @@ final class GuestClipboard {
         }, "Clipboard transfer").start();
     }
 
-
-
     static int exchangeMac(File home, String text, byte[] reply) throws IOException {
         if (text.length() > MAC_LIMIT) return -1;
         if (!StandardCharsets.UTF_8.newEncoder().canEncode(text)) return 0;
@@ -191,8 +182,6 @@ final class GuestClipboard {
             }
             return 0;
         } finally {
-
-
             try { wake(inbox, WAKE_RESTORE); }
             catch (IOException | ErrnoException ignored) { }
         }

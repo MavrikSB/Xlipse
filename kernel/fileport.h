@@ -13,6 +13,7 @@ inline constexpr rlim_t kOpenFiles = 32768;
 bool raise_open_files(rlimit& was, rlimit& now);
 bool is_endpoint(int fd);
 bool is_internal_fd(int fd);
+int add_endpoint(int fd);
 
 void init(bool try_pidfd = true);
 void before_fork();

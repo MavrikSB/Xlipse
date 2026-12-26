@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
-
-
-
-
 final class BluetoothSbc {
-
     private static final float[] WINDOW = {
             0.000000000f, -0.001252603f, -0.002746051f, -0.004436962f, -0.006591356f, -0.009119401f, -0.011811214f, -0.014269738f,
             -0.016094603f, -0.016829759f, -0.015956364f, -0.012932503f, -0.007217236f, 0.001430443f, 0.013197848f, 0.027977396f,
@@ -43,8 +39,6 @@ final class BluetoothSbc {
         return value & 255;
     }
 
-
-
     private void allocate(int pool) {
         int threshold = 0;
         for (int i = 0; i < 16; ++i) {
@@ -80,7 +74,6 @@ final class BluetoothSbc {
         }
     }
 
-
     private void synthesize(int channel, short[] pcm, int at) {
         float[] v = history[channel];
         System.arraycopy(v, 0, v, 16, 144);
@@ -96,8 +89,6 @@ final class BluetoothSbc {
             pcm[at + 2 * i + channel] = (short) Math.max(-32768, Math.min(32767, Math.round(sum)));
         }
     }
-
-
 
     int decode(byte[] data, int pos, short[] pcm, int at) {
         boolean joint = (format & 4) != 0;

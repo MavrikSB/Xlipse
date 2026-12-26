@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 
 #include <cstddef>
@@ -17,27 +18,13 @@ struct Data {
   uint8_t mac_eth[6] = {};
 };
 
-
-
-
-
-
 void init(bool* created = nullptr);
-
-
-
-
 
 bool sync_mobilegestalt_cache(const char* root);
 
-
 void reset_for_test();
 
-
 bool active();
-
-
-
 
 bool read_failed();
 
@@ -50,7 +37,6 @@ uint64_t ecid();
 const uint8_t* mac_wifi();
 const uint8_t* mac_bt();
 const uint8_t* mac_eth();
-
 
 bool parse(const char* text, size_t len, Data* out);
 bool format(const Data& id, char* out, size_t cap);

@@ -6,11 +6,6 @@
 
 namespace idroid {
 
-
-
-
-
-
 class FramePhase {
  public:
   uint64_t lead(uint64_t measured) const { return active_ ? lead_ : measured; }
@@ -21,8 +16,6 @@ class FramePhase {
       *this = {};
       period_ = period;
     }
-
-
     if (glass - last_ > 6 * period) next_ = count_ = 0;
     last_ = glass;
     if (!valid || !period || !measured || slack < -int64_t(period) || slack > int64_t(3 * period)) {
@@ -37,7 +30,6 @@ class FramePhase {
 
     int64_t sorted[kWindow];
     std::copy_n(samples_, kWindow, sorted);
-
     constexpr int kTail = kWindow - 2;
     std::sort(sorted, sorted + kWindow);
     const int64_t floor = period / 8;
@@ -46,12 +38,8 @@ class FramePhase {
       active_ = false;
       return;
     }
-
-
-
     const int64_t spread = sorted[kWindow * 9 / 10] - sorted[kWindow / 10];
     const int64_t target = std::clamp(sorted[kTail] + std::max(int64_t(period / 5), spread), floor, ceiling);
-
     goal_ = goal_ ? (goal_ * 3 + target) / 4 : target;
     const int64_t goal = std::clamp(goal_, floor, ceiling);
     const int64_t old = lead(measured);

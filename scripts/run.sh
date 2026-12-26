@@ -4,6 +4,18 @@
 set -e
 cd "$(dirname "$0")/.."
 . scripts/device.sh
+
+quote_args() {
+  for arg do
+    printf " '"
+    while [ "${arg#*\'}" != "$arg" ]; do
+      printf '%s' "${arg%%\'*}" "'\\''"
+      arg=${arg#*\'}
+    done
+    printf "%s'" "$arg"
+  done
+}
+
 case " $* " in
   *' /usr/local/bin/hidkeyboard '*|*' /usr/local/bin/hidmouse '*|*' /usr/local/bin/hidgamepad '*)
     case " $* " in
@@ -17,7 +29,7 @@ case " $* " in
     dsh "test -e '$D/root/sbin/launchd' && mkdir -p '$run' '$D/root/usr/local/bin'"
     dput build/android/ikernel "$run/ikernel"
     dput "build/guest/$testname" "$D/root/usr/local/bin/$testname"
-    dsh "IDROID_PANEL_BIND=127.0.0.1 '$run/ikernel' --root '$D/root' --scratch '$run' --panel-port $port $* $port"
+    dsh "IDROID_PANEL_BIND=127.0.0.1 '$run/ikernel' --root '$D/root' --scratch '$run' --panel-port $port$(quote_args "$@") $port"
     exit ;;
 esac
 if [ "${IDROID_TARGET:-shell}" = app ]; then
@@ -26,12 +38,17 @@ if [ "${IDROID_TARGET:-shell}" = app ]; then
     dstop $DEV/ikernel
     dsh "mkdir -p $DEV/run $D/root/usr/local/bin"
     dput build/android/ikernel $DEV/ikernel
-    (cd build/guest && COPYFILE_DISABLE=1 tar cf - --exclude '*.dSYM' .) | adb exec-in $AS tar xf - -C $D/root/usr/local/bin
+    (
+      archive=$(mktemp)
+      trap 'rm -f "$archive"' EXIT
+      (cd build/guest && COPYFILE_DISABLE=1 tar cf - --exclude '*.dSYM' .) > "$archive"
+      adb exec-in $AS tar xf - -C $D/root/usr/local/bin < "$archive"
+    )
     if [ "${IDROID_PREPARE:-}" = only ]; then exit 0; fi
   else
     dstop $DEV/ikernel
   fi
-  adb shell "$AS $DEV/ikernel --root $D/root --scratch $DEV/run --panel-port 0 $*"
+  adb shell "$AS $DEV/ikernel --root $D/root --scratch $DEV/run --panel-port 0$(quote_args "$@")"
   exit
 fi
 if [ "${IDROID_TARGET:-shell}" = local ]; then
@@ -70,4 +87,4 @@ if [ "${IDROID_PREPARE:-}" != skip ]; then
 else
   adb shell "sh $D/kill-guests.sh" || true
 fi
-adb shell "$D/ikernel --root $D/root $*"
+adb shell "$D/ikernel --root $D/root$(quote_args "$@")"

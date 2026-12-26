@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.Manifest;
@@ -12,7 +13,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
-
 
 final class BluetoothPower {
     static final int PERMISSION = 72, ENABLE = 73;
@@ -32,7 +32,6 @@ final class BluetoothPower {
 
     private final BroadcastReceiver state = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-
             if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) reconcile();
         }
     };
@@ -41,14 +40,11 @@ final class BluetoothPower {
         focused = foreground;
         pairing.focus(foreground);
         if (foreground && pending == WAIT_FOCUS) authorized();
-
-
         if (pending != 0) return;
         if (foreground && link == null) {
             link = BluetoothLink.open(activity, this::powerOn, this::reconcile, pairing);
             if (link == null) return;
             IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
-
             if (Build.VERSION.SDK_INT >= 33)
                 activity.registerReceiver(state, filter, Context.RECEIVER_EXPORTED);
             else activity.registerReceiver(state, filter);
@@ -79,8 +75,6 @@ final class BluetoothPower {
         }
     }
 
-
-
     void reconcile() {
         if (link != null && pending == 0 && HomeReady.isSince(activity, 0)
                 && BluetoothLink.scanner(activity) == null) off();
@@ -96,7 +90,6 @@ final class BluetoothPower {
         pending = focused ? 0 : WAIT_FOCUS;
         if (focused && link != null) link.accessResult(true);
     }
-
 
     private void powerOn() {
         if (pending != 0) return;
@@ -114,7 +107,6 @@ final class BluetoothPower {
             }
             BluetoothAdapter adapter = BluetoothLink.adapter(activity);
             if (adapter != null && adapter.getState() == BluetoothAdapter.STATE_OFF) {
-
                 pending = ENABLE;
                 activity.startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), ENABLE);
                 return;

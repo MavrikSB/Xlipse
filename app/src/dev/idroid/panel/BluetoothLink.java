@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.Manifest;
@@ -33,12 +34,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-
 final class BluetoothLink {
     private static final String TAG = "iDroidBluetooth";
-
     private static final BluetoothDiscovery discovery = new BluetoothDiscovery();
-
     private static final BluetoothDiscovery inquiry = new BluetoothDiscovery();
     private final BluetoothDiscovery offers = new BluetoothDiscovery();
 
@@ -47,7 +45,6 @@ final class BluetoothLink {
     }
 
     static boolean supported(Context c) {
-
         return Build.VERSION.SDK_INT >= 31
                 && c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE);
     }
@@ -148,8 +145,6 @@ final class BluetoothLink {
         offers.input(now);
     }
 
-
-
     synchronized void accessResult(boolean allowed) {
         if (!awaitingAccess || closed) return;
         if (allowed) input();
@@ -205,8 +200,6 @@ final class BluetoothLink {
         }
     }
 
-
-
     private boolean handle(LocalSocket peer) throws ErrnoException, IOException {
         FileDescriptor fd = peer.getFileDescriptor();
         long now = SystemClock.elapsedRealtime();
@@ -219,15 +212,11 @@ final class BluetoothLink {
         p.events = (short) OsConstants.POLLIN;
         StructPollfd[] fds = {p};
         Os.fcntlInt(fd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK);
-
-
         boolean explicit = Os.poll(fds, 350) != 0;
         if (explicit) {
             byte[] msg = new byte[9];
             if (closed || (p.revents & OsConstants.POLLIN) == 0) return false;
             int length = Os.read(fd, msg, 0, msg.length);
-
-
             if (length == 7 && msg[0] == 'C') {
                 byte[] requestBytes = Arrays.copyOf(msg, length);
                 activity.runOnUiThread(() -> {
@@ -278,8 +267,6 @@ final class BluetoothLink {
                 if (request.hasInput()) {
                     requestAccess();
                 } else {
-
-
                     activity.runOnUiThread(() -> { if (!closed) reconcile.run(); });
                 }
             }
@@ -288,7 +275,6 @@ final class BluetoothLink {
         synchronized (this) {
             if (closed) return false;
             if (explicit) {
-
                 if (!inquiry.consume(search) || classic != null) return false;
                 classic = peer;
             } else {
@@ -304,8 +290,6 @@ final class BluetoothLink {
     private void offerVisibility(LocalSocket peer, StructPollfd[] fds, BluetoothDiscovery.Request request) {
         boolean posted = false;
         try {
-
-
             byte[] done = new byte[2];
             if (closed || Os.poll(fds, BluetoothDiscovery.SCAN_MS) <= 0
                     || Os.read(fds[0].fd, done, 0, done.length) != 1 || done[0] != 'D'
@@ -317,13 +301,10 @@ final class BluetoothLink {
             activity.runOnUiThread(() -> finishVisibility(peer, true));
             posted = true;
         } catch (ErrnoException | IOException | RuntimeException ignored) {
-
         } finally {
             if (!posted) finishVisibility(peer, false);
         }
     }
-
-
 
     private void finishVisibility(LocalSocket peer, boolean ready) {
         synchronized (this) {
@@ -369,7 +350,6 @@ final class BluetoothLink {
             BluetoothGattClient client = new BluetoothGattClient(owned.getFileDescriptor(), target.services);
             client.run(activity.getApplicationContext(), target.device, fds);
         } catch (ErrnoException | IOException | RuntimeException e) {
-
         } finally {
             synchronized (this) { gatt = null; }
         }
@@ -393,8 +373,6 @@ final class BluetoothLink {
                     ScanRecord record = result.getScanRecord();
                     BluetoothDevice device = result.getDevice();
                     if (record == null || device == null) return;
-
-
                     int addressType = Build.VERSION.SDK_INT >= 35 ? device.getAddressType() : 0;
                     byte[] packet = BluetoothDiscovery.record(MacAddress.fromString(device.getAddress()).toByteArray(),
                             addressType, result.isConnectable(), result.getRssi(), record.getBytes());
@@ -407,7 +385,6 @@ final class BluetoothLink {
                         }
                     }
                 } catch (ErrnoException | IOException | RuntimeException ignored) {
-
                 }
             }
         }

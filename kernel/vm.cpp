@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "vm.h"
 
 #include <atomic>
@@ -38,9 +39,6 @@ Lock g_reclaim_lock;
 
 constexpr uint64_t kMaxPages = (kGuestHiMax - kGuestLo) / kPage;
 uint64_t g_bits[kMaxPages / 64];
-
-
-
 uint64_t g_clear_end = kGuestLo;
 Lock g_lock;
 uint64_t g_alloc_cur = 0;
@@ -92,7 +90,6 @@ struct Guard {
   Hold h{g_lock};
 };
 
-
 uint64_t first_used_in_range(uint64_t p, uint64_t n) {
   uint64_t end = p + n;
   uint64_t w = p >> 6, w_end = end >> 6;
@@ -117,7 +114,6 @@ uint64_t first_used_in_range(uint64_t p, uint64_t n) {
   }
   return UINT64_MAX;
 }
-
 
 void set_range_bits(uint64_t p, uint64_t n, bool v) {
   if (!n) return;
@@ -172,8 +168,6 @@ void set_range(uint64_t p, uint64_t n, bool v) {
   set_range_bits(p, n, v);
 }
 
-
-
 void clear_outside_nesting(uint64_t lo, uint64_t hi) {
   if (hi > g_clear_end) hi = g_clear_end;
   if (lo >= hi) return;
@@ -196,7 +190,6 @@ void reserve_all() {
   if (r != reinterpret_cast<void*>(kGuestLo))
     fatal("cannot reserve the guest range %#llx..%#llx: %s", (unsigned long long)kGuestLo,
           (unsigned long long)g_guest_hi, strerror(errno));
-
   set_range((kNestingStart - kGuestLo) / kPage, (kNestingEnd - kNestingStart) / kPage, true);
   memobj::bump_maps_gen();
 }
@@ -205,7 +198,6 @@ void reset() {
   memobj::reset_local();
   mmap(reinterpret_cast<void*>(kGuestLo), g_guest_hi - kGuestLo, PROT_NONE,
        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-
   clear_outside_nesting(kGuestLo, g_guest_hi);
   g_clear_end = kGuestLo;
   set_range((kNestingStart - kGuestLo) / kPage, (kNestingEnd - kNestingStart) / kPage, true);
@@ -355,12 +347,6 @@ uint64_t allocate(uint64_t len, uint64_t hint, uint64_t align, bool heap) {
   auto search_any = [&](uint64_t from, uint64_t to) -> uint64_t {
     return find_free_run_locked(from, to, n, step);
   };
-
-
-
-
-
-
   const bool avoid_heap = !heap;
   constexpr uint64_t kHeapLoPage = (kHeapRangeLo - kGuestLo) / kPage;
   constexpr uint64_t kHeapHiPage = (kHeapRangeHi - kGuestLo) / kPage;
@@ -374,8 +360,6 @@ uint64_t allocate(uint64_t len, uint64_t hint, uint64_t align, bool heap) {
   uint64_t h = hint < kGuestLo ? 0 : (round_down(hint) - kGuestLo) / kPage;
   if (h > top) h = top;
   uint64_t* cur = hint == kAllocHint ? &g_alloc_cur : (hint == kHeapRangeLo ? &g_heap_cur : nullptr);
-
-
   uint64_t pref_hi = hint == kAllocHint ? (kDefaultRangeEnd - kGuestLo) / kPage
                    : (hint == kHeapRangeLo ? (kHeapRangeHi - kGuestLo) / kPage : top);
   uint64_t r = UINT64_MAX;
@@ -388,11 +372,6 @@ uint64_t allocate(uint64_t len, uint64_t hint, uint64_t align, bool heap) {
   } else {
     r = search(h, pref_hi);
   }
-
-
-
-
-
   if (r == UINT64_MAX && hint == kAllocHint && h) {
     uint64_t lo_hi = h + n < pref_hi ? h + n : pref_hi;
     r = search(0, lo_hi);
@@ -430,8 +409,6 @@ bool is_heap_tag(uint32_t tag) {
 }
 
 namespace {
-
-
 
 uint64_t allocate_in_ranges(uint64_t len, uint64_t align, uint64_t r1_lo, uint64_t r1_hi,
                             uint64_t r1_hint, uint64_t* r1_cur, uint64_t r2_lo, uint64_t r2_hi,
@@ -499,18 +476,19 @@ static int map_region(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t 
   if (flags & 1) {
     const bool heap = is_heap_tag(flags >> 24);
     if (heap) {
-      uint64_t hint = (addr >= kHeapRangeLo && addr < kHeapRangeHi) ? addr : kHeapRangeLo;
-      addr = allocate_in_ranges(len, align, kHeapRangeLo, kHeapRangeHi, hint,
-                                hint == kHeapRangeLo ? &g_heap_cur : nullptr, 0, 0, 0);
+      if (identity::mac() && !heap_fits_range(len, align)) {
+        uint64_t hint = (addr >= kHeapRangeHi && addr < g_guest_hi) ? addr : kHeapRangeHi;
+        addr = allocate_in_ranges(len, align, kHeapRangeHi, g_guest_hi, hint, nullptr, 0, 0, 0);
+      } else {
+        uint64_t hint = (addr >= kHeapRangeLo && addr < kHeapRangeHi) ? addr : kHeapRangeLo;
+        addr = allocate_in_ranges(len, align, kHeapRangeLo, kHeapRangeHi, hint,
+                                  hint == kHeapRangeLo ? &g_heap_cur : nullptr, 0, 0, 0);
+      }
     } else if (!identity::mac()) {
       uint64_t hint = (addr >= kGuestLo && addr < kDefaultRangeEnd) ? addr : kAllocHint;
       addr = allocate_in_ranges(len, align, kGuestLo, kDefaultRangeEnd, hint,
                                 hint == kAllocHint ? &g_alloc_cur : nullptr, 0, 0, 0);
     } else {
-
-
-
-
       const bool prefer_above_heap = (addr >= kHeapRangeHi && addr < g_guest_hi) ||
                                      (len > kDefaultRangeEnd - kGuestLo) ||
                                      (align > kDefaultRangeEnd - kGuestLo);
@@ -581,10 +559,6 @@ int map_prepared(uint64_t* addr, uint64_t len, uint64_t mask, uint32_t flags, in
 
 namespace {
 
-
-
-
-
 bool promote_private_exec_anon(void* at, uint64_t addr, uint64_t len, int target_prot) {
   void* copy = mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (copy == MAP_FAILED) return false;
@@ -619,14 +593,10 @@ int protect(uint64_t a, uint64_t size, int prot) {
   } bump;
   void* at = reinterpret_cast<void*>(addr);
   if (was_exec_ro) {
-
-
     int rwx = prot | PROT_EXEC;
     if (mprotect(at, len, rwx) == 0 || promote_private_exec_anon(at, addr, len, rwx)) return 0;
   }
   if (mprotect(at, len, prot) == 0) return 0;
-
-
   if (errno == EACCES && (prot & PROT_EXEC) && len <= (16ull << 20) &&
       memobj::region(addr, &cur_reg) && cur_reg.lo <= addr && addr + len <= cur_reg.hi &&
       !cur_reg.shared) {
@@ -673,11 +643,7 @@ bool write_code(uint64_t addr, const void* bytes, size_t n, bool cache_kept) {
   return true;
 }
 
-
-
 namespace {
-
-
 
 std::mutex g_share_lock;
 std::atomic<uint64_t> g_held_lo{0}, g_held_hi{0};
@@ -705,10 +671,6 @@ bool pwrite_all(int fd, const uint8_t* buf, size_t len, uint64_t off) {
 }
 
 enum class ShareSource { kAlreadyShared, kPrivateAnon, kOther };
-
-
-
-
 
 ShareSource classify_share_source(uint64_t addr, uint64_t len) {
   int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
@@ -834,7 +796,6 @@ bool make_shareable(uint64_t addr, uint64_t len, int prot, int backing_fd) {
 bool share_at(uint64_t src, uint64_t len, uint64_t dst) {
   memobj::on_unmap(dst, len);
   note_ro_cache_write(dst, len);
-
   bool ok = mremap(reinterpret_cast<void*>(src), 0, len, MREMAP_MAYMOVE | MREMAP_FIXED,
                    reinterpret_cast<void*>(dst)) != MAP_FAILED;
   memobj::bump_maps_gen();
@@ -844,8 +805,11 @@ bool share_at(uint64_t src, uint64_t len, uint64_t dst) {
 bool write_held(uint64_t addr) {
   if (addr < g_held_lo.load() || addr >= g_held_hi.load()) return false;
   while (g_holding.load() == 1) shm::wait_raw(&g_holding, 1, 100 * 1000000ll);
-
-  return monotonic_ns() - g_released_ns.load() < 2 * 1000000000ll;
+  const int64_t released = g_released_ns.load();
+  static thread_local int64_t retried = 0;
+  if (retried == released || monotonic_ns() - released >= 2 * 1000000000ll) return false;
+  retried = released;
+  return true;
 }
 
 namespace {
@@ -863,16 +827,6 @@ bool all_used(uint64_t addr, uint64_t len) {
   }
   return true;
 }
-
-
-
-
-
-
-
-
-
-
 
 constexpr uint64_t kReclaimMaxBufferSize = 128ull << 20;
 constexpr uint64_t kReclaimHeaderSize = 128;
@@ -915,7 +869,6 @@ int reclaim_flush_locked(uint32_t max_entries, uint64_t* bytes_reclaimed_out) {
     if (want > 64) want = 64;
     uint64_t target = head + want;
 
-
     busy_p->store(target, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_seq_cst);
     uint64_t tail2 = tail_p->load(std::memory_order_relaxed);
@@ -939,7 +892,6 @@ int reclaim_flush_locked(uint32_t max_entries, uint64_t* bytes_reclaimed_out) {
       slot = {};
       if (!addr || !sz) continue;
       if (!range_in_guest(addr, sz)) continue;
-
       if (addr < g_reclaim.addr + g_reclaim.size && addr + sz > g_reclaim.addr) continue;
       if (addr < kNestingEnd && addr + sz > kNestingStart) continue;
       if (act == kReclaimActionFree) {
@@ -1013,8 +965,6 @@ int reclaim_query(uint64_t* addr_out, uint64_t* size_out) {
   *size_out = g_reclaim.size;
   return 0;
 }
-
-
 
 int reclaim_update_accounting(uint64_t* bytes_reclaimed_out, uint64_t* timestamp_out) {
   ReclaimGuard g;

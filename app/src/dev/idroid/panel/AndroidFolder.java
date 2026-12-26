@@ -34,7 +34,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-
+import java.util.function.BooleanSupplier;
 
 final class AndroidFolder {
     private static final int PICK = 0x4644;
@@ -109,7 +109,6 @@ final class AndroidFolder {
     static synchronized void stop(Device device) {
         LocalSocket socket = active.remove(device);
         if (socket == null) return;
-
         try {
             android.system.Os.shutdown(socket.getFileDescriptor(), android.system.OsConstants.SHUT_RDWR);
         } catch (android.system.ErrnoException e) {
@@ -195,8 +194,6 @@ final class AndroidFolder {
         }
     }
 
-
-
     private static void respond(Context app, Device device, String saved, JSONObject request,
                                 DataOutputStream out) throws IOException, JSONException {
         Uri tree = Uri.parse(saved);
@@ -230,14 +227,20 @@ final class AndroidFolder {
         try (InputStream source = resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))) {
             if (source == null) throw new FileNotFoundException();
             frame(out, result.toString().getBytes(StandardCharsets.UTF_8));
-            byte[] buffer = new byte[65536];
-            for (int n; (n = source.read(buffer)) != -1; ) {
-                if (!saved.equals(prefs(app).getString(device.name(), null))) throw new IOException("revoked");
-                out.writeInt(n);
-                out.write(buffer, 0, n);
-            }
-            out.writeInt(0);
+            streamFile(source, out, () -> saved.equals(prefs(app).getString(device.name(), null)));
         }
+    }
+
+    static void streamFile(InputStream source, DataOutputStream out, BooleanSupplier allowed)
+            throws IOException {
+        byte[] buffer = new byte[65536];
+        for (int n; (n = source.read(buffer)) != -1; ) {
+            if (!allowed.getAsBoolean()) throw new IOException("revoked");
+            if (n == 0) continue;
+            out.writeInt(n);
+            out.write(buffer, 0, n);
+        }
+        out.writeInt(0);
     }
 
     private static JSONArray children(ContentResolver resolver, Uri tree, String parent, String wanted)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.util.ArrayList;
@@ -6,17 +7,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
-
-
-
-
 final class MacDesktop {
     static final int MIN_WIDTH = 640, MAX_WIDTH = 3840;
     static final int MIN_HEIGHT = 480, MAX_HEIGHT = 2560;
     static final int DEFAULT_WIDTH = 1920, DEFAULT_HEIGHT = 1080, DEFAULT_DPI = 160;
-
     static final String FULL_RANGE_COLOR_OPTIONS = "color-range=1,color-standard=1,color-transfer=3";
-    static final String PACKAGE_ID = "dev.idroid.panel";
+    static final String PACKAGE_ID = "dev.xlipse.panel";
     static final String SCRCPY_RELEASES_URL = "https://github.com/Genymobile/scrcpy/releases";
 
     private MacDesktop() { }
@@ -255,8 +251,11 @@ final class MacDesktop {
         return recommendedDpi(w, h);
     }
 
-
     static int[] resolveLocalGeometry(int maxWidthCap, int displayW, int displayH, int displayDpi) {
+        return resolveLocalGeometry(maxWidthCap, displayW, displayH, displayDpi, false);
+    }
+
+    static int[] resolveLocalGeometry(int maxWidthCap, int displayW, int displayH, int displayDpi, boolean portrait) {
         int w = Math.max(displayW, displayH);
         int h = Math.min(displayW, displayH);
         if (w < 1280 || h < 720) {
@@ -270,29 +269,25 @@ final class MacDesktop {
         }
         w &= ~1;
         h &= ~1;
-
-
         int ppi = (maxWidthCap > 0 && w < 2560)
                 ? recommendedDpi(w, h)
                 : (displayDpi >= 120 && displayDpi <= 1000 ? displayDpi : 416);
-        return new int[] {w, h, ppi};
+        return portrait ? new int[] {h, w, ppi} : new int[] {w, h, ppi};
     }
-
-
-
-
 
     static int[] resolvePanelGeometry(Config cfg, boolean externalDisplay, int localMaxWidthCap,
                                       int displayW, int displayH, int displayDpi) {
+        return resolvePanelGeometry(cfg, externalDisplay, localMaxWidthCap, displayW, displayH, displayDpi, false);
+    }
+
+    static int[] resolvePanelGeometry(Config cfg, boolean externalDisplay, int localMaxWidthCap,
+                                      int displayW, int displayH, int displayDpi, boolean localPortrait) {
         if (cfg != null && cfg.enabled) {
             return resolveGeometry(cfg, displayW, displayH, displayDpi);
         }
-        return resolveLocalGeometry(externalDisplay ? 0 : localMaxWidthCap, displayW, displayH, displayDpi);
+        return resolveLocalGeometry(externalDisplay ? 0 : localMaxWidthCap, displayW, displayH, displayDpi,
+                !externalDisplay && localPortrait);
     }
-
-
-
-
 
     static int[] localResolutionChoiceCaps(int[] allCaps, int displayW, int displayH, int displayDpi) {
         int[] auto = resolveLocalGeometry(0, displayW, displayH, displayDpi);
@@ -315,7 +310,6 @@ final class MacDesktop {
         return out;
     }
 
-
     static int selectedLocalResolutionIndex(int[] choiceCaps, int savedCap,
                                             int displayW, int displayH, int displayDpi) {
         for (int i = 0; i < choiceCaps.length; i++) {
@@ -331,7 +325,6 @@ final class MacDesktop {
         }
         return 0;
     }
-
 
     static int[] resolveGeometry(Config cfg, int displayW, int displayH, int displayDpi) {
         Preset p = cfg != null && cfg.preset != null ? cfg.preset : Preset.AUTO;
@@ -377,7 +370,6 @@ final class MacDesktop {
     static String buildCommand(Config cfg, int displayW, int displayH, int displayDpi, int sdkInt) {
         return buildCommand(cfg, displayW, displayH, displayDpi, sdkInt, Collections.singleton(VideoCodec.H264));
     }
-
 
     static String buildCommand(Config cfg, int displayW, int displayH, int displayDpi, int sdkInt,
                                Set<VideoCodec> availableCodecs) {

@@ -9,8 +9,6 @@ if [ "$#" -eq 1 ]; then
   case "$1" in android|host) ;; *) usage ;; esac
 fi
 command -v go >/dev/null || { echo "build-fwprep.sh: needs Go (tools/fwprep/go.mod)" >&2; exit 1; }
-
-
 work=
 trap 'if [ -n "$work" ]; then rm -rf "$work"; fi' EXIT
 trap 'exit 1' HUP INT TERM

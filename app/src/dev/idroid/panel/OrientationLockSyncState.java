@@ -2,49 +2,14 @@
 
 package dev.idroid.panel;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 final class OrientationLockSyncState {
-    
     static final int MODE_FOLLOW_ANDROID = 0;
-    
     static final int MODE_UNLOCKED_OVERRIDE = 1;
-    
     static final int MODE_LOCKED_PORTRAIT = 2;
-    
     static final int MODE_LOCKED_CURRENT = 3;
 
-    
-
-
-
     static final long PUSH_ECHO_WINDOW_MS = 3000L;
-    
-
-
-
-
-
     static final long IPAD_ORIENTATION_SETTLE_MS = 1000L;
-    
     static final long IPAD_ORIENTATION_FALLBACK_MS = 8000L;
 
     static final class Decision {
@@ -52,15 +17,7 @@ final class OrientationLockSyncState {
         final boolean shouldPush;
         final boolean pushLocked;
         final long pushDelayMs;
-        
-
-
-
         final boolean unlockFirst;
-        
-
-
-
         final boolean resyncFirst;
 
         Decision(int activityMode, boolean shouldPush, boolean pushLocked, long pushDelayMs, boolean unlockFirst) {
@@ -82,22 +39,13 @@ final class OrientationLockSyncState {
     private boolean androidLocked;
     private boolean effectiveLocked;
     private boolean guestReady;
-    
-    
     private boolean hasPendingPush;
     private boolean pendingPushLocked;
     private boolean pushSent;
-    
-    
     private boolean awaitingOrientation;
     private boolean awaitingLift;
     private boolean resyncedWhileLocked;
-    
-    
     private boolean restoringLock;
-    
-    
-    
     private long pendingPushDeadlineMs;
 
     OrientationLockSyncState(boolean isPad, boolean initialAndroidLocked) {
@@ -120,9 +68,6 @@ final class OrientationLockSyncState {
         if (!isPad) {
             return MODE_LOCKED_PORTRAIT;
         }
-        
-        
-        
         return hasPendingPush && !restoringLock ? MODE_FOLLOW_ANDROID : MODE_LOCKED_CURRENT;
     }
 
@@ -138,15 +83,9 @@ final class OrientationLockSyncState {
         return hasPendingPush;
     }
 
-    
     long pendingDeadlineMs() {
         return hasPendingPush ? pendingPushDeadlineMs : 0L;
     }
-
-    
-
-
-
 
     int syncedAndroid() {
         return hasPendingPush && !restoringLock ? -1 : (androidLocked ? 1 : 0);
@@ -159,23 +98,14 @@ final class OrientationLockSyncState {
         return noPush();
     }
 
-    
-
-
-
     Decision onReattach(boolean currentAndroidLocked, int syncedAndroid, int guestReport) {
         if (syncedAndroid == -1 || guestReport == -1 || (syncedAndroid == 1) != currentAndroidLocked) {
-            
-            
             return onFreshBoot(currentAndroidLocked);
         }
         guestReady = false;
         androidLocked = currentAndroidLocked;
         clearPending();
-        effectiveLocked = guestReport == 1;  
-        
-        
-        
+        effectiveLocked = guestReport == 1;
         if (isPad && effectiveLocked) setRestore();
         return noPush();
     }
@@ -191,9 +121,8 @@ final class OrientationLockSyncState {
                     confirm();
                     return noPush();
                 }
-                if (nowMs < pendingPushDeadlineMs) return noPush();  
-                if (currentGuestReport != -1) return settleSent(currentGuestReport);  
-                
+                if (nowMs < pendingPushDeadlineMs) return noPush();
+                if (currentGuestReport != -1) return settleSent(currentGuestReport);
             }
             return guestReady ? push(nowMs, orientationSettled) : noPush();
         }
@@ -203,7 +132,7 @@ final class OrientationLockSyncState {
 
     Decision onAndroidChanged(boolean currentAndroidLocked, boolean orientationSettled, long nowMs) {
         if (currentAndroidLocked == androidLocked) {
-            return noPush();  
+            return noPush();
         }
         androidLocked = currentAndroidLocked;
         setPending(currentAndroidLocked);
@@ -213,23 +142,19 @@ final class OrientationLockSyncState {
     Decision onHomeReady(boolean orientationSettled, long nowMs) {
         guestReady = true;
         if (!hasPendingPush) {
-            
-            
-            
             if (!isPad || !effectiveLocked || orientationSettled) return noPush();
             setRestore();
         }
         return push(nowMs, orientationSettled);
     }
 
-    
     Decision onOrientationSettled(long nowMs) {
         if (!hasPendingPush || !awaitingOrientation) {
             return noPush();
         }
         awaitingOrientation = false;
         if (awaitingLift) {
-            resyncedWhileLocked = true;  
+            resyncedWhileLocked = true;
             return noPush();
         }
         return lockAfterSettle(nowMs, false);
@@ -237,8 +162,6 @@ final class OrientationLockSyncState {
 
     Decision onGuestReport(boolean guestLocked, long nowMs) {
         if (hasPendingPush && !pushSent && awaitingLift && !guestLocked) {
-            
-            
             awaitingLift = false;
             if (awaitingOrientation) return noPush();
             boolean resync = resyncedWhileLocked;
@@ -250,9 +173,6 @@ final class OrientationLockSyncState {
                 confirm();
                 return noPush();
             }
-            
-            
-            
             if (!pushSent || nowMs < pendingPushDeadlineMs) {
                 return noPush();
             }
@@ -261,11 +181,6 @@ final class OrientationLockSyncState {
         effectiveLocked = guestLocked;
         return noPush();
     }
-
-    
-
-
-
 
     Decision onEchoWindowExpired(int guestReport, long nowMs) {
         if (!hasPendingPush || pendingPushDeadlineMs == 0L || nowMs < pendingPushDeadlineMs) {
@@ -276,13 +191,12 @@ final class OrientationLockSyncState {
             return noPush();
         }
         if (guestReport == -1) {
-            pendingPushDeadlineMs = 0L;  
+            pendingPushDeadlineMs = 0L;
             return noPush();
         }
         return settleSent(guestReport);
     }
 
-    
     private Decision settleSent(int guestReport) {
         if (guestReport == (pendingPushLocked ? 1 : 0)) {
             confirm();
@@ -293,14 +207,12 @@ final class OrientationLockSyncState {
         return noPush();
     }
 
-    
     void onPushSent(long nowMs) {
         pushSent = true;
         clearWaits();
         pendingPushDeadlineMs = nowMs + PUSH_ECHO_WINDOW_MS;
     }
 
-    
     void onPushFailed() {
         if (!hasPendingPush) return;
         pushSent = false;
@@ -312,8 +224,6 @@ final class OrientationLockSyncState {
         pushSent = false;
         clearWaits();
         if (isPad && pendingPushLocked) {
-            
-            
             awaitingLift = true;
             awaitingOrientation = !orientationSettled;
             pendingPushDeadlineMs = nowMs + IPAD_ORIENTATION_FALLBACK_MS + PUSH_ECHO_WINDOW_MS;
@@ -323,7 +233,6 @@ final class OrientationLockSyncState {
         return new Decision(activityMode(), true, pendingPushLocked, 0L, false);
     }
 
-    
     private Decision lockAfterSettle(long nowMs, boolean resyncFirst) {
         pendingPushDeadlineMs = nowMs + IPAD_ORIENTATION_SETTLE_MS + PUSH_ECHO_WINDOW_MS;
         return new Decision(activityMode(), true, pendingPushLocked, IPAD_ORIENTATION_SETTLE_MS, false, resyncFirst);
@@ -345,7 +254,6 @@ final class OrientationLockSyncState {
         pendingPushDeadlineMs = 0L;
     }
 
-    
     private void setRestore() {
         hasPendingPush = true;
         pendingPushLocked = true;

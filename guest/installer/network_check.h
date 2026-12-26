@@ -65,8 +65,6 @@ static void checkNetwork(void) {
                    ((struct sockaddr_in *)answer->ai_addr)->sin_addr.s_addr;
       if (answer) freeaddrinfo(answer);
       if (NSProcessInfo.processInfo.systemUptime - start >= 10) { finish('T'); return; }
-      
-      
       write(fd, found ? "+" : "D", 1);
       NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
       config.HTTPCookieStorage = nil;

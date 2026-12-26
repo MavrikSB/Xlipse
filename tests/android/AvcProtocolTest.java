@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.ByteArrayInputStream;
@@ -8,7 +9,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
-
 
 public final class AvcProtocolTest {
     private static final byte[] IDR = {0, 0, 0, 1, 0x65, 9};
@@ -40,7 +40,6 @@ public final class AvcProtocolTest {
 
     private interface Operation { void run() throws IOException; }
 
-
     private static void reject(String name, Class<? extends IOException> type, Operation operation) {
         try {
             operation.run();
@@ -49,8 +48,6 @@ public final class AvcProtocolTest {
             if (e.getClass() != type) throw new AssertionError(name, e);
         }
     }
-
-
 
     private static void nativeFrame(boolean ten, boolean full, int pad) {
         int w = 130, h = 64, step = ten ? 2 : 1, row = w * step;
@@ -99,7 +96,6 @@ public final class AvcProtocolTest {
         AvcProtocol stream = open(header().putInt(4, 32).putInt(8, 32));
         int chroma = stream.width * stream.height;
         byte[] pixels = new byte[chroma * 3 / 2];
-
         for (int i = 0; i < chroma; i++) pixels[i] = (byte) i;
         for (int i = 0; i < 256; i++) {
             pixels[chroma + 2 * i] = (byte) i;
@@ -116,7 +112,6 @@ public final class AvcProtocolTest {
         }
     }
 
-
     private static final String SPS8 = "42010101600000030090000003000003003ca00a480c9c926595924932bc05a02000000300200000030321";
     private static final String SPS10 = "42010102200000030090000003000003003ca00a480c9c9236595924932bc05a020000030002000003003210";
 
@@ -127,7 +122,6 @@ public final class AvcProtocolTest {
     }
 
     private static void encoderParameters() throws IOException {
-
         byte[] sps = hex("6742c00dd901419b0110000003001000000303c0f142a480"), pps = hex("68cb83cb20");
         byte[] first = concat(hex("00000001"), sps), second = concat(hex("000001"), pps);
         byte[][] expected = {sps, pps};
@@ -135,7 +129,6 @@ public final class AvcProtocolTest {
         if (!Arrays.deepEquals(AvcProtocol.encoderParameterSets(a, b), expected) ||
                 a.position() != 0 || b.position() != 0)
             throw new AssertionError("separate AVC parameter sets");
-
 
         byte[] both = concat(first, second, hex("0000"));
         ByteBuffer storage = ByteBuffer.allocateDirect(both.length + 2);
@@ -207,8 +200,6 @@ public final class AvcProtocolTest {
         for (int tag = 1; tag <= 14; tag++) sample(requests, tag, idr);
         AvcProtocol stream = open(requests.putInt(0));
 
-
-
         for (int tag = 1; tag <= 2; tag++) {
             submit(stream, tag, idr);
             long readyMs = tag == 1 ? 43 : 24;
@@ -222,9 +213,6 @@ public final class AvcProtocolTest {
                 throw new AssertionError("completed HEVC picture");
             stream.checkReply(false, false);
         }
-
-
-
 
         submit(stream, 3, idr);
         if (stream.hevcWaitUs(250, true) >= 0) throw new AssertionError("unbounded HEVC wait");
@@ -295,7 +283,6 @@ public final class AvcProtocolTest {
             chroma.position(uvStart + i * uvPitch);
             chroma.put(expected, (h + i) * row, row);
         }
-
         ByteBuffer y = luma.asReadOnlyBuffer(), u = chroma.asReadOnlyBuffer(), v = chroma.asReadOnlyBuffer();
         y.position(yStart);
         u.position(uvStart);
@@ -386,16 +373,11 @@ public final class AvcProtocolTest {
         byte[] aud3 = {0, 0, 1, 0x09, 0x10};
         byte[] sps = {0, 0, 0, 1, 0x67, 0x42};
 
-
         byte[] leadingSei = concat(sei, IDR);
-
         byte[] trailingSei = concat(IDR, sei);
-
         byte[] trailingMulti = concat(IDR, sei, filler);
         byte[] trailingAud3 = concat(IDR, aud3);
-
         byte[] midSei = concat(IDR, sei, IDR);
-
         byte[] trailingSps = concat(IDR, sei, sps);
 
         ByteBuffer data = header();
@@ -408,7 +390,6 @@ public final class AvcProtocolTest {
         AvcProtocol stream = open(data);
 
         submit(stream, 1, leadingSei);
-
         if (stream.readSample() != IDR.length) throw new AssertionError("strip trailing SEI");
         ByteBuffer dst = ByteBuffer.allocate(IDR.length);
         if (stream.putSample(dst) != 2000 || !Arrays.equals(dst.array(), IDR))
@@ -427,7 +408,6 @@ public final class AvcProtocolTest {
         submit(stream, 5, midSei);
         submit(stream, 6, trailingSps);
 
-
         byte[] hevcIdr = hex("000000012601ab");
         byte[] hevcSuffixSei = hex("00000001500180");
         byte[] hevcSample = concat(hevcIdr, hevcSuffixSei);
@@ -438,7 +418,6 @@ public final class AvcProtocolTest {
     }
 
     public static void main(String[] args) throws IOException {
-
         int[] masks = {0x80, 0x81, 0x80, 0x81, 0x80, 0x81, 0x82, 0x83};
         for (int i = 0; i < masks.length; i++)
             if (AvcProtocol.admission((i & 1) != 0, (i & 2) != 0, (i & 4) != 0) != masks[i])
@@ -512,6 +491,28 @@ public final class AvcProtocolTest {
         AvcProtocol blocked = open(full);
         for (int i = 1; i <= 64; i++) submit(blocked, i, SLICE);
         reject("pending limit", IOException.class, () -> submit(blocked, 65, SLICE));
+        if (AvcProtocol.clampBitrate(20_000_000, 1_000_000, 40_000_000) != 20_000_000
+                || AvcProtocol.clampBitrate(108_000_000, 1_000_000, 40_000_000) != 40_000_000
+                || AvcProtocol.clampBitrate(500, 1_000_000, 40_000_000) != 1_000_000
+                || AvcProtocol.clampBitrate(1_000_000, 1_000_000, 40_000_000) != 1_000_000
+                || AvcProtocol.clampBitrate(40_000_000, 1_000_000, 40_000_000) != 40_000_000
+                || AvcProtocol.clampBitrate(20_000_000, 1_000_000, 0) != 20_000_000
+                || AvcProtocol.clampBitrate(20_000_000, 50_000_000, 40_000_000) != 20_000_000) {
+            throw new AssertionError("clampBitrate");
+        }
+        if (AvcProtocol.carPlayBitrate(800, 480) != 2_500_000
+                || AvcProtocol.carPlayBitrate(1280, 720) != 3_686_400
+                || AvcProtocol.carPlayBitrate(1440, 540) != 3_110_400
+                || AvcProtocol.carPlayBitrate(1920, 720) != 5_500_000
+                || AvcProtocol.carPlayBitrate(2560, 1440) != 5_500_000) {
+            throw new AssertionError("carPlayBitrate");
+        }
+        if (AvcProtocol.nextCarPlayPtsUs(0L, 0L) != 1_000L
+                || AvcProtocol.nextCarPlayPtsUs(1_000L, -5_000L) != 2_000L
+                || AvcProtocol.nextCarPlayPtsUs(2_000L, 33_333L) != 35_333L
+                || AvcProtocol.nextCarPlayPtsUs(35_333L, 2_000_000L) != 285_333L) {
+            throw new AssertionError("nextCarPlayPtsUs");
+        }
         System.out.println("AvcProtocol OK");
     }
 }

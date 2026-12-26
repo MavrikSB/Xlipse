@@ -11,6 +11,13 @@ public final class CellularMappingTest {
             throw new AssertionError("network " + network + ", override " + override + ": " + got + ", not " + expected);
     }
 
+    private static void status(boolean radioOff, boolean callsInService, int type, int expected) {
+        int got = CellularMapping.status(radioOff, callsInService, type);
+        if (got != expected)
+            throw new AssertionError("radioOff " + radioOff + ", callsInService " + callsInService
+                    + ", type " + type + ": " + got + ", not " + expected);
+    }
+
     private static void carrier(String name, String expected) {
         byte[] b = CellularMapping.carrier(name);
         if (b.length != CellularMapping.CARRIER_BYTES || b[b.length - 1] != 0)
@@ -35,6 +42,12 @@ public final class CellularMappingTest {
         type(20, 0, 10);
         type(20, 5, 11);
         type(18, 1, 0);
+
+        status(false, true, 0, 5);
+        status(false, false, 6, 5);
+        status(false, false, 0, 2);
+        status(true, false, 0, 0);
+        status(true, false, 10, 0);
 
         carrier("", "");
         carrier("  Viettel ", "Viettel");

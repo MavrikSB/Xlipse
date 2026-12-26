@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "proc.h"
 
 #include "battery.h"
@@ -6,10 +7,12 @@
 #include "bluetooth_audio.h"
 #include "bsd_aio.h"
 #include "fileport.h"
+#include "fsevents.h"
 #include "gpu.h"
 #include "home_cores.h"
 #include "hostlink.h"
 #include "identity.h"
+#include "launch_boost.h"
 #include "panel_clients.h"
 #include "iokit.h"
 #include "iosurface.h"
@@ -54,7 +57,9 @@
 #include "sandbox.h"
 #include "shm.h"
 #include "signals.h"
+#include "swap_warm.h"
 #include "sysv_sem.h"
+#include "sysv_shm.h"
 #include "threads.h"
 #include "vm.h"
 
@@ -63,8 +68,6 @@ extern char g_exe_path[1024];
 }
 
 namespace idroid::proc {
-
-
 struct ExitWatch {
   ExitWatch* next;
   int32_t owner, target, status;
@@ -82,8 +85,9 @@ namespace {
 namespace d = idroid::darwin;
 enum : uint32_t { kIdle, kStarting, kStarted };
 std::atomic<uint32_t> g_reaper{kIdle};
+bool g_frame_thread_sent = false;
 
-pid_t fork_guest() {
+pid_t fork_guest(int32_t inherit_shm_child_pid = 0) {
   mig::before_fork();
   battery::before_fork();
   hostlink::battery_before_fork();
@@ -94,8 +98,24 @@ pid_t fork_guest() {
   hostlink::wifi_before_fork();
   fileport::before_fork();
   trap::necp_before_fork();
-
   iosurface::before_fork();
+  sysv_shm::before_fork();
+  if (inherit_shm_child_pid > 0 && !sysv_shm::inherit_locked(self_pid(), inherit_shm_child_pid)) {
+    sysv_shm::after_fork(false);
+    iosurface::after_fork(false);
+    trap::necp_after_fork();
+    fileport::after_fork(false);
+    hostlink::wifi_after_fork(false);
+    wifi::after_fork(false);
+    hostlink::torch_after_fork(false);
+    torch::after_fork(false);
+    hostlink::volume_after_fork(false);
+    hostlink::battery_after_fork(false);
+    battery::after_fork(false);
+    mig::after_fork(false);
+    errno = ENOMEM;
+    return -1;
+  }
   gpu::before_fork();
   trap::codesign_before_fork();
   trap::open_before_fork();
@@ -108,8 +128,10 @@ pid_t fork_guest() {
   int saved_errno;
   {
     auto placement = home_cores::before_clone();
+    launch_boost::CloneGuard boost_guard;
     child = ::fork();
     saved_errno = errno;
+    boost_guard.after_fork(child == 0);
   }
   vm::share_after_fork();
   vm::after_fork();
@@ -124,8 +146,11 @@ pid_t fork_guest() {
     trap::reset_fd_slots_after_fork();
     path::fork_child();
     g_reaper.store(kIdle, std::memory_order_relaxed);
+    g_frame_thread_sent = false;
   }
   gpu::after_fork(child == 0);
+  if (child < 0 && inherit_shm_child_pid > 0) sysv_shm::release(inherit_shm_child_pid);
+  sysv_shm::after_fork(child == 0);
   iosurface::after_fork(child == 0);
   trap::necp_after_fork();
   fileport::after_fork(child == 0);
@@ -170,6 +195,8 @@ struct Proc {
   int32_t status;
   int32_t suspend_count;
   std::atomic<uint32_t> suspend_seq;
+  TaskHold hold;
+  int64_t held_since_ns;
   std::atomic<uint32_t> spawn_state;
   int32_t spawn_err;
   bool spawn_pending;
@@ -189,37 +216,31 @@ struct Proc {
   bool sandbox_bypass;
   bool tweak_injected;
   uint8_t tweak_daemon;
-
   uint32_t child_exited;
   bool sigchld_posted;
   uint32_t sig_posted[32];
   bool sig_watched;
   bool killed;
-
-
   std::atomic<uint32_t> wake_seq;
-
-
-
   uint64_t watchers[kMaxProcs / 64];
   shm::Lock container_lock;
   char container[512];
   std::atomic<bool> has_container;
+  bool container_from_env;
   char pending_container[512];
   char cwd[512];
   uint64_t coalition_id[2];
   uint64_t start_abstime;
   int32_t task_role;
   DirtyState dirty;
+  MemoryStatus memstat;
   TaskSuppressionPolicy task_suppression;
   uint64_t tcp_rx_bytes, tcp_tx_bytes, tcp_rx_packets, tcp_tx_packets;
   uint64_t udp_rx_bytes, udp_tx_bytes, udp_rx_packets, udp_tx_packets;
   struct rusage children_ru;
-
 };
 
 constexpr int kMaxTweakDaemons = 64;
-
 constexpr uint32_t kTweakDaemonCrashes = 3;
 constexpr int kStrays = 16;
 
@@ -237,50 +258,34 @@ struct Table {
   shm::Lock cleanup_lock;
   Transfers transfers;
   shm::Lock lock;
-
-
   std::atomic<uint32_t> events;
   void* slots[8];
   int32_t next_pid;
   std::atomic<MemoryPressure> pressure;
+  std::atomic<int64_t> panel_hidden_since_ns;
+  std::atomic<bool> panel_hidden;
+  std::atomic<uint32_t> panel_resume_gen;
+  std::atomic<pid_t> panel_resume_skip_pid;
   std::atomic<uint32_t> sb_tweak_crashes;
   std::atomic<int64_t> sb_last_exec_ns;
   bool sb_culprit_exact;
   char sb_culprit[256];
-
-
   uint32_t tweak_daemon_count;
   struct TweakDaemon {
     char name[48];
     std::atomic<uint32_t> crashes;
   } tweak_daemons[kMaxTweakDaemons];
   Proc procs[kMaxProcs];
-
-
-
   int32_t strays[kStrays];
 };
 
 static_assert(std::atomic<MemoryPressure>::is_always_lock_free);
 static_assert(sizeof(std::atomic<MemoryPressure>) == sizeof(std::atomic<int32_t>));
+static_assert(std::atomic<bool>::is_always_lock_free);
 Table* g;
 int g_self = 0;
 
 Proc& self() { return g->procs[g_self]; }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 struct Wakes {
   uint64_t slots[kMaxProcs / 64] = {};
@@ -293,7 +298,6 @@ struct Wakes {
   void add_watchers(const Proc& p) {
     for (int i = 0; i < kMaxProcs / 64; ++i) slots[i] |= p.watchers[i];
   }
-
   void bump() {
     if (!quiesce) quiesce.emplace();
     bumped = true;
@@ -302,7 +306,6 @@ struct Wakes {
       for (uint64_t m = slots[i]; m; m &= m - 1)
         g->procs[i * 64 + __builtin_ctzll(m)].wake_seq.fetch_add(1);
   }
-
   void send() {
     if (!bumped) return;
     shm::futex_wake_all(&g->events);
@@ -314,20 +317,12 @@ struct Wakes {
   }
 };
 
-
-
-
 void reset_watch_slot(int slot) {
   const uint64_t keep = ~(1ull << (slot % 64));
   for (auto& q : g->procs) q.watchers[slot / 64] &= keep;
 }
 
-
 constexpr char kAppsDir[] = "/var/containers/Bundle/Application/";
-
-
-
-
 
 bool may_fork() {
   if (!strstr(self().path, kAppsDir)) return true;
@@ -335,11 +330,7 @@ bool may_fork() {
   return trap::entitlement(self().path, "com.apple.private.security.no-sandbox", value, sizeof value);
 }
 
-
-
 int g_image_fd = -1;
-
-
 
 void wake_parent(const Proc& child) {
   Proc& parent = g->procs[child.parent_slot];
@@ -347,24 +338,16 @@ void wake_parent(const Proc& child) {
   shm::wake_all(&owner.child_events);
 }
 
-
-
 int take_task(Proc& p) {
   if (p.task_gone) return -1;
   p.task_gone = true;
   return p.task;
 }
 
-
-
-
 void retire(Proc& p) {
   p.cleanup_pending = true;
   p.used = false;
 }
-
-
-
 
 void release_slot(Proc& p) {
   if (!p.cleanup_pending || !p.task_gone || p.defer_release) return;
@@ -384,6 +367,7 @@ void release_slot(Proc& p) {
 
 void release_process_state(int32_t pid) {
   sysv_sem::release(pid);
+  sysv_shm::release(pid);
   iokit::release_process(pid);
 }
 
@@ -409,8 +393,6 @@ void finish_cleanup(int slot, int task, int32_t pid) {
     if (lost_initial) release_process_state(lost_initial);
     w.send();
   }
-
-
   shm::Hold cleanup(g->cleanup_lock);
   {
     shm::Hold h(g->lock);
@@ -418,13 +400,13 @@ void finish_cleanup(int slot, int task, int32_t pid) {
     if (p.pid != pid || (p.task_gone && !p.cleanup_pending)) return;
   }
   ipc::task_destroy(task, pid);
+  if (!g->procs[0].exited) iosurface::process_gone(pid);
   shm::Hold h(g->lock);
   Proc& p = g->procs[slot];
   if (p.pid != pid) return;
   p.task_gone = true;
   release_slot(p);
 }
-
 
 void discard_child(int pslot, int slot, int32_t pid) {
   Wakes w;
@@ -441,11 +423,6 @@ void discard_child(int pslot, int slot, int32_t pid) {
   shm::wake_all(&self().child_events);
   w.send();
 }
-
-
-
-
-
 
 void claim_reservation_or_exit(int pslot, int32_t pid) {
   const pid_t me = getpid();
@@ -468,13 +445,9 @@ void claim_reservation_or_exit(int pslot, int32_t pid) {
     }
     if (done == 1) shm::wake_all(&g->procs[0].child_events);
     if (done) _exit(127);
-
-
     shm::wait(&g->events, seq, 50LL * 1000 * 1000);
   }
 }
-
-
 
 void set_comm(Proc& p, const char* full_path) {
   const char* base = strrchr(full_path, '/');
@@ -487,14 +460,7 @@ Proc* by_pid(int32_t pid) {
   return nullptr;
 }
 
-
 constexpr int32_t kKilledByJetsam = -1;
-
-
-
-
-
-
 
 static int sigkill_from(int32_t gpid, pid_t hpid, int32_t sender) {
   {
@@ -512,8 +478,6 @@ static int sigkill_from(int32_t gpid, pid_t hpid, int32_t sender) {
   errno = err;
   return -1;
 }
-
-
 
 void adopt_persona(Proc& p, const uint32_t* info) {
   p.persona = info[0];
@@ -567,15 +531,11 @@ void exec_affinity(const char* path) {
   if (active && !sched_setaffinity(0, sizeof original, &original)) active = nullptr;
 }
 
-
-
 int guest_env(const char* gpath, const char** out) {
   int n = 0;
   const bool traced = only_matches(gpath);
   for (int i = 0; i < g_nguest_env; ++i) {
     if (!g_guest_env_all[i] && !traced) continue;
-
-
     const char* eq = strchr(g_guest_env[i], '=');
     size_t len = eq ? static_cast<size_t>(eq - g_guest_env[i]) + 1 : strlen(g_guest_env[i]) + 1;
     bool replaced = false;
@@ -588,14 +548,17 @@ int guest_env(const char* gpath, const char** out) {
     out[n++] = bluetooth::kTransport;
     return n;
   }
-  if (identity::phone() && identity::display_scale() == 2 &&
-      !strcmp(gpath, "/System/Library/CoreServices/SpringBoard.app/SpringBoard") &&
-      !iokit::has_dynamic_island()) {
+  if (identity::phone() &&
+      !strcmp(gpath, "/System/Library/CoreServices/SpringBoard.app/SpringBoard")) {
     for (int i = 0; i < n; ++i)
       if (std::string_view(out[i]).starts_with("DYLD_INSERT_LIBRARIES=")) return n;
     char host[path::kMax];
-    if (path::resolve("/usr/libexec/idroid-status-bar.dylib", true, host) == 0 && access(host, R_OK) == 0)
+    if (path::resolve("/usr/libexec/idroid-status-bar.dylib", true, host) == 0 && access(host, R_OK) == 0) {
       out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-status-bar.dylib";
+      static const char* hole = getenv("IDROID_CAMERA_HOLE");
+      static const std::string variable = std::string("IDROID_CAMERA_HOLE=") + (hole ? hole : "");
+      if (hole) out[n++] = variable.c_str();
+    }
   }
   if (identity::phone() && std::string_view(gpath).ends_with("/Camera.app/Camera")) {
     for (int i = 0; i < n; ++i)
@@ -613,6 +576,13 @@ int guest_env(const char* gpath, const char** out) {
     char host[path::kMax];
     if (path::resolve("/usr/libexec/idroid-map-snapshot.dylib", true, host) == 0 && access(host, R_OK) == 0)
       out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-map-snapshot.dylib";
+  }
+  if (identity::phone() && std::string_view(gpath).ends_with("/Sharing.framework/PlugIns/AirDrop.appex/AirDrop")) {
+    for (int i = 0; i < n; ++i)
+      if (std::string_view(out[i]).starts_with("DYLD_INSERT_LIBRARIES=")) return n;
+    char host[path::kMax];
+    if (path::resolve("/usr/libexec/idroid-airdrop.dylib", true, host) == 0 && access(host, R_OK) == 0)
+      out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-airdrop.dylib";
   }
   if (vm::guest_hi() < (uint64_t{1} << 43))
     out[n++] = "_JAVA_OPTIONS=-XX:+IgnoreUnrecognizedVMOptions -XX:-UseZGC";
@@ -740,13 +710,12 @@ int linux_signal_to_darwin(int sig) {
 }
 
 namespace {
-const char* const kSlotNames[8] = {"personas", "audit", "loopback", "ptys", "necp-offers"};
+const char* const kSlotNames[8] = {"personas", "audit", "loopback", "ptys", "necp-offers", "fsevents"};
 }
 
 void* shared_slot(const char* name, size_t size) {
   for (int i = 0; i < 8; ++i)
     if (kSlotNames[i] && strcmp(kSlotNames[i], name) == 0) {
-
       if (!g->slots[i]) g->slots[i] = shm::alloc(size);
       return g->slots[i];
     }
@@ -769,9 +738,6 @@ uint32_t pty_owner(unsigned n) {
   return v ? v - 1 : cred().ruid;
 }
 
-
-
-
 void load_tweak_daemons() {
   if (!g || !g_tweaks_enabled) return;
   char hp[path::kMax];
@@ -786,7 +752,6 @@ void load_tweak_daemons() {
   for (char* line = buf; line && *line && g->tweak_daemon_count < kMaxTweakDaemons;) {
     char* nl = strchr(line, '\n');
     if (nl) *nl = 0;
-
     if (*line && !strchr(line, '/') && strlen(line) < sizeof g->tweak_daemons[0].name &&
         strcmp(line, "launchd") != 0 && strncmp(line, "idroid-", 7) != 0) {
       snprintf(g->tweak_daemons[g->tweak_daemon_count++].name, sizeof g->tweak_daemons[0].name, "%s", line);
@@ -795,8 +760,6 @@ void load_tweak_daemons() {
     line = nl ? nl + 1 : nullptr;
   }
 }
-
-
 
 uint8_t tweak_daemon(const char* gpath) {
   if (!g || !g->tweak_daemon_count) return 0;
@@ -808,8 +771,6 @@ uint8_t tweak_daemon(const char* gpath) {
 }
 
 void init_first(int32_t pid) {
-
-
   g = shm::make<Table>();
   g->subreaper = prctl(PR_SET_CHILD_SUBREAPER, 1) == 0;
   if (!g->subreaper)
@@ -837,6 +798,7 @@ void init_first(int32_t pid) {
   p.coalition_id[1] = 2;
   p.start_abstime = commpage::absolute_time();
   g_self = 0;
+  g_task_hold = &self().hold;
 }
 
 int32_t self_pid() { return self().pid; }
@@ -869,9 +831,6 @@ void set_signal_watched(bool on) {
   self().sig_watched = on;
 }
 
-
-
-
 uint32_t watch_signal(int32_t dsig) {
   if (!g || dsig < 1 || dsig >= 32) return 0;
   shm::Hold h(g->lock);
@@ -895,7 +854,6 @@ void signal_posts_all(int32_t pid, uint32_t (&out)[32]) {
   for (int s = 1; s < 32; ++s) out[s] = p->sig_posted[s];
 }
 
-
 static void remove_helper(Helper** link) {
   Helper* h = *link;
   *link = h->next;
@@ -910,8 +868,6 @@ int clone_helper(int (*fn)(void*), void* stack, int flags, void* arg) {
     *h = {g->helpers, g_self, self().pid, 0};
     g->helpers = h;
   }
-
-
   int pid = clone(fn, stack, flags | CLONE_PARENT_SETTID, arg, &h->host);
   if (pid < 0) {
     int error = errno;
@@ -932,8 +888,6 @@ int wait_helper(int pid, int* status, bool nohang) {
     siginfo_t info{};
     if (waitid(P_PID, pid, &info, __WCLONE | WEXITED | WNOWAIT)) return -1;
   }
-
-
   shm::Hold lock(g->lock);
   int result = waitpid(pid, status, __WCLONE | WNOHANG);
   if (result == pid || (result < 0 && errno == ECHILD)) {
@@ -953,14 +907,12 @@ void unwatch_exit(ExitWatch* watch) {
   }
 }
 
-
 Proc* event_state_locked(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status,
                          ExitWatch** watch) {
   Proc* p = by_pid(pid);
   if (!p) {
     if (watch && *watch) {
       *status = (*watch)->status;
-
       for (const auto& retired : g->procs)
         if (retired.cleanup_pending && retired.pid == pid) { *status = retired.status; break; }
     }
@@ -1015,6 +967,17 @@ int task_of_pid(int32_t pid) {
   return p && !p->exited ? p->task : -1;
 }
 
+static void set_oom_score_adj(pid_t host, const char* path, bool suspended) {
+  if (host <= 0) return;
+  char file[48], value[16];
+  snprintf(file, sizeof file, "/proc/%d/oom_score_adj", host);
+  const int fd = open(file, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return;
+  const int n = snprintf(value, sizeof value, "%d", oom_score_adj(path, suspended));
+  (void)!write(fd, value, static_cast<size_t>(n));
+  close(fd);
+}
+
 void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_cap, int argc,
                        const char* const* argv) {
   ExecImage img = {};
@@ -1022,8 +985,6 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
   img.fd = -1;
   char hp[path::kMax], canonical[path::kMax];
   const bool resolved = path::resolve(gpath, true, hp, canonical) == 0;
-
-
   const char* stored = resolved ? canonical : gpath;
   int fd = resolved ? open(hp, O_RDONLY | O_CLOEXEC) : -1;
   struct stat st;
@@ -1043,8 +1004,6 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
     snprintf(me.path, sizeof me.path, "%s", stored);
     set_comm(me, stored);
     me.image = img;
-
-
     me.argc = 0;
     me.args_len = 0;
     for (int i = 0; i < argc; ++i) {
@@ -1054,14 +1013,13 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
       me.args_len = static_cast<uint16_t>(me.args_len + n);
       ++me.argc;
     }
+    set_oom_score_adj(getpid(), stored, __atomic_load_n(&me.hold.held, __ATOMIC_ACQUIRE) != 0);
   }
   if (canonical_out && canonical_cap) snprintf(canonical_out, canonical_cap, "%s", stored);
 }
 
 namespace {
 constexpr size_t kShebangRead = 512;
-
-
 
 bool parse_shebang(const char* buf, ssize_t n, std::vector<std::string>* words) {
   if (n < 3 || buf[0] != '#' || buf[1] != '!') return false;
@@ -1081,9 +1039,6 @@ bool parse_shebang(const char* buf, ssize_t n, std::vector<std::string>* words) 
   return !words->empty();
 }
 
-
-
-
 bool read_shebang(const char* guest_path, std::vector<std::string>* words,
                   const char* base = nullptr) {
   char host[path::kMax];
@@ -1096,11 +1051,6 @@ bool read_shebang(const char* guest_path, std::vector<std::string>* words,
   return parse_shebang(buf, n, words);
 }
 }
-
-
-
-
-
 
 static int validate_exec_image_impl(const char* path_in, const char* base) {
   char path_buf[path::kMax];
@@ -1189,9 +1139,39 @@ static int validate_exec_image(const char* path_in, const char* base = nullptr) 
   return request.error;
 }
 
+static void* resume_warm_main(void*) {
+  pthread_setname_np(pthread_self(), "resume-warm");
+  (void)setpriority(PRIO_PROCESS, 0, 2);
+  if (!g) return nullptr;
+  const pid_t self_pid = getpid();
+  uint32_t seen = g->panel_resume_gen.load(std::memory_order_acquire);
+  for (;;) {
+    shm::wait_raw(&g->panel_resume_gen, seen, -1);
+    const uint32_t cur = g->panel_resume_gen.load(std::memory_order_acquire);
+    const bool hidden = g->panel_hidden.load(std::memory_order_acquire);
+    const pid_t skip = g->panel_resume_skip_pid.load(std::memory_order_acquire);
+    const uint32_t prev = seen;
+    seen = cur;
+    if (!should_run_shell_resume_warm(prev, cur, hidden, skip, self_pid)) continue;
+    const auto t0 = std::chrono::steady_clock::now();
+    idroid::swap_warm::Config cfg;
+    cfg.max_warm_bytes = 128ULL << 20;
+    const auto st = idroid::swap_warm::warm_swapped_pages(cfg, &g->panel_hidden);
+    const bool cancelled = st.cancelled || g->panel_hidden.load(std::memory_order_acquire);
+    if (st.bytes_advised > 0) {
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - t0)
+                          .count();
+      logf("ikernel: shell resume warm%s: %.1f MiB swap populated in %lld ms",
+           cancelled ? " (cancelled)" : "",
+           static_cast<double>(st.bytes_advised) / (1024.0 * 1024.0),
+           static_cast<long long>(ms));
+    }
+  }
+  return nullptr;
+}
+
 static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
-
-
   Wakes w;
   {
     shm::Hold h(g->lock);
@@ -1209,12 +1189,8 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   shm::futex_wake_all(&self().spawn_state);
 }
 
-
-
-
 [[noreturn]] void exec_image_impl(const char* path_in, const char* invoked_path, const char* const* argv_in,
                                   const char* const* envp_in, bool notify_exec) {
-
   char path_buf[path::kMax];
   snprintf(path_buf, sizeof path_buf, "%s", path_in);
   char invoked_buf[path::kMax];
@@ -1229,12 +1205,6 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   diskimage::ExecRequest request;
   const bool hdiutil = diskimage::plan_exec(path_buf, argv, request);
   if (hdiutil) snprintf(path_buf, sizeof path_buf, "/bin/sh");
-
-
-
-
-
-
 
   std::vector<std::string> shebang;
   if (read_shebang(path_buf, &shebang)) {
@@ -1281,11 +1251,10 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   ipc::set_reclaim_buffer(0, 0);
   char resolved[path::kMax];
   record_exec_image(path_buf, resolved, sizeof resolved, argc, argv);
+  launch_boost::end();
+  g_frame_thread_sent = false;
   exec_affinity(resolved);
   snprintf(g_exe_path, 1024, "%s", resolved);
-
-
-
   {
     self().tweak_injected = false;
     self().tweak_daemon = 0;
@@ -1384,7 +1353,6 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
       }
     }
 
-
     const uint8_t daemon = tweaks_opt_in && self().pid != 1 ? tweak_daemon(path_buf) : 0;
     const bool daemon_target =
         daemon && g->tweak_daemons[daemon - 1].crashes.load(std::memory_order_acquire) < kTweakDaemonCrashes;
@@ -1429,14 +1397,12 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
         }
         if (injected) {
           self().tweak_injected = true;
-
           if (daemon_target) self().tweak_daemon = daemon;
         }
       }
     }
   }
   {
-
     const char* base = strrchr(resolved, '/');
     prctl(PR_SET_NAME, base ? base + 1 : resolved, 0, 0, 0);
     log_program(base ? base + 1 : resolved);
@@ -1446,9 +1412,10 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   trap::end_open_exec();
   ILOG(kLoad, "exec %s: fd0 %s", resolved, fcntl(0, F_GETFD) >= 0 ? "open" : "closed");
   bsd_aio::reset();
-  iosurface::reset();
   gpu::reset();
   loader::reset_and_map_shared_cache(loader::shared_cache_dir());
+  sysv_shm::release(self_pid());
+  iosurface::reset();
   commpage::install();
   loader::Image exe;
   if (int e = loader::map_executable(resolved, &exe)) {
@@ -1472,14 +1439,10 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
         Cred& cr = self().cred;
         cred::Ids uid{cr.ruid, cr.euid, cr.svuid};
         cred::Ids gid{cr.rgid, cr.egid, cr.svgid};
-
         const bool root_exec = diskimage::root_exec(resolved, argv);
         const bool setuid_exec = (mode & S_ISUID) != 0 || root_exec;
         const bool setgid_exec = (mode & S_ISGID) != 0;
         const uint32_t file_uid = root_exec ? 0 : st.st_uid;
-
-
-
         const bool taints = (setuid_exec && cr.euid != file_uid) || (setgid_exec && cr.egid != st.st_gid);
         cred::exec_setid(uid, file_uid, setuid_exec);
         cred::exec_setid(gid, st.st_gid, setgid_exec);
@@ -1493,10 +1456,6 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
       }
     }
   }
-
-
-
-
   static const char* const kProfileKeys[] = {"com.apple.private.sandbox.profile:embedded",
                                              "com.apple.private.sandbox.profile", "seatbelt-profiles"};
   bool profile = strstr(resolved, kAppsDir) != nullptr;
@@ -1510,14 +1469,21 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   ThreadHost* th = current_thread();
   if (!th) th = thread_prepare();
   th->host_tid = static_cast<int32_t>(gettid());
-  if (th->thread_port && ipc::kobject_of(th->thread_port) == mig::Kobj::kThread) {
+  const uint64_t old_key = __atomic_load_n(&th->thread_port_key, __ATOMIC_ACQUIRE);
+  const bool old_name_matches =
+      th->thread_port &&
+      (old_key ? ipc::kobject_key(th->thread_port, mig::Kobj::kThread) == old_key
+               : ipc::kobject_of(th->thread_port) == mig::Kobj::kThread);
+  if (old_key) {
+    ipc::kobject_destroy_key(old_key);
+    if (old_name_matches) ipc::port_deallocate(th->thread_port);
+  } else if (old_name_matches) {
     ipc::kobject_destroy(th->thread_port);
     ipc::port_deallocate(th->thread_port);
   }
   th->thread_port = ipc::kobject_port(mig::Kobj::kThread, 0);
   th->reply_port = 0;
   th->tsd = 0;
-
   th->in_call = nullptr;
   th->call_state = 0;
   th->suspend_count = 0;
@@ -1554,15 +1520,24 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
       ILOG(kFrames, "home-cores: watching for the first swap after a touch");
     }
   }
-
+  if (g && is_resume_warm_shell(resolved)) {
+    static std::atomic<pid_t> resume_warm_pid{0};
+    const pid_t me = getpid();
+    if (resume_warm_pid.exchange(me, std::memory_order_acq_rel) != me) {
+      pthread_t thread;
+      if (create_host_thread(&thread, nullptr, resume_warm_main, nullptr) == 0) {
+        pthread_detach(thread);
+      } else {
+        resume_warm_pid.store(0, std::memory_order_release);
+      }
+    }
+  }
 
   while (true) {
     uint32_t seq = self().suspend_seq.load();
     if (__atomic_load_n(&self().suspend_count, __ATOMIC_ACQUIRE) <= 0) break;
     shm::wait(&self().suspend_seq, seq, -1);
   }
-
-
 
   if (hdiutil) {
     char** reply = diskimage::run_exec(request);
@@ -1578,6 +1553,11 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   threads::GuestRegs r{};
   r.pc = dyld.entry;
   r.sp = sp;
+  wait_task_hold();
+  if (launch_boost::should_boost(resolved, spawned_as_app())) {
+    launch_boost::begin_with(cpu_topo::info());
+    if (gpu::frame_thread(false, true)) g_frame_thread_sent = true;
+  }
   idroid_enter_guest_regs(&r.x[0]);
 }
 
@@ -1585,19 +1565,13 @@ void exec_image(const char* path_in, const char* invoked_path, const char* const
   exec_image_impl(path_in, invoked_path, argv_in, envp_in, false);
 }
 
-
-
-
-
-
 static std::atomic<int> g_ending{0};
-
-
-
 
 static uint32_t g_proc_type = 0;
 
 bool spawned_as_app() { return g_proc_type == 0x100 || g_proc_type == 0x200; }
+
+bool frame_thread_sent() { return g_frame_thread_sent; }
 
 bool ending() { return g_ending.load(std::memory_order_acquire) != 0; }
 
@@ -1626,8 +1600,6 @@ void on_exit(int status) {
       logf("ikernel: pid %d (%s) exits, status %#x", self().pid, self().path, status);
     if (Table::TweakDaemon* daemon =
             self().tweak_injected && self().tweak_daemon ? &g->tweak_daemons[self().tweak_daemon - 1] : nullptr) {
-
-
       int sig = status & 0x7f;
       if (sig == 4 || sig == 5 || sig == 6 || sig == 10 || sig == 11) {
         uint32_t n = daemon->crashes.fetch_add(1, std::memory_order_acq_rel) + 1;
@@ -1674,11 +1646,6 @@ void on_exit(int status) {
       shm::futex_wake_all(&self().spawn_state);
     torch::on_process_exit();
 
-
-
-
-
-
     struct Pending { int slot, task, pid; };
     static thread_local Pending pending[kMaxProcs];
     int count = 0;
@@ -1701,15 +1668,10 @@ void on_exit(int status) {
       }
       detached = initial.exited;
       if (detached) {
-
-
-
         Proc& recorded = g->procs[p.parent_slot];
         bool reparented = g_self != 0 && recorded.host_pid > 0 &&
                           recorded.pid == p.ppid && ::getppid() != recorded.host_pid;
         if (reparented && p.parent_slot != 0) {
-
-
           recorded.readers_stopped = true;
           recorded.defer_release = false;
           const Proc& grandparent = g->procs[recorded.parent_slot];
@@ -1745,8 +1707,6 @@ void on_exit(int status) {
     if (task >= 0) ipc::task_destroy(task, self().pid);
     handoff.send();
   }
-
-
   shm::quiesce_others();
   if (g) release_process_state(self_pid());
   if (g && g_self != 0) {
@@ -1765,16 +1725,6 @@ void on_exit(int status) {
     w.send();
   }
 }
-
-
-
-
-
-
-
-
-
-
 
 MemoryPressure memory_pressure() {
   return g ? g->pressure.load() : MemoryPressure{80, false};
@@ -1816,14 +1766,15 @@ bool is_protected_daemon(const char* path) {
   static constexpr std::string_view kProtectedPaths[] = {
       "/usr/libexec/idroid-installd",
       "/usr/libexec/idroid-dns",
+      "/usr/libexec/idroid-location",
+      "/usr/libexec/idroid-cellular",
+      "/usr/libexec/idroid-anisette",
+      "/usr/libexec/idroid-nacd",
       "/usr/libexec/cameracaptured",
   };
   const std::string_view p(path);
   for (std::string_view prot : kProtectedPaths)
     if (p == prot) return true;
-
-
-
   const size_t slash = p.rfind('/');
   const std::string_view base = slash == std::string_view::npos ? p : p.substr(slash + 1);
   static constexpr std::string_view kCore[] = {
@@ -1837,8 +1788,8 @@ bool is_protected_daemon(const char* path) {
       "syslogd",              "bluetoothd",          "wifid",            "WirelessRadioManager",
       "PerfPowerServices",    "seld",                "aonsensed",        "dhcp6d",
       "sntpd",                "ClarityBoard",        "checkerboard",     "idroid-installd",
-      "idroid-dns",           "cameracaptured",
-
+      "idroid-dns",           "idroid-location",     "idroid-cellular",  "idroid-anisette",
+      "idroid-nacd",          "cameracaptured",
       "WindowServer",         "hidd",                "opendirectoryd",   "diskarbitrationd",
       "logind",               "loginwindow",         "coreaudiod",       "iconservicesd",
       "launchservicesd",      "coreservicesd",       "secinitd",         "coreauthd",
@@ -1864,10 +1815,6 @@ bool is_early_shed_appex(const char* path) {
   const std::string_view gp(path);
   const size_t appex = gp.find(".appex/");
   if (appex == std::string_view::npos || is_webkit_helper(gp)) return false;
-
-
-
-
   if (gp.starts_with("/System/Library/ExtensionKit/Extensions/Wallpaper.appex/") ||
       gp.starts_with("/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/") ||
       gp.starts_with("/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/") ||
@@ -1885,10 +1832,8 @@ bool is_early_shed_appex(const char* path) {
 ShedLevels shed_levels(long total_kb) {
   ShedLevels l{12, 12, 6, 3};
   if (total_kb <= 0) return l;
-
   constexpr long kOndemandFloorKb = 1200L * 1024, kSevereFloorKb = 600L * 1024;
   l.ondemand_pct = std::max(l.ondemand_pct, (kOndemandFloorKb * 100 + total_kb - 1) / total_kb);
-
   l.severe_pct = std::min(l.interactive_pct - 1,
                           std::max(l.severe_pct, (kSevereFloorKb * 100 + total_kb - 1) / total_kb));
   l.critical_pct = l.severe_pct / 2;
@@ -1911,6 +1856,15 @@ int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy) {
   return -1;
 }
 
+int oom_score_adj(const char* path, bool suspended) {
+  if (!path || !*path || is_protected_daemon(path)) return 0;
+  const std::string_view gp(path);
+  if (is_webkit_helper(gp)) return 200;
+  if (gp.find(".appex/") != std::string_view::npos) return 500;
+  if (gp.find(".app/") != std::string_view::npos) return suspended ? 600 : 200;
+  return 300;
+}
+
 int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                 int early_appex) {
   if (total_kb <= 0) return 0;
@@ -1920,13 +1874,248 @@ int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free
   if (pct < levels.ondemand_pct) return 8;
   if (pct >= 35 || early_appex <= 16) return 0;
 
-
-
-
   const long used = swap_total_kb > swap_free_kb && swap_free_kb >= 0
                         ? swap_total_kb - swap_free_kb : 0;
   const int limit = used * 100 / total_kb >= 25 ? 16 : 32;
   return std::clamp(early_appex - limit, 0, 8);
+}
+
+SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_total_kb,
+                                        long swap_free_kb, int64_t hidden_for_ns, bool is_mac,
+                                        int live_procs) {
+  SwapPressurePolicy p{};
+  if (total_kb <= 0 || avail_kb < 0 || avail_kb > total_kb) return p;
+  constexpr int64_t kSec = 1000000000LL;
+  const long pct = avail_kb * 100 / total_kb;
+  const long swap_used = (swap_total_kb > swap_free_kb && swap_free_kb >= 0)
+                             ? (swap_total_kb - swap_free_kb)
+                             : 0;
+  const long swap_used_pct = swap_used * 100 / total_kb;
+  const ShedLevels levels = shed_levels(total_kb);
+  const bool hidden_long = hidden_for_ns >= 30 * kSec;
+
+  if (!is_mac) {
+    if (pct < levels.severe_pct) {
+      p.keep_suspended_apps = 1;
+      p.min_suspended_ns = 15 * kSec;
+      p.swap_budget = 4;
+    } else if (hidden_long && (swap_used_pct >= 25 || pct < 30)) {
+      p.keep_suspended_apps = 2;
+      p.min_suspended_ns = 30 * kSec;
+      p.swap_budget = 4;
+    } else if ((swap_used_pct >= 40 && pct < 35) || pct < levels.ondemand_pct) {
+      p.keep_suspended_apps = 3;
+      p.min_suspended_ns = 60 * kSec;
+      p.swap_budget = 4;
+    }
+  }
+
+  const bool fg_daemon_pressure =
+      swap_used_pct >= 45 && (pct < 22 || (pct < 28 && live_procs > 140));
+  const bool bg_daemon_pressure =
+      hidden_long && swap_used_pct >= 25 && pct < 35 && (live_procs == 0 || live_procs > 110);
+  if (fg_daemon_pressure || bg_daemon_pressure) {
+    p.shed_idle_daemons = true;
+    p.early_appex_limit = 8;
+    if (p.swap_budget < 4) p.swap_budget = 4;
+  }
+
+  if (fg_daemon_pressure || bg_daemon_pressure || (hidden_long && p.swap_budget > 0)) {
+    p.elevated_pressure = true;
+  }
+  return p;
+}
+
+bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_t now_ns,
+                               const MemoryStatus& memstat) {
+  if (!path || !*path) return false;
+  if (!(dirty.flags & DirtyState::kTracked)) return false;
+  if (dirty.flags & DirtyState::kLaunching) return false;
+  if (dirty.dirty()) return false;
+  if (memstat.has_assertion()) return false;
+  if ((dirty.flags & DirtyState::kIdleExit) && !memstat.in_idle_band()) return false;
+  const int64_t idle_at_ns = std::max(dirty.clean_at_ns, memstat.idle_since_ns);
+  if (dirty.clean_at_ns <= 0 || idle_at_ns <= 0 || now_ns < idle_at_ns ||
+      (now_ns - idle_at_ns) < DirtyState::kIdleAfterNs) {
+    return false;
+  }
+  if (is_protected_daemon(path)) return false;
+  const std::string_view gp(path);
+  if (gp.find(".app/") != std::string_view::npos || gp.find(".appex/") != std::string_view::npos)
+    return false;
+  return gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/");
+}
+
+IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int live_procs,
+                                bool is_mac) {
+  IdleExitPolicy p{};
+  if (is_mac) return p;
+  constexpr int64_t kSec = 1000000000LL;
+  if (uptime_ns < 90 * kSec) return p;
+  if (hidden_for_ns >= 15 * kSec && live_procs > 65) {
+    p.min_idle_ns = 30 * kSec;
+    p.budget = 3;
+  } else if (live_procs > 80) {
+    p.min_idle_ns = 120 * kSec;
+    p.budget = 2;
+  }
+  return p;
+}
+
+bool is_reapable_idle_exit(const char* path, const DirtyState& dirty, const MemoryStatus& memstat,
+                           int64_t now_ns, int64_t min_idle_ns, bool allow_early_appex) {
+  if (!path || !*path || min_idle_ns <= 0) return false;
+  if (!(dirty.flags & DirtyState::kTracked)) return false;
+  if (!(dirty.flags & DirtyState::kIdleExit)) return false;
+  if (dirty.flags & DirtyState::kLaunching) return false;
+  if (dirty.dirty()) return false;
+  if (!memstat.in_idle_band() || memstat.has_assertion() || !memstat.relaunch_reapable())
+    return false;
+  const int64_t base_idle = std::max<int64_t>(min_idle_ns, DirtyState::kIdleAfterNs);
+  const bool deferred = (dirty.flags & (DirtyState::kDefer | DirtyState::kDeferAlways)) != 0;
+  const int64_t need_idle = deferred ? base_idle * 2 : base_idle;
+  const int64_t idle_at_ns = std::max(dirty.clean_at_ns, memstat.idle_since_ns);
+  if (dirty.clean_at_ns <= 0 || idle_at_ns <= 0 || now_ns < idle_at_ns ||
+      (now_ns - idle_at_ns) < need_idle) {
+    return false;
+  }
+  if (is_protected_daemon(path)) return false;
+  const std::string_view gp(path);
+  if (gp.find(".appex/") != std::string_view::npos)
+    return allow_early_appex && is_early_shed_appex(path);
+  if (gp.find(".app/") != std::string_view::npos) return false;
+  return gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/");
+}
+
+bool is_reapable_idle_managed_appex(const char* path, const DirtyState& dirty,
+                                    const MemoryStatus& memstat, bool held, int64_t held_since_ns,
+                                    int64_t now_ns, int64_t min_idle_ns) {
+  if (!path || !*path || min_idle_ns <= 0) return false;
+  if (!held || held_since_ns <= 0) return false;
+  if (!memstat.managed()) return false;
+  if (!(memstat.state & MemoryStatus::kEffectiveInit) ||
+      memstat.effective_priority != MemoryStatus::kPrioIdle || memstat.idle_since_ns <= 0 ||
+      memstat.has_assertion() || !memstat.relaunch_reapable()) {
+    return false;
+  }
+  int64_t idle_at_ns = std::max(held_since_ns, memstat.idle_since_ns);
+  const int64_t base_idle = std::max<int64_t>(min_idle_ns, DirtyState::kIdleAfterNs);
+  int64_t need_idle = base_idle;
+  if (dirty.flags & DirtyState::kTracked) {
+    if ((dirty.flags & DirtyState::kLaunching) || dirty.dirty() || dirty.clean_at_ns <= 0)
+      return false;
+    idle_at_ns = std::max(idle_at_ns, dirty.clean_at_ns);
+    if (dirty.flags & (DirtyState::kDefer | DirtyState::kDeferAlways)) need_idle = base_idle * 2;
+  }
+  if (now_ns < idle_at_ns || (now_ns - idle_at_ns) < need_idle) return false;
+  if (is_protected_daemon(path)) return false;
+  const std::string_view gp(path);
+  if (gp.find(".appex/") == std::string_view::npos || is_webkit_helper(gp)) return false;
+  return true;
+}
+
+uint64_t IdleExitHistory::hash(const char* path) {
+  uint64_t h = 1469598103934665603ull;
+  for (const char* s = path; *s; ++s) {
+    h ^= static_cast<uint8_t>(*s);
+    h *= 1099511628211ull;
+  }
+  return h ? h : 1;
+}
+
+bool IdleExitHistory::may_reap(const char* path, int64_t clean_at_ns) {
+  if (!path || !*path || clean_at_ns <= 0) return false;
+  const uint64_t h = hash(path);
+  for (Entry& e : entries_) {
+    if (e.hash != h) continue;
+    if (e.pinned) return false;
+    if (clean_at_ns <= e.last_reap_ns) return true;
+    if ((clean_at_ns - e.last_reap_ns) < kFastRespawnNs) {
+      e.pinned = true;
+      return false;
+    }
+    return true;
+  }
+  return true;
+}
+
+void IdleExitHistory::reaped(const char* path, int64_t now_ns) {
+  if (!path || !*path) return;
+  const uint64_t h = hash(path);
+  Entry* free_slot = nullptr;
+  Entry* oldest_unpinned = nullptr;
+  Entry* oldest_any = &entries_[0];
+  for (Entry& e : entries_) {
+    if (e.hash == h) {
+      e.last_reap_ns = now_ns;
+      return;
+    }
+    if (!e.hash && !free_slot) free_slot = &e;
+    if (e.hash && !e.pinned && (!oldest_unpinned || e.last_reap_ns < oldest_unpinned->last_reap_ns))
+      oldest_unpinned = &e;
+    if (e.hash && e.last_reap_ns < oldest_any->last_reap_ns) oldest_any = &e;
+  }
+  Entry* dst = free_slot ? free_slot : oldest_unpinned ? oldest_unpinned : oldest_any;
+  *dst = {h, now_ns, false};
+}
+
+bool is_sheddable_suspended_app(const char* path, bool held, int64_t held_since_ns,
+                                int64_t now_ns, int64_t min_suspended_ns) {
+  if (!held || held_since_ns <= 0 || now_ns < held_since_ns ||
+      (now_ns - held_since_ns) < min_suspended_ns || !path || !*path) {
+    return false;
+  }
+  const std::string_view gp(path);
+  if (gp.find(".app/") == std::string_view::npos || gp.find(".appex/") != std::string_view::npos)
+    return false;
+  if (gp.starts_with("/System/Library/CoreServices/")) return false;
+  if (is_protected_daemon(path)) return false;
+  const size_t slash = gp.rfind('/');
+  const std::string_view base = slash == std::string_view::npos ? gp : gp.substr(slash + 1);
+  static constexpr std::string_view kProtectedApps[] = {
+      "PosterBoard", "InputUI", "Spotlight", "SpringBoard", "Carousel",
+  };
+  for (std::string_view k : kProtectedApps)
+    if (base == k) return false;
+  return true;
+}
+
+void set_panel_visible(bool visible) {
+  if (!g) return;
+  if (visible) {
+    g->panel_hidden.store(false, std::memory_order_release);
+    g->panel_hidden_since_ns.store(0, std::memory_order_release);
+  } else {
+    g->panel_hidden.store(true, std::memory_order_release);
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    g->panel_hidden_since_ns.store(now > 0 ? now : 1, std::memory_order_release);
+  }
+}
+
+void notify_panel_resume(pid_t skip_host_pid) {
+  if (!g) return;
+  g->panel_resume_skip_pid.store(skip_host_pid, std::memory_order_release);
+  g->panel_resume_gen.fetch_add(1, std::memory_order_release);
+  shm::futex_wake_all(&g->panel_resume_gen);
+}
+
+bool should_run_shell_resume_warm(uint32_t seen_gen, uint32_t cur_gen, bool hidden,
+                                  pid_t skip_host_pid, pid_t self_host_pid) {
+  if (cur_gen == seen_gen) return false;
+  if (hidden) return false;
+  if (skip_host_pid > 0 && skip_host_pid == self_host_pid) return false;
+  return true;
+}
+
+bool is_resume_warm_shell(const char* path) {
+  if (!path || !*path) return false;
+  const std::string_view gp(path);
+  return gp == "/System/Library/CoreServices/SpringBoard.app/SpringBoard" ||
+         gp == "/System/Library/CoreServices/Carousel.app/Carousel" ||
+         gp == "/Applications/PineBoard.app/PineBoard" ||
+         gp == "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer";
 }
 
 uint64_t ShedHistory::hash(const char* path) {
@@ -1950,8 +2139,6 @@ void ShedHistory::shed(const char* path, int64_t now_ns) {
   Entry* to = &entries_[0];
   for (Entry& e : entries_) {
     if (e.hash == h) {
-
-
       const int64_t since = now_ns - e.at_ns, wait = wait_ns(e.again);
       if (since >= 2 * wait) e.again = 0;
       else if (since >= wait) e.again = std::min(e.again + 1, kMaxDoublings);
@@ -1965,12 +2152,52 @@ void ShedHistory::shed(const char* path, int64_t now_ns) {
 
 namespace {
 
-bool shed_picked(int32_t pid, pid_t host, int tier, long pct, const ShedLevels& levels, int64_t now) {
+bool shed_picked(int32_t pid, pid_t host, int tier, long pct, const ShedLevels& levels,
+                 int64_t now, bool allow_idle_daemon = false) {
   shm::Hold h(g->lock);
   Proc* p = by_pid(pid);
   if (!p || p->exited || p->host_pid != host) return false;
-  const int still = shed_tier(p->path, pct, levels, p->dirty.busy(now));
+  int still = shed_tier(p->path, pct, levels, p->dirty.busy(now));
+  if (still < 0 && allow_idle_daemon &&
+      is_early_shed_idle_daemon(p->path, p->dirty, now, p->memstat)) {
+    still = 1;
+  }
   if (still < 0 || still > tier) return false;
+  const int32_t before = p->killed_by;
+  p->killed_by = kKilledByJetsam;
+  if (::kill(host, SIGKILL) == 0) return true;
+  p->killed_by = before;
+  return false;
+}
+
+bool shed_picked_suspended_app(int32_t pid, pid_t host, int64_t expected_held_since_ns,
+                               int64_t now, int64_t min_suspended_ns) {
+  shm::Hold h(g->lock);
+  Proc* p = by_pid(pid);
+  if (!p || p->exited || p->host_pid != host) return false;
+  const bool held = __atomic_load_n(&p->hold.held, __ATOMIC_ACQUIRE) != 0;
+  if (!held || p->held_since_ns != expected_held_since_ns) return false;
+  if (!is_sheddable_suspended_app(p->path, held, p->held_since_ns, now, min_suspended_ns))
+    return false;
+  const int32_t before = p->killed_by;
+  p->killed_by = kKilledByJetsam;
+  if (::kill(host, SIGKILL) == 0) return true;
+  p->killed_by = before;
+  return false;
+}
+
+bool reap_picked_idle_exit(int32_t pid, pid_t host, int64_t now, int64_t min_idle_ns,
+                           bool allow_early_appex = true) {
+  shm::Hold h(g->lock);
+  Proc* p = by_pid(pid);
+  if (!p || p->exited || p->host_pid != host) return false;
+  const bool held = __atomic_load_n(&p->hold.held, __ATOMIC_ACQUIRE) != 0;
+  const bool ok =
+      is_reapable_idle_exit(p->path, p->dirty, p->memstat, now, min_idle_ns, allow_early_appex) ||
+      (allow_early_appex &&
+       is_reapable_idle_managed_appex(p->path, p->dirty, p->memstat, held, p->held_since_ns, now,
+                                      min_idle_ns));
+  if (!ok) return false;
   const int32_t before = p->killed_by;
   p->killed_by = kKilledByJetsam;
   if (::kill(host, SIGKILL) == 0) return true;
@@ -1983,7 +2210,6 @@ void shed_under_pressure() {
   const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                           std::chrono::steady_clock::now().time_since_epoch())
                           .count();
-
   int64_t last = last_ns.load();
   if (now - last < 1000000000LL) return;
   if (!last_ns.compare_exchange_strong(last, now)) return;
@@ -2005,75 +2231,216 @@ void shed_under_pressure() {
     g->pressure.store(pressure);
     return;
   }
+  static std::atomic<int64_t> first_ns{0};
+  int64_t booted_at = first_ns.load(std::memory_order_relaxed);
+  if (!booted_at) {
+    first_ns.compare_exchange_strong(booted_at, now, std::memory_order_relaxed);
+    booted_at = first_ns.load(std::memory_order_relaxed);
+  }
+  const int64_t uptime_ns = now >= booted_at ? (now - booted_at) : 0;
+  const bool past_boot_grace = uptime_ns >= 60000000000LL;
+  const bool is_mac = identity::mac();
+
   const long pct = pressure.level;
-
-
-
-
-
-
-
-
+  const int64_t hidden_since = g->panel_hidden_since_ns.load(std::memory_order_acquire);
+  const int64_t hidden_for = (hidden_since > 0 && now > hidden_since) ? (now - hidden_since) : 0;
 
   ShedLevels levels = shed_levels(total_kb);
-
-
-
-  if (identity::mac()) levels.interactive_pct = levels.severe_pct;
+  if (is_mac) levels.interactive_pct = levels.severe_pct;
   int early_appex = 0;
-  if (pct >= levels.ondemand_pct && pct < 35) {
+  int live_procs = 0;
+  {
     shm::Hold h(g->lock);
     for (const auto& p : g->procs) {
       if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
-      if (is_early_shed_appex(p.path)) ++early_appex;
+      ++live_procs;
+      if (pct >= levels.ondemand_pct && pct < 35 && is_early_shed_appex(p.path)) ++early_appex;
     }
   }
-  const int budget = shed_budget(total_kb, avail_kb, swap_total_kb, swap_free_kb, early_appex);
-  g->pressure.store({static_cast<int16_t>(budget && pct >= 20 ? 20 : pct), false});
-  if (!budget) return;
+  SwapPressurePolicy sp = past_boot_grace
+                              ? swap_pressure_policy(total_kb, avail_kb, swap_total_kb, swap_free_kb,
+                                                     hidden_for, is_mac, live_procs)
+                              : SwapPressurePolicy{};
+  const IdleExitPolicy iep = idle_exit_policy(uptime_ns, hidden_for, live_procs, is_mac);
+  const int orig_budget = shed_budget(total_kb, avail_kb, swap_total_kb, swap_free_kb, early_appex);
+  const int swap_tier0_cap =
+      (sp.shed_idle_daemons && early_appex > sp.early_appex_limit)
+          ? std::clamp(early_appex - sp.early_appex_limit - orig_budget, 0, sp.swap_budget)
+          : 0;
+  const bool report_pressure = (orig_budget > 0 || sp.elevated_pressure) && pct >= 20;
+  g->pressure.store({static_cast<int16_t>(report_pressure ? 20 : pct), false});
+  if (orig_budget <= 0 && sp.swap_budget <= 0 && iep.budget <= 0) return;
 
   struct Victim {
     int32_t pid;
     int32_t host;
     int tier;
+    bool from_swap_policy;
+    int64_t stamp_ns;
     char path[256];
   };
   static thread_local Victim victims[kMaxProcs];
+  static thread_local Victim susp_apps[kMaxProcs];
+  static thread_local Victim idle_cands[kMaxProcs];
   int n = 0;
+  int nsusp = 0;
+  int nidle = 0;
   {
     shm::Hold h(g->lock);
     for (auto& p : g->procs) {
       if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
-      const int tier = shed_tier(p.path, pct, levels, p.dirty.busy(now));
-      if (tier < 0) continue;
-      victims[n].pid = p.pid;
-      victims[n].host = p.host_pid;
-      victims[n].tier = tier;
-      snprintf(victims[n].path, sizeof victims[n].path, "%s", p.path);
-      ++n;
+      const bool held = __atomic_load_n(&p.hold.held, __ATOMIC_ACQUIRE) != 0;
+      if (sp.keep_suspended_apps >= 0 &&
+          is_sheddable_suspended_app(p.path, held, p.held_since_ns, now, sp.min_suspended_ns)) {
+        susp_apps[nsusp].pid = p.pid;
+        susp_apps[nsusp].host = p.host_pid;
+        susp_apps[nsusp].tier = 0;
+        susp_apps[nsusp].from_swap_policy = true;
+        susp_apps[nsusp].stamp_ns = p.held_since_ns;
+        snprintf(susp_apps[nsusp].path, sizeof susp_apps[nsusp].path, "%s", p.path);
+        ++nsusp;
+        continue;
+      }
+      int tier = shed_tier(p.path, pct, levels, p.dirty.busy(now));
+      bool from_swap_policy = false;
+      if (tier < 0 && sp.shed_idle_daemons &&
+          is_early_shed_idle_daemon(p.path, p.dirty, now, p.memstat)) {
+        tier = 1;
+        from_swap_policy = true;
+      }
+      if (tier >= 0) {
+        victims[n].pid = p.pid;
+        victims[n].host = p.host_pid;
+        victims[n].tier = tier;
+        victims[n].from_swap_policy = from_swap_policy;
+        victims[n].stamp_ns = 0;
+        snprintf(victims[n].path, sizeof victims[n].path, "%s", p.path);
+        ++n;
+      }
+      if (iep.budget > 0) {
+        if (is_reapable_idle_exit(p.path, p.dirty, p.memstat, now, iep.min_idle_ns, !is_mac)) {
+          idle_cands[nidle].pid = p.pid;
+          idle_cands[nidle].host = p.host_pid;
+          idle_cands[nidle].tier = 0;
+          idle_cands[nidle].from_swap_policy = false;
+          idle_cands[nidle].stamp_ns = std::max(p.dirty.clean_at_ns, p.memstat.idle_since_ns);
+          snprintf(idle_cands[nidle].path, sizeof idle_cands[nidle].path, "%s", p.path);
+          ++nidle;
+        } else if (!is_mac &&
+                   is_reapable_idle_managed_appex(p.path, p.dirty, p.memstat, held,
+                                                  p.held_since_ns, now, iep.min_idle_ns)) {
+          idle_cands[nidle].pid = p.pid;
+          idle_cands[nidle].host = p.host_pid;
+          idle_cands[nidle].tier = 1;
+          idle_cands[nidle].from_swap_policy = false;
+          int64_t stamp = std::max(p.held_since_ns, p.memstat.idle_since_ns);
+          if (p.dirty.flags & DirtyState::kTracked) stamp = std::max(stamp, p.dirty.clean_at_ns);
+          idle_cands[nidle].stamp_ns = stamp;
+          snprintf(idle_cands[nidle].path, sizeof idle_cands[nidle].path, "%s", p.path);
+          ++nidle;
+        }
+      }
+    }
+  }
+  static ShedHistory history;
+  const bool severe = pct < levels.severe_pct;
+  int orig_killed = 0;
+  int swap_killed = 0;
+  int32_t killed_pids[64];
+  int nkilled_pids = 0;
+  auto record_killed = [&](int32_t pid) {
+    if (nkilled_pids < 64) killed_pids[nkilled_pids++] = pid;
+  };
+  auto was_killed = [&](int32_t pid) {
+    for (int j = 0; j < nkilled_pids; ++j)
+      if (killed_pids[j] == pid) return true;
+    return false;
+  };
+
+  if (sp.keep_suspended_apps >= 0 && nsusp > sp.keep_suspended_apps) {
+    std::sort(susp_apps, susp_apps + nsusp, [](const Victim& a, const Victim& b) {
+      return a.stamp_ns < b.stamp_ns;
+    });
+    const int excess = nsusp - sp.keep_suspended_apps;
+    for (int i = 0; i < excess && swap_killed < sp.swap_budget; ++i) {
+      if (!history.may_shed(susp_apps[i].path, now, severe)) continue;
+      if (!shed_picked_suspended_app(susp_apps[i].pid, susp_apps[i].host,
+                                     susp_apps[i].stamp_ns, now, sp.min_suspended_ns)) {
+        continue;
+      }
+      ++swap_killed;
+      record_killed(susp_apps[i].pid);
+      history.shed(susp_apps[i].path, now);
+      logf("ikernel: jetsam: pid %d (%s, host %d) shed suspended app at memory level %d "
+           "(available %ld of %ld kB, swap %ld of %ld kB)",
+           susp_apps[i].pid, susp_apps[i].path, susp_apps[i].host, memorystatus_level(), avail_kb,
+           total_kb, swap_total_kb > swap_free_kb ? swap_total_kb - swap_free_kb : 0L,
+           swap_total_kb);
     }
   }
 
-
-
-  static ShedHistory history;
-  const bool severe = pct < levels.severe_pct;
-  int killed = 0;
-  for (int tier = 0; tier <= 2 && killed < budget; ++tier) {
-    for (int i = 0; i < n && killed < budget; ++i) {
+  int swap_tier0_killed = 0;
+  for (int tier = 0; tier <= 2 && (orig_killed < orig_budget || swap_killed < sp.swap_budget); ++tier) {
+    for (int i = 0; i < n && (orig_killed < orig_budget || swap_killed < sp.swap_budget); ++i) {
       if (victims[i].tier != tier) continue;
+      bool charge_swap = false;
+      if (victims[i].from_swap_policy) {
+        if (swap_killed >= sp.swap_budget) continue;
+        charge_swap = true;
+      } else if (tier == 0) {
+        if (orig_killed < orig_budget) {
+          charge_swap = false;
+        } else if (swap_tier0_killed < swap_tier0_cap && swap_killed < sp.swap_budget) {
+          charge_swap = true;
+        } else {
+          continue;
+        }
+      } else {
+        if (orig_killed >= orig_budget) continue;
+      }
       if (!history.may_shed(victims[i].path, now, severe)) continue;
-      if (!shed_picked(victims[i].pid, victims[i].host, tier, pct, levels, now)) continue;
-      ++killed;
+      if (!shed_picked(victims[i].pid, victims[i].host, tier, pct, levels, now,
+                       victims[i].from_swap_policy && sp.shed_idle_daemons)) {
+        continue;
+      }
+      if (charge_swap) {
+        ++swap_killed;
+        if (tier == 0) ++swap_tier0_killed;
+      } else {
+        ++orig_killed;
+      }
+      record_killed(victims[i].pid);
       history.shed(victims[i].path, now);
       logf("ikernel: jetsam: pid %d (%s, host %d) shed at memory level %d (available %ld of %ld kB)%s",
            victims[i].pid, victims[i].path, victims[i].host, memorystatus_level(), avail_kb, total_kb,
            tier == 2 ? ", at work" : "");
     }
   }
+
+  static IdleExitHistory idle_history;
+  if (iep.budget > 0 && nidle > 0) {
+    std::sort(idle_cands, idle_cands + nidle, [](const Victim& a, const Victim& b) {
+      return a.stamp_ns < b.stamp_ns;
+    });
+    int idle_killed = 0;
+    for (int i = 0; i < nidle && idle_killed < iep.budget; ++i) {
+      if (was_killed(idle_cands[i].pid)) continue;
+      if (!history.may_shed(idle_cands[i].path, now, false)) continue;
+      if (!idle_history.may_reap(idle_cands[i].path, idle_cands[i].stamp_ns)) continue;
+      if (!reap_picked_idle_exit(idle_cands[i].pid, idle_cands[i].host, now, iep.min_idle_ns,
+                                 !is_mac)) {
+        continue;
+      }
+      ++idle_killed;
+      idle_history.reaped(idle_cands[i].path, now);
+      history.shed(idle_cands[i].path, now);
+      logf("ikernel: jetsam: pid %d (%s, host %d) idle-exit after %lld s %s",
+           idle_cands[i].pid, idle_cands[i].path, idle_cands[i].host,
+           static_cast<long long>((now - idle_cands[i].stamp_ns) / 1000000000LL),
+           idle_cands[i].tier ? "suspended" : "clean");
+    }
+  }
 }
-
-
 
 int copy_in_spawn_path(uint64_t p, char out[1024]) {
   if (!p) return d::EFAULT_;
@@ -2086,9 +2453,6 @@ int copy_in_spawn_path(uint64_t p, char out[1024]) {
   }
   return d::ENAMETOOLONG_;
 }
-
-
-
 
 int copy_spawn_file_actions(uint64_t fa, uint64_t fa_size, std::vector<uint8_t>* actions_out) {
   constexpr uint64_t kHdr = 8;
@@ -2115,20 +2479,32 @@ int copy_spawn_file_actions(uint64_t fa, uint64_t fa_size, std::vector<uint8_t>*
 
 }
 
-int read_spawn_attr(uint64_t attr, uint64_t attr_size, uint8_t out[16], uint32_t& proc_type) {
+int read_spawn_attr(uint64_t attr, uint64_t attr_size, uint8_t out[16], uint32_t& proc_type,
+                    uint16_t* jetsam_flags, int32_t* jetsam_priority) {
   constexpr uint64_t kMinAttr = 16;
   proc_type = 0;
+  if (jetsam_flags) *jetsam_flags = 0;
+  if (jetsam_priority) *jetsam_priority = 0;
   if (attr_size == 0) return 0;
   if (attr_size < kMinAttr) return d::EINVAL_;
-
   constexpr size_t kAppType = 36;
-  uint8_t buf[kAppType + sizeof(proc_type)];
-  const bool has_type = attr_size >= sizeof buf;
-  if (!attr || !trap::copy_in(buf, attr, has_type ? sizeof buf : kMinAttr)) return d::EFAULT_;
+  constexpr size_t kJetsamFlags = 64;
+  constexpr size_t kJetsamPriority = 68;
+  constexpr size_t kWithType = kAppType + sizeof(proc_type);
+  constexpr size_t kWithJetsam = kJetsamPriority + sizeof(int32_t);
+  uint8_t buf[kWithJetsam];
+  const bool has_jetsam = attr_size >= kWithJetsam;
+  const bool has_type = attr_size >= kWithType;
+  const size_t want = has_jetsam ? kWithJetsam : (has_type ? kWithType : kMinAttr);
+  if (!attr || !trap::copy_in(buf, attr, want)) return d::EFAULT_;
   memcpy(out, buf, kMinAttr);
   if (has_type) {
     memcpy(&proc_type, buf + kAppType, sizeof proc_type);
     proc_type &= 0x0f00;
+  }
+  if (has_jetsam) {
+    if (jetsam_flags) memcpy(jetsam_flags, buf + kJetsamFlags, sizeof(uint16_t));
+    if (jetsam_priority) memcpy(jetsam_priority, buf + kJetsamPriority, sizeof(int32_t));
   }
   return 0;
 }
@@ -2153,7 +2529,6 @@ int resolve_spawn_path(const char* gpath, uint64_t fa, uint64_t fa_size,
       continue;
     }
     if (type == 6) {
-
       ILOG(kMissing, "posix_spawn file action %d", type);
       return d::ENOTSUP_;
     }
@@ -2180,11 +2555,6 @@ int resolve_spawn_path(const char* gpath, uint64_t fa, uint64_t fa_size,
   return path::resolve(gpath, true, host_out, canonical_out, base);
 }
 
-
-
-
-
-
 static bool poll_children(bool* exiting = nullptr) {
   struct Child { int slot; pid_t host; int32_t pid; bool detached; };
   static thread_local Child kids[kMaxProcs];
@@ -2195,8 +2565,6 @@ static bool poll_children(bool* exiting = nullptr) {
   int n = 0, nretired = 0, nstrays = 0;
   bool running = false, has_adopted = false;
   Wakes retired_wakes;
-
-
   static std::atomic<bool> collecting{false};
   const bool collect = g_self == 0 && !collecting.exchange(true, std::memory_order_acquire);
   {
@@ -2206,8 +2574,6 @@ static bool poll_children(bool* exiting = nullptr) {
         Helper& helper = **link;
         const Proc& owner = g->procs[helper.owner_slot];
         if (!owner.used || owner.pid != helper.owner || owner.exited) {
-
-
           int result = helper.host ? waitpid(helper.host, nullptr, __WALL | WNOHANG) : 0;
           if (result == helper.host || (result < 0 && errno == ECHILD)) {
             remove_helper(link);
@@ -2234,28 +2600,20 @@ static bool poll_children(bool* exiting = nullptr) {
         continue;
       }
       if (!p.used) continue;
-
-
       if (g_self == 0 && p.exited && !p.task_gone && p.parent_slot != 0 && p.host_pid > 0) {
         retired[nretired++] = {k, p.task, p.pid};
         retired_wakes.add_watchers(p);
       }
-
       if (g_self == 0 && p.parent_slot != 0) {
         const Proc& parent = g->procs[p.parent_slot];
         if (!parent.used || parent.pid != p.ppid || parent.exited) {
           if (p.host_pid <= 0) {
-
-
             p.exited = true;
             retire(p);
             retired[nretired++] = {k, p.task, p.pid};
             retired_wakes.add_watchers(p);
             continue;
           }
-
-
-
           if (p.spawn_pending && p.suspended_spawn && !p.exited) {
             ::kill(p.host_pid, SIGKILL);
             if (exiting) *exiting = true;
@@ -2286,7 +2644,6 @@ static bool poll_children(bool* exiting = nullptr) {
   }
   bool freed = false;
   for (int i = 0; i < nstrays; ++i) {
-
     siginfo_t si{};
     int r;
     do r = waitid(P_PID, static_cast<id_t>(strays[i].host), &si, WEXITED | WNOHANG);
@@ -2301,18 +2658,12 @@ static bool poll_children(bool* exiting = nullptr) {
       running = true;
       continue;
     }
-
     shm::Hold h(g->lock);
     if (g->strays[strays[i].idx] == strays[i].host) g->strays[strays[i].idx] = 0;
     freed = true;
   }
   if (collect) collecting.store(false, std::memory_order_release);
-
-
   if (freed) shm::wake_all(&g->events);
-
-
-
   if (n > 1 && !has_adopted) {
     siginfo_t any{};
     if (waitid(P_ALL, 0, &any, WEXITED | WNOHANG | WNOWAIT) == 0 && !any.si_pid) {
@@ -2322,14 +2673,10 @@ static bool poll_children(bool* exiting = nullptr) {
   }
   for (int i = 0; i < n; ++i) {
     siginfo_t si{};
-
     int result = waitid(P_PID, static_cast<id_t>(kids[i].host), &si, WEXITED | WNOHANG | WNOWAIT);
-
     bool gone = result < 0 && errno == ECHILD && kids[i].detached &&
                 ::kill(kids[i].host, 0) < 0 && errno == ESRCH;
     if (result < 0 && errno == ECHILD && g_self == 0 && !gone) {
-
-
       shm::Hold h(g->lock);
       const Proc& p = g->procs[kids[i].slot];
       gone = p.used && p.pid == kids[i].pid && p.auto_collect && p.exited;
@@ -2346,12 +2693,8 @@ static bool poll_children(bool* exiting = nullptr) {
       shm::Hold h(g->lock);
       Proc& p = g->procs[kids[i].slot];
       if (!p.used || p.spawn_pending || p.pid != kids[i].pid || p.host_pid != kids[i].host) continue;
-
       p.readers_stopped = true;
       if (!p.exited) {
-
-
-
         const bool signaled = si.si_code != CLD_EXITED;
         if (!p.exit_reported && !p.auto_collect) {
           if (signaled && p.killed_by > 0) {
@@ -2363,8 +2706,6 @@ static bool poll_children(bool* exiting = nullptr) {
                  signaled ? "host signal" : "exit status", si.si_status);
           }
         }
-
-
         if (!gone && si.si_code != CLD_EXITED)
           p.status = linux_signal_to_darwin(si.si_status) & 0x7f;
         else if (!p.exit_reported)
@@ -2374,8 +2715,6 @@ static bool poll_children(bool* exiting = nullptr) {
         newly_exited = true;
       }
       if (p.auto_collect) {
-
-
         if (!gone && waitpid(p.host_pid, nullptr, WNOHANG) != p.host_pid) {
           running = true;
           continue;
@@ -2414,15 +2753,11 @@ void* reap_children(void*) {
     uint32_t seq = word->load(std::memory_order_acquire);
     bool exiting = false;
     bool children = poll_children(&exiting);
-
-
     shm::wait(word, seq, !children ? -1 : exiting ? retry : kIdleNs);
     retry = exiting && children ? std::min(retry * 2, kIdleNs) : 1000000;
   }
   return nullptr;
 }
-
-
 
 int start_reaper() {
   for (;;) {
@@ -2442,8 +2777,6 @@ int start_reaper() {
   }
 }
 
-
-
 int await_suspended_image(Proc& child, pid_t host, std::chrono::nanoseconds timeout) {
   using namespace std::chrono;
   const auto deadline = steady_clock::now() + timeout;
@@ -2460,7 +2793,6 @@ int await_suspended_image(Proc& child, pid_t host, std::chrono::nanoseconds time
     bool dead = (wr == 0 && si.si_pid) || (wr < 0 && errno == ECHILD);
     auto remaining = duration_cast<nanoseconds>(deadline - steady_clock::now());
     if (dead || remaining <= nanoseconds::zero()) {
-
       if (child.spawn_state.load(std::memory_order_acquire) != 0) continue;
       if (dead) break;
       error = d::ETIMEDOUT_;
@@ -2479,7 +2811,30 @@ int await_suspended_image(Proc& child, pid_t host, std::chrono::nanoseconds time
 }
 }
 
+namespace {
 
+bool same_container(const char* a, const char* b) {
+  char x[sandbox::kMaxSubjectLen], y[sandbox::kMaxSubjectLen];
+  return sandbox::normalize_guest_path(a, x, sizeof x) && sandbox::normalize_guest_path(b, y, sizeof y) &&
+         strcmp(x, y) == 0;
+}
+
+bool is_data_container_path(const char* path) {
+  char norm[sandbox::kMaxSubjectLen];
+  if (!sandbox::normalize_guest_path(path, norm, sizeof norm)) return false;
+  auto has_class_and_id = [&](const char* prefix, size_t plen) {
+    if (strncmp(norm, prefix, plen) != 0) return false;
+    const char* cls = norm + plen;
+    const char* slash = strchr(cls, '/');
+    return slash && slash > cls && slash[1] != '\0';
+  };
+  if (has_class_and_id("/private/var/mobile/Containers/Data/", 36)) return true;
+  if (has_class_and_id("/private/var/containers/Data/", 29)) return true;
+  char mac_root[sandbox::kMaxPathLen];
+  return sandbox::extract_app_container_root(norm, mac_root, sizeof mac_root);
+}
+
+}
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   char gpath[1024];
@@ -2492,6 +2847,8 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   uint32_t sigmask = 0;
   int32_t spawn_pgroup = 0;
   uint32_t spawn_proc_type = 0;
+  uint16_t spawn_jetsam_flags = 0;
+  int32_t spawn_jetsam_priority = 0;
   if (a[2]) {
     if (!trap::copy_in(desc, a[2], sizeof desc)) return trap::Sys::fail(d::EFAULT_);
     const uint64_t attr_size = desc[0];
@@ -2500,9 +2857,10 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     fa = desc[3];
     pa = desc[5];
     uint8_t attr_buf[16] = {};
-    if (int e = read_spawn_attr(attr, attr_size, attr_buf, spawn_proc_type)) return trap::Sys::fail(e);
+    if (int e = read_spawn_attr(attr, attr_size, attr_buf, spawn_proc_type, &spawn_jetsam_flags,
+                                &spawn_jetsam_priority))
+      return trap::Sys::fail(e);
     if (attr_size != 0) {
-
       memcpy(&flags, attr_buf, 2);
       memcpy(&sigdefault, attr_buf + 4, 4);
       memcpy(&sigmask, attr_buf + 8, 4);
@@ -2512,14 +2870,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   std::vector<uint8_t> fa_actions;
   bool resolved = false;
   if (!may_fork()) {
-
-
     if (!(flags & 0x40)) {
-
-
-
-
-
       bool jb_spawn = false;
       if (g_sileo_enabled) {
         const int spawn_err =
@@ -2529,7 +2880,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
           jb_spawn = !strncmp(canonical, "/var/jb/", 8) ||
                      !strncmp(canonical, "/private/var/jb/", 16);
         } else if (gpath[0] == '/') {
-
           char jb_host[path::kMax], jb_canon[path::kMax];
           if (path::resolve(gpath, true, jb_host, jb_canon) == 0 &&
               (!strncmp(jb_canon, "/var/jb/", 8) || !strncmp(jb_canon, "/private/var/jb/", 16)))
@@ -2648,8 +2998,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   if (setexec && !trap::begin_open_exec()) return trap::Sys::fail(d::EBUSY_);
   if (want_setpgroup) {
     if (setexec) {
-
-
       if (proc::setpgid(0, spawn_pgroup).err) trap::guest_crashed(SIGKILL);
     } else if (spawn_pgroup > 0) {
       shm::Hold h(g->lock);
@@ -2674,9 +3022,8 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   if (!setexec) {
     if (int err = start_reaper()) return trap::Sys::fail(err);
   }
+  bool container_from_env = false;
   if (!spawn_container[0] && envp) {
-
-
     auto is_container_home = [](const char* v) {
       return strncmp(v, "/private/var/mobile/Containers/Data/", 36) == 0 ||
              strncmp(v, "/var/mobile/Containers/Data/", 28) == 0 ||
@@ -2690,7 +3037,11 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       }
       if (!found && strncmp(*s, "HOME=", 5) == 0 && is_container_home(*s + 5)) found = *s + 5;
     }
-    if (found) snprintf(spawn_container, sizeof spawn_container, "%s", found);
+    if (found) {
+      snprintf(spawn_container, sizeof spawn_container, "%s", found);
+      shm::Hold ch(self().container_lock);
+      container_from_env = self().container_from_env || !same_container(self().container, found);
+    }
   }
 
   int32_t pid;
@@ -2710,7 +3061,16 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       shm::Hold h(g->lock);
       shm::Hold ch(self().container_lock);
       snprintf(self().container, sizeof self().container, "%s", spawn_container);
+      self().container_from_env = container_from_env;
       self().has_container.store(true, std::memory_order_release);
+    }
+    if (spawn_jetsam_flags || spawn_proc_type == 0x0700) {
+      const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count();
+      shm::Hold h(g->lock);
+      self().memstat.apply_spawn(spawn_jetsam_flags, spawn_jetsam_priority, spawn_proc_type,
+                                 self().dirty, now_ns);
     }
   } else {
     if (guest_sigchld_autoreap()) reap_auto_reaped_children();
@@ -2742,9 +3102,11 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     p.sandboxed = self().sandboxed || spawn_sandbox;
     if (spawn_container[0]) {
       snprintf(p.container, sizeof p.container, "%s", spawn_container);
+      p.container_from_env = container_from_env;
     } else {
       shm::Hold ch(self().container_lock);
       memcpy(p.container, self().container, sizeof p.container);
+      p.container_from_env = self().container_from_env;
     }
     p.has_container.store(p.container[0] != '\0', std::memory_order_release);
     if (have_persona) adopt_persona(p, persona);
@@ -2756,6 +3118,11 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     p.suspend_count = (flags & 0x80) ? 1 : 0;
     p.suspended_spawn = (flags & 0x80) != 0;
     p.spawn_pending = p.suspended_spawn || want_setpgroup;
+    const int64_t spawn_now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
+    p.memstat.apply_spawn(spawn_jetsam_flags, spawn_jetsam_priority, spawn_proc_type, p.dirty,
+                          spawn_now_ns);
     snprintf(p.path, sizeof p.path, "%s", spawn_path);
     set_comm(p, spawn_path);
   }
@@ -2794,8 +3161,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
         published.bump();
       }
     }
-
-
     published.send();
     if (want_setpgroup) {
       trap::Sys pr = proc::setpgid(pid, spawn_pgroup);
@@ -2829,9 +3194,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     return finish(trap::Sys::ok());
   }
 
-
   if (!setexec) {
     g_self = pslot;
+    g_task_hold = &self().hold;
     claim_reservation_or_exit(pslot, pid);
     ipc::become_task(slot);
     threads::reset_after_fork();
@@ -2839,6 +3204,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     kevent::reset_after_fork();
     gpu::reset_after_fork();
     iosurface::reset_after_fork();
+    sysv_shm::reset_after_fork();
     iokit::reset_after_fork();
     trap::reset_sync_after_fork();
     guest_signals_on_fork(current_thread());
@@ -2851,7 +3217,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     path::fork_child();
     set_cwd(path::process_cwd());
   }
-
   bool keep[1025] = {};
   const size_t fa_count = fa_actions.size() / 1040;
   for (size_t i = 0; i < fa_count; ++i) {
@@ -2867,8 +3232,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       if (fileport::is_endpoint(nfd) || is_image_fd(nfd) || gpu::is_host_pidfd(nfd)) continue;
       if (nfd >= 0 && nfd < 1024) keep[nfd] = true;
     } else if (fd >= 0 && fd < 1024 && type != 1) keep[fd] = true;
-
-
     if (type == 1) {
       if (setexec) kevent::fd_gone(fd);
       trap::net_fd_closed(fd);
@@ -2894,6 +3257,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
               if (trap::replace_guest_slot(nfd, fd, 0) >= 0) {
                 if (setexec) kevent::fd_gone(fd);
                 trap::net_fd_closed(fd);
+                fsevents::forget(fd);
               }
               close(nfd);
             }
@@ -2901,16 +3265,18 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
         }
         break;
       }
-      case 1: trap::close_guest_slot(fd); break;
+      case 1:
+        fsevents::forget(fd);
+        trap::close_guest_slot(fd);
+        break;
       case 2: {
         int nfd;
         memcpy(&nfd, act + 8, 4);
-
-
         if (trap::replace_guest_slot(fd, nfd, 0) >= 0 && fd != nfd) {
           if (setexec) kevent::fd_duplicated(fd, nfd);
           trap::net_fd_closed(nfd);
           trap::necp_duplicated(fd, nfd);
+          fsevents::fd_duplicated(fd, nfd);
         }
         break;
       }
@@ -2929,13 +3295,13 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       default: ILOG(kMissing, "posix_spawn file action %d", type); break;
     }
   }
-
   std::vector<uint8_t>().swap(fa_actions);
   if (flags & 0x4000) {
     for (int fd = 0; fd < 1024; ++fd)
       if (!keep[fd] && fd != kLogFd) {
         if (setexec) kevent::fd_gone(fd);
         trap::net_fd_closed(fd);
+        fsevents::forget(fd);
         trap::close_guest_slot(fd);
       }
   }
@@ -2953,9 +3319,6 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   trap::necp_reset(trap::NecpReset::Exec);
   exec_image_impl(gpath, gpath, argv, envp, setexec);
 }
-
-
-
 
 trap::Sys fork() {
   if (!may_fork()) return trap::Sys::fail(d::EPERM_);
@@ -2994,6 +3357,7 @@ trap::Sys fork() {
     {
       shm::Hold ch(self().container_lock);
       memcpy(p.container, self().container, sizeof p.container);
+      p.container_from_env = self().container_from_env;
     }
     p.has_container.store(p.container[0] != '\0', std::memory_order_release);
     p.task = slot;
@@ -3010,7 +3374,7 @@ trap::Sys fork() {
     fork_wakes.bump();
   }
   fork_wakes.send();
-  pid_t host = fork_guest();
+  pid_t host = fork_guest(pid);
   if (host < 0) {
     int e = errno;
     discard_child(pslot, slot, pid);
@@ -3030,6 +3394,7 @@ trap::Sys fork() {
     return trap::Sys::ok(static_cast<uint64_t>(pid), 0);
   }
   g_self = pslot;
+  g_task_hold = &self().hold;
   claim_reservation_or_exit(pslot, pid);
   ipc::become_task(slot);
   threads::reset_after_fork();
@@ -3037,6 +3402,7 @@ trap::Sys fork() {
   kevent::reset_after_fork();
   gpu::reset_after_fork();
   iosurface::reset_after_fork();
+  sysv_shm::reset_after_fork();
   iokit::reset_after_fork();
   trap::reset_sync_after_fork();
   iosurface::finish_fork_cleanup();
@@ -3053,18 +3419,17 @@ trap::Sys fork() {
 }
 
 static void prepare_exec_replace() {
-
   stay_if_ending();
   threads::kill_others();
   kevent::reset_after_exec();
   gpu::reset_after_fork();
   iosurface::reset_after_fork();
+  sysv_shm::reset_after_fork();
   iokit::reset_after_fork();
   trap::reset_sync_after_fork();
   trap::close_exec_pipes();
   trap::necp_reset(trap::NecpReset::Exec);
 }
-
 
 trap::Sys execve(trap::Ctx& c, const uint64_t* a) {
   char hpath[path::kMax], canonical[path::kMax];
@@ -3096,9 +3461,6 @@ void exec_replace(const char* gpath_in, const char* const* argv) {
   exec_image_impl(canonical, gpath_in, argv, env, true);
 }
 
-
-
-
 static thread_local int32_t t_assumed_by;
 static thread_local Cred t_cred;
 
@@ -3127,7 +3489,6 @@ int set_groups(const uint32_t* gids, uint32_t n) {
 }
 
 bool set_ids(bool gid, idroid::cred::Which which, uint32_t a, uint32_t b, Cred* result) {
-
   shm::Hold h(g->lock);
   Cred& cr = cred();
   uint32_t& real = gid ? cr.rgid : cr.ruid;
@@ -3135,8 +3496,6 @@ bool set_ids(bool gid, idroid::cred::Which which, uint32_t a, uint32_t b, Cred* 
   uint32_t& saved = gid ? cr.svgid : cr.svuid;
   idroid::cred::Ids ids{real, eff, saved};
   if (!idroid::cred::set_ids(ids, which, a, b, cr.euid == 0)) return false;
-
-
   if (real != ids.real || eff != ids.eff || saved != ids.saved) cr.sugid = true;
   real = ids.real;
   eff = ids.eff;
@@ -3162,19 +3521,11 @@ int assume_identity(uint32_t uid, uint32_t gid) {
   return 0;
 }
 
-
-
-
 void set_sandboxed() { self().sandboxed = true; }
 
 bool sandboxed(int32_t pid) {
   shm::Hold h(g->lock);
   Proc* p = by_pid(pid);
-
-
-
-
-
   if (p && identity::phone() && !strcmp(self().path, "/usr/libexec/lsd") &&
       !strcmp(p->path, "/usr/libexec/locationd"))
     return false;
@@ -3205,6 +3556,7 @@ bool set_container(int32_t pid, const char* path) {
   Proc* p = by_pid(pid ? pid : self().pid);
   if (!p) return false;
   shm::Hold ch(p->container_lock);
+  p->container_from_env = false;
   if (path && path[0]) {
     snprintf(p->container, sizeof p->container, "%s", path);
     p->has_container.store(true, std::memory_order_release);
@@ -3227,18 +3579,28 @@ bool consume_container(const char* path) {
   Proc& p = self();
   shm::Hold ch(p.container_lock);
   if (p.pending_container[0] && strcmp(path, p.pending_container) == 0) {
-
-
-    if (!p.container[0]) {
+    if (!p.container[0] && !p.sandbox_bypass && is_data_container_path(p.pending_container)) {
       snprintf(p.container, sizeof p.container, "%s", p.pending_container);
       p.has_container.store(true, std::memory_order_release);
     }
+    if (p.container[0] && same_container(p.container, p.pending_container)) p.container_from_env = false;
     p.pending_container[0] = 0;
   }
-  return !p.container[0] || strcmp(p.container, path) == 0;
+  return !p.container[0] || same_container(p.container, path);
 }
 
 bool has_container() { return g && self().has_container.load(std::memory_order_acquire); }
+
+bool is_bootstrap_tool(const char* path) {
+  return strncmp(path, "/private/var/jb/", 16) == 0 && strncmp(path + 16, "Applications/", 13) != 0;
+}
+
+bool container_expected() {
+  if (!has_container()) return false;
+  if (is_bootstrap_tool(self().path)) return false;
+  shm::Hold ch(self().container_lock);
+  return self().container[0] && !self().container_from_env;
+}
 
 bool self_container(char* out, size_t cap) {
   if (!out || cap == 0) return false;
@@ -3291,8 +3653,6 @@ int32_t asid_of_pid(int32_t pid) {
 }
 
 bool audit_session_in_use(int32_t asid) {
-
-
   shm::Hold h(g->lock);
   for (const auto& p : g->procs)
     if (p.used && p.asid == asid) return true;
@@ -3342,8 +3702,6 @@ int filter_pids(int type, uint32_t arg, int32_t (&out)[kMaxProcs]) {
   return n;
 }
 
-
-
 uint64_t guest_vsize(int host_pid) {
   if (host_pid <= 0) return 0;
   char path[64];
@@ -3371,9 +3729,6 @@ uint64_t guest_vsize(int host_pid) {
   close(fd);
   return total;
 }
-
-
-
 
 bool memory(int host_pid, Memory& out, bool want_vsize) {
   if (host_pid <= 0) return false;
@@ -3452,8 +3807,6 @@ bool coalition_of_pid(int32_t pid, uint64_t (&ids)[2]) {
   return true;
 }
 
-
-
 int coalition_type_of(uint64_t cid) {
   if (!cid) return -1;
   shm::Hold h(g->lock);
@@ -3465,11 +3818,6 @@ int coalition_type_of(uint64_t cid) {
   }
   return type;
 }
-
-
-
-
-
 
 int coalition_policy_set(uint64_t cid, uint32_t flavor, uint32_t value) {
   int type = coalition_type_of(cid);
@@ -3590,7 +3938,6 @@ bool start_time_of(int32_t pid, int64_t* sec, int32_t* usec) {
     if (!p) return false;
     start = p->start_abstime;
   }
-
   const uint64_t now = commpage::absolute_time();
   timespec real{};
   clock_gettime(CLOCK_REALTIME, &real);
@@ -3605,9 +3952,6 @@ bool start_time_of(int32_t pid, int64_t* sec, int32_t* usec) {
 trap::Sys setsid() {
   pid_t r = ::setsid();
   if (r < 0) {
-
-
-
     shm::Hold h(g->lock);
     if (self().pid != 1 && self().pgid == self().pid) return trap::Sys::fail(d::EPERM_);
     self().sid = self().pid;
@@ -3640,7 +3984,6 @@ trap::Sys setpgid(int32_t gpid, int32_t gpgid) {
     shm::Hold h(g->lock);
     Proc* target = by_pid(target_gpid);
     if (!target || target->exited) return trap::Sys::fail(d::ESRCH_);
-
     if (target->sid == target->pid) return trap::Sys::fail(d::EPERM_);
     target_hpid = target->host_pid;
     if (target_gpgid == target_gpid) {
@@ -3870,9 +4213,6 @@ trap::Sys wait_child(int32_t selector, int options, int& st, ThreadHost* thread,
           continue;
         }
         pid = p.pid;
-
-
-
         if (WIFEXITED(st) && p.exit_reported && WIFSIGNALED(p.status))
           st = p.status;
         else
@@ -3905,9 +4245,6 @@ trap::Sys wait_child(int32_t selector, int options, int& st, ThreadHost* thread,
     if (options & WNOHANG) return trap::Sys::ok(0);
     if (thread_ending() || guest_signal_has_pending(thread)) return trap::Sys::fail(d::EINTR_);
     if (wait_host) {
-
-
-
       siginfo_t info{};
       int flags = events | WNOWAIT;
       if (options & WUNTRACED) flags |= WSTOPPED;
@@ -3918,9 +4255,6 @@ trap::Sys wait_child(int32_t selector, int options, int& st, ThreadHost* thread,
       }
       continue;
     }
-
-
-
     threads::BlockingGuard bg;
     shm::wait(&self().child_events, ev, exiting ? exit_retry_ns : kPollNs);
     if (!exiting) exit_retry_ns = kExitRetryNs;
@@ -3936,8 +4270,6 @@ void reap_auto_reaped_children() {
     if (result.err || !result.v0) break;
   }
 }
-
-
 
 void add_children_usage(const struct rusage& ru) {
   shm::Hold h(g->lock);
@@ -4012,9 +4344,6 @@ trap::Sys wait4(trap::Ctx& c, const uint64_t* a) {
   }
 }
 
-
-
-
 static void mark_killed(int32_t gpid, pid_t hpid, bool wake) {
   shm::Hold h(g->lock);
   Proc* victim = by_pid(gpid);
@@ -4022,8 +4351,6 @@ static void mark_killed(int32_t gpid, pid_t hpid, bool wake) {
   victim->killed = true;
   if (wake) wake_parent(*victim);
 }
-
-
 
 static void wake_after_kill(int32_t gpid, pid_t hpid) {
   mark_killed(gpid, hpid, false);
@@ -4081,13 +4408,9 @@ int terminate_process(int32_t gpid) {
   return 0;
 }
 
-
 trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
   int32_t gpid = static_cast<int32_t>(a[0]);
   int dsig = static_cast<int>(a[1]);
-
-
-
   if (static_cast<uint32_t>(dsig) >= 32) return trap::Sys::fail(d::EINVAL_);
   int sig = darwin_signal_to_linux(dsig);
   if (gpid == -1) {
@@ -4095,8 +4418,6 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
     return trap::Sys::ok();
   }
   if (gpid <= 0) {
-
-
     int32_t target_gpgid = (gpid == 0) ? self().pgid : -gpid;
     pid_t targets[kMaxProcs];
     int32_t gpids[kMaxProcs], target_gpids[kMaxProcs];
@@ -4112,8 +4433,6 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
           __atomic_store_n(&p.suspend_count, 0, __ATOMIC_RELEASE);
           shm::wake_all(&p.suspend_seq);
         }
-
-
         gpids[nposts++] = p.pid;
         if (p.pid == self().pid && sig != 0 && sig != SIGKILL && sig != SIGSTOP && sig != SIGCONT &&
             !guest_signal_is_caught(dsig))
@@ -4123,9 +4442,6 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
         ++ntargets;
       }
     }
-
-
-
     if (sig != 0) for (int i = 0; i < nposts; ++i) post_signal(gpids[i], dsig);
     if (nposts == 0)
       return trap::Sys::fail(exists && static_cast<uint32_t>(a[2]) ? d::EPERM_ : d::ESRCH_);
@@ -4137,7 +4453,6 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
                                    : ::kill(targets[i], sig);
       if (r == 0) {
         ++sent;
-
         if (sig == SIGKILL) mark_killed(target_gpids[i], targets[i], true);
       } else {
         last_err = errno;
@@ -4154,18 +4469,13 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
     if (p->exited) return trap::Sys::ok();
     if (!may_signal_locked(*p, cred(), dsig)) return trap::Sys::fail(d::EPERM_);
     if (sig == 0) return trap::Sys::ok();
-
-
     hpid = p->host_pid;
     if (hpid <= 0) return trap::Sys::fail(d::ESRCH_);
     if (sig == SIGCONT && p->suspend_count > 0) {
-
       __atomic_store_n(&p->suspend_count, 0, __ATOMIC_RELEASE);
       shm::wake_all(&p->suspend_seq);
     }
   }
-
-
   post_signal(gpid, dsig);
   if (gpid == self().pid && sig != SIGKILL && sig != SIGSTOP && sig != SIGCONT &&
       !guest_signal_is_caught(static_cast<int>(a[1]))) {
@@ -4214,7 +4524,6 @@ bool is_image_fd(int fd) { return fd >= 0 && fd == g_image_fd; }
 bool update_dyld_info(uint64_t addr, uint64_t size) {
   shm::Hold h(g->lock);
   DyldInfo& info = self().dyld;
-
   if (info.finalized) return false;
   info = {addr, size, info.addr != 0 && addr != 0};
   return true;
@@ -4236,7 +4545,6 @@ int32_t ppid_of(int32_t pid) {
 }
 
 namespace {
-
 void info_of(const Proc& p, Info* out) {
   out->pid = p.pid;
   memcpy(out->comm, p.comm, sizeof out->comm);
@@ -4259,8 +4567,6 @@ int procs_matching(int type, uint32_t arg, Info* out, int cap) {
   shm::Hold h(g->lock);
   int n = 0;
   for (const auto& p : g->procs) {
-
-
     if (!p.used || p.host_pid <= 0 || n == cap) continue;
     Info i;
     info_of(p, &i);
@@ -4276,7 +4582,6 @@ int procs_matching(int type, uint32_t arg, Info* out, int cap) {
   }
   return n;
 }
-
 
 constexpr int32_t kRoleOfDarwinRole[] = {0 , 1 , 7 ,
                                          6 , 2 , 5 , 8 ,
@@ -4355,10 +4660,12 @@ trap::Sys dirty_control(int32_t pid, int flavor, uint32_t arg) {
     case DirtyState::kTrack:
       if (p != &self() && p->ppid != self().pid && cred().euid != 0) return trap::Sys::fail(d::EPERM_);
       error = p->dirty.track(arg, now);
+      if (error == 0) p->memstat.on_dirty_transition(p->dirty, now);
       break;
     case DirtyState::kSet:
       if (!may_signal_locked(*p, cred(), 9 )) return trap::Sys::fail(d::EPERM_);
       error = p->dirty.set(p == &self(), arg != 0, now);
+      if (error == 0) p->memstat.on_dirty_transition(p->dirty, now);
       break;
     case DirtyState::kGet:
       return trap::Sys::ok(p->dirty.get());
@@ -4370,6 +4677,257 @@ trap::Sys dirty_control(int32_t pid, int flavor, uint32_t arg) {
       break;
   }
   return error ? trap::Sys::fail(error) : trap::Sys::ok();
+}
+
+bool MemoryStatus::normalize_priority(int32_t in, int32_t& out) {
+  if (in == kPrioDefaultAlias) {
+    out = kPrioDefault;
+    return true;
+  }
+  if (in == kPrioIdleHead) {
+    out = kPrioIdle;
+    return true;
+  }
+  if (in > kPrioIdle && in <= kPrioAgingBand2) {
+    out = kPrioIdle;
+    return true;
+  }
+  if (in < 0 || in > kPrioMax) return false;
+  out = in;
+  return true;
+}
+
+void MemoryStatus::apply_effective(int32_t target, const DirtyState& dirty, int64_t now_ns,
+                                   bool allow_elevated) {
+  const bool clean_idle_exit = (dirty.flags & DirtyState::kTracked) &&
+                               (dirty.flags & DirtyState::kIdleExit) && !dirty.dirty();
+  if (target == kPrioIdle && !clean_idle_exit && !(managed() && !has_assertion())) {
+    target = kPrioBackground;
+  }
+  if (allow_elevated && elevated_inactive() && target <= kPrioElevatedInactive) {
+    target = kPrioElevatedInactive;
+  }
+  const bool was_init = (state & kEffectiveInit) != 0;
+  const int32_t prev = was_init ? effective_priority : kPrioDefault;
+  state |= kEffectiveInit;
+  effective_priority = target;
+  if (target == kPrioIdle && (!was_init || prev != kPrioIdle)) {
+    idle_since_ns = now_ns;
+  }
+}
+
+int MemoryStatus::set_priority(int32_t priority, uint64_t data, bool is_assertion,
+                               const DirtyState& dirty, int64_t now_ns, bool is_effective) {
+  int32_t norm = 0;
+  if (!normalize_priority(priority, norm)) return d::EINVAL_;
+  if (is_effective && (state & kPriorityUpdated)) return d::EALREADY_;
+  const bool no_aging =
+      (priority == kPrioIdleHead) || (priority > kPrioIdle && priority <= kPrioAgingBand2);
+  state |= kPriorityUpdated;
+  user_data = data;
+  const bool tracked_active = (dirty.flags & DirtyState::kTracked) &&
+                              (dirty.dirty() || !(dirty.flags & DirtyState::kIdleExit));
+  int32_t target = norm;
+  if (is_assertion) {
+    if (norm != kPrioIdle) {
+      state |= kPriorityAssertion;
+      assertion_priority = norm;
+    } else {
+      state &= ~kPriorityAssertion;
+      assertion_priority = kPrioIdle;
+    }
+    if (tracked_active) {
+      target = std::max(assertion_priority, effective_requested_priority());
+    }
+  } else {
+    requested_priority = norm;
+    if (has_assertion()) target = std::max(target, assertion_priority);
+  }
+  apply_effective(target, dirty, now_ns, !no_aging);
+  return 0;
+}
+
+void MemoryStatus::on_dirty_transition(const DirtyState& dirty, int64_t now_ns) {
+  int32_t target = ((dirty.flags & DirtyState::kTracked) &&
+                    (dirty.flags & DirtyState::kIdleExit) && !dirty.dirty())
+                       ? kPrioIdle
+                       : effective_requested_priority();
+  if (has_assertion()) target = std::max(target, assertion_priority);
+  apply_effective(target, dirty, now_ns, true);
+}
+
+void MemoryStatus::set_managed(bool on) {
+  if (on) state |= kManaged;
+  else state &= ~kManaged;
+}
+
+void MemoryStatus::set_elevated_inactive(bool on, bool effective_now, const DirtyState& dirty,
+                                         int64_t now_ns) {
+  if (on == elevated_inactive()) return;
+  const bool eff_idle = !(state & kEffectiveInit) && (dirty.flags & DirtyState::kTracked) &&
+                        (dirty.flags & DirtyState::kIdleExit) && !dirty.dirty();
+  const int32_t cur = eff_idle ? kPrioIdle : current_effective_priority();
+  if (on) {
+    state |= kElevatedInactive;
+    if (effective_now && cur < kPrioElevatedInactive) {
+      apply_effective(kPrioElevatedInactive, dirty, now_ns, true);
+    }
+  } else {
+    state &= ~kElevatedInactive;
+    if (effective_now && cur == kPrioElevatedInactive) {
+      const int32_t target = has_assertion() ? assertion_priority : kPrioIdle;
+      apply_effective(target, dirty, now_ns, false);
+    }
+  }
+}
+
+void MemoryStatus::apply_spawn(uint16_t jetsam_flags, int32_t priority, uint32_t proc_type,
+                               const DirtyState& dirty, int64_t now_ns) {
+  if (proc_type == 0x0700) priority = kPrioDriverApple;
+  if (jetsam_flags & kSpawnJetsamSet) {
+    (void)set_priority(priority, 0, false, dirty, now_ns,
+                       (jetsam_flags & kSpawnJetsamUseEffective) != 0);
+  }
+  switch (jetsam_flags & kSpawnRelaunchMask) {
+    case kSpawnRelaunchLow: relaunch_flags = kRelaunchLow; break;
+    case kSpawnRelaunchMed: relaunch_flags = kRelaunchMed; break;
+    case kSpawnRelaunchHigh: relaunch_flags = kRelaunchHigh; break;
+    default: break;
+  }
+}
+
+trap::Sys memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, uint64_t buffer,
+                               uint64_t buffersize) {
+  auto may_control = []() -> bool {
+    if (cred().euid == 0) return true;
+    char value[16] = {};
+    return trap::entitlement(self().path, "com.apple.private.memorystatus", value, sizeof value);
+  };
+  auto now_ns = []() -> int64_t {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  };
+  struct PriorityProperties {
+    int32_t priority;
+    uint32_t pad;
+    uint64_t user_data;
+  };
+  static_assert(sizeof(PriorityProperties) == 16 && offsetof(PriorityProperties, user_data) == 8);
+  struct GroupEntryV1 {
+    int32_t version;
+    int32_t pid;
+    int32_t priority;
+    int32_t use_probability;
+    uint64_t user_data;
+    int32_t limit;
+    uint32_t state;
+    char proc_name[17];
+    char pad1[3];
+  };
+  static_assert(sizeof(GroupEntryV1) == 56 && offsetof(GroupEntryV1, user_data) == 16 &&
+                offsetof(GroupEntryV1, state) == 28);
+
+  auto lookup = [](int32_t target) -> Proc* {
+    Proc* p = target == self().pid ? &self() : by_pid(target);
+    return (p && !p->exited) ? p : nullptr;
+  };
+  switch (cmd) {
+    case MemoryStatus::kCmdGetPriorityList:
+    case MemoryStatus::kCmdGetJetsamSnapshot:
+      return trap::Sys::ok(0);
+
+    case MemoryStatus::kCmdSetPriorityProperties: {
+      if (!may_control()) return trap::Sys::fail(d::EPERM_);
+      if (pid == 0 || !buffer || buffersize != sizeof(PriorityProperties))
+        return trap::Sys::fail(d::EINVAL_);
+      if (flags & ~MemoryStatus::kFlagSetPriorityAssertion)
+        return trap::Sys::fail(d::EINVAL_);
+      PriorityProperties props{};
+      if (!trap::copy_in(&props, buffer, sizeof props)) return trap::Sys::fail(d::EFAULT_);
+      const int64_t now = now_ns();
+      shm::Hold h(g->lock);
+      Proc* p = lookup(pid);
+      if (!p) return trap::Sys::fail(d::ESRCH_);
+      if (p->pid == 1) return trap::Sys::fail(d::EPERM_);
+      const bool is_assertion = (flags & MemoryStatus::kFlagSetPriorityAssertion) != 0;
+      if (is_assertion && !p->memstat.managed()) return trap::Sys::fail(d::EPERM_);
+      const int err =
+          p->memstat.set_priority(props.priority, props.user_data, is_assertion, p->dirty, now);
+      return err ? trap::Sys::fail(err) : trap::Sys::ok(0);
+    }
+
+    case MemoryStatus::kCmdElevatedInactiveEnable:
+    case MemoryStatus::kCmdElevatedInactiveDisable: {
+      if (!may_control()) return trap::Sys::fail(d::EPERM_);
+      if (pid == 0) return trap::Sys::fail(d::EINVAL_);
+      const int64_t now = now_ns();
+      shm::Hold h(g->lock);
+      Proc* p = lookup(pid);
+      if (!p) return trap::Sys::fail(d::ESRCH_);
+      if (p->pid == 1) return trap::Sys::fail(d::EPERM_);
+      p->memstat.set_elevated_inactive(cmd == MemoryStatus::kCmdElevatedInactiveEnable,
+                                       flags != 0, p->dirty, now);
+      return trap::Sys::ok(0);
+    }
+
+    case MemoryStatus::kCmdSetProcessIsManaged: {
+      if (!may_control()) return trap::Sys::fail(d::EPERM_);
+      if (pid == 0) return trap::Sys::fail(d::EINVAL_);
+      shm::Hold h(g->lock);
+      Proc* p = lookup(pid);
+      if (!p) return trap::Sys::fail(d::ESRCH_);
+      p->memstat.set_managed(flags != 0);
+      return trap::Sys::ok(0);
+    }
+
+    case MemoryStatus::kCmdGetProcessIsManaged: {
+      if (!may_control()) return trap::Sys::fail(d::EPERM_);
+      if (pid == 0) return trap::Sys::fail(d::EINVAL_);
+      shm::Hold h(g->lock);
+      Proc* p = lookup(pid);
+      if (!p) return trap::Sys::fail(d::ESRCH_);
+      return trap::Sys::ok(p->memstat.managed() ? 1 : 0);
+    }
+
+    case MemoryStatus::kCmdGrpSetProperties: {
+      if (!may_control()) return trap::Sys::fail(d::EPERM_);
+      if (!(flags & MemoryStatus::kFlagGrpSetPriority)) {
+        ILOG(kTrap, "  memorystatus_control grp flags %#x size %llu", flags,
+             static_cast<unsigned long long>(buffersize));
+        return trap::Sys::ok(0);
+      }
+      constexpr uint64_t kMaxBuf = 65536;
+      if (!buffer || buffersize == 0 || buffersize > kMaxBuf ||
+          (buffersize % sizeof(GroupEntryV1)) != 0) {
+        return trap::Sys::fail(d::EINVAL_);
+      }
+      const size_t count = static_cast<size_t>(buffersize / sizeof(GroupEntryV1));
+      std::vector<GroupEntryV1> entries(count);
+      if (!trap::copy_in(entries.data(), buffer, static_cast<size_t>(buffersize)))
+        return trap::Sys::fail(d::EFAULT_);
+      if (entries[0].version != 1) return trap::Sys::fail(d::EINVAL_);
+      for (const auto& e : entries) {
+        int32_t norm = 0;
+        if (!MemoryStatus::normalize_priority(e.priority, norm))
+          return trap::Sys::fail(d::EINVAL_);
+      }
+      const int64_t now = now_ns();
+      shm::Hold h(g->lock);
+      for (const auto& e : entries) {
+        if (e.pid <= 1) continue;
+        Proc* p = by_pid(e.pid);
+        if (!p || p->exited) continue;
+        (void)p->memstat.set_priority(e.priority, e.user_data, false, p->dirty,
+                                      now);
+      }
+      return trap::Sys::ok(0);
+    }
+
+    default:
+      ILOG(kTrap, "  memorystatus_control cmd %u pid %d", cmd, pid);
+      return trap::Sys::ok(0);
+  }
 }
 
 bool task_role_of_pid(int32_t pid, int32_t* role) {
@@ -4405,6 +4963,34 @@ bool set_task_suppression_of_pid(int32_t pid, const TaskSuppressionPolicy& polic
 }
 
 trap::Sys getppid() { return trap::Sys::ok(static_cast<uint64_t>(self().ppid)); }
+
+trap::Sys pid_suspend_resume(int32_t pid, bool suspend) {
+  if (pid <= 0) return trap::Sys::fail(d::EPERM_);
+  {
+    shm::Hold h(g->lock);
+    Proc* p = by_pid(pid);
+    if (!p || p->exited) return trap::Sys::fail(d::ESRCH_);
+    if (!may_access_role(*p)) return trap::Sys::fail(d::EPERM_);
+    if (suspend) {
+      if (p->hold.held) return trap::Sys::fail(d::EPERM_);
+      const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count();
+      p->held_since_ns = now_ns > 0 ? now_ns : 1;
+      __atomic_store_n(&p->hold.held, 1, __ATOMIC_RELEASE);
+      set_oom_score_adj(p->host_pid, p->path, true);
+      return trap::Sys::ok();
+    }
+    if (p->hold.held) {
+      p->held_since_ns = 0;
+      __atomic_store_n(&p->hold.held, 0, __ATOMIC_RELEASE);
+      set_oom_score_adj(p->host_pid, p->path, false);
+      shm::wake_all(&p->hold.seq);
+      return trap::Sys::ok();
+    }
+  }
+  return suspend_resume(pid, false);
+}
 
 trap::Sys suspend_resume(int32_t pid, bool suspend) {
   shm::Hold h(g->lock);

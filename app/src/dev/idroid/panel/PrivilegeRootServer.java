@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.annotation.SuppressLint;
@@ -28,10 +29,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
 
-
-
-
-
 @SuppressLint({"PrivateApi", "NewApi", "SoonBlockedPrivateApi", "BlockedPrivateApi", "DiscouragedPrivateApi"})
 public final class PrivilegeRootServer extends Binder {
     private static final String TAG = "iDroidPriv";
@@ -43,11 +40,9 @@ public final class PrivilegeRootServer extends Binder {
     static final int CODE_WIFI_CONNECTION_INFO = IBinder.FIRST_CALL_TRANSACTION + 3;
     static final int CODE_SHUTDOWN = IBinder.FIRST_CALL_TRANSACTION + 4;
 
-
     public PrivilegeRootServer() {
         attachInterface(null, DESCRIPTOR);
     }
-
 
     public PrivilegeRootServer(Context context) {
         this();
@@ -197,11 +192,6 @@ public final class PrivilegeRootServer extends Binder {
         }
         return null;
     }
-
-
-
-
-
 
     public static void main(String[] args) {
         if (args == null || args.length < 3) {

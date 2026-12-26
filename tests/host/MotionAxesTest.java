@@ -2,7 +2,6 @@
 
 package dev.idroid.panel;
 
-
 public final class MotionAxesTest {
     private static final float G = 9.80665f;
     private static final float S2 = (float) Math.sqrt(0.5);
@@ -465,7 +464,6 @@ public final class MotionAxesTest {
     }
 
     private static void testFoldingDisplay() {
-        
         float[] q = {S2, 0, 0, -S2}, out = new float[4];
         for (int width : new int[]{1080, 2400, 1080}) {
             int rot = MotionAxes.portraitRotation(width, 1800);
@@ -533,11 +531,6 @@ public final class MotionAxesTest {
         float[] enu = new float[4];
         float[] nwu = new float[4];
 
-
-
-
-
-
         MotionAxes.remapQuaternion(MotionAxes.ROTATION_0, new float[]{1, 0, 0, 0}, enu);
         MotionAxes.enuToNwuQuaternion(enu, nwu);
         check(nearDeg(MotionAxes.headingFromEnuQuaternion(enu), 0f), "flat North heading is 0°");
@@ -553,8 +546,6 @@ public final class MotionAxesTest {
         check(near(gravDevX, 0f) && near(gravDevY, 0f) && near(gravDevZ, -1f),
               "NWU attitude -Row 2 places gravity along -Z_screen when flat face-up");
 
-
-
         float[] headings = {0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f};
         for (float h : headings) {
             double half = Math.toRadians(-h * 0.5);
@@ -567,9 +558,6 @@ public final class MotionAxesTest {
                   "flat compass heading matches " + h + "°");
         }
 
-
-
-
         for (float h : new float[]{0f, 45f, 90f, 180f, 270f}) {
             double half = Math.toRadians(-h * 0.5);
             float cz = (float) Math.cos(half), sz = (float) Math.sin(half);
@@ -581,8 +569,6 @@ public final class MotionAxesTest {
             check(nearDeg(MotionAxes.headingFromEnuQuaternion(enu), h),
                   "upright 90° portrait compass heading avoids gimbal lock at " + h + "°");
         }
-
-
 
         float[] tilted = {0.8535534f, 0.3535534f, 0.3535534f, 0.1464466f};
         MotionAxes.remapQuaternion(MotionAxes.ROTATION_0, tilted, enu);
@@ -606,7 +592,6 @@ public final class MotionAxesTest {
         check(near(MotionAxes.filterCourse(true, 180f, true, 0.2f), -1f),
               "low-speed bearing is suppressed while low speed survives");
 
-
         check(near(MotionAxes.filterCourse(true, 247f, true, 0f), -1f),
               "stationary stale Android bearing is suppressed (-1) so map apps use compass heading");
         check(near(MotionAxes.filterCourse(true, 132f, true, 0.6f), -1f),
@@ -619,7 +604,6 @@ public final class MotionAxesTest {
               "moving >= 1.0 m/s emits normalized true course");
         check(near(MotionAxes.filterCourse(true, -15f, true, 5.0f), 345f),
               "negative bearing wraps to [0, 360)");
-
 
         float[] accOut = new float[1];
         check(MotionAxes.compassCalibration(3, false, 3, -1f, accOut) == 0,
@@ -637,7 +621,6 @@ public final class MotionAxesTest {
         check(MotionAxes.compassCalibration(3, false, 3, (float) Math.toRadians(20.0), accOut) == 4
                   && near(accOut[0], 20f),
               "explicit 20 deg heading estimate maps to level 4 even without calibrated mag");
-
         check(MotionAxes.compassCalibration(-1, false, 3, -1f, false, accOut) == 0,
               "cal mag registration failure without heading estimate suppresses startup fallback");
         check(MotionAxes.compassCalibration(-1, false, 3, (float) Math.toRadians(18.0), false, accOut) == 4

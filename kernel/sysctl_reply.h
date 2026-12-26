@@ -8,9 +8,6 @@
 
 namespace idroid::trap::sysctl_detail {
 
-
-
-
 template <typename CopyIn, typename CopyOut>
 int write_oid_reply(uint64_t oldp, uint64_t oldlenp, const void* oid, uint64_t size,
                     CopyIn&& copy_in, CopyOut&& copy_out) {
@@ -24,13 +21,10 @@ int write_oid_reply(uint64_t oldp, uint64_t oldlenp, const void* oid, uint64_t s
   return copy_out(oldp, oid, static_cast<size_t>(size)) ? 0 : d::EFAULT_;
 }
 
-
 struct Piece {
   const void* data;
   uint64_t size;
 };
-
-
 
 inline size_t name_pieces(const char* name, Piece* out, size_t cap) {
   size_t count = 0;
@@ -50,11 +44,6 @@ inline size_t name_pieces(const char* name, Piece* out, size_t cap) {
   out[count++] = {"", 1};
   return count;
 }
-
-
-
-
-
 
 template <typename CopyIn, typename CopyOut>
 int write_pieces(uint64_t oldp, uint64_t oldlenp, const Piece* pieces, size_t count,

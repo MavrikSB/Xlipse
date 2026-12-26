@@ -14,8 +14,6 @@ typedef NSURL* (^JBContainerLookup)(NSString* bundleID, NSError** err);
 typedef enum AdhocSignResult (^JBSignBinary)(NSString* binaryPath, NSMutableDictionary<NSString*, id>* infoCache);
 typedef BOOL (^JBIsInstalled)(NSString* bundleID, NSString* expectedPath, NSDictionary* info);
 
-
-
 static inline NSString* replaceIPA(NSString* tracking, NSString* entry, NSString* dir,
                                    NSString* ident, NSString* next, BOOL registered,
                                    NSDictionary* info, RegisterBundle rebuild, ReportInstall report) {
@@ -28,8 +26,6 @@ static inline NSString* replaceIPA(NSString* tracking, NSString* entry, NSString
   }
   return replaceInstall(entry, dir, ident, next, registered, info, rebuild, report);
 }
-
-
 
 static inline BOOL installPkgClientBinaryAt(NSString* dstPath, NSString* clientSrcPath,
                                             JBSignBinary signFn,
@@ -81,8 +77,6 @@ static inline void extractTrackedJBEntry(id raw, NSString* jbAppsDir, NSString**
   }
 }
 
-
-
 static NSData* jbDigest(NSData* data) {
   if (!data) return nil;
   uint8_t bytes[32];
@@ -115,8 +109,6 @@ static NSData* jbFingerprint(NSString* path) {
   return jbDigest(tree);
 }
 
-
-
 static BOOL recoverJBBackup(NSString* dir, NSString* bundleID, RegisterBundle rebuild, JBIsInstalled installed) {
   if (absent(dir)) return YES;
   if (!realDirectory(dir)) return NO;
@@ -128,7 +120,6 @@ static BOOL recoverJBBackup(NSString* dir, NSString* bundleID, RegisterBundle re
     NSString* backup = [dir stringByAppendingPathComponent:name];
     NSString* live = [dir.stringByDeletingLastPathComponent stringByAppendingPathComponent:name];
     if (!realDirectory(backup)) return NO;
-
     NSString* container = dir.stringByDeletingLastPathComponent;
     NSArray* children = [fm contentsOfDirectoryAtPath:container error:nil];
     if (!children) return NO;
@@ -143,7 +134,6 @@ static BOOL recoverJBBackup(NSString* dir, NSString* bundleID, RegisterBundle re
         published = YES;
         break;
       }
-
       NSString* staging = [container stringByAppendingPathComponent:@".jb-staging"];
       if (![fm createDirectoryAtPath:staging withIntermediateDirectories:NO attributes:nil error:nil] &&
           !realDirectory(staging)) return NO;
@@ -190,8 +180,6 @@ static inline void syncJailbreakApps(NSString* jbAppsDir, NSString* trackingPlis
   NSError* scanErr = nil;
   NSArray<NSString*>* items = [fm contentsOfDirectoryAtPath:jbAppsDir error:&scanErr];
   if (!items) {
-
-
     if (!absent(jbAppsDir)) {
       NSLog(@"JB apps: cannot enumerate %@ (%@); preserving tracked apps", jbAppsDir,
             scanErr.localizedDescription);
@@ -289,8 +277,6 @@ static inline void syncJailbreakApps(NSString* jbAppsDir, NSString* trackingPlis
         }
       }
 
-
-
       NSString* stagingDir = [bundle.path stringByAppendingPathComponent:@".jb-staging"];
       NSString* stagingApp = [stagingDir stringByAppendingPathComponent:item];
       [fm removeItemAtPath:stagingDir error:nil];
@@ -339,7 +325,6 @@ static inline void syncJailbreakApps(NSString* jbAppsDir, NSString* trackingPlis
         continue;
       }
 
-
       NSArray<NSString*>* containerEntries = [fm contentsOfDirectoryAtPath:bundle.path error:nil];
       if (!containerEntries) {
         [fm removeItemAtPath:stagingDir error:nil];
@@ -350,7 +335,6 @@ static inline void syncJailbreakApps(NSString* jbAppsDir, NSString* trackingPlis
       BOOL backupOk = YES;
       for (NSString* old in containerEntries) {
         if (!appName(old)) continue;
-
         if (!prevTracked[bundleID]) {
           NSLog(@"JB app %@: leaving an existing unmanaged application in place", bundleID);
           backupOk = NO;
@@ -368,9 +352,6 @@ static inline void syncJailbreakApps(NSString* jbAppsDir, NSString* trackingPlis
         }
         [backedUp addObject:old];
       }
-
-
-
 
       if (backupOk && !prevTracked[bundleID]) {
         persisted[bundleID] = record;
@@ -411,9 +392,6 @@ static inline void syncJailbreakApps(NSString* jbAppsDir, NSString* trackingPlis
     }
   }
 
-
-
-
   for (NSString* oldID in prevTracked) {
     if (tracked[oldID]) continue;
     NSString *oldContainer = nil, *oldSource = nil, *oldApp = nil;
@@ -426,8 +404,6 @@ static inline void syncJailbreakApps(NSString* jbAppsDir, NSString* trackingPlis
         continue;
       }
     } else if (!absent(jbAppsDir)) {
-
-
       NSArray<NSString*>* existing = [fm contentsOfDirectoryAtPath:oldContainer error:nil];
       if (!existing) {
         tracked[oldID] = prevTracked[oldID];

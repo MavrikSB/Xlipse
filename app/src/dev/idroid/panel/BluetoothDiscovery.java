@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.nio.charset.StandardCharsets;
@@ -7,7 +8,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
-
 
 final class BluetoothDiscovery {
     static final int SCAN_MS = 10_000;
@@ -39,8 +39,6 @@ final class BluetoothDiscovery {
     }
 
     private long interaction, sequence, consumed;
-
-
     private final long[] available = new long[3];
     private int next;
 
@@ -52,8 +50,6 @@ final class BluetoothDiscovery {
     synchronized void pause() {
         consumed = sequence;
     }
-
-
 
     static final class Request {
         private final long time, input;
@@ -77,8 +73,6 @@ final class BluetoothDiscovery {
         return true;
     }
 
-
-
     boolean tryStart(long now, BooleanSupplier start) {
         synchronized (available) {
             if (now < available[next] || !start.getAsBoolean()) return false;
@@ -88,12 +82,9 @@ final class BluetoothDiscovery {
         }
     }
 
-
     boolean reserve(Request request) {
         return consume(request) && tryStart(request.time, () -> true);
     }
-
-
 
     static final class BondWindow<T> {
         static final int VISIBLE_SECONDS = 45;
@@ -121,8 +112,6 @@ final class BluetoothDiscovery {
             return candidate != null && candidate.equals(device);
         }
 
-
-
         void observeClassicLink(T device) {
             if (candidate == null || matches(device)) classicPeers.add(device);
         }
@@ -141,8 +130,6 @@ final class BluetoothDiscovery {
         }
     }
 
-
-
     static byte[] record(byte[] address, int addressType, boolean connectable, int rssi, byte[] ad) {
         if (address == null || address.length != 6 || (addressType != 0 && addressType != 1)
                 || rssi < -127 || (rssi > 20 && rssi != 127)
@@ -155,9 +142,6 @@ final class BluetoothDiscovery {
         System.arraycopy(ad, 0, packet, 9, ad.length);
         return packet;
     }
-
-
-
 
     static final class Peers<T> {
         private final HashMap<Long, T> entries = new HashMap<>();
@@ -187,15 +171,12 @@ final class BluetoothDiscovery {
 
         T take(byte[] request, int length, long now) {
             if (now < start || now >= until) clear();
-
             if (length != 8 || request.length < length || request[0] != 'G') return null;
             T match = entries.get(key(request, 1));
             if (match != null) clear();
             return match;
         }
     }
-
-
 
     static final class AudioPeers<T> {
         private static final class Seen<T> {
@@ -219,8 +200,6 @@ final class BluetoothDiscovery {
             found.clear();
             input = routedAt = 0;
         }
-
-
 
         synchronized void route(byte[] record, long now) {
             routed = address(record, 0);
@@ -257,15 +236,12 @@ final class BluetoothDiscovery {
         }
     }
 
-
-
     static byte[] accessory(byte[] address, int deviceClass, int rssi, String name) {
         if (rssi < -127 || rssi > 20) return null;
         byte[] packet = classic(address, deviceClass, name, 10);
         if (packet != null) packet[9] = (byte) rssi;
         return packet;
     }
-
 
     static byte[] bond(byte[] address, int deviceClass, String name) {
         return classic(address, deviceClass, name, 9);

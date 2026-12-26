@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.BroadcastReceiver;
@@ -72,8 +73,6 @@ final class WifiLink {
     private final Context app;
     private final Object lock = new Object();
     private final LinkedHashMap<Network, NetEntry> wifiNetworks = new LinkedHashMap<>();
-
-
     private HashSet<Network> observedDuringSeed = new HashSet<>();
     private byte[] last;
     private byte[] lastScans;
@@ -96,9 +95,6 @@ final class WifiLink {
     }
 
     static void start(Context c) {
-
-
-
         boolean ios = Device.current(c).ios();
         Context app = c.getApplicationContext();
         WifiLink link;
@@ -109,7 +105,6 @@ final class WifiLink {
         }
         link.begin();
     }
-
 
     static void poke() {
         WifiLink cur = instance;
@@ -124,8 +119,6 @@ final class WifiLink {
         CarPlay.stop();
         WifiLink link;
         synchronized (WifiLink.class) {
-
-
             link = instance;
             instance = null;
             if (link != null) {
@@ -224,8 +217,6 @@ final class WifiLink {
             app.unregisterReceiver(r);
             return;
         }
-
-
 
         publish();
         t.start();
@@ -436,9 +427,6 @@ final class WifiLink {
             TransportInfo ti = caps.getTransportInfo();
             if (ti instanceof WifiInfo) fromCaps = (WifiInfo) ti;
         }
-
-
-
         if (fromCaps != null) {
             String ssid = fromCaps.getSSID();
             if (ssid != null && !ssid.isEmpty() && !"<unknown ssid>".equals(ssid))
@@ -479,8 +467,6 @@ final class WifiLink {
     }
 
     private void publish() {
-
-
         final int seq;
         synchronized (lock) {
             if (!started) return;
@@ -527,8 +513,9 @@ final class WifiLink {
         byte[] ssidBytes = FALLBACK_SSID;
         byte[] bssidBytes = FALLBACK_BSSID;
 
-        WifiInfo info = display == null ? currentWifiInfo(caps)
-                : caps.getTransportInfo() instanceof WifiInfo ? (WifiInfo) caps.getTransportInfo() : null;
+        WifiInfo info = !associated ? null
+                : (display == null ? currentWifiInfo(caps)
+                : (caps.getTransportInfo() instanceof WifiInfo ? (WifiInfo) caps.getTransportInfo() : null));
         if (info != null) {
             int r = info.getRssi();
             if (r > -120 && r < 0) rssi = r;
@@ -595,7 +582,7 @@ final class WifiLink {
         byte[] ssidField = new byte[32];
         if (slen > 0) System.arraycopy(ssidBytes, 0, ssidField, 0, slen);
         b.put(ssidField);
-        b.put(bssidBytes, 0, 6);
+        b.put(associated ? bssidBytes : new byte[6], 0, 6);
         b.put(associated ? security : SEC_UNKNOWN);
         b.put((byte) 0);
         if (display != null) {

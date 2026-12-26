@@ -70,7 +70,6 @@ static void nested_readiness(void) {
   struct kevent ev;
   EV_SET(&ev, inner, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
   REC("watch inner", "%d", kevent(outer, &ev, 1, NULL, 0, NULL));
-
   for (int i = 1; i <= 2; ++i) {
     EV_SET(&ev, i, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_TRIGGER, 0, NULL);
     int change = kevent(inner, &ev, 1, NULL, 0, NULL);

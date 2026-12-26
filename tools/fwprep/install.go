@@ -148,6 +148,19 @@ func openLocal(source *os.File, fw firmwareSet, img func(string) string, treePat
 	}, nil
 }
 
+func mkdirInRoot(root, dir string) error {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		return err
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return r.MkdirAll(rel, 0o755)
+}
+
 func install(args []string) error {
 	fl := flag.NewFlagSet("install", flag.ExitOnError)
 	firmware := fl.String("firmware", "", "directory of the downloaded members")
@@ -158,7 +171,7 @@ func install(args []string) error {
 	keep := fl.Bool("keep", false, "keep the images afterwards")
 	device := fl.String("device", phoneDevice, "the device the firmware is for")
 	fl.Parse(args)
-	if *firmware == "" || *root == "" || *ikernel == "" {
+	if *firmware == "" || *root == "" || *ikernel == "" || fl.NArg() != 0 {
 		usage()
 	}
 	fw, ok := firmwares[*device]
@@ -248,7 +261,9 @@ func install(args []string) error {
 			cryptexRoot = filepath.Join(*root, "System/Volumes/Preboot/Cryptexes/OS")
 			cryptexCache = macCacheDir
 		}
-		err = extract(im, "", cryptexRoot, installOptions(cryptexRoot, false, cryptexCache), progressBytes)
+		if err = mkdirInRoot(*root, cryptexRoot); err == nil {
+			err = extract(im, "", cryptexRoot, installOptions(cryptexRoot, false, cryptexCache), progressBytes)
+		}
 		im.Close()
 		if err != nil {
 			return fmt.Errorf("OS cryptex: %w", err)
@@ -256,7 +271,7 @@ func install(args []string) error {
 		cacheDir = filepath.Join(cryptexRoot, cryptexCache)
 		if *device == macDevice {
 			linkDir := filepath.Join(*root, "System/Cryptexes")
-			if err := os.MkdirAll(linkDir, 0o755); err != nil {
+			if err := mkdirInRoot(*root, linkDir); err != nil {
 				return err
 			}
 			link := filepath.Join(linkDir, "OS")
@@ -275,14 +290,16 @@ func install(args []string) error {
 			if *device == macDevice {
 				appCryptexRoot = filepath.Join(*root, "System/Volumes/Preboot/Cryptexes/App")
 			}
-			err = extract(im, "", appCryptexRoot, extractOptions{}, nil)
+			if err = mkdirInRoot(*root, appCryptexRoot); err == nil {
+				err = extract(im, "", appCryptexRoot, extractOptions{}, nil)
+			}
 			im.Close()
 			if err != nil {
 				return fmt.Errorf("App cryptex: %w", err)
 			}
 			if *device == macDevice {
 				linkDir := filepath.Join(*root, "System/Cryptexes")
-				if err := os.MkdirAll(linkDir, 0o755); err != nil {
+				if err := mkdirInRoot(*root, linkDir); err != nil {
 					return err
 				}
 				link := filepath.Join(linkDir, "App")

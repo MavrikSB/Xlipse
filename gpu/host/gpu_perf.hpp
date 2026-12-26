@@ -305,7 +305,7 @@ class GpuPerf {
     return false;
   }
 
-  static constexpr int kCompileNice = 4;
+  static constexpr int kCompileNice = 0;
 
   static bool is_frame_thread(const std::string& comm) {
     const auto kind = FrameHint::classify_comm(comm.c_str());

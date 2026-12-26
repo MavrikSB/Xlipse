@@ -26,6 +26,40 @@ public final class InstallJobsTest {
         write(new File(new File(store.shares, key), name), "confirmed");
         store.discardPreviews();
         check(!preview.exists() && !legacyPreview.exists());
+
+        InstallJobs badStore = new InstallJobs(new File(home, "bad-keys-home"));
+        File outside = new File(badStore.shares.getParentFile(), "outside.txt");
+        write(outside, "keep");
+        check(new File(badStore.shares, "install-" + uuid + "-").mkdirs());
+        File nested = new File(badStore.shares, "install-" + uuid + "-sub/file.ipa");
+        write(nested, "nested");
+        File backslash = new File(badStore.shares, "install-" + uuid + "-..\\outside.txt");
+        write(backslash, "bs");
+        for (String bad : new String[]{
+                null,
+                "install-" + uuid + "-/../../outside.txt",
+                "install-" + uuid + "-..\\outside.txt",
+                "install-" + uuid + "-sub/file.ipa",
+                "install-" + uuid + "-bad\0name.ipa",
+        }) {
+            check(badStore.claimShare(bad) == null);
+        }
+        check(outside.isFile() && nested.isFile() && backslash.isFile());
+
+        File linkHome = new File(home, "symlink-home");
+        File outsidePending = new File(home, "outside-pending");
+        check(outsidePending.mkdirs());
+        InstallJobs linkStore = new InstallJobs(linkHome);
+        check(linkStore.shares.mkdirs());
+        Files.createSymbolicLink(linkStore.pendingShares.toPath(), outsidePending.toPath());
+        boolean threwSymlink = false;
+        try {
+            linkStore.claimShare(key);
+        } catch (IOException expected) {
+            threwSymlink = expected.getMessage() != null && expected.getMessage().contains("real directory");
+        }
+        check(threwSymlink);
+
         check(store.claimShare(key).isFile());
         store = new InstallJobs(home);
         File file = store.claimShare(key);
@@ -45,14 +79,12 @@ public final class InstallJobsTest {
         InstallJobs.Job legacy = store.resumeShare(old, store.claimShare(old));
         check(legacy.name.equals("Old.ipa"));
 
-
         File receipt = new File(store.inbox, ".results/" + job.id);
         write(receipt, "installed\ndev.example.reader");
         check(new File(store.inbox, job.id).delete());
         store.fail(legacy, null, "bad ZIP");
         for (int i = 0; i < 33; i++)
             store.fail(new InstallJobs.Job(InstallJobs.newId(), "newer.ipa"), null, "bad ZIP");
-
 
         File saved = new File(home, "saved-shares");
         Files.move(store.pendingShares.toPath(), saved.toPath());
@@ -61,7 +93,6 @@ public final class InstallJobsTest {
         check(receipt.isFile() && store.list().size() == 35);
         Files.delete(store.pendingShares.toPath());
         Files.move(saved.toPath(), store.pendingShares.toPath());
-
 
         store = new InstallJobs(home);
         store.recover();
@@ -74,6 +105,54 @@ public final class InstallJobsTest {
         check(!receipt.exists() && store.list().size() == 32);
     }
 
+    static void retryShare(File home, boolean recover) throws IOException {
+        InstallJobs store = new InstallJobs(home);
+        String key = "install-" + java.util.UUID.randomUUID();
+        write(new File(store.shares, key + "/Reader.ipa"), "source");
+        File file = store.claimShare(key);
+        InstallJobs.Job job = store.resumeShare(key, file);
+        store.save(job, "waiting", "");
+        check(store.resumeShare(key, file) == null);
+        File part = new File(store.inbox, job.id + ".part");
+        Files.createDirectories(store.inbox.toPath());
+        Files.createSymbolicLink(part.toPath(), file.getParentFile().toPath());
+        store.recover();
+        check(store.resumeShare(key, file) == null && file.isFile());
+        Files.delete(part.toPath());
+
+        File data = new File(part, "Payload/data");
+        write(data, "unpublished");
+        Files.createSymbolicLink(new File(part, "Payload/link").toPath(), file.getParentFile().toPath());
+        File published = new File(store.inbox, job.id);
+        check(published.mkdir());
+        store.recover();
+        check(store.resumeShare(key, file) == null && data.isFile());
+        Files.delete(published.toPath());
+
+        File blocked = new File(home, "root/private/var/idroid/install-jobs/" + job.id + ".tmp");
+        write(new File(blocked, "busy"), "block status replacement");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            store = new InstallJobs(home);
+            try {
+                if (recover) store.recover();
+                else store.resumeShare(key, file);
+                throw new AssertionError("expected a failed status write");
+            } catch (IOException expected) { }
+            check(part.isDirectory() && part.list().length == 0);
+            check(store.list().get(0).stage.equals("waiting"));
+            check(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).equals("source"));
+        }
+        InstallJobs.deletePart(blocked);
+
+        store = new InstallJobs(home);
+        if (recover) store.recover();
+        InstallJobs.Job retry = store.resumeShare(key, store.claimShare(key));
+        check(retry != null && retry.id.equals(job.id) && file.isFile());
+        check(store.list().get(0).stage.equals("interrupted") && !part.exists());
+        store.save(retry, "queued", "");
+        check(!part.exists() && store.list().size() == 1);
+    }
+
     static void clipboard(File home) throws IOException {
         File apps = new File(home, "apps").getCanonicalFile();
         File selected = new File(home, "selection");
@@ -83,7 +162,6 @@ public final class InstallJobsTest {
         write(new File(new File(apps, clip), metadata), "dev.idroid.clip");
         write(new File(new File(apps, assistant), metadata), "dev.idroid.install");
         check(InstallJobs.clipboardCache(apps, selected) == null);
-
         write(selected, "dev.idroid.clip\n" + clip);
         check(InstallJobs.clipboardCache(apps, selected).equals(new File(apps, clip + "/Library/Caches")));
         write(selected, "dev.idroid.install\n" + assistant);
@@ -148,6 +226,8 @@ public final class InstallJobsTest {
             helper(home);
             metadata(new File(home, "metadata"));
             shares(new File(home, "shares"));
+            retryShare(new File(home, "recover"), true);
+            retryShare(new File(home, "resume"), false);
             InstallJobs store = new InstallJobs(home);
             File staged = new File(store.inbox, "malformed.part");
             check(InstallJobs.payloadFile(staged, "iTunesMetadata.plist") == null);
@@ -192,7 +272,6 @@ public final class InstallJobsTest {
             store.save(b, "waiting", "");
             File legacy = new File(store.inbox, "20250101-123456-888.part");
             check(legacy.mkdirs() && legacy.setLastModified(10000));
-
             File clipPart = new File(store.inbox, InstallJobs.newId() + ".part");
             File clip = new File(store.inbox, InstallJobs.newId());
             for (File dir : new File[]{clipPart, clip}) {
@@ -201,7 +280,6 @@ public final class InstallJobsTest {
             }
             File unrelated = new File(store.inbox, "other.part");
             check(unrelated.mkdirs() && unrelated.setLastModified(10000));
-
             store = new InstallJobs(home);
             store.recover();
             check(!part.exists() && !legacy.exists() && unrelated.exists() && pending.exists());
@@ -219,7 +297,6 @@ public final class InstallJobsTest {
             check(store.list().get(0).stage.equals("waiting"));
             write(phase, "installed");
             check(store.list().get(0).stage.equals("waiting"));
-
             check(claim.mkdirs() && pending.renameTo(new File(claim, "input")));
             store.recover();
             check(store.list().get(0).stage.equals("waiting"));
@@ -245,7 +322,6 @@ public final class InstallJobsTest {
             store.recover();
             check(rollback.exists() && receipt.exists() && source.exists());
             check(store.list().size() == 33);
-
             InstallJobs.deletePart(claim);
             check(store.list().get(32).stage.equals("installed"));
             store.recover();

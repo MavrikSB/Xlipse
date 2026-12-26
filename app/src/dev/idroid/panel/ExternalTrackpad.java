@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 final class ExternalTrackpad {
@@ -23,12 +24,6 @@ final class ExternalTrackpad {
         if (k <= 0f) return viewH > 0 ? clamp01(py / viewH) : 0.5f;
         return clamp01(0.5f + (py - viewH * 0.5f) * k);
     }
-
-
-
-
-
-
 
     static boolean normalizeMouse(float x, float y, int viewW, int viewH,
                                   boolean hasExternalDisplay, boolean fromExternalDisplay,

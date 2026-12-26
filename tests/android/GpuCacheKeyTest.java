@@ -34,14 +34,12 @@ public class GpuCacheKeyTest {
             String key = GpuCacheKey.content(host, bundle, "os");
             Files.setLastModifiedTime(host.toPath(), java.nio.file.attribute.FileTime.fromMillis(10000));
             if (!key.equals(GpuCacheKey.content(host, bundle, "os"))) throw new AssertionError("mtime");
-
             for (String name : NOT_GPU) Files.write(libs.resolve(name), new byte[]{7});
             same(key, host, bundle, "os", "a library that never draws added");
             for (String name : NOT_GPU) Files.write(libs.resolve(name), new byte[]{8, 9});
             same(key, host, bundle, "os", "a library that never draws changed");
             for (String name : NOT_GPU) Files.delete(libs.resolve(name));
             different(key, host, bundle, "ota");
-
             Files.write(driver, new byte[]{4});
             different(key, host, bundle, "os");
             Files.delete(driver);

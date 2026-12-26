@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -36,9 +37,6 @@ int main(void) {
       REC(key, "r=%d errno=%d", r, r < 0 ? errno : 0);
     }
   }
-
-
-
   for (int which = 0; which < 3; which++) {
     char key[64];
     snprintf(key, sizeof key, "%s AT_REALDEV", calls[which]);

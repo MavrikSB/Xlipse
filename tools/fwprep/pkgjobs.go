@@ -2,7 +2,6 @@
 
 package main
 
-
 import (
 	"bytes"
 	"fmt"
@@ -227,7 +226,7 @@ func tweakDaemons(root string) []string {
 			if _, err := os.Stat(filepath.Join(dir, name+".dylib")); err != nil {
 				continue
 			}
-			st, err := os.Stat(filepath.Join(dir, e.Name()))
+			st, err := os.Lstat(filepath.Join(dir, e.Name()))
 			if err != nil || !st.Mode().IsRegular() || st.Size() > packageJobMaxSize {
 				continue
 			}
@@ -244,7 +243,7 @@ func tweakDaemons(root string) []string {
 			executables, _ := filter["Executables"].([]any)
 			for _, x := range executables {
 				exe, _ := x.(string)
-				if exe == "" || strings.ContainsAny(exe, "/\n") || len(exe) >= tweakDaemonNameSize ||
+				if exe == "" || strings.ContainsAny(exe, "/\n\r\x00") || len(exe) >= tweakDaemonNameSize ||
 					exe == "launchd" || strings.HasPrefix(exe, "idroid-") {
 					continue
 				}

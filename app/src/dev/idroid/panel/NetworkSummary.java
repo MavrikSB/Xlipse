@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.File;
@@ -18,8 +19,6 @@ final class NetworkSummary {
                 in.seek(8);
                 int gateway = in.readInt();
                 int flags = in.readInt();
-
-
                 if ((flags & (2 | 8 | 16)) != 0 && (flags & 4) == 0) return "invalid record";
                 if ((flags & 1) == 0) return gateway == 0 ? "none" : "invalid record";
                 return gateway == 0 ? "direct" : "via gateway";

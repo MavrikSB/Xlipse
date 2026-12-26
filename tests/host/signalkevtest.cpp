@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <pthread.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -19,7 +20,6 @@
 #include "../../kernel/trap.h"
 
 namespace idroid {
-
 bool thread_ending() { return false; }
 
 ThreadHost* current_thread() { return nullptr; }
@@ -38,7 +38,6 @@ void clear_ready_hook(uint32_t, uint64_t) {}
 }
 
 namespace proc {
-
 static std::atomic<uint32_t> g_sig_events{0};
 static std::atomic<uint32_t> g_posts[32];
 int32_t self_pid() { return 100; }
@@ -50,8 +49,6 @@ void post_signal(int32_t pid, int dsig) {
 uint32_t signal_posts(int32_t pid, int dsig) {
   return pid == self_pid() && dsig >= 1 && dsig < 32 ? g_posts[dsig].load(std::memory_order_relaxed) : 0;
 }
-
-
 static std::atomic<int> g_watched{-1};
 static std::atomic<uint32_t> g_sig_reads{0}, g_state_reads{0}, g_state_pids{0}, g_bad_pids{0};
 static std::atomic<uint32_t> g_execs{0};
@@ -61,7 +58,6 @@ uint32_t watch_signal(int32_t dsig) {
   return signal_posts(self_pid(), dsig);
 }
 void unwatch_exit(ExitWatch*) {}
-
 bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status, ExitWatch**) {
   if (pid != 101) return false;
   *execs = g_execs.load();
@@ -70,7 +66,6 @@ bool event_state(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, in
   *status = 0;
   return true;
 }
-
 void event_states(EventState* st, int n) {
   g_state_reads.fetch_add(1);
   g_state_pids.fetch_add(static_cast<uint32_t>(n));
@@ -84,9 +79,6 @@ void signal_posts_all(int32_t pid, uint32_t (&out)[32]) {
   out[0] = 0;
   for (int s = 1; s < 32; ++s) out[s] = signal_posts(pid, s);
 }
-
-
-
 static std::atomic<int> g_proc_sub{0}, g_unwatches{0}, g_bad_unwatches{0};
 bool watch_proc(int32_t pid, uint32_t* execs, uint32_t* forks, bool* exited, int32_t* status, ExitWatch** watch) {
   if (!event_state(pid, execs, forks, exited, status, watch)) return false;
@@ -146,7 +138,6 @@ void sleep_ms(int ms) {
   nanosleep(&ts, nullptr);
 }
 
-
 struct Kevent64 {
   uint64_t ident;
   int16_t filter;
@@ -173,12 +164,10 @@ int main() {
 
   DarwinTimespec none{0, 0};
   Kevent64 change{}, event{};
-
   uint64_t args_get[8] = {kq, 0, 0, reinterpret_cast<uint64_t>(&event), 1, 0,
                           reinterpret_cast<uint64_t>(&none), 0};
   uint64_t args_add[8] = {kq, reinterpret_cast<uint64_t>(&change), 1, reinterpret_cast<uint64_t>(&event), 0, 0,
                           reinterpret_cast<uint64_t>(&none), 0};
-
 
   change = {};
   change.ident = 15;
@@ -187,9 +176,7 @@ int main() {
   check(kevent::kevent(ctx, 369, args_add).err == 0, "EVFILT_SIGNAL registers");
   sleep_ms(100);
 
-
   check(kevent::kevent(ctx, 369, args_get).v0 == 0, "no event before any signal");
-
 
   proc::post_signal(100, 15);
   sleep_ms(100);
@@ -198,20 +185,17 @@ int main() {
             (event.flags & 0x20) != 0,
         "a posted SIGTERM delivers data 1 with EV_CLEAR");
 
-
   proc::post_signal(100, 15);
   proc::post_signal(100, 15);
   sleep_ms(100);
   got = kevent::kevent(ctx, 369, args_get);
   check(got.v0 == 1 && event.data == 2, "signals posted together deliver data 2");
 
-
   proc::post_signal(100, 9);
   proc::post_signal(101, 15);
   sleep_ms(100);
   got = kevent::kevent(ctx, 369, args_get);
   check(got.v0 == 0, "another signal number and another process do not fire it");
-
 
   change = {};
   change.ident = 15;
@@ -223,7 +207,6 @@ int main() {
   check(kevent::kevent(ctx, 369, args_get).v0 == 0, "a deleted watch no longer fires");
   check(proc::g_watched.load() == 0, "deleting the last signal watch clears the process's flag");
 
-
   uint32_t sig0 = proc::g_sig_reads.load(), st0 = proc::g_state_reads.load();
   for (int n = 0; n < 5; ++n) {
     shm::wake_all(&proc::g_sig_events);
@@ -231,8 +214,6 @@ int main() {
   }
   check(proc::g_sig_reads.load() == sig0 && proc::g_state_reads.load() == st0,
         "process events without watches read no process state");
-
-
 
   auto add = [&](uint64_t ident, int16_t filter, uint16_t flags, uint32_t fflags = 0) {
     change = {};
@@ -252,7 +233,6 @@ int main() {
   check(!errs && proc::g_watched.load() == 1, "unrelated knotes and three watches register");
   check(proc::g_proc_sub.load() == 1 && !proc::g_unwatches.load(),
         "an EVFILT_PROC subscribes this process's watcher to its pid");
-
   for (int u = 50; u < 250; u += 2) errs += add(1000 + u, -10, 0x2) != 0;
   check(!errs, "unrelated knotes delete");
   sleep_ms(50);
@@ -280,8 +260,6 @@ int main() {
             proc::g_state_pids.load() - pids0 == scans && !proc::g_bad_pids.load(),
         "each scan reads the one EVFILT_PROC pid and one signal snapshot");
 
-
-
   errs += add(15, -6, 0x2) != 0;
   check(!errs && proc::g_watched.load() == 1, "another signal watch keeps the flag");
   errs += add(1, -6, 0x2) != 0;
@@ -296,8 +274,6 @@ int main() {
   check(got.v0 == 1 && evs[0].filter == -5 && proc::g_sig_reads.load() == sig0 &&
             proc::g_state_reads.load() > st0,
         "an EVFILT_PROC alone fires without signal snapshots");
-
-
   const auto kq2_res = kevent::kqueue_create();
   Kevent64 change2{};
   change2.ident = 101;
@@ -314,8 +290,6 @@ int main() {
   errs += kevent::kevent(ctx, 369, args_add2).err != 0;
   check(!errs && !proc::g_proc_sub.load() && proc::g_unwatches.load() == 1 && !proc::g_bad_unwatches.load(),
         "the last EVFILT_PROC on the pid drops the subscription");
-
-
   constexpr uint64_t kWide = 0x100000065ull;
   errs += add(101, -5, 0x1, 0x20000000) != 0;
   errs += add(kWide, -5, 0x1, 0x20000000) != 0;
@@ -340,10 +314,6 @@ int main() {
   sleep_ms(100);
   check(!errs && proc::g_state_reads.load() == st0 && kevent::kevent(ctx, 369, args_many).v0 == 0,
         "no reads once every watch is deleted");
-
-
-
-
 
   errs += add(15, -6, 0x1) != 0;
   sleep_ms(50);

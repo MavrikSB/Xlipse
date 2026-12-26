@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -19,7 +20,6 @@
 #include "../../kernel/vm.h"
 
 namespace idroid {
-
 bool thread_ending() { return false; }
 bool guest_signal_has_pending(ThreadHost*) { return false; }
 extern "C" int idroid_guest_write(void* dst, const void* src, size_t n) {
@@ -95,8 +95,6 @@ static void sender_exit(int fd) {
   fileport::port_gone(next);
   shm::free(key);
 }
-
-
 
 static void reuse_relay_slots() {
   int p[2];

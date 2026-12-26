@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.net.LocalSocket;
@@ -9,19 +10,11 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.concurrent.LinkedBlockingQueue;
 
-
-
-
-
-
-
 final class VolumeLink {
     private static final int MAGIC = 0x4C564449;
     private static final int REPLAY = 0x52564449;
 
     interface Listener {
-
-
         void onVolume(float volume, boolean replay);
     }
 
@@ -43,7 +36,6 @@ final class VolumeLink {
         this.listener = listener;
         this.onConnected = onConnected;
     }
-
 
     void set(float volume) {
         outgoing.offer(volume);
@@ -90,7 +82,6 @@ final class VolumeLink {
                     else if (magic == REPLAY) listener.onVolume(volume, true);
                 }
             } catch (IOException e) {
-
             } finally {
                 socket = null;
                 if (w != null) {
@@ -119,7 +110,6 @@ final class VolumeLink {
                 out.flush();
             }
         } catch (IOException | InterruptedException e) {
-
         }
     }
 }

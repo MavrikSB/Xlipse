@@ -1,5 +1,4 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-
 <resources>
     <string name="files_root_files">On My iPhone</string>
     <string name="files_mac_downloads">Mac Downloads</string>

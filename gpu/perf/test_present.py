@@ -101,7 +101,6 @@ class PresentCliTest(unittest.TestCase):
 
     def test_missing_file_and_directory(self):
         self.assert_file_error(self.capture, errno.ENOENT)
-
         self.assert_file_error(self.capture.parent, errno.EISDIR, errno.EACCES)
 
     def test_unreadable_file(self):

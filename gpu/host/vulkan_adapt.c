@@ -12,7 +12,6 @@
 
 #include "vulkan_adapt.h"
 
-
 static void say(const char* fmt, ...) {
     va_list a;
     va_start(a, fmt);
@@ -171,7 +170,6 @@ static void arena_free(Block* a) {
     }
 }
 
-
 typedef struct Instance {
     VkInstance handle;
     PFN_vkGetInstanceProcAddr gipa;
@@ -252,6 +250,7 @@ typedef struct Command {
     uint32_t changed;
     VkResult failed;
     int rendering;
+    struct PassEntry* begun;
     VkFramebuffer* framebuffers;
     uint32_t nframebuffers, capframebuffers;
 } Command;
@@ -274,6 +273,7 @@ typedef struct PassEntry {
     size_t len;
     void* key;
     VkRenderPass pass;
+    pthread_mutex_t recording;
 } PassEntry;
 
 typedef struct {
@@ -314,7 +314,6 @@ static Command* command_of(VkCommandBuffer cb) {
     }
     return c;
 }
-
 
 static VkImageAspectFlags aspects_of(VkFormat f) {
     switch (f) {
@@ -368,7 +367,6 @@ static ImageFacts view_facts(VkImageView v) {
     ImageFacts none = {VK_FORMAT_UNDEFINED, VK_SAMPLE_COUNT_1_BIT};
     return f ? *f : none;
 }
-
 
 static VkPipelineStageFlags stages1(VkPipelineStageFlags2 s, int src) {
     if (!s) return src ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
@@ -516,7 +514,6 @@ done:
     return r;
 }
 
-
 static void VKAPI_CALL CmdCopyImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst,
                                     VkImageLayout dl, uint32_t n, const VkImageCopy* r) {
     command_of(cb)->device->CmdCopyImage(cb, src, image_layout(src, sl), dst, image_layout(dst, dl),
@@ -624,7 +621,6 @@ static void VKAPI_CALL UpdateDescriptorSets(VkDevice dev, uint32_t nw,
     if (ws != local_writes) free(ws);
 }
 
-
 static VkResult VKAPI_CALL CreateImage(VkDevice dev, const VkImageCreateInfo* info,
                                        const VkAllocationCallbacks* a, VkImage* out) {
     VkResult r = device_of(dev)->CreateImage(dev, info, a, out);
@@ -660,7 +656,6 @@ static void VKAPI_CALL DestroyImageView(VkDevice dev, VkImageView v,
     free(map_take(&views, H(v)));
     device_of(dev)->DestroyImageView(dev, v, a);
 }
-
 
 static VkResult VKAPI_CALL CreateRenderPass2(VkDevice dev, const VkRenderPassCreateInfo2* info,
                                              const VkAllocationCallbacks* a, VkRenderPass* out) {
@@ -732,12 +727,12 @@ typedef struct {
     } ds;
 } PassKey;
 
-static VkRenderPass pass_for(Device* d, const PassKey* k) {
+static PassEntry* pass_for(Device* d, const PassKey* k) {
     pthread_mutex_lock(&d->lock);
     for (PassEntry* e = d->pass_list; e; e = e->next)
         if (!memcmp(e->key, k, sizeof *k)) {
             pthread_mutex_unlock(&d->lock);
-            return e->pass;
+            return e;
         }
     VkAttachmentDescription2 at[18];
     VkAttachmentReference2 color[8], resolve[8], depth, dresolve;
@@ -814,21 +809,22 @@ static VkRenderPass pass_for(Device* d, const PassKey* k) {
     VkRenderPassCreateInfo2 info = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2, NULL, 0, n, at, 1,
                                     &sub, 0, NULL, 0, NULL};
     VkRenderPass pass = VK_NULL_HANDLE;
+    PassEntry* e = NULL;
     VkResult r = d->CreateRenderPass2(d->handle, &info, NULL, &pass);
     if (r != VK_SUCCESS) {
         say("a render pass for dynamic rendering: vkCreateRenderPass2 %d", r);
-        pass = VK_NULL_HANDLE;
     } else {
-        PassEntry* e = malloc(sizeof *e);
+        e = malloc(sizeof *e);
         e->key = malloc(sizeof *k);
         memcpy(e->key, k, sizeof *k);
         e->len = sizeof *k;
         e->pass = pass;
+        pthread_mutex_init(&e->recording, NULL);
         e->next = d->pass_list;
         d->pass_list = e;
     }
     pthread_mutex_unlock(&d->lock);
-    return pass;
+    return e;
 }
 
 static VkRenderPass compat_pass(Device* d, const VkPipelineRenderingCreateInfo* r,
@@ -853,7 +849,8 @@ static VkRenderPass compat_pass(Device* d, const VkPipelineRenderingCreateInfo* 
         k.ds.store = k.ds.sstore = VK_ATTACHMENT_STORE_OP_STORE;
         k.ds.layout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
     }
-    return pass_for(d, &k);
+    PassEntry* e = pass_for(d, &k);
+    return e ? e->pass : VK_NULL_HANDLE;
 }
 
 static void keep_framebuffer(Command* c, VkFramebuffer f) {
@@ -930,11 +927,12 @@ static void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cb, const VkRenderingIn
             fb[n++] = ds->resolveImageView;
         }
     }
-    VkRenderPass pass = pass_for(d, &k);
+    PassEntry* e = pass_for(d, &k);
+    if (!e) return;
     VkFramebufferCreateInfo fi = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
                                   NULL,
                                   0,
-                                  pass,
+                                  e->pass,
                                   n,
                                   fb,
                                   ri->renderArea.offset.x + ri->renderArea.extent.width,
@@ -947,20 +945,27 @@ static void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cb, const VkRenderingIn
         return;
     }
     keep_framebuffer(c, framebuffer);
-    VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, pass, framebuffer,
-                                ri->renderArea, n, clears};
+    VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, e->pass,
+                                framebuffer, ri->renderArea, n, clears};
     VkSubpassBeginInfo si = {VK_STRUCTURE_TYPE_SUBPASS_BEGIN_INFO, NULL, VK_SUBPASS_CONTENTS_INLINE};
+    pthread_mutex_lock(&e->recording);
     d->CmdBeginRenderPass2(cb, &bi, &si);
+    pthread_mutex_unlock(&e->recording);
+    c->begun = e;
     c->rendering = 1;
 }
 
 static void VKAPI_CALL CmdEndRendering(VkCommandBuffer cb) {
     Command* c = command_of(cb);
-    VkSubpassEndInfo e = {VK_STRUCTURE_TYPE_SUBPASS_END_INFO};
-    c->device->CmdEndRenderPass2(cb, &e);
+    PassEntry* e = c->begun;
+    if (!e) return;
+    VkSubpassEndInfo si = {VK_STRUCTURE_TYPE_SUBPASS_END_INFO};
+    pthread_mutex_lock(&e->recording);
+    c->device->CmdEndRenderPass2(cb, &si);
+    pthread_mutex_unlock(&e->recording);
+    c->begun = NULL;
     c->rendering = 0;
 }
-
 
 static VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice dev,
                                                   const VkCommandBufferAllocateInfo* info,
@@ -999,6 +1004,7 @@ static void reset_state(Command* c) {
     c->changed = 0;
     c->failed = VK_SUCCESS;
     c->rendering = 0;
+    c->begun = NULL;
     memset(&c->state, 0, sizeof c->state);
     c->state.depth_compare = VK_COMPARE_OP_ALWAYS;
     c->state.viewports = c->state.scissors = 1;
@@ -1055,7 +1061,6 @@ static void VKAPI_CALL DestroyCommandPool(VkDevice dev, VkCommandPool pool,
     } while (n == 256);
     device_of(dev)->DestroyCommandPool(dev, pool, a);
 }
-
 
 static uint32_t dynamic_bit(VkDynamicState s) {
     switch (s) {
@@ -1483,7 +1488,6 @@ static void VKAPI_CALL CmdSetScissorWithCount(VkCommandBuffer cb, uint32_t n, co
     c->device->CmdSetScissor(cb, 0, n, r);
 }
 
-
 static void VKAPI_CALL GetDeviceBufferMemoryRequirements(VkDevice dev,
                                                          const VkDeviceBufferMemoryRequirements* q,
                                                          VkMemoryRequirements2* out) {
@@ -1517,7 +1521,6 @@ static void VKAPI_CALL GetDeviceImageMemoryRequirements(VkDevice dev,
     d->GetImageMemoryRequirements2(dev, &i, out);
     d->DestroyImage(dev, im, NULL);
 }
-
 
 enum {
     OP_EXTENSION = 10,
@@ -2056,7 +2059,6 @@ static VkResult VKAPI_CALL CreateShaderModule(VkDevice dev, const VkShaderModule
     return r;
 }
 
-
 static void VKAPI_CALL GetDeviceQueue(VkDevice dev, uint32_t family, uint32_t index, VkQueue* q) {
     Device* d = device_of(dev);
     d->GetDeviceQueue(dev, family, index, q);
@@ -2068,7 +2070,6 @@ static void VKAPI_CALL GetDeviceQueue2(VkDevice dev, const VkDeviceQueueInfo2* i
     d->GetDeviceQueue2(dev, info, q);
     map_put(&queues, H(*q), d);
 }
-
 
 static int adapted(VkPhysicalDevice pd, Physical** out) {
     Physical* p = map_get(&physicals, H(pd));
@@ -2470,7 +2471,6 @@ static void VKAPI_CALL GetPhysicalDeviceFormatProperties2(VkPhysicalDevice pd, V
     }
 }
 
-
 static const char RASTER_ORDER_EXT[] = "VK_EXT_rasterization_order_attachment_access";
 static const char RASTER_ORDER_ARM[] = "VK_ARM_rasterization_order_attachment_access";
 
@@ -2496,7 +2496,6 @@ static VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysicalDevice p
     *n = k;
     return k < total ? VK_INCOMPLETE : VK_SUCCESS;
 }
-
 
 static const char* const promoted[][2] = {
     {"VK_KHR_8bit_storage", NULL},
@@ -2814,7 +2813,6 @@ static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreat
         ordered ? "; ordered attachment access bridged" : "");
     return VK_SUCCESS;
 }
-
 
 static VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,
                                           const VkAllocationCallbacks* a, VkInstance* out);

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <arpa/inet.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <mach/mach.h>
+#include <Network/Network.h>
 #include <sys/fileport.h>
 #include <net/if.h>
 #include <netinet/tcp.h>
@@ -103,7 +106,6 @@ static int routing_socket(void) {
   int bad = getsockopt(orig, SOL_SOCKET, SO_TYPE, &type, &type_len) != 0 ||
             type_len != sizeof type || type != SOCK_RAW;
   if (bad) printf("routing socket SO_TYPE: %d\n", type);
-
   int fd = kqueue();
   if (fd < 0 || close(fd) || dup2(orig, fd) != fd) { close(orig); return 1; }
   close(orig);
@@ -200,6 +202,27 @@ static int dontfrag(void) {
   return bad;
 }
 
+static int path_dns(void) {
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  nw_path_monitor_t monitor = nw_path_monitor_create();
+  if (!monitor) return 1;
+  __block int status = -1, has_ipv4 = -1, has_dns = -1;
+  nw_path_monitor_set_queue(monitor, dispatch_get_global_queue(0, 0));
+  nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+    if (status >= 0) return;
+    status = (int)nw_path_get_status(path);
+    has_ipv4 = nw_path_has_ipv4(path) ? 1 : 0;
+    has_dns = nw_path_has_dns(path) ? 1 : 0;
+    dispatch_semaphore_signal(sem);
+  });
+  nw_path_monitor_start(monitor);
+  long timed_out = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+  nw_path_monitor_cancel(monitor);
+  int satisfied = status == nw_path_status_satisfied;
+  int bad = timed_out != 0 || status < 0 || has_ipv4 != satisfied || has_dns != satisfied;
+  printf("nw_path: status=%d has_ipv4=%d has_dns=%d (%s)\n", status, has_ipv4, has_dns, bad ? "failed" : "ok");
+  return bad;
+}
 static int sockopts_and_close_reuse(void);
 static int listener(void);
 static int through_dup(int edge);
@@ -288,7 +311,7 @@ int main(int argc, char** argv) {
   int bad = datagram((struct sockaddr*)&v4) | datagram((struct sockaddr*)&v6) | sockopts_and_close_reuse() |
             listener() | through_dup(0) | through_dup(1) | evfilt_sock_through_dup() | interfaces() |
             interface_selection(AF_INET, 25) | interface_selection(AF_INET6, 125) | interface_selection(AF_INET6, 9) |
-            multicast_metadata() |
+            multicast_metadata() | path_dns() |
             routing_socket() | refused() | socket_pair_type(SOCK_STREAM) |
             socket_pair_type(SOCK_DGRAM) | dontfrag();
   if (argc == 2) bad |= http(atoi(argv[1]));
@@ -396,8 +419,6 @@ static int listener(void) {
   bad |= ioctl(c, 0xc0407398ul, &info) || info.index != 1 || info.error || !(info.flags & 2) ||
          info.src_len != sizeof dst || info.dst_len != sizeof dst || dst.sin_family != AF_INET ||
          dst.sin_port != addr.sin_port || dst.sin_addr.s_addr != addr.sin_addr.s_addr;
-
-
   enum { sock_filter = -13, connected = 0x800, disconnected = 0x1000 };
   struct kevent64_s watch = {.ident = s, .filter = sock_filter, .flags = EV_ADD | EV_DISPATCH,
                              .fflags = connected | disconnected};
@@ -468,10 +489,6 @@ out:
   return bad;
 }
 
-
-
-
-
 static int evfilt_sock_through_dup(void) {
   enum { sock_filter = -13, connected = 0x800, disconnected = 0x1000 };
   struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -521,7 +538,6 @@ static int evfilt_sock_through_dup(void) {
   }
   if (seen != 3) { printf("EVFILT_SOCK dup: ready %d of 3 (lo=%d hi=%d)\n", seen, c_lo, c_hi); goto out; }
   s = accept(ls, NULL, NULL);
-
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp) != 0) { perror("EVFILT_SOCK dup: socketpair"); goto out; }
   sp_hi = fcntl(sp[0], F_DUPFD_CLOEXEC, 1050);
   if (sp_hi < 1050) { perror("EVFILT_SOCK dup: unix F_DUPFD_CLOEXEC"); goto out; }
@@ -540,7 +556,6 @@ static int evfilt_sock_through_dup(void) {
     printf("EVFILT_SOCK dup: high unix socketpair missed NOTE_DISCONNECTED (fd=%d)\n", sp_hi);
     goto out;
   }
-
   fileport_t fp = MACH_PORT_NULL;
   if (fileport_makeport(c_lo, &fp)) { perror("EVFILT_SOCK dup: fileport connected"); goto out; }
   mach_port_deallocate(mach_task_self(), fp);
@@ -591,6 +606,31 @@ static int datagram(struct sockaddr* addr) {
   int bad = sendto(fd, "ping", 4, 0, addr, size) != 4 || poll(&p, 1, 2000) != 1 ||
             recvfrom(fd, buf, sizeof buf, 0, (struct sockaddr*)&from, &len) != 4 ||
             memcmp(buf, "ping", 4) || len != size || memcmp(&from, addr, len);
+  if (!bad && addr->sa_family == AF_INET) {
+    const void* bad_ptrs[] = {(const void*)0x1000, (const void*)0x7fffff000000ULL};
+    for (size_t i = 0; i < 2 && !bad; ++i) {
+      errno = 0;
+      if (recvfrom(fd, (void*)bad_ptrs[i], 4, MSG_DONTWAIT, NULL, NULL) != -1 || errno != EAGAIN) bad = 1;
+      errno = 0;
+      if (sendto(fd, bad_ptrs[i], 4, 0, addr, size) != -1 || errno != EFAULT) bad = 1;
+      if (sendto(fd, "ping", 4, 0, addr, size) != 4 || poll(&p, 1, 2000) != 1) bad = 1;
+      errno = 0;
+      if (recvfrom(fd, (void*)bad_ptrs[i], 4, MSG_DONTWAIT, NULL, NULL) != -1 || errno != EFAULT) bad = 1;
+      (void)recvfrom(fd, buf, sizeof buf, MSG_DONTWAIT, NULL, NULL);
+    }
+    if (!bad && fcntl(fd, F_SETFL, O_NONBLOCK) == 0) {
+      for (size_t i = 0; i < 2 && !bad; ++i) {
+        errno = 0;
+        if (recvfrom(fd, (void*)bad_ptrs[i], 4, 0, NULL, NULL) != -1 || errno != EAGAIN) bad = 1;
+        if (sendto(fd, "ping", 4, 0, addr, size) != 4 || poll(&p, 1, 2000) != 1) bad = 1;
+        errno = 0;
+        if (recvfrom(fd, (void*)bad_ptrs[i], 4, 0, NULL, NULL) != -1 || errno != EFAULT) bad = 1;
+        (void)recvfrom(fd, buf, sizeof buf, 0, NULL, NULL);
+      }
+    } else if (!bad) {
+      bad = 1;
+    }
+  }
   printf("UDP family %u: %s\n", addr->sa_family, bad ? "failed" : "ok");
   close(fd);
   return bad;

@@ -11,8 +11,6 @@ static int next(int q, int filter) {
   return n == 1 && event.filter == filter && !(event.flags & EV_ERROR) && event.data > 0;
 }
 
-
-
 static void check(const char *key, int filter) {
   int s[2], q = kqueue();
   if (q < 0 || socketpair(AF_UNIX, SOCK_STREAM, 0, s) || write(s[1], "abc", 3) != 3) return;
@@ -32,8 +30,6 @@ static void check(const char *key, int filter) {
   close(s[1]);
 }
 
-
-
 static void mode(const char *key, int filter, int initial, int update) {
   int s[2], q = kqueue();
   if (q < 0 || socketpair(AF_UNIX, SOCK_STREAM, 0, s)) return;
@@ -51,8 +47,6 @@ static void mode(const char *key, int filter, int initial, int update) {
   close(s[0]);
   close(s[1]);
 }
-
-
 
 static void paired(const char *key, int filter) {
   int s[2], q = kqueue();
@@ -75,7 +69,6 @@ static void paired(const char *key, int filter) {
   const int delivery = EV_CLEAR | EV_ONESHOT | EV_DISPATCH | EV_ERROR | EV_EOF;
   int delivered = event.filter, flags = event.flags & delivery, updated = event.udata == &replacement;
   int extra = kevent(q, NULL, 0, &event, 1, &quiet);
-
 
   if (read(s[0], &byte, 1) != 1 || write(s[1], "b", 1) != 1) goto out;
   if (kevent(q, NULL, 0, &event, 1, &wait) != 1) goto out;

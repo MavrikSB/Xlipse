@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Notification;
@@ -147,8 +148,6 @@ public final class DownloadService extends Service {
         return START_NOT_STICKY;
     }
 
-
-
     @Override
     public void onTimeout(int startId, int fgsType) {
         cancelled = true;
@@ -160,7 +159,6 @@ public final class DownloadService extends Service {
         if (install != null) install.stop();
         if (download != null) download.stop();
     }
-
 
     private int clearStaging(String model) {
         synchronized (Kernel.class) {

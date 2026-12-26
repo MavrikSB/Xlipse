@@ -35,6 +35,12 @@ final class CarPlayRoute {
         return a[0] << 24 | (a[1] & 255) << 16 | (a[2] & 255) << 8 | (a[3] & 255);
     }
 
+    static int frequency(int channel) {
+        if (channel >= 1 && channel <= 13) return 2407 + 5 * channel;
+        if (channel == 14) return 2484;
+        return channel >= 32 && channel <= 177 ? 5000 + 5 * channel : 0;
+    }
+
     static boolean onLink(byte[] address, int prefix, byte[] peer) {
         if (prefix < 1 || prefix > 31 || !unicast(address) || !unicast(peer)) return false;
         int local = number(address), remote = number(peer), hosts = -1 >>> prefix;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -14,7 +15,6 @@ static int other;
     int r = flock((fd), (op));                           \
     REC(key, "r=%d errno=%d", r, r < 0 ? errno : 0);     \
   } while (0)
-
 
 static const char* held(void) {
   const char* what = "exclusive";

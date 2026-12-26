@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -69,7 +70,6 @@ final class LogShare {
         return text.toString();
     }
 
-
     static void appendExcerpt(StringBuilder text, File file, int limit) {
         if (!file.isFile()) return;
         try (RandomAccessFile r = new RandomAccessFile(file, "r")) {
@@ -93,7 +93,6 @@ final class LogShare {
                         .append(new String(buf, first, buf.length - first, java.nio.charset.StandardCharsets.UTF_8));
             }
         } catch (IOException ignored) {
-
         }
     }
 
@@ -102,8 +101,6 @@ final class LogShare {
     }
 
     private static File lastArchive;
-
-
 
     static synchronized File archive(File dir, Contents contents) throws IOException {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no " + dir);
@@ -191,9 +188,6 @@ final class LogShare {
             if (time > 0) entry.setLastModifiedTime(FileTime.fromMillis(time));
             out.putNextEntry(entry);
             if (from > 0) out.write(("[the first " + from + " of " + len + " bytes are left out]\n").getBytes("UTF-8"));
-
-
-
             boolean skip = from > 0;
             long start = skip ? from - 1 : from;
             r.seek(start);
@@ -214,8 +208,6 @@ final class LogShare {
 
     private static final String PREVIOUS = "ikernel.previous.log";
     private static final int PREVIOUS_BYTES = 64 * 1024;
-
-
 
     static void beforeBoot(File home) {
         File previous = new File(home, PREVIOUS);
@@ -244,13 +236,11 @@ final class LogShare {
             if (!tmp.renameTo(previous)) previous.delete();
             else tmp = null;
         } catch (IOException ignored) {
-
             previous.delete();
         } finally {
             if (tmp != null) tmp.delete();
         }
     }
-
 
     private static void logcat(ZipOutputStream out) throws IOException {
         Process p;

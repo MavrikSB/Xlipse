@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.hardware.Sensor;
@@ -13,7 +14,6 @@ import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-
 
 final class GamepadExtras implements SensorEventListener {
     private static final int ACCEL = 2, RGB = 16, GYRO = 128, TOUCH = 256;

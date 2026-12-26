@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -39,12 +40,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.List;
 
-
-
-
-
-
-
 public final class SettingsActivity extends Activity {
     private enum Page { MAIN, DEVICE, DISPLAY, CONTROLS, APPS, HARDWARE, LANGUAGE, SUPPORT, ABOUT, LICENSES, TEXT, MAC_DESKTOP }
 
@@ -73,7 +68,7 @@ public final class SettingsActivity extends Activity {
     private String hint;
     private boolean showDesktopSetup;
     private boolean resumedOnce;
-    private boolean micEnabled, cellularGranted;
+    private boolean micEnabled, cellularGranted, shownBattery;
     private boolean restartingMac;
     private android.animation.ValueAnimator revealAnim;
     private View revealTarget;
@@ -90,7 +85,7 @@ public final class SettingsActivity extends Activity {
     private AlertDialog crashes;
     private static final int REQUEST_LAN = 37;
     private static final String LAN = android.Manifest.permission.ACCESS_LOCAL_NETWORK;
-    private TextView lanDetail, locationDetail;
+    private TextView lanDetail, locationDetail, batteryDetail;
     private DisplayManager displayManager;
     private android.content.SharedPreferences panelPrefs;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener panelPrefListener =
@@ -98,8 +93,6 @@ public final class SettingsActivity extends Activity {
                 if (rebuildIcons != null && (IconCache.REBUILD + Device.current(this).model).equals(key)
                         && rebuildIcons.isChecked() != prefs.getBoolean(key, false)) render();
                 if (MacTouchMode.changed(key)) refreshMacTouchIfVisible();
-
-
                 if (PanelView.PAD_ZOOM.equals(key) && page == Page.CONTROLS) render();
             };
     private final DisplayManager.DisplayListener desktopDisplayListener = new DisplayManager.DisplayListener() {
@@ -127,15 +120,18 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    private final HostPrivilege.Listener privilegeListener = tier ->
-            runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed() && page == Page.HARDWARE) render();
-            });
+    private KeyboardCapture.Status shownCapture;
+    private final Runnable privilegeChanged = () -> runOnUiThread(() -> {
+        if (!isFinishing() && !isDestroyed() && (page == Page.HARDWARE || page == Page.CONTROLS)) render();
+    });
+    private final HostPrivilege.Listener privilegeListener = tier -> privilegeChanged.run();
 
     @Override protected void onStart() {
         super.onStart();
         diagnostics.resume();
         HostPrivilege.addListener(privilegeListener);
+        KeyboardCapture.addStatusListener(privilegeChanged);
+        if (shownCapture != null && shownCapture != KeyboardCapture.status(this)) privilegeChanged.run();
         if (Device.current(this) == Device.MAC) {
             if (displayManager == null) displayManager = getSystemService(DisplayManager.class);
             if (displayManager != null) {
@@ -185,6 +181,9 @@ public final class SettingsActivity extends Activity {
         }
         if (lanDetail != null) lanDetail.setText(lanSummary());
         if (locationDetail != null) locationDetail.setText(locationSummary());
+        boolean batteryNow = Setup.batteryUnrestricted(this);
+        if (batteryDetail != null) batteryDetail.setText(batteryDetailText());
+        if (resumedOnce && page == Page.MAIN && batteryNow != shownBattery) render();
         resumedInstance = new java.lang.ref.WeakReference<>(this);
         if (page == Page.ABOUT) {
             if (updateDetail != null && (checking || updateFinished)) applyUpdateResult(updateDetail);
@@ -210,6 +209,7 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onStop() {
         HostPrivilege.removeListener(privilegeListener);
+        KeyboardCapture.removeStatusListener(privilegeChanged);
         diagnostics.pause();
         if (displayManager != null) displayManager.unregisterDisplayListener(desktopDisplayListener);
         if (panelPrefs != null) panelPrefs.unregisterOnSharedPreferenceChangeListener(panelPrefListener);
@@ -421,7 +421,6 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-
     private void revealSetting(String title) {
         View target = findSettingRow(body, "setting:" + title);
         if (target == null) return;
@@ -495,7 +494,7 @@ public final class SettingsActivity extends Activity {
                 : Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setPadding(dp(8), 0, 0, 0);
         if (back != null) back.setVisibility(page == Page.MAIN ? View.GONE : View.VISIBLE);
-        locationDetail = lanDetail = null;
+        locationDetail = lanDetail = batteryDetail = null;
         updateDetail = logsDetail = desktopDetail = macTouchDetail = null;
         homeSearchInput = null;
         rebuildIcons = null;
@@ -515,8 +514,6 @@ public final class SettingsActivity extends Activity {
             case MAC_DESKTOP: macDesktop(); break;
         }
     }
-
-
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
@@ -550,13 +547,12 @@ public final class SettingsActivity extends Activity {
         Device current = Device.current(this);
         switch (p) {
             case CONTROLS: return current.ios() || current == Device.MAC;
-            case APPS: return current.ios() || current == Device.MAC;
-            case HARDWARE: return current.ios() || Build.VERSION.SDK_INT >= 37;
+            case APPS: return current.supportsIpa() || current == Device.MAC;
+            case HARDWARE: return true;
             case MAC_DESKTOP: return current == Device.MAC;
             default: return true;
         }
     }
-
 
     private void main() {
         title.setText(R.string.settings_title);
@@ -564,6 +560,14 @@ public final class SettingsActivity extends Activity {
         buildSearchIndex();
         Device current = Device.current(this);
         final int neutral = ui.textSecondary, destructive = ui.error;
+        shownBattery = Setup.batteryUnrestricted(this);
+        if (BatteryPrompt.showSettingsBanner(shownBattery)) {
+            LinearLayout banner = group(null);
+            ui.leadingRow(banner, R.drawable.ic_ui_warning, ui.warn,
+                    getString(R.string.battery_warn_title),
+                    current.words(getString(R.string.battery_settings_banner_detail)).toString(),
+                    null, v -> Setup.requestBatteryUnrestricted(this));
+        }
         LinearLayout g = group(null);
         ui.leadingRow(g, R.drawable.ic_ui_home_device, neutral,
                 getString(R.string.settings_device),
@@ -658,7 +662,6 @@ public final class SettingsActivity extends Activity {
         body.addView(box, params);
     }
 
-
     private void filterHome(String rawQuery) {
         if (homeEmpty == null || homeResults == null) return;
         String q = foldSearch(rawQuery.trim());
@@ -718,7 +721,6 @@ public final class SettingsActivity extends Activity {
         return n.toLowerCase(java.util.Locale.ROOT);
     }
 
-
     private java.util.List<android.content.res.Resources> searchLocaleResources() {
         if (searchLocaleResources == null) {
             searchLocaleResources = new java.util.ArrayList<>();
@@ -735,7 +737,6 @@ public final class SettingsActivity extends Activity {
         }
         return searchLocaleResources;
     }
-
 
     private String searchTranslations(int res) {
         if (res == 0) return "";
@@ -791,13 +792,11 @@ public final class SettingsActivity extends Activity {
                 searchSummary(titleRes), allKeywords, target, icon, color));
     }
 
-
     private void indexRaw(String title, String keywords, Page target, int icon, int color) {
         String allKeywords = keywords + " " + searchTranslations(pageCategoryRes(target)) + " " + title;
         searchIndex.add(new SearchEntry(title, pageCategory(target), "",
                 allKeywords, target, icon, color, title));
     }
-
 
     private void indexOption(String title, Page target, String targetTitle, String keywords,
                              int icon, int color) {
@@ -806,7 +805,6 @@ public final class SettingsActivity extends Activity {
         searchIndex.add(new SearchEntry(title, targetTitle, "",
                 allKeywords, target, icon, color, targetTitle));
     }
-
 
     private int targetRes(String title) {
         int[] candidates = {
@@ -819,7 +817,6 @@ public final class SettingsActivity extends Activity {
         }
         return 0;
     }
-
 
     private int searchSummaryRes(int titleRes) {
         int summaryRes = 0;
@@ -836,6 +833,8 @@ public final class SettingsActivity extends Activity {
             summaryRes = R.string.settings_mac_keyboard_button_detail;
         else if (titleRes == R.string.settings_mac_top_handle)
             summaryRes = R.string.settings_mac_top_handle_detail;
+        else if (titleRes == R.string.settings_mac_capture_keys)
+            summaryRes = R.string.settings_mac_capture_keys_on;
         else if (titleRes == R.string.folder_title) summaryRes = R.string.folder_detail;
         else if (titleRes == R.string.share_install)
             summaryRes = Device.current(this) == Device.PAD
@@ -857,6 +856,7 @@ public final class SettingsActivity extends Activity {
         else if (titleRes == R.string.settings_shutdown_all)
             summaryRes = R.string.settings_shutdown_all_detail;
         else if (titleRes == R.string.stop_on_remove) summaryRes = R.string.stop_on_remove_detail;
+        else if (titleRes == R.string.battery_item) summaryRes = batterySummary();
         return summaryRes;
     }
 
@@ -864,7 +864,6 @@ public final class SettingsActivity extends Activity {
         int summaryRes = searchSummaryRes(titleRes);
         return summaryRes == 0 ? "" : getString(summaryRes);
     }
-
 
     private void buildSearchIndex() {
         searchIndex.clear();
@@ -874,7 +873,6 @@ public final class SettingsActivity extends Activity {
         int grey = ui.textSecondary, red = ui.error;
         int indigo = grey, purple = grey, green = grey,
                 blue = grey, cyan = grey, orange = grey;
-
 
         indexSetting(R.string.settings_device,
                 "system device switch ios ipados macos watchos tvos homeview 系统 设备 切换", Page.DEVICE,
@@ -995,7 +993,6 @@ public final class SettingsActivity extends Activity {
                     R.drawable.ic_ui_home_desktop, blue);
         }
 
-
         indexSetting(R.string.settings_theme,
                 "theme dark light system appearance 主题 深色 浅色 跟随系统 外观 "
                         + searchTranslations(R.string.theme_system, R.string.theme_light,
@@ -1060,6 +1057,17 @@ public final class SettingsActivity extends Activity {
                     R.drawable.ic_ui_home_display, indigo);
         }
         if (current == Device.MAC) {
+            indexSetting(R.string.settings_mac_orientation,
+                    "display orientation portrait landscape vertical horizontal " +
+                            searchTranslations(R.string.settings_mac_orientation_portrait,
+                                    R.string.settings_mac_orientation_landscape),
+                    Page.DISPLAY, R.drawable.ic_ui_home_display, indigo);
+            String orientationTitle = getString(R.string.settings_mac_orientation);
+            for (Device.MacOrientation orientation : Device.MacOrientation.values()) {
+                indexOption(getString(orientation.label), Page.DISPLAY, orientationTitle,
+                        "display orientation " + searchTranslations(orientation.label),
+                        R.drawable.ic_ui_home_display, indigo);
+            }
             indexSetting(R.string.settings_mac_resolution,
                     "display resolution scale dpi 1920 1600 1440 1280 gpu 分辨率 缩放 显示",
                     Page.DISPLAY, R.drawable.ic_ui_home_display, indigo);
@@ -1085,7 +1093,6 @@ public final class SettingsActivity extends Activity {
                 "performance overlay fps frame rate 性能 浮层 帧率", Page.DISPLAY,
                 R.drawable.ic_ui_home_display, indigo);
 
-
         if (available(Page.CONTROLS)) {
             if (phone) {
                 indexSetting(R.string.nav_title,
@@ -1094,7 +1101,15 @@ public final class SettingsActivity extends Activity {
                 indexSetting(R.string.nav_button,
                         "quick button floating ball 快捷按钮 悬浮球", Page.CONTROLS,
                         R.drawable.ic_ui_home_controls, purple);
+                if (Device.WATCH.installed(this))
+                    indexSetting(R.string.companion_alarms,
+                            "watchOS Apple Watch alarms 手表 闹钟", Page.CONTROLS,
+                            R.drawable.ic_ui_home_controls, purple);
                 if (MainActivity.hasPip(this)) {
+                    if (Device.WATCH.installed(this))
+                        indexSetting(R.string.companion_auto_float,
+                                "watchOS automatic floating Apple Watch 自动 手表 浮窗", Page.CONTROLS,
+                                R.drawable.ic_ui_home_controls, purple);
                     indexSetting(R.string.settings_pip,
                             "picture in picture floating window 画中画 小窗 悬浮窗", Page.CONTROLS,
                             R.drawable.ic_ui_home_controls, purple);
@@ -1137,9 +1152,14 @@ public final class SettingsActivity extends Activity {
                 indexSetting(R.string.settings_mac_top_handle,
                         "top handle dock keyboard 顶部 下拉条 快捷栏 键盘", Page.CONTROLS,
                         R.drawable.ic_ui_home_controls, purple);
+                indexSetting(R.string.settings_mac_capture_keys,
+                        "keyboard shortcut command win meta capture system keys 快捷键 系统键 键盘 捕获", Page.CONTROLS,
+                        R.drawable.ic_ui_home_controls, purple);
+                indexSetting(R.string.settings_privilege,
+                        "privilege shizuku root adb 权限 提权", Page.CONTROLS,
+                        R.drawable.ic_ui_home_controls, purple);
             }
         }
-
 
         if (current == Device.MAC) {
             indexSetting(R.string.mac_dmg,
@@ -1155,19 +1175,20 @@ public final class SettingsActivity extends Activity {
             indexSetting(R.string.ipa_history,
                     "install history 安装记录 历史", Page.APPS,
                     R.drawable.ic_ui_home_apps, green);
-            indexSetting(R.string.share_install,
-                    "helper share extension 助手 分享 安装", Page.APPS,
-                    R.drawable.ic_ui_home_apps, green);
-            if (phone) {
-                indexSetting(R.string.clip_title,
-                        "clipboard copy paste sync 剪贴板 复制 粘贴 同步", Page.APPS,
+            if (ios) {
+                indexSetting(R.string.share_install,
+                        "helper share extension 助手 分享 安装", Page.APPS,
+                        R.drawable.ic_ui_home_apps, green);
+                if (phone) {
+                    indexSetting(R.string.clip_title,
+                            "clipboard copy paste sync 剪贴板 复制 粘贴 同步", Page.APPS,
+                            R.drawable.ic_ui_home_apps, green);
+                }
+                indexSetting(R.string.folder_title,
+                        "android folder files shared directory 文件 目录 共享", Page.APPS,
                         R.drawable.ic_ui_home_apps, green);
             }
-            indexSetting(R.string.folder_title,
-                    "android folder files shared directory 文件 目录 共享", Page.APPS,
-                    R.drawable.ic_ui_home_apps, green);
         }
-
 
         if (available(Page.HARDWARE)) {
             if (phone) {
@@ -1208,8 +1229,10 @@ public final class SettingsActivity extends Activity {
                         "local network permission lan 局域网 本地网络 权限", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
             }
+            indexSetting(R.string.battery_item,
+                    "battery optimization background unrestricted whitelist doze kill 电池 优化 后台 运行 白名单 无限制 杀后台",
+                    Page.HARDWARE, R.drawable.ic_ui_home_hardware, blue);
         }
-
 
         indexSetting(R.string.settings_language_app,
                 "language locale app 语言 应用 中文 简体 繁体 英文 日本語 한국어 "
@@ -1235,7 +1258,6 @@ public final class SettingsActivity extends Activity {
                         R.drawable.ic_ui_home_language, cyan);
             }
         }
-
 
         indexSetting(R.string.settings_developer_diagnostics,
                 "developer diagnostics developer options logs 开发者诊断 诊断 日志", Page.SUPPORT,
@@ -1268,7 +1290,6 @@ public final class SettingsActivity extends Activity {
                     "launchd crash jetsam 崩溃 闪退", Page.SUPPORT,
                     R.drawable.ic_ui_home_diagnostics, cyan);
         }
-
 
         indexSetting(R.string.settings_update,
                 "update version release download ota 检查更新 版本 升级 下载", Page.ABOUT,
@@ -1307,7 +1328,6 @@ public final class SettingsActivity extends Activity {
                     "license component open source apache mit bsd gpl 许可证 开源 组件 协议 " + component,
                     Page.LICENSES, R.drawable.ic_ui_info, grey);
         }
-
 
         indexSetting(R.string.settings_shutdown_all,
                 "shutdown kill stop all 关机 停止 结束进程 关闭所有实例", Page.MAIN,
@@ -1357,7 +1377,6 @@ public final class SettingsActivity extends Activity {
         if (current == Device.PHONE && current.installed(this))
             row(g, getString(R.string.safe_start), getString(R.string.safe_detail), v -> safeStart());
         if (current == Device.WATCH) {
-
             boolean on = BatteryLink.watchOnCharger(this);
             ui.switchRow(g, getString(R.string.settings_watch_charger),
                     getString(on ? R.string.settings_watch_charger_on : R.string.settings_watch_charger_off), on,
@@ -1380,7 +1399,6 @@ public final class SettingsActivity extends Activity {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             String key = SileoBootstrap.ENABLED + Device.current(this).model;
             java.io.File home = Kernel.home(this);
-
             boolean sileoThere = SileoBootstrap.isInstalled(new java.io.File(home, "root"))
                     || SileoDownload.ready(SileoDownload.dir(home));
             boolean sileoOn = sileoThere && prefs.getBoolean(key, true);
@@ -1437,7 +1455,6 @@ public final class SettingsActivity extends Activity {
                     v -> deleteSystem());
     }
 
-
     private void downloadSileo(java.io.File home, android.content.SharedPreferences prefs, String key) {
         java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         AlertDialog progress = Dialogs.builder(this)
@@ -1483,8 +1500,6 @@ public final class SettingsActivity extends Activity {
 
     private void display() {
         title.setText(R.string.settings_cat_display);
-
-
         LinearLayout appearance = group(getString(R.string.settings_appearance));
         themePicker(appearance);
         if (Build.VERSION.SDK_INT >= 31) {
@@ -1573,9 +1588,20 @@ public final class SettingsActivity extends Activity {
         LinearLayout rate = group(null);
         if (current == Device.MAC) {
             boolean desktopOverride = MacDesktopPrefs.load(this).enabled;
+            Device.MacOrientation macOrientation = Device.MacOrientation.current(this);
+            boolean portrait = macOrientation == Device.MacOrientation.PORTRAIT;
+            TextView orientDetailView = ui.row(rate, getString(R.string.settings_mac_orientation),
+                    desktopOverride ? getString(R.string.settings_mac_resolution_desktop_override)
+                            : getString(macOrientation.label),
+                    desktopOverride ? null : v -> chooseMacOrientation(macOrientation));
+            if (desktopOverride && orientDetailView != null) {
+                LinearLayout rowView = (LinearLayout) orientDetailView.getParent().getParent();
+                rowView.setAlpha(0.55f);
+                if (rowView.getChildCount() > 1) rowView.getChildAt(1).setVisibility(View.GONE);
+            }
             Device.MacResolutionCap cap = Device.MacResolutionCap.current(this);
             int[] dm = Device.macLocalDisplayMetrics(this);
-            int[] geom = MacDesktop.resolveLocalGeometry(cap.maxWidth, dm[0], dm[1], dm[2]);
+            int[] geom = MacDesktop.resolveLocalGeometry(cap.maxWidth, dm[0], dm[1], dm[2], portrait);
             String dims = geom[0] + "\u00d7" + geom[1];
             String detail = desktopOverride
                     ? getString(R.string.settings_mac_resolution_desktop_override)
@@ -1583,7 +1609,7 @@ public final class SettingsActivity extends Activity {
                             ? getString(R.string.settings_mac_resolution_auto_detail, dims) : dims;
             TextView detailView = ui.row(rate, getString(R.string.settings_mac_resolution), detail,
                     R.string.settings_mac_resolution_help,
-                    desktopOverride ? null : v -> chooseMacResolution(cap, dm));
+                    desktopOverride ? null : v -> chooseMacResolution(cap, dm, portrait));
             if (desktopOverride && detailView != null) {
                 LinearLayout rowView = (LinearLayout) detailView.getParent().getParent();
                 rowView.setAlpha(0.55f);
@@ -1594,7 +1620,6 @@ public final class SettingsActivity extends Activity {
                 R.string.settings_refresh_help, v -> chooseRefreshMode(refresh));
         ui.footer(rate, Device.current(this).words(getString(R.string.display_next_boot)));
         if (Gpu.cpuChosen(this)) {
-
             final TextView zoomDetail = phoneZoomDetail;
             final PhoneDisplay zoomDisplay = phoneDisplay;
             LinearLayout cpu = group(null);
@@ -1606,8 +1631,6 @@ public final class SettingsActivity extends Activity {
                             zoomDetail.setText(pointsLabel(zoomDisplay.requestedWidth, zoomDisplay));
                         }
                     });
-
-
             ui.footer(cpu, Device.current(this) == Device.PHONE ? getString(R.string.settings_cpu_rendering_lighter)
                     : Device.current(this).words(getString(R.string.display_next_boot)));
         }
@@ -1646,8 +1669,21 @@ public final class SettingsActivity extends Activity {
                     prefs.getBoolean(QuickButton.ENABLED, false),
                     (button, checked) -> prefs.edit().putBoolean(QuickButton.ENABLED, checked).apply());
         }
+        if (current == Device.PHONE && Device.WATCH.installed(this)) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            ui.switchRow(g, getString(R.string.companion_alarms),
+                    getString(R.string.companion_alarms_detail),
+                    prefs.getBoolean(NativeAlarms.ENABLED, false),
+                    (button, checked) -> prefs.edit().putBoolean(NativeAlarms.ENABLED, checked).apply());
+        }
         if (current == Device.PHONE && MainActivity.hasPip(this)) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            if (Device.WATCH.installed(this)) {
+                ui.switchRow(g, getString(R.string.companion_auto_float),
+                        getString(R.string.companion_auto_float_detail),
+                        prefs.getBoolean(WatchActivity.AUTO_FLOAT, false),
+                        (button, checked) -> prefs.edit().putBoolean(WatchActivity.AUTO_FLOAT, checked).apply());
+            }
             boolean on = prefs.getBoolean(MainActivity.PIP, false);
             ui.switchRow(g, getString(R.string.settings_pip),
                     getString(on ? R.string.settings_pip_on : R.string.settings_pip_off, current.words(current.kind)), on,
@@ -1729,6 +1765,18 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(input, getString(R.string.settings_mac_top_handle),
                     getString(R.string.settings_mac_top_handle_detail), topHandle,
                     (button, checked) -> prefs.edit().putBoolean(MacControls.PREF_TOP_HANDLE, checked).apply());
+            boolean capture = KeyboardCapture.enabled(this);
+            shownCapture = KeyboardCapture.status(this);
+            ui.switchRow(input, getString(R.string.settings_mac_capture_keys),
+                    getString(!capture ? R.string.settings_mac_capture_keys_off
+                            : KeyboardCapture.ready(this) ? R.string.settings_mac_capture_keys_on
+                            : R.string.settings_mac_capture_keys_needs_bridge), capture,
+                    (button, checked) -> {
+                        KeyboardCapture.setEnabled(this, checked);
+                        button.post(this::render);
+                    });
+            ui.row(input, getString(R.string.settings_privilege), keyboardPrivilegeStatusText(),
+                    R.string.settings_privilege_help, v -> choosePrivilegeMode());
             ui.footer(input, getString(R.string.settings_mac_mouse_detail) + "\n" +
                     getString(R.string.settings_mac_touch_external));
         }
@@ -1749,12 +1797,14 @@ public final class SettingsActivity extends Activity {
                 v -> InstallActivity.pick(this));
         row(g, getString(R.string.ipa_history), getString(R.string.ipa_history_detail),
                 v -> { Installer.recover(this); InstallHistory.show(this); });
-        row(g, getString(R.string.share_install), getString(current == Device.PAD ? R.string.share_detail_pad : R.string.share_detail),
-                v -> Installer.manageHelper(this, current));
-        if (current == Device.PHONE)
-            row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
-        row(g, getString(R.string.folder_title), getString(R.string.folder_detail),
-                v -> AndroidFolder.choose(this, current));
+        if (current.ios()) {
+            row(g, getString(R.string.share_install), getString(current == Device.PAD ? R.string.share_detail_pad : R.string.share_detail),
+                    v -> Installer.manageHelper(this, current));
+            if (current == Device.PHONE)
+                row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
+            row(g, getString(R.string.folder_title), getString(R.string.folder_detail),
+                    v -> AndroidFolder.choose(this, current));
+        }
     }
 
     private void hardware() {
@@ -1819,6 +1869,17 @@ public final class SettingsActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 37) {
             lanDetail = row(g, getString(R.string.net_lan), getString(lanSummary()), v -> manageLan());
         }
+        shownBattery = Setup.batteryUnrestricted(this);
+        batteryDetail = ui.row(g, getString(R.string.battery_item), batteryDetailText(),
+                R.string.battery_help, v -> Setup.requestBatteryUnrestricted(this));
+    }
+
+    private int batterySummary() {
+        return Setup.batteryUnrestricted(this) ? R.string.battery_off : R.string.battery_on;
+    }
+
+    private String batteryDetailText() {
+        return Device.current(this).words(getString(batterySummary())).toString();
     }
 
     private void language() {
@@ -1882,6 +1943,19 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private String keyboardPrivilegeStatusText() {
+        switch (KeyboardCapture.status(this)) {
+            case OFF: return getString(R.string.settings_priv_status_off);
+            case ROOT: return getString(R.string.settings_priv_status_root);
+            case SHIZUKU:
+                return getString(HostPrivilege.shizukuUid() == 0 ? R.string.settings_priv_status_shizuku_root
+                        : R.string.settings_priv_status_shizuku_adb);
+            default:
+                return getString(R.string.settings_priv_status_waiting,
+                        privilegeModeLabel(HostPrivilege.getMode(this)));
+        }
+    }
+
     private String privilegeStatusText() {
         HostPrivilege.Mode mode = HostPrivilege.getMode(this);
         if (mode == HostPrivilege.Mode.OFF) return getString(R.string.settings_priv_status_off);
@@ -1924,11 +1998,11 @@ public final class SettingsActivity extends Activity {
             if (modes[i] == cur) selected = i;
         }
         ui.choose(getString(R.string.settings_privilege), labels, selected, which -> {
+            KeyboardCapture.bridgeChosen(this);
             HostPrivilege.setMode(this, modes[which], true);
             render();
         });
     }
-
 
     private void themePicker(LinearLayout card) {
         LinearLayout box = new LinearLayout(this);
@@ -1989,8 +2063,6 @@ public final class SettingsActivity extends Activity {
                 animateThemeThumb(thumb, items[mode]);
                 animateThemeText(items, mode);
                 ThemePrefs.setMode(this, mode);
-
-
                 segments.postDelayed(this::recreate, 170);
             });
             items[i] = item;
@@ -2073,14 +2145,24 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    private void chooseMacResolution(Device.MacResolutionCap current, int[] dm) {
+    private void chooseMacOrientation(Device.MacOrientation current) {
+        Device.MacOrientation[] orientations = Device.MacOrientation.values();
+        String[] labels = new String[orientations.length];
+        for (int i = 0; i < orientations.length; i++) labels[i] = getString(orientations[i].label);
+        ui.choose(getString(R.string.settings_mac_orientation), labels, current.ordinal(), which -> {
+            orientations[which].save(this);
+            render();
+        });
+    }
+
+    private void chooseMacResolution(Device.MacResolutionCap current, int[] dm, boolean portrait) {
         Device.MacResolutionCap[] all = Device.MacResolutionCap.values();
         int[] allCaps = new int[all.length];
         for (int i = 0; i < all.length; i++) allCaps[i] = all[i].maxWidth;
         int[] choiceCaps = MacDesktop.localResolutionChoiceCaps(allCaps, dm[0], dm[1], dm[2]);
         String[] labels = new String[choiceCaps.length];
         for (int i = 0; i < choiceCaps.length; i++) {
-            int[] g = MacDesktop.resolveLocalGeometry(choiceCaps[i], dm[0], dm[1], dm[2]);
+            int[] g = MacDesktop.resolveLocalGeometry(choiceCaps[i], dm[0], dm[1], dm[2], portrait);
             String dims = g[0] + "\u00d7" + g[1];
             labels[i] = choiceCaps[i] == 0
                     ? getString(R.string.settings_mac_resolution_auto_detail, dims) : dims;
@@ -2101,9 +2183,6 @@ public final class SettingsActivity extends Activity {
             render();
         });
     }
-
-
-
 
     private void editSerial() {
         String system = Device.current(this).system;
@@ -2246,10 +2325,6 @@ public final class SettingsActivity extends Activity {
                 .show());
     }
 
-
-
-
-
     private void confirmShutdownAll() {
         if (shuttingDown) return;
         if (DownloadService.running()) {
@@ -2269,22 +2344,15 @@ public final class SettingsActivity extends Activity {
         shuttingDown = true;
         LocationLink.stop(this);
         new Thread(() -> {
-            Kernel.shutdownAll();
+            Kernel.shutdownAll(this);
             runOnUiThread(() -> {
                 MainActivity.closeTask();
                 if (!isFinishing() && !isDestroyed()) finishAndRemoveTask();
-
-
                 new Handler(Looper.getMainLooper()).postDelayed(
                         () -> android.os.Process.killProcess(android.os.Process.myPid()), 300);
             });
         }, "shutdown-all").start();
     }
-
-
-
-
-
 
     private void switchTo(Device d) {
         if (DownloadService.running()) {
@@ -2293,7 +2361,8 @@ public final class SettingsActivity extends Activity {
         }
         Dialogs.builder(this)
                 .setTitle(getString(R.string.settings_device_switch, d.name))
-                .setMessage(getString(R.string.settings_device_switch_detail, Device.current(this).name))
+                .setMessage(Kernel.companionRunning(this) ? getString(R.string.companion_switch)
+                        : getString(R.string.settings_device_switch_detail, Device.current(this).name))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     final android.content.Context app = getApplicationContext();
@@ -2310,13 +2379,7 @@ public final class SettingsActivity extends Activity {
                 .show();
     }
 
-
     private static boolean deleting;
-
-
-
-
-
 
     private void deleteSystem() {
         if (deleting) return;
@@ -2358,8 +2421,6 @@ public final class SettingsActivity extends Activity {
                     deleting = true;
                     final android.content.Context app = getApplicationContext();
                     new Thread(() -> {
-
-
                         boolean moved;
                         try {
                             moved = Installer.between(() -> Kernel.deleteSystem(app, d));
@@ -2370,9 +2431,6 @@ public final class SettingsActivity extends Activity {
                         final boolean all = moved;
                         runOnUiThread(() -> {
                             if (now) {
-
-
-
                                 android.content.Intent open = d.installed(app)
                                         ? new android.content.Intent(app, MainActivity.class)
                                         : new android.content.Intent(app, SetupActivity.class).putExtra(SetupActivity.FIRMWARE_STEP, true);
@@ -2389,10 +2447,6 @@ public final class SettingsActivity extends Activity {
                 })
                 .show());
     }
-
-
-
-
 
     private void finishDeleting(String failed) {
         deleting = true;
@@ -2411,7 +2465,6 @@ public final class SettingsActivity extends Activity {
             });
         }, "delete system files").start();
     }
-
 
     private String pointsLabel(int requested, PhoneDisplay current) {
         if (requested == PhoneDisplay.IPHONE_14) return getString(R.string.phone_points_iphone14);
@@ -2433,7 +2486,6 @@ public final class SettingsActivity extends Activity {
         return getString(Device.phoneDisplay(this, requested, 3).nativeFit()
                 ? R.string.phone_points_native : R.string.phone_points, requested);
     }
-
 
     private String qualityLabel(PhoneDisplay mode) {
         if (mode.quality == PhoneDisplay.AUTO) return getString(R.string.phone_quality_auto);
@@ -2465,8 +2517,6 @@ public final class SettingsActivity extends Activity {
             render();
         });
     }
-
-
 
     private int[] currentTargetDisplayMetrics() {
         return Device.macTargetDisplayMetrics(this);
@@ -2506,7 +2556,6 @@ public final class SettingsActivity extends Activity {
         lastMacDisplayDesc = describeDisplay(ext);
         boolean devOn = Setup.developerOptions(this);
         boolean adbOn = MacDesktopPrefs.isUsbDebuggingEnabled(this);
-
 
         LinearLayout envCard = group(getString(R.string.mac_desktop_status_heading));
         LinearLayout envBody = new LinearLayout(this);
@@ -2552,7 +2601,6 @@ public final class SettingsActivity extends Activity {
                     getString(R.string.mac_desktop_check_display_none));
         }
 
-
         if (!cfg.setupDone || showDesktopSetup) {
             LinearLayout setupCard = group(getString(R.string.mac_desktop_setup_heading));
             LinearLayout setupBody = new LinearLayout(this);
@@ -2596,7 +2644,6 @@ public final class SettingsActivity extends Activity {
                     });
         }
 
-
         LinearLayout launchCard = group(getString(R.string.mac_desktop_launch_heading));
         LinearLayout launchBody = new LinearLayout(this);
         launchBody.setOrientation(LinearLayout.VERTICAL);
@@ -2625,7 +2672,6 @@ public final class SettingsActivity extends Activity {
         startLp.topMargin = dp(14);
         startLp.rightMargin = 0;
         startBtn.setLayoutParams(startLp);
-
 
         LinearLayout opts = group(getString(R.string.mac_desktop_options_heading));
         ui.switchRow(opts, getString(R.string.mac_desktop_enable),
@@ -2696,13 +2742,11 @@ public final class SettingsActivity extends Activity {
         ui.footer(opts, getString(R.string.mac_desktop_footer));
     }
 
-
     private Button cardButton(LinearLayout parent, String label, View.OnClickListener click) {
         Button b = ui.button(parent, label, click);
         b.setBackgroundTintList(ColorStateList.valueOf(ui.bg));
         return b;
     }
-
 
     private void neutralCheckRow(LinearLayout parent, String heading, String detail) {
         LinearLayout row = new LinearLayout(this);
@@ -2731,10 +2775,6 @@ public final class SettingsActivity extends Activity {
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         parent.addView(row, ui.wrap(dp(16)));
     }
-
-
-
-
 
     private void codeBlockWithOs(LinearLayout parent, String headerLabel, MacDesktop.HostOs selected,
                                  String command, MacDesktop.Config cfg) {
@@ -3135,7 +3175,6 @@ public final class SettingsActivity extends Activity {
         return LocationLink.granted(this) ? R.string.location_allowed : R.string.location_denied;
     }
 
-
     private void appPermissions() {
         try {
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -3231,12 +3270,6 @@ public final class SettingsActivity extends Activity {
         t.setTextIsSelectable(true);
     }
 
-
-
-
-
-
-
     static String reflow(String text) {
         StringBuilder out = new StringBuilder();
         String before = "";
@@ -3249,8 +3282,6 @@ public final class SettingsActivity extends Activity {
         }
         return out.toString();
     }
-
-
 
     private void checkUpdate() {
         final boolean beta = UpdateCheck.beta(this);
@@ -3379,7 +3410,6 @@ public final class SettingsActivity extends Activity {
         }, "log-preview").start();
     }
 
-
     private void shareLogs() {
         final String model = Device.current(this).model;
         if (collecting && (collectingModel == null || model.equals(collectingModel))) return;
@@ -3461,13 +3491,10 @@ public final class SettingsActivity extends Activity {
         String phone = Build.MANUFACTURER + " " + Build.MODEL + ", " + soc
                 + ", Android " + Build.VERSION.RELEASE;
         String version = version();
-
-
         String[] choices = {getString(R.string.feedback_prefill) + "\n" + version + " · " + phone,
                 getString(R.string.feedback_chooser)};
         Dialogs.builder(this).setTitle(R.string.settings_feedback)
                 .setItems(choices, (dialog, which) -> {
-
                     String url = which == 0 ? android.net.Uri.parse(SOURCE + "/issues/new").buildUpon()
                             .appendQueryParameter("template", "bug.yml")
                             .appendQueryParameter("version", version)
@@ -3476,7 +3503,6 @@ public final class SettingsActivity extends Activity {
                     UpdateCheck.open(this, url);
                 }).setNegativeButton(android.R.string.cancel, null).show();
     }
-
 
     static String device(android.content.Context c) {
         StringBuilder s = new StringBuilder();
@@ -3509,8 +3535,6 @@ public final class SettingsActivity extends Activity {
         return UpdateCheck.currentVersion(this);
     }
 
-
-
     private int dp(float v) {
         return ui.dp(v);
     }
@@ -3523,11 +3547,9 @@ public final class SettingsActivity extends Activity {
         ui.paragraph(body, s);
     }
 
-
     private LinearLayout group(String heading) {
         return ui.card(body, heading);
     }
-
 
     private TextView row(LinearLayout group, String label, String detail, View.OnClickListener click) {
         return ui.row(group, label, detail, click);

@@ -1,21 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "../../kernel/proc.cpp"
 
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 
 #include <new>
 
+static bool g_grant_memstat_entitlement = false;
+
 namespace idroid {
 bool guest_signal_is_caught(int) { return false; }
+}
+
+namespace idroid::trap {
+bool entitlement(const char*, const char* key, char*, size_t) {
+  return g_grant_memstat_entitlement && key && !strcmp(key, "com.apple.private.memorystatus");
+}
+bool copy_in(void* dst, uint64_t src, size_t n) {
+  iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
+  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
 }
 
 namespace p = idroid::proc;
 static int calls;
 static pid_t target;
 static int signo;
-
 
 extern "C" int __wrap_kill(pid_t pid, int sig) {
   ++calls;
@@ -25,7 +38,6 @@ extern "C" int __wrap_kill(pid_t pid, int sig) {
 }
 
 int main() {
-
   if (::kill(getpid(), 0) != 0 || calls != 1) return 1;
   calls = 0;
   static p::Table table{};
@@ -59,8 +71,6 @@ int main() {
     return 1;
   }
 
-
-
   calls = 0;
   const int einval = idroid::darwin::EINVAL_;
   for (int bad : {32, 33, 63, 64, 99, -1, -32, 0x7fffffff}) {
@@ -74,7 +84,6 @@ int main() {
       fprintf(stderr, "signal %d to a missing pid: not EINVAL\n", bad);
       return 1;
     }
-
     uint64_t group[] = {static_cast<uint64_t>(static_cast<int64_t>(-1)),
                         static_cast<uint64_t>(static_cast<int64_t>(bad)), 0};
     uint64_t own[] = {0, static_cast<uint64_t>(static_cast<int64_t>(bad)), 0};
@@ -87,7 +96,6 @@ int main() {
     fprintf(stderr, "a refused signal reached the host (%d calls)\n", calls);
     return 1;
   }
-
   idroid::trap::Ctx ctx{};
   uint64_t gone0[] = {99999, 0, 0};
   uint64_t gone31[] = {99999, 31, 0};
@@ -159,6 +167,7 @@ int main() {
     const pid_t host = child.host_pid;
     snprintf(child.path, sizeof child.path, "/usr/libexec/adid");
     child.dirty = {};
+    child.memstat = {};
     child.dirty.track(D::kTracked | D::kIdleExit, 0);
     calls = 0;
     bool ok = p::shed_tier(child.path, 5, levels, child.dirty.busy(kNow)) == 1;
@@ -173,6 +182,160 @@ int main() {
     ok &= !p::shed_picked(2, host, 1, 5, levels, kNow) && calls == 1;
     child.exited = false;
     ok &= p::shed_picked(2, host, 1, 5, levels, kNow) && calls == 2 && child.killed_by == p::kKilledByJetsam;
+    child.killed_by = 0;
+    child.dirty = {};
+    ok &= !p::shed_picked(2, host, 1, 19, levels, kNow, true) && calls == 2;
+    child.dirty.track(D::kTracked | D::kIdleExit | D::kLaunching, 1000);
+    ok &= !p::shed_picked(2, host, 1, 19, levels, kNow, true) && calls == 2;
+    child.dirty.clear(D::kLaunching);
+    child.dirty.clean_at_ns = kNow - 1000;
+    ok &= !p::shed_picked(2, host, 1, 19, levels, kNow, true) && calls == 2;
+    child.dirty.clean_at_ns = 1000;
+    ok &= p::shed_picked(2, host, 1, 19, levels, kNow, true) && calls == 3 &&
+          child.killed_by == p::kKilledByJetsam;
+    using M = p::MemoryStatus;
+    child.killed_by = 0;
+    child.memstat = {};
+    child.dirty = {};
+    child.dirty.track(D::kTracked, 1000);
+    ok &= !p::reap_picked_idle_exit(2, host, kNow, 60000000000LL) && calls == 3;
+    child.dirty = {};
+    child.dirty.track(D::kTracked | D::kIdleExit, 1000);
+    child.dirty.set(true, true, 1000);
+    ok &= !p::reap_picked_idle_exit(2, host, kNow, 60000000000LL) && calls == 3;
+    child.dirty.set(true, false, 1000);
+    struct Mpp {
+      int32_t priority;
+      uint32_t pad;
+      uint64_t user_data;
+    };
+    struct Grp {
+      int32_t version;
+      int32_t pid;
+      int32_t priority;
+      int32_t use_probability;
+      uint64_t user_data;
+      int32_t limit;
+      uint32_t state;
+      char proc_name[17];
+      char pad1[3];
+    };
+    auto chk = [&](const char* what, bool cond) {
+      if (!cond) fprintf(stderr, "jetsam/memstat check failed: %s (calls=%d)\n", what, calls);
+      ok &= cond;
+    };
+    Mpp mpp = {100, 0, 0x1234};
+    chk("managed initially 0", p::memorystatus_control(M::kCmdGetProcessIsManaged, 2, 0, 0, 0).v0 == 0);
+    chk("assertion on unmanaged -> EPERM",
+        p::memorystatus_control(M::kCmdSetPriorityProperties, 2, M::kFlagSetPriorityAssertion,
+                                reinterpret_cast<uint64_t>(&mpp), sizeof mpp)
+                .err == idroid::darwin::EPERM_);
+    chk("set managed 1", p::memorystatus_control(M::kCmdSetProcessIsManaged, 2, 1, 0, 0).err == 0);
+    chk("managed now 1", p::memorystatus_control(M::kCmdGetProcessIsManaged, 2, 0, 0, 0).v0 == 1);
+    chk("set priority on pid 1 -> EPERM",
+        p::memorystatus_control(M::kCmdSetPriorityProperties, 1, 0,
+                                reinterpret_cast<uint64_t>(&mpp), sizeof mpp)
+                .err == idroid::darwin::EPERM_);
+    chk("set assertion 100",
+        p::memorystatus_control(M::kCmdSetPriorityProperties, 2, M::kFlagSetPriorityAssertion,
+                                reinterpret_cast<uint64_t>(&mpp), sizeof mpp)
+                .err == 0);
+    chk("assertion spares idle-exit", !p::reap_picked_idle_exit(2, host, kNow, 60000000000LL) && calls == 3);
+    chk("assertion spares early swap shed", !p::shed_picked(2, host, 1, 19, levels, kNow, true) && calls == 3);
+    mpp.priority = 0;
+    chk("clear assertion",
+        p::memorystatus_control(M::kCmdSetPriorityProperties, 2, M::kFlagSetPriorityAssertion,
+                                reinterpret_cast<uint64_t>(&mpp), sizeof mpp)
+                .err == 0);
+    const int64_t released_at = child.memstat.idle_since_ns;
+    chk("release stamped idle_since_ns", released_at > 0 && child.memstat.in_idle_band());
+    chk("release restarts idle window",
+        !p::reap_picked_idle_exit(2, host, released_at + 10000000000LL, 60000000000LL) &&
+            calls == 3);
+    chk("deferred elevated inactive enable",
+        p::memorystatus_control(M::kCmdElevatedInactiveEnable, 2, 0, 0, 0).err == 0);
+    chk("deferred enable stays in idle band", child.memstat.in_idle_band());
+    chk("deferred elevated inactive disable",
+        p::memorystatus_control(M::kCmdElevatedInactiveDisable, 2, 0, 0, 0).err == 0);
+    chk("immediate elevated inactive enable",
+        p::memorystatus_control(M::kCmdElevatedInactiveEnable, 2, 1, 0, 0).err == 0);
+    chk("elevated inactive spares idle-exit",
+        !child.memstat.in_idle_band() &&
+            !p::reap_picked_idle_exit(2, host, released_at + 70000000000LL, 60000000000LL) &&
+            calls == 3);
+    chk("deferred elevated inactive disable from band 40",
+        p::memorystatus_control(M::kCmdElevatedInactiveDisable, 2, 0, 0, 0).err == 0 &&
+            !child.memstat.in_idle_band());
+    chk("re-enable elevated inactive for immediate disable",
+        p::memorystatus_control(M::kCmdElevatedInactiveEnable, 2, 1, 0, 0).err == 0);
+    chk("immediate elevated inactive disable",
+        p::memorystatus_control(M::kCmdElevatedInactiveDisable, 2, 1, 0, 0).err == 0 &&
+            child.memstat.in_idle_band());
+    p::self().cred.euid = 501;
+    chk("non-root without entitlement -> EPERM",
+        p::memorystatus_control(M::kCmdSetProcessIsManaged, 2, 0, 0, 0).err ==
+            idroid::darwin::EPERM_);
+    g_grant_memstat_entitlement = true;
+    chk("non-root with entitlement -> ok",
+        p::memorystatus_control(M::kCmdGetProcessIsManaged, 2, 0, 0, 0).v0 == 1);
+    g_grant_memstat_entitlement = false;
+    p::self().cred.euid = 0;
+    mpp.priority = 80;
+    chk("non-assertion promote to 80",
+        p::memorystatus_control(M::kCmdSetPriorityProperties, 2, 0,
+                                reinterpret_cast<uint64_t>(&mpp), sizeof mpp)
+                .err == 0 &&
+            child.memstat.current_effective_priority() == 80 &&
+            !p::reap_picked_idle_exit(2, host, released_at + 70000000000LL, 60000000000LL) &&
+            calls == 3);
+    Grp grp = {1, 2, 90, 0, 0x99, 0, 0, "adid", {}};
+    chk("grp set priority with combined flags",
+        p::memorystatus_control(M::kCmdGrpSetProperties, 0, M::kFlagGrpSetPriority | 0x10u,
+                                reinterpret_cast<uint64_t>(&grp), sizeof grp)
+                .err == 0 &&
+            child.memstat.effective_requested_priority() == 90 &&
+            child.memstat.current_effective_priority() == 90 &&
+            !p::reap_picked_idle_exit(2, host, released_at + 70000000000LL, 60000000000LL) &&
+            calls == 3);
+    chk("dirty->clean returns to IDLE",
+        p::dirty_control(2, D::kSet, 1).err == 0 && p::dirty_control(2, D::kSet, 0).err == 0 &&
+            child.memstat.in_idle_band());
+    const int64_t back_idle_at = std::max(child.dirty.clean_at_ns, child.memstat.idle_since_ns);
+    chk("too soon after returning to IDLE",
+        !p::reap_picked_idle_exit(2, host, back_idle_at + 10000000000LL, 60000000000LL) &&
+            calls == 3);
+    chk("reaped after full idle window",
+        p::reap_picked_idle_exit(2, host, back_idle_at + 70000000000LL, 60000000000LL) &&
+            calls == 4 && child.killed_by == p::kKilledByJetsam);
+    child.killed_by = 0;
+    child.dirty = {};
+    child.memstat = {};
+    snprintf(child.path, sizeof child.path,
+             "/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex/CollectionsPoster");
+    chk("managed appex setup",
+        p::memorystatus_control(M::kCmdSetProcessIsManaged, 2, 1, 0, 0).err == 0);
+    mpp.priority = 0;
+    chk("managed appex demote to IDLE",
+        p::memorystatus_control(M::kCmdSetPriorityProperties, 2, M::kFlagSetPriorityAssertion,
+                                reinterpret_cast<uint64_t>(&mpp), sizeof mpp)
+                .err == 0);
+    const int64_t appex_idle = child.memstat.idle_since_ns;
+    chk("unsuspended managed appex spared",
+        !p::reap_picked_idle_exit(2, host, appex_idle + 130000000000LL, 120000000000LL) &&
+            calls == 4);
+    child.hold.held = 1;
+    child.held_since_ns = appex_idle;
+    chk("managed appex spared when allow_early_appex=false",
+        !p::reap_picked_idle_exit(2, host, appex_idle + 130000000000LL, 120000000000LL,
+                                  false) &&
+            calls == 4);
+    chk("managed appex reaped on iOS after idle window",
+        p::reap_picked_idle_exit(2, host, appex_idle + 130000000000LL, 120000000000LL,
+                                 true) &&
+            calls == 5 && child.killed_by == p::kKilledByJetsam);
+    child.hold.held = 0;
+    child.held_since_ns = 0;
+    child.memstat = {};
     child.dirty = dirty_before;
     child.killed_by = 0;
     child.path[0] = 0;
@@ -183,6 +346,29 @@ int main() {
     }
     puts("ok jetsam leaves a daemon that went to work after it was picked");
   }
+
+  {
+    using idroid::darwin::EPERM_;
+    using idroid::darwin::ESRCH_;
+    const uint32_t seq0 = child.hold.seq.load();
+    const int first = p::pid_suspend_resume(child.pid, true).err;
+    const int held = child.hold.held;
+    const int second = p::pid_suspend_resume(child.pid, true).err;
+    const int resumed = p::pid_suspend_resume(child.pid, false).err;
+    const bool let_go = !child.hold.held && child.hold.seq.load() != seq0;
+    child.suspend_count = 1;
+    const uint32_t start0 = child.suspend_seq.load();
+    const int started = p::pid_suspend_resume(child.pid, false).err;
+    if (first || held != 1 || second != EPERM_ || resumed || !let_go || started ||
+        child.suspend_count || child.suspend_seq.load() == start0 ||
+        p::pid_suspend_resume(0, true).err != EPERM_ ||
+        p::pid_suspend_resume(99999, true).err != ESRCH_ || table.lock.s_.load()) {
+      fprintf(stderr, "pid_suspend: first=%d held=%d second=%d resumed=%d let_go=%d started=%d\n", first,
+              held, second, resumed, let_go, started);
+      return 1;
+    }
+  }
+  puts("ok pid_suspend holds once and pid_resume lets go");
 
   child.execs = 3;
   child.forks = 5;
@@ -216,7 +402,6 @@ int main() {
   }
   p::event_states(nullptr, 0);
 
-
   dead.sig_posted[9] = 4;
   dead.sig_posted[31] = 2;
   uint32_t posts[32];
@@ -235,7 +420,6 @@ int main() {
     }
   puts("ok batched process event reads");
 
-
   if (p::events_word() != &table.events) {
     fprintf(stderr, "pid 1 does not watch the table's word\n");
     return 1;
@@ -243,8 +427,6 @@ int main() {
   p::g_self = 1;
   const bool own_word = p::events_word() == &child.wake_seq;
   p::g_self = 0;
-
-
   uint32_t execs = 0, forks = 0;
   bool exited = false;
   int32_t status = 0;
@@ -259,7 +441,6 @@ int main() {
             static_cast<unsigned long long>(dead.watchers[0]));
     return 1;
   }
-
   child.sig_watched = true;
   const uint32_t ev0 = table.events.load(), self0 = table.procs[0].wake_seq.load(),
                  child0 = child.wake_seq.load(), dead0 = dead.wake_seq.load();
@@ -269,7 +450,6 @@ int main() {
     fprintf(stderr, "post_signal woke the wrong watchers\n");
     return 1;
   }
-
   {
     p::Wakes w;
     {
@@ -285,7 +465,6 @@ int main() {
     fprintf(stderr, "subscribers not woken once\n");
     return 1;
   }
-
   p::unwatch_proc(7);
   const bool unwatched = dead.watchers[0] == 0;
   p::watch_proc(7, &execs, &forks, &exited, &status, &dw);
@@ -296,8 +475,6 @@ int main() {
     return 1;
   }
   puts("ok targeted process watcher wakeups");
-
-
 
   child.pgid = 2;
   child.ppid = 1;

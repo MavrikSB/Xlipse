@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <linux/futex.h>
 #include <sys/syscall.h>
@@ -26,7 +27,6 @@ class Lock {
   void lock() {
     int c = 0;
     if (__builtin_expect(s_.compare_exchange_strong(c, 1, std::memory_order_acquire), 1)) return;
-
     const int saved_errno = errno;
     if (c != 2) c = s_.exchange(2, std::memory_order_acquire);
     int waits = 0;

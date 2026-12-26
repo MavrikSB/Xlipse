@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Notification;
@@ -18,7 +19,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
 
-public final class BackgroundService extends Service {
+public class BackgroundService extends Service {
     static final String STOP_ON_REMOVE = "stopPhoneOnTaskRemoval";
     private static final String CHANNEL = "running";
     private static final int NOTIFICATION = 2;
@@ -30,6 +31,7 @@ public final class BackgroundService extends Service {
     private static final int ASKED_MS = 6000;
 
     private static volatile BackgroundService running;
+    private static volatile boolean wanted;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable update = this::updateControls;
@@ -38,14 +40,16 @@ public final class BackgroundService extends Service {
     private boolean playing;
 
     static void start(Context c) {
+        wanted = true;
         try {
-            c.startForegroundService(new Intent(c, BackgroundService.class));
+            c.startForegroundService(new Intent(c, WatchActivity.companion ? WatchActivity.KeepAlive.class : BackgroundService.class));
         } catch (RuntimeException e) {
             Log.w("iDroid", "cannot keep iOS running in the background", e);
         }
     }
 
     static void stop() {
+        wanted = false;
         BackgroundService s = running;
         if (s != null) s.stopSelf();
     }
@@ -72,11 +76,6 @@ public final class BackgroundService extends Service {
     static AudioLink takeAudio() {
         BackgroundService s = running;
         return s == null ? null : s.releaseAudio();
-    }
-
-    static void dropAudio() {
-        BackgroundService s = running;
-        if (s != null) s.main.post(s::endAudio);
     }
 
     static void audioSettingsChanged() {
@@ -175,12 +174,13 @@ public final class BackgroundService extends Service {
         }
         running = this;
         show();
+        if (!wanted) stopSelf();
         return START_NOT_STICKY;
     }
 
     private void show() {
-        if (Build.VERSION.SDK_INT < 34) startForeground(NOTIFICATION, notification());
-        else startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        if (Build.VERSION.SDK_INT < 34) startForeground(WatchActivity.companion ? 4 : NOTIFICATION, notification());
+        else startForeground(WatchActivity.companion ? 4 : NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 | (audioWanted(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK : 0));
     }
 
@@ -190,7 +190,7 @@ public final class BackgroundService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.running_channel),
                 NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                new Intent(this, WatchActivity.companion ? WatchActivity.class : MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder n = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
@@ -212,7 +212,8 @@ public final class BackgroundService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        new Thread(Kernel::shutdown, "ios-close").start();
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> Kernel.shutdown(app), "ios-close").start();
         super.onTaskRemoved(rootIntent);
     }
 

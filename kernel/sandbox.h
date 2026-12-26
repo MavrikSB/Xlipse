@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
 #pragma once
 
 #include <sys/xattr.h>
@@ -105,7 +102,6 @@ inline bool ends_with(const char* s, size_t len, const char* suf) {
 
 }
 
-
 inline void hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len,
                         uint8_t out[32]) {
   uint8_t kblock[64] = {};
@@ -114,8 +110,6 @@ inline void hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* msg, 
   } else if (key_len > 0) {
     memcpy(kblock, key, key_len);
   }
-
-
 
   uint8_t inner_stack[64 + 1536];
   uint8_t* inner = inner_stack;
@@ -163,9 +157,6 @@ inline void compute_token_mac(const uint8_t key[kKeyLen], const TokenFields& f, 
   hmac_sha256(key, kKeyLen, msg, off, mac);
 }
 
-
-
-
 inline bool issue_token(const uint8_t key[kKeyLen], const TokenFields& f, char* out, size_t cap) {
   if (!out || cap == 0) return false;
   const size_t cls_len = strnlen(f.ext_class, sizeof f.ext_class);
@@ -189,16 +180,11 @@ inline bool issue_token(const uint8_t key[kKeyLen], const TokenFields& f, char* 
   return n > 0 && static_cast<size_t>(n) + 1 <= cap;
 }
 
-
-
-
 inline bool verify_token(const uint8_t key[kKeyLen], const char* tok, size_t tok_len,
                          int32_t consumer_pid, TokenFields* out) {
   if (!tok || tok_len == 0 || tok_len > kMaxTokenLen) return false;
   size_t len = tok_len;
   if (tok[len - 1] == '\0') --len;
-
-
   constexpr size_t kHeaderLen = 112;
   if (len < kHeaderLen + 7) return false;
   if (memchr(tok, '\0', len) != nullptr) return false;
@@ -249,9 +235,6 @@ inline bool verify_token(const uint8_t key[kKeyLen], const char* tok, size_t tok
   return true;
 }
 
-
-
-
 inline bool normalize_guest_path(const char* in, char* out, size_t cap) {
   if (!in || !out || cap < 2 || in[0] != '/') return false;
   char tmp[kMaxSubjectLen];
@@ -267,7 +250,6 @@ inline bool normalize_guest_path(const char* in, char* out, size_t cap) {
     while (in[end] && in[end] != '/') ++end;
     size_t n = end - pos;
     if (n == 1 && in[pos] == '.') {
-
     } else if (n == 2 && in[pos] == '.' && in[pos + 1] == '.') {
       while (len > 1 && tmp[len - 1] != '/') --len;
       if (len > 1) --len;
@@ -298,7 +280,6 @@ inline bool normalize_guest_path(const char* in, char* out, size_t cap) {
   return true;
 }
 
-
 inline bool path_within(const char* path, const char* prefix) {
   if (!path || !prefix || path[0] != '/' || prefix[0] != '/') return false;
   size_t plen = strlen(prefix);
@@ -308,12 +289,6 @@ inline bool path_within(const char* path, const char* prefix) {
   while (len > 1 && path[len - 1] == '/') --len;
   return len >= plen && memcmp(path, prefix, plen) == 0 && (len == plen || path[plen] == '/');
 }
-
-
-
-
-
-
 
 inline bool extract_app_container_root(const char* guest_path, char* out, size_t cap) {
   if (!guest_path || !guest_path[0] || !out || cap < 2) return false;
@@ -337,7 +312,6 @@ inline bool extract_app_container_root(const char* guest_path, char* out, size_t
   static constexpr char kIosVar[] = "/private/var/containers/Data/Application/";
   if (match_fixed_parent(kIosMobile, sizeof kIosMobile - 1)) return true;
   if (match_fixed_parent(kIosVar, sizeof kIosVar - 1)) return true;
-
 
   static constexpr char kUsers[] = "/Users/";
   static constexpr char kMacMid[] = "/Library/Containers/";
@@ -367,8 +341,10 @@ inline bool is_protected_keychain_path(const char* canonical_guest_path) {
          path_within(canonical_guest_path, "/private/var/keybags");
 }
 
-
-
+inline bool is_app_sandbox_probe_path(const char* canonical_guest_path) {
+  return canonical_guest_path && strncmp(canonical_guest_path, "/Applications", 13) == 0 &&
+         (canonical_guest_path[13] == '\0' || canonical_guest_path[13] == '/');
+}
 
 inline bool sandbox_profile_class(const char* storage_class, size_t len) {
   constexpr char kProfiles[] = "sandbox_profile";
@@ -376,9 +352,7 @@ inline bool sandbox_profile_class(const char* storage_class, size_t len) {
   return storage_class && len >= kLen && !memcmp(storage_class + len - kLen, kProfiles, kLen);
 }
 
-
-
-inline bool is_potentially_protected_path(const char* p) {
+inline bool is_potentially_protected_path(const char* p, bool test_existence = false) {
   if (!p || p[0] != '/') return false;
   if (p[1] == '/' || strstr(p, "/..") != nullptr) return true;
   if (strncmp(p, "/private/var/mobile/Containers/Data/Application/", 48) == 0) return true;
@@ -387,9 +361,11 @@ inline bool is_potentially_protected_path(const char* p) {
   if (strncmp(p, "/private/var/Keychains", 22) == 0) return true;
   if (strncmp(p, "/private/var/keybags", 20) == 0) return true;
   if (strncmp(p, "/var/", 5) == 0) return true;
+  if (test_existence && strncmp(p, "/Applications", 13) == 0 &&
+      (p[13] == '\0' || p[13] == '/'))
+    return true;
   return false;
 }
-
 
 inline Access classify_extension(const char* ext_class, uint32_t type, const char* subject) {
   if (!ext_class || !ext_class[0] || !subject || subject[0] != '/') return Access::kNone;
@@ -413,7 +389,6 @@ inline Access classify_extension(const char* ext_class, uint32_t type, const cha
   }
   return Access::kNone;
 }
-
 
 class ExtensionTable {
  public:
@@ -448,7 +423,6 @@ class ExtensionTable {
     }
     return -1;
   }
-
 
   bool grant(int64_t handle, Access access, const char* canonical_path) {
     char norm[kMaxPathLen] = {};
@@ -501,9 +475,6 @@ class ExtensionTable {
   size_t count_ = 0;
 };
 
-
-
-
 inline bool exception_grants_allow(const ExtensionTable* grants, const char* canonical_path, bool need_write) {
   return grants && !is_protected_keychain_path(canonical_path) && grants->allows(canonical_path, need_write);
 }
@@ -513,17 +484,12 @@ struct PolicyContext {
   bool bypass_entitlement = false;
   const char* self_container = nullptr;
   const ExtensionTable* extensions = nullptr;
-
-
   const ExtensionTable* grants = nullptr;
 };
 
-
-
-
-
 inline bool target_requires_extension(const char* self_container, const char* guest_path,
-                                      char* norm_out, size_t norm_cap) {
+                                      char* norm_out, size_t norm_cap,
+                                      bool test_existence = false) {
   char self_root[kMaxPathLen];
   if (!extract_app_container_root(self_container, self_root, sizeof self_root)) return false;
   if (!normalize_guest_path(guest_path, norm_out, norm_cap)) return false;
@@ -532,23 +498,20 @@ inline bool target_requires_extension(const char* self_container, const char* gu
   if (extract_app_container_root(norm_out, target_root, sizeof target_root)) {
     return strcmp(target_root, self_root) != 0;
   }
-  return is_protected_keychain_path(norm_out);
+  return is_protected_keychain_path(norm_out) ||
+         (test_existence && is_app_sandbox_probe_path(norm_out));
 }
 
-
-
-
-
-
-inline bool should_deny_path(const PolicyContext& ctx, const char* guest_path, bool need_write) {
+inline bool should_deny_path(const PolicyContext& ctx, const char* guest_path, bool need_write,
+                             bool test_existence = false) {
   if (ctx.euid == 0 || ctx.bypass_entitlement) return false;
   char norm[kMaxSubjectLen];
-  if (!target_requires_extension(ctx.self_container, guest_path, norm, sizeof norm)) return false;
+  if (!target_requires_extension(ctx.self_container, guest_path, norm, sizeof norm,
+                                 test_existence))
+    return false;
   if (ctx.extensions && ctx.extensions->allows(norm, need_write)) return false;
   return !exception_grants_allow(ctx.grants, norm, need_write);
 }
-
-
 
 inline bool may_manage_containers(uint32_t euid, bool container_manager_entitlement,
                                   bool bypass_entitlement, const char* self_container,
@@ -565,7 +528,6 @@ inline bool may_manage_containers(uint32_t euid, bool container_manager_entitlem
   return false;
 }
 
-
 void init();
 void before_fork();
 void after_fork(bool is_child);
@@ -578,11 +540,7 @@ enum class CheckResult {
   kNoSuchProcess,
 };
 
-
-
 inline bool profile_vault(const char* host_path, int fd) {
-
-
   constexpr char kAttr[] = "user.com.apple.rootless";
   auto get = [&](void* buf, size_t cap) {
     return host_path ? getxattr(host_path, kAttr, buf, cap) : fgetxattr(fd, kAttr, buf, cap);
@@ -602,22 +560,36 @@ inline bool profile_vault(const char* host_path, int fd) {
   return false;
 }
 
-
-
-
 bool profile_vault_denied(const char* host_path, int fd);
 bool host_path_denied(const char* host_path, bool need_write);
 bool guest_path_denied(const char* guest_path, bool need_write);
-CheckResult check_path_for_pid(int32_t target_pid, const char* guest_path, bool need_write);
-bool caller_may_manage_containers();
+bool fd_denied(int fd, bool need_write);
+inline bool is_macos_sip_protected_path(const char* guest_path) {
+  if (!guest_path || guest_path[0] != '/') return false;
+  char norm[kMaxSubjectLen];
+  const char* p = normalize_guest_path(guest_path, norm, sizeof norm) ? norm : guest_path;
+  if (strncmp(p, "/System/Volumes/Data", 20) == 0 && (p[20] == '\0' || p[20] == '/'))
+    p = p[20] ? p + 20 : "/";
+  auto pfx = [&](const char* s, size_t len) {
+    return strncmp(p, s, len) == 0 && (p[len] == '\0' || p[len] == '/');
+  };
+  return pfx("/Library/Apple", 14) || pfx("/private/var/protected/xprotect", 31) ||
+         pfx("/var/protected/xprotect", 23);
+}
 
+inline bool should_deny_macos_sip_write(bool macos_ssv, const char* guest_path, bool need_write) {
+  return macos_ssv && need_write && is_macos_sip_protected_path(guest_path);
+}
+
+CheckResult check_path_for_pid(int32_t target_pid, const char* guest_path, bool need_write,
+                               bool test_existence = false);
+bool caller_may_manage_containers();
+int container_expected(uint64_t uargs);
 
 int issue_extension(const char* ext_class, uint32_t type, const char* subject, uint64_t flags,
                     int32_t target_pid, char* out_tok, size_t out_cap);
 int consume_extension(const char* tok, size_t tok_len, int64_t* handle_out,
                       char* container_out = nullptr, size_t container_cap = 0);
-
-
 void assign_container(int64_t handle, const char* path);
 int release_extension(int64_t handle);
 

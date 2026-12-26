@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <fcntl.h>
 #include <sys/file.h>
@@ -21,7 +22,6 @@
 
 namespace idroid::aks {
 
-
 constexpr int32_t kReturnSuccess = 0;
 constexpr int32_t kReturnError = static_cast<int32_t>(0xe00002bc);
 constexpr int32_t kReturnBadArgument = static_cast<int32_t>(0xe00002c2);
@@ -31,13 +31,9 @@ constexpr int32_t kReturnPolicyError = static_cast<int32_t>(0xe007c008);
 constexpr int32_t kReturnPolicyInvalid = static_cast<int32_t>(0xe007c009);
 constexpr int32_t kReturnDecodeError = static_cast<int32_t>(0xe007c013);
 
-
 constexpr uint32_t kKeyClassAkpu = 12;
 
-
-
 constexpr int64_t kKeyTypeSym = 0;
-
 
 constexpr uint32_t kWrappedKeyMagicLegacy = 0x574b4449u;
 constexpr uint32_t kRefKeyMagic = 0x4b524449u;
@@ -51,8 +47,6 @@ constexpr size_t kRefNonceSize = 12;
 constexpr size_t kRefTagSize = 16;
 constexpr size_t kCipherHeaderSize = 4 + 4 + kRefKeyIdSize + kRefNonceSize;
 constexpr size_t kCipherOverhead = kCipherHeaderSize + kRefTagSize;
-
-
 
 inline uint8_t g_master_key[kMasterKeySize]{};
 inline bool g_master_key_ready = false;
@@ -192,8 +186,6 @@ inline bool write_key_atomic(const std::string& dst, const uint8_t key[kMasterKe
     errno = err;
     return false;
   }
-
-
   const std::string dir = parent_dir_of(dst.c_str());
   if (dir.empty() || !sync_dir(dir)) return false;
   return true;
@@ -228,8 +220,6 @@ inline bool ensure_key_in_dir(const std::string& dir, uint8_t out[kMasterKeySize
 
   LoadResult st = read_key_file(key_path, out);
   if (st == LoadResult::kOk) {
-
-
     if (!sync_dir(dir)) {
       const int err = errno;
       crypto::secure_zero(out, kMasterKeySize);
@@ -245,9 +235,6 @@ inline bool ensure_key_in_dir(const std::string& dir, uint8_t out[kMasterKeySize
 
   int lock_fd = acquire_lock(lock_path);
   if (lock_fd < 0) return false;
-
-
-
 
   st = read_key_file(key_path, out);
   if (st == LoadResult::kOk) {
@@ -294,11 +281,6 @@ inline bool ensure_key_in_dir(const std::string& dir, uint8_t out[kMasterKeySize
 }
 
 }
-
-
-
-
-
 
 inline bool init_master_key(const char* root, const char* scratch = nullptr,
                             RandomFn rng = default_random, bool* created = nullptr,
@@ -349,8 +331,6 @@ inline const uint8_t* active_master_key(const uint8_t* explicit_key) {
   return g_master_key_ready ? g_master_key : nullptr;
 }
 
-
-
 struct DerView {
   const uint8_t* data = nullptr;
   size_t len = 0;
@@ -393,7 +373,6 @@ inline bool read_bool(DerView in, bool& out) {
   DerView val;
   if (!read_exact_tlv(in, kTagBool, val) || val.len != 1) return false;
   if (val.data[0] == 0x00) { out = false; return true; }
-
   if (val.data[0] == 0xff || val.data[0] == 0x01) { out = true; return true; }
   return false;
 }
@@ -422,9 +401,6 @@ inline bool view_eq(DerView a, DerView b) {
 }
 
 constexpr size_t kMaxDictEntries = 64;
-
-
-
 
 template <typename Fn>
 inline bool dict_walk(DerView dict, Fn&& fn) {
@@ -522,28 +498,21 @@ inline std::vector<uint8_t> make_dict_entry(const char* key, const uint8_t* val_
 }
 
 inline void write_dict(std::vector<uint8_t>& out, std::vector<std::vector<uint8_t>> entries) {
-
   std::sort(entries.begin(), entries.end());
   std::vector<uint8_t> body;
   for (const auto& e : entries) body.insert(body.end(), e.begin(), e.end());
   write_tlv(out, kTagSet, body.data(), body.size());
 }
 
-
-
 inline bool is_supported_acl_op(DerView k) {
   return str_eq(k, "dacl") || str_eq(k, "oe") || str_eq(k, "od") || str_eq(k, "odel");
 }
-
-
-
 
 inline int32_t check_key_class(int64_t key_class, int32_t range_err) {
   if (key_class < 0 || key_class > 0xffffffffll) return range_err;
   if ((static_cast<uint32_t>(key_class) & 0x1fu) == kKeyClassAkpu) return kReturnNotFound;
   return kReturnSuccess;
 }
-
 
 inline bool find_external_data(DerView dict, DerView& out_ed) {
   DerView ed{}, ad{};
@@ -554,14 +523,8 @@ inline bool find_external_data(DerView dict, DerView& out_ed) {
   return true;
 }
 
-
-
-
-
-
 inline int32_t check_acl(DerView ed, const char* op) {
   if (!ed.data) return kReturnSuccess;
-
   DerView dict = ed;
   if (ed.len >= 2 && ed.data[0] == kTagOctet) {
     if (!read_exact_tlv(ed, kTagOctet, dict)) return kReturnPolicyInvalid;
@@ -603,8 +566,6 @@ inline int32_t check_acl(DerView ed, const char* op) {
 
   if (bad_prp) return kReturnPolicyInvalid;
   if (has_prp_true || has_unsupported_or_false) return kReturnPolicyError;
-
-
   if (op_entries == 0) return has_prp ? kReturnPolicyError : kReturnSuccess;
   if (!op) return kReturnSuccess;
 
@@ -613,8 +574,6 @@ inline int32_t check_acl(DerView ed, const char* op) {
   if (!chosen.data || !read_bool(chosen, allowed) || !allowed) return kReturnPolicyError;
   return kReturnSuccess;
 }
-
-
 
 struct ParsedRefKey {
   int64_t key_class = 0;
@@ -687,8 +646,6 @@ inline int32_t build_ref_key_blob(int64_t key_class, int64_t key_type, DerView e
   return kReturnSuccess;
 }
 
-
-
 inline void derive_wrap_kek(const uint8_t master_key[kMasterKeySize], int32_t keybag_handle,
                             uint32_t key_class, uint8_t kek_out[32]) {
   static constexpr char kLabel[] = "idroid-aks-wrap-v1";
@@ -698,9 +655,6 @@ inline void derive_wrap_kek(const uint8_t master_key[kMasterKeySize], int32_t ke
   crypto::store_le32(msg + sizeof(kLabel) - 1 + 4, key_class);
   crypto::hmac_sha256(master_key, kMasterKeySize, msg, sizeof msg, kek_out);
 }
-
-
-
 
 inline int32_t wrap_key(int32_t keybag_handle, uint32_t key_class, const uint8_t* key,
                         size_t key_len, std::vector<uint8_t>& out,
@@ -720,15 +674,10 @@ inline int32_t wrap_key(int32_t keybag_handle, uint32_t key_class, const uint8_t
   return ok ? kReturnSuccess : kReturnError;
 }
 
-
-
-
 inline int32_t unwrap_key(int32_t keybag_handle, uint32_t key_class, const uint8_t* wrapped,
                           size_t wrapped_len, std::vector<uint8_t>& out,
                           const uint8_t* master_key = nullptr) {
   out.clear();
-
-
   if (!wrapped || wrapped_len == 0 || wrapped_len > 72) return kReturnBadArgument;
   if (int32_t r = check_key_class(static_cast<int64_t>(key_class), kReturnBadArgument)) return r;
 
@@ -747,7 +696,6 @@ inline int32_t unwrap_key(int32_t keybag_handle, uint32_t key_class, const uint8
     out.clear();
   }
 
-
   if (wrapped_len > 8 && wrapped_len - 8 <= 64) {
     uint32_t env[2] = {};
     memcpy(env, wrapped, 8);
@@ -758,8 +706,6 @@ inline int32_t unwrap_key(int32_t keybag_handle, uint32_t key_class, const uint8
   }
   return kReturnBadArgument;
 }
-
-
 
 inline void derive_ref_key(const uint8_t master_key[kMasterKeySize], int32_t keybag_handle,
                            uint32_t key_class, const uint8_t key_id[kRefKeyIdSize],
@@ -784,9 +730,6 @@ inline std::vector<uint8_t> build_ref_aad(int32_t keybag_handle, uint32_t key_cl
   if (ed.len) memcpy(aad.data() + 16 + kRefKeyIdSize, ed.data, ed.len);
   return aad;
 }
-
-
-
 
 inline int32_t seal_payload(int32_t keybag_handle, int64_t key_class,
                             const uint8_t key_id[kRefKeyIdSize], DerView ed, DerView plain,
@@ -860,7 +803,6 @@ inline int32_t unseal_payload(int32_t keybag_handle, const ParsedRefKey& rk, Der
     return kReturnSuccess;
   }
 
-
   if (magic == kRefCipherMagicLegacy) {
     plain_der.clear();
     write_octet(plain_der, env.data + kLegacyCipherHeaderSize, env.len - kLegacyCipherHeaderSize);
@@ -869,8 +811,6 @@ inline int32_t unseal_payload(int32_t keybag_handle, const ParsedRefKey& rk, Der
 
   return kReturnDecodeError;
 }
-
-
 
 inline int32_t ref_key_method(int32_t keybag_handle, const uint8_t* in, size_t in_len,
                               std::vector<uint8_t>& out, RandomFn rng = default_random,
@@ -892,8 +832,6 @@ inline int32_t ref_key_method(int32_t keybag_handle, const uint8_t* in, size_t i
     uint8_t key_id[kRefKeyIdSize];
     return build_ref_key_blob(key_class, key_type, ed_der, key_id, out, rng);
   }
-
-
 
   if (str_eq(op_str, "oe") || str_eq(op_str, "ow")) {
     DerView rk_der, data_der, plain;
@@ -923,7 +861,6 @@ inline int32_t ref_key_method(int32_t keybag_handle, const uint8_t* in, size_t i
     if (!dict_find(req, "d", data_der) || !read_exact_tlv(data_der, kTagOctet, plain))
       return kReturnBadArgument;
     if (!find_external_data(req, ed_der)) return kReturnBadArgument;
-
     if (key_type != kKeyTypeSym) return kReturnUnsupported;
     if (int32_t r = check_acl(ed_der, "oe")) return r;
 
@@ -934,16 +871,12 @@ inline int32_t ref_key_method(int32_t keybag_handle, const uint8_t* in, size_t i
             seal_payload(keybag_handle, key_class, key_id, ed_der, plain, cipher_der, rng, master_key))
       return r;
 
-
-
     std::vector<uint8_t> body;
     write_octet(body, cipher_der.data(), cipher_der.size());
     write_octet(body, blob_der.data(), blob_der.size());
     write_tlv(out, kTagSeq, body.data(), body.size());
     return kReturnSuccess;
   }
-
-
 
   if (str_eq(op_str, "odel")) {
     DerView rk_der;

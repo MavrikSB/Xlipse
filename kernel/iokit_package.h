@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -22,7 +23,6 @@ inline constexpr uint32_t kOpen = 1;
 inline constexpr uint32_t kMethod = 2;
 inline constexpr uint32_t kMaxScalars = 16;
 inline constexpr uint32_t kMaxBytes = 1u << 20;
-
 inline constexpr int kTimeoutSeconds = 10;
 
 inline constexpr int32_t kNotReady = static_cast<int32_t>(0xe00002d8);
@@ -72,8 +72,6 @@ inline bool recv_all(int fd, void* data, size_t n) {
   return true;
 }
 
-
-
 inline int32_t exchange(int fd, uint32_t kind, uint32_t pid, uint32_t code, const std::vector<uint64_t>& scalars,
                         const std::string& bytes, uint32_t scalars_wanted, uint32_t bytes_wanted,
                         std::vector<uint64_t>* out_scalars, std::vector<uint8_t>* out_bytes, bool* broken) {
@@ -100,8 +98,6 @@ inline int32_t exchange(int fd, uint32_t kind, uint32_t pid, uint32_t code, cons
   return a.result;
 }
 
-
-
 inline int connect_guest(const char* guest_socket) {
   char host[path::kMax];
   if (path::resolve(guest_socket, true, host) != 0) return -1;
@@ -112,7 +108,6 @@ inline int connect_guest(const char* guest_socket) {
   if (n < sizeof un.sun_path) {
     memcpy(un.sun_path, host, n + 1);
   } else {
-
     char* slash = strrchr(host, '/');
     if (!slash) return -1;
     *slash = 0;
@@ -140,8 +135,6 @@ inline int connect_guest(const char* guest_socket) {
   ::close(fd);
   return high;
 }
-
-
 
 inline int open(const char* guest_socket, const std::string& cls, uint32_t pid, uint32_t type, int32_t* result) {
   int fd = connect_guest(guest_socket);

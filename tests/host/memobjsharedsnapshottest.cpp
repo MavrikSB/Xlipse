@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #define main existing_memobjtest_main
 #include "memobjtest.cpp"
 #undef main
 #include "../../kernel/lock.h"
-
-
 
 namespace idroid::memobj {
 namespace {
@@ -99,8 +98,6 @@ static void* shared_handoff_mmap(void* addr, size_t len, int prot, int flags, in
   if (intercept && g_before_mmap) {
     g_intercept = false;
     g_intercepted = true;
-
-
     memobj::g_test_lock_attempt.store(false, std::memory_order_relaxed);
     if (pthread_create(&g_observer, nullptr, copy_during_replacement, nullptr))
       fatal("start pre-mmap shared observer");
@@ -112,8 +109,6 @@ static void* shared_handoff_mmap(void* addr, size_t len, int prot, int flags, in
   if (!intercept || result == MAP_FAILED) return result;
   g_intercept = false;
   g_intercepted = true;
-
-
   memobj::collect_unlocked();
   int replacement_fd = memobj::new_backing(kLength, &g_replacement, true);
   void* replacement = mmap(nullptr, kLength, PROT_READ | PROT_WRITE, MAP_SHARED, replacement_fd, 0);
@@ -121,14 +116,9 @@ static void* shared_handoff_mmap(void* addr, size_t len, int prot, int flags, in
   memset(replacement, 0xa7, kLength);
   munmap(replacement, kLength);
   close(replacement_fd);
-
-
   const bool remap_guarded = memobj::g_test_held_lock == &memobj::g_local_lock;
   if (pthread_create(&g_observer, nullptr, observe_shared, nullptr))
     fatal("start shared handoff observer");
-
-
-
   if (remap_guarded) g_observer_pending = true;
   else pthread_join(g_observer, nullptr);
   return result;
@@ -157,7 +147,6 @@ int main() {
       if (memobj::make_entry(&size, kSource, PROT_READ | 0x200000u, 0, &snapshot_port))
         fatal("snapshot shared handoff source");
       ipc::port_deallocate(snapshot_port);
-
       memobj::on_protect(kSource, kLength, PROT_READ);
       if (split) memobj::on_protect(kSource + kLength / 2, kLength / 2, PROT_READ | PROT_EXEC);
       g_intercept = true;

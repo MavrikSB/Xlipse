@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "scaler.h"
 
 #include <pthread.h>
@@ -28,22 +29,15 @@ constexpr uint32_t fourcc(const char (&s)[5]) {
          uint8_t(s[3]);
 }
 
-
 struct Code {
   char s[5];
 };
 Code code(uint32_t f) { return {{char(f >> 24), char(f >> 16), char(f >> 8), char(f), 0}}; }
 
-
 constexpr size_t kRequestSize = 0x1b0;
 constexpr size_t kSrcId = 0x00, kDstId = 0x04;
-
 constexpr size_t kOptions = 0x20;
-
-
 constexpr size_t kSrcRect = 0x28;
-
-
 constexpr size_t kDstRect = 0x60;
 
 enum class Kind { kNone, kRgb32, kYuv8, kYuv10 };
@@ -67,7 +61,6 @@ Format format_of(uint32_t f) {
   }
 }
 
-
 inline uint32_t unit8(uint8_t v) { return v * 257u; }
 inline uint32_t unit10(uint16_t word) {
   const uint32_t c = word >> 6;
@@ -82,8 +75,6 @@ struct Plane {
   int w, h, bpe;
 };
 
-
-
 struct Image {
   Format f;
   Plane pl[2];
@@ -91,7 +82,6 @@ struct Image {
   bool yuv() const { return f.kind == Kind::kYuv8 || f.kind == Kind::kYuv10; }
   bool ten() const { return f.kind == Kind::kYuv10; }
 };
-
 
 bool rows_fit(uint64_t offset, uint64_t stride, uint64_t rows, uint64_t row, uint64_t size) {
   if (!rows || !row || stride < row || offset > size) return false;
@@ -108,7 +98,6 @@ bool knows(const iosurface::Props& p) {
   if (f.kind == Kind::kRgb32)
     return p.plane_count == 0 && p.bytes_per_element == 4 && p.element_width == 1 && p.element_height == 1 &&
            rows_fit(p.offset, p.bytes_per_row, p.height, p.width * 4, p.alloc_size);
-
   const uint64_t unit = f.kind == Kind::kYuv10 ? 2 : 1;
   if (p.plane_count != 2) return false;
   for (int i = 0; i < 2; ++i) {
@@ -122,9 +111,6 @@ bool knows(const iosurface::Props& p) {
 }
 
 namespace {
-
-
-
 
 Image image_of(const iosurface::Props& p, const uint8_t* base) {
   Image m{};
@@ -141,7 +127,6 @@ Image image_of(const iosurface::Props& p, const uint8_t* base) {
   return m;
 }
 
-
 inline uint32_t texel(const uint8_t* q, int at, bool ten) {
   if (ten) {
     uint16_t w;
@@ -150,8 +135,6 @@ inline uint32_t texel(const uint8_t* q, int at, bool ten) {
   }
   return unit8(q[at]);
 }
-
-
 
 inline void sample(const Plane& p, int32_t fx, int32_t fy, const int* at, int n, bool ten, uint32_t* out) {
   int x0 = fx >> 16, y0 = fy >> 16;
@@ -174,22 +157,15 @@ inline void sample(const Plane& p, int32_t fx, int32_t fy, const int* at, int n,
   }
 }
 
-
-
 struct Csc {
   int32_t m[3][3];
   int64_t off[3];
 };
 
-
-
 struct Matrix {
   double kr, kb;
 };
 Matrix matrix_for(const Image& m) { return m.h >= 720 || m.w >= 1280 ? Matrix{.2126, .0722} : Matrix{.299, .114}; }
-
-
-
 
 struct Levels {
   double black, y_span, centre, c_span;
@@ -199,7 +175,6 @@ Levels levels_of(const Image& m) {
   if (m.f.full_range) return {0, 1, 128 * unit / top, 1};
   return {16 * unit / top, 219 * unit / top, 128 * unit / top, 224 * unit / top};
 }
-
 
 void convert(const Image& s, const Image& d, const double in[3], double out[3]) {
   double c[3] = {in[0] / 65535, in[1] / 65535, in[2] / 65535};
@@ -218,7 +193,6 @@ void convert(const Image& s, const Image& d, const double in[3], double out[3]) 
     const double y = k.kr * c[0] + (1 - k.kr - k.kb) * c[1] + k.kb * c[2];
     c[1] = (c[2] - y) / (2 * (1 - k.kb)), c[2] = (c[0] - y) / (2 * (1 - k.kr)), c[0] = y;
   }
-
   if (d.yuv()) {
     const Levels l = levels_of(d);
     c[0] = c[0] * l.y_span + l.black;
@@ -247,8 +221,6 @@ inline uint32_t apply(const Csc& k, int i, const uint32_t* in) {
       (int64_t(k.m[i][0]) * in[0] + int64_t(k.m[i][1]) * in[1] + int64_t(k.m[i][2]) * in[2] + k.off[i]) >> 12;
   return uint32_t(std::clamp<int64_t>(v, 0, 65535));
 }
-
-
 
 class Pool {
  public:
@@ -320,7 +292,6 @@ class Pool {
     static std::mutex making;
     const int me = getpid();
     if (pid.load(std::memory_order_acquire) == me) return pool.load(std::memory_order_acquire);
-
     if (!making.try_lock()) return nullptr;
     if (pid.load(std::memory_order_acquire) != me) {
       Pool* p = new Pool;
@@ -346,12 +317,9 @@ class Pool {
   int acked_ = 0, workers_ = 0;
 };
 
-
-
 struct Walk {
   int64_t x0, y0, dxx, dxy, dyx, dyy;
 };
-
 
 struct PlaneCopy {
   const Image* s;
@@ -362,9 +330,6 @@ struct PlaneCopy {
   int x0, x1, y0;
   Walk walk[2];
   bool read[2];
-
-
-
 
   template <bool ten>
   void yuv_to_rgb(int first, int last) const {
@@ -390,8 +355,6 @@ struct PlaneCopy {
     }
   }
 };
-
-
 
 template <int plane>
 void copy_yuv8_rows(void* ctx, int first, int last) {
@@ -438,15 +401,11 @@ void enlarge_yuv8_rows(void* ctx, int first, int last) {
   const PlaneCopy& c = job.plane;
   const Plane& src = c.s->pl[c.plane];
   const Plane& dst = c.d->pl[c.plane];
-
-
   const int x0 = turn ? first : 0, x1 = turn ? last : int(job.x.size());
   const int y0 = turn ? 0 : first, y1 = turn ? int(job.y.size()) : last;
   constexpr int tile = 32;
   for (int base = x0; base < x1; base += tile) {
     const int n = std::min(tile, x1 - base);
-
-
     uint16_t cache[2][tile * channels];
     int tag[2] = {-1, -1};
     auto line = [&](int sy) {
@@ -464,8 +423,6 @@ void enlarge_yuv8_rows(void* ctx, int first, int last) {
       }
       return cache[slot];
     };
-
-
     constexpr int group = turn ? 8 : 1;
     for (int y = y0; y < y1; y += group) {
       uint8_t column[group][tile * channels];
@@ -502,8 +459,6 @@ bool try_copy_or_enlarge_yuv8(const PlaneCopy& c, int rows, bool turn) {
              src.p + ((w.y0 >> 16) + y) * src.stride + (w.x0 >> 16) * src.bpe, width * src.bpe);
     return true;
   }
-
-
   const int64_t step = turn ? w.dxy : w.dyy;
   if (std::abs(step) >= one) return false;
   YuvEnlargement job{c, taps(w.x0, turn ? w.dyx : w.dxx, turn ? rows : width, src.w),
@@ -543,8 +498,6 @@ void copy_rows(void* ctx, int first, int last) {
       }
       for (int i = 0; i < 2; ++i) px[i] += c.walk[i].dxx, py[i] += c.walk[i].dxy;
       uint8_t* q = line + uint64_t(x) * out.bpe;
-
-
       if (c.over && in[3] != 65535) {
         if (!(in[0] | in[1] | in[2] | in[3])) continue;
         const uint32_t keep = 65535 - in[3];
@@ -583,9 +536,6 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
           Box to, uint32_t transform, bool over) {
   const Image s = image_of(sp, sbase), d = image_of(dp, dbase);
   const Csc k = csc_for(s, d);
-
-
-
   auto src_at = [&](double X, double Y, double* sx, double* sy) {
     double u = (X - to.x) / to.w, v = (Y - to.y) / to.h;
     if (transform & kTurn) {
@@ -604,14 +554,12 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
 
   for (int dpl = 0; dpl < (d.yuv() ? 2 : 1); ++dpl) {
     const Plane& out = d.pl[dpl];
-
     const double ex = double(d.w) / out.w, ey = double(d.h) / out.h;
     PlaneCopy c{&s, &d, &k, dpl, over && !d.yuv(), 0, 0, 0, {}, {false, false}};
     c.x0 = int(to.x / ex), c.y0 = int(to.y / ey);
     c.x1 = std::min(out.w, int(std::ceil((to.x + to.w) / ex)));
     const int y1 = std::min(out.h, int(std::ceil((to.y + to.h) / ey)));
     if (c.x1 <= c.x0 || y1 <= c.y0) continue;
-
     const int lo = d.yuv() ? (dpl ? 1 : 0) : 0, hi = d.yuv() ? (dpl ? 2 : 0) : 2;
     bool need[3] = {false, false, false};
     for (int i = lo; i <= hi; ++i)
@@ -620,7 +568,6 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
     c.read[1] = s.yuv() && (need[1] || need[2]);
     for (int spl = 0; spl < (s.yuv() ? 2 : 1); ++spl) {
       const double rx = double(s.pl[spl].w) / s.w, ry = double(s.pl[spl].h) / s.h;
-
       const double X = (c.x0 + .5) * ex, Y = (c.y0 + .5) * ey;
       const double sx = (ox + X * ax + Y * bx) * rx - .5, sy = (oy + X * ay + Y * by) * ry - .5;
       auto fixed = [](double v) { return int64_t(std::llround(v * 65536)); };
@@ -637,7 +584,6 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
 }
 
 namespace {
-
 
 struct Held {
   uint32_t id = 0;
@@ -685,7 +631,6 @@ int32_t transfer(const std::string& in) {
   }
   const uint32_t transform = u64(kOptions) & 0x1f;
   if (!knows(s.p) || !knows(d.p) || (transform & ~(kMirrorX | kMirrorY | kTurn))) {
-
     ILOG(kMissing, "scaler: transfer %u (%s) -> %u (%s) transform %#x: unsupported pid %d src-known %u dst-known %u -> %#x",
          s.id, code(s.p.pixel_format).s, d.id, code(d.p.pixel_format).s, transform, getpid(), unsigned(knows(s.p)),
          unsigned(knows(d.p)), static_cast<uint32_t>(kIOReturnUnsupported));
@@ -729,8 +674,6 @@ int32_t method(uint32_t selector, const std::string& in) {
     case 1:
       return transfer(in);
     default:
-
-
       return 0;
   }
 }

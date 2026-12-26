@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
 import android.content.Context;
-
-
-
-
 
 final class FirmwareConnectionChooser {
     private FirmwareConnectionChooser() { }

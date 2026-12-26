@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cstdint>
 
@@ -20,7 +21,6 @@ extern uint32_t g_platform;
 extern vm::Range g_pacga_keep;
 inline bool is_macos() { return g_platform == 1; }
 
-
 void register_file(uint64_t dev, uint64_t ino, const char* guest_path);
 const char* known_path(uint64_t dev, uint64_t ino);
 
@@ -28,18 +28,8 @@ const char* cache_region_path(const char* name, uint64_t lo, uint64_t hi, uint64
 
 const char* shared_cache_dir();
 void map_shared_cache(const char* guest_dir);
-
-
-
-
 void reset_and_map_shared_cache(const char* guest_dir);
-
-
-
-
 void patch_pacga(uint64_t site, uint32_t insn);
-
-
 bool is_pacga_branch(uint64_t site, uint32_t insn);
 
 struct Image {
@@ -52,15 +42,9 @@ struct Image {
   uint8_t cdhash[20] = {};
   bool has_cdhash = false;
 };
-
 int map_dylinker(const char* guest_path, Image* out);
-
 void rewrite_tpidrro(uint64_t addr, uint64_t len);
-
 int map_executable(const char* guest_path, Image* out);
-
-
-
 
 uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const char* const* argv,
                      const char* const* envp, uint64_t* stack_lo, uint64_t* stack_hi, uint32_t main_thread_port);

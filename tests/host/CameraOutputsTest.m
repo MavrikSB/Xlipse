@@ -2,7 +2,6 @@
 #import "../../guest/camera/provider.m"
 #include <assert.h>
 
-
 static struct StreamState state;
 void *CMBaseObjectGetDerivedStorage(CFTypeRef stream) { return &state; }
 const void *FigCaptureDeviceGetClassID(void) { abort(); }
@@ -32,6 +31,49 @@ static void test_dynamic_outputs(void) {
     pthread_mutex_init(&state.lock, NULL);
     pthread_cond_init(&state.done, NULL);
     state.lockInit = true;
+    int pair[2];
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    start_controls(&state, pair[0]);
+    preview_crop(&state, 1440, 1080);
+    NSDictionary *af = @{@"hStart": @950, @"vStart": @0, @"width": @50, @"height": @50};
+    NSDictionary *ae = @{@"hStart": @0, @"vStart": @950, @"width": @50, @"height": @50};
+    set(stream, CFSTR("AFWindowParams"), (CFTypeRef)@[af]);
+    set(stream, CFSTR("ExposureBias"), (CFTypeRef)@1024);
+    set(stream, CFSTR("ExposureBias"), (CFTypeRef)@(NAN));
+    set(stream, CFSTR("ExposureBias"), (CFTypeRef)@0);
+    set(stream, CFSTR("AEWindowParams"), (CFTypeRef)ae);
+    uint8_t commands[12];
+    assert(recv(pair[1], commands, sizeof(commands), MSG_DONTWAIT) == 11);
+    assert(commands[0] == 248 && commands[5] == 108 && commands[6] == 135);
+    close(pair[0]);
+    close(pair[1]);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    start_controls(&state, pair[0]);
+    preview_crop(&state, 1440, 1080);
+    preview_crop(&state, 1440, 1080);
+    const uint8_t replay[] = {108, 135, 5, 160, 4, 56};
+    assert(recv(pair[1], commands, sizeof(commands), MSG_DONTWAIT) == sizeof(replay));
+    assert(!memcmp(commands, replay, sizeof(replay)));
+    set(stream, CFSTR("ExposureBias"), NULL);
+    set(stream, CFSTR("AEWindowParams"), NULL);
+    assert(recv(pair[1], commands, sizeof(commands), MSG_DONTWAIT) == 6);
+    assert(commands[0] == 96 && commands[1] == 248);
+    close(pair[0]);
+    close(pair[1]);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    start_controls(&state, pair[0]);
+    preview_crop(&state, 1440, 1080);
+    assert(recv(pair[1], commands, sizeof(commands), MSG_DONTWAIT) == 5);
+    assert(commands[0] == 248);
+    set(stream, CFSTR("AutoFocusNow"), (CFTypeRef)@YES);
+    assert(recv(pair[1], commands, sizeof(commands), MSG_DONTWAIT) == 5);
+    assert(commands[0] == 248);
+    set(stream, CFSTR("AFWindowParams"), NULL);
+    assert(recv(pair[1], commands, sizeof(commands), MSG_DONTWAIT) == 1);
+    assert(commands[0] == 2 && !state.point && !state.bias);
+    close(pair[0]);
+    close(pair[1]);
+    state.control = 0;
     __block int previews = 0, frames = 0, photos = 0;
     __block CMTime previewTime = kCMTimeInvalid;
     NSDictionary *previewOnly = @{@"PrimaryScaler": @YES, @"StillImage": @YES, @"Extra": @NO};
@@ -92,6 +134,31 @@ static void init_stream(void) {
   state.lockInit = true;
 }
 
+static void test_fps_and_flash_commands(void) {
+  init_stream();
+  CFTypeRef stream = CFSTR("fps-and-flash");
+  state.front = false;
+  state.maxFrameRate = 60;
+  state.hasStillOutput = true;
+  int pair[2];
+  assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+  start_controls(&state, pair[0]);
+  assert(!set(stream, CFSTR("MinimumFrameRate"), (CFTypeRef)@15));
+  assert(!set(stream, CFSTR("MaximumFrameRate"), (CFTypeRef)@60));
+  assert(!set(stream, CFSTR("StillImageCaptureNow"),
+              (CFTypeRef)@{@"FlashMode": @"ForceFlashOn"}));
+  assert(!set(stream, CFSTR("StillImageCaptureNow"),
+              (CFTypeRef)@{@"FlashMode": @"ForceFlashOff"}));
+  uint8_t commands[8];
+  const uint8_t expected[] = {6, 15, 30, 6, 15, 60, 3, 1};
+  assert(recv(pair[1], commands, sizeof(commands), MSG_DONTWAIT) == sizeof(expected));
+  assert(!memcmp(commands, expected, sizeof(expected)));
+  state.control = 0;
+  close(pair[0]);
+  close(pair[1]);
+  stream_dispose(stream);
+}
+
 static FILE *small_frames(bool zeroTimestamps) {
   FILE *input = tmpfile();
   assert(input);
@@ -143,7 +210,6 @@ static void test_zero_timestamps(void) {
   run_small_frames(stream, true);
   CMTime after = CMClockGetTime(CMClockGetHostTimeClock());
   assert(previews == 3 && extra == 3);
-
   assert(CMTimeCompare(frameTime, before) >= 0 && CMTimeCompare(frameTime, after) <= 0);
   stream_dispose(stream);
 }
@@ -221,6 +287,7 @@ static void test_bgra_output(bool native) {
 int main(void) {
   @autoreleasepool {
     test_dynamic_outputs();
+    test_fps_and_flash_commands();
     test_bgra_output(true);
     test_bgra_output(false);
     test_zero_timestamps();

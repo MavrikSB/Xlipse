@@ -67,7 +67,7 @@ final class BluetoothRfcomm {
     private static final int MAX_PENDING = 65536;
     private final Factory factory;
     private final Sender output;
-    private boolean control, sentStatus, ready;
+    private boolean control, sentStatus, ready, closingPort;
     private int frameSize, credits;
     private Port port;
 
@@ -97,8 +97,11 @@ final class BluetoothRfcomm {
                 return;
             }
             sendStatus();
+        } else if (client == Client.CLOSED && (dlci == channel || dlci == 0) && port == null) {
+            closingPort = false;
         } else {
             require(dlci == channel && port == null);
+            closingPort = false;
         }
     }
 
@@ -152,6 +155,7 @@ final class BluetoothRfcomm {
             if (port != this) return;
             if (accessory == null) throw new IOException("RFCOMM port still opening");
             closePort();
+            closingPort = true;
             BluetoothRfcomm.this.send(channel, DISC);
         }
 
@@ -180,6 +184,7 @@ final class BluetoothRfcomm {
         port = next;
         try {
             next.accessory = factory.open(next);
+            if (next.accessory != null) closingPort = false;
             return next.accessory != null;
         } catch (IOException unavailable) {
             return false;
@@ -203,6 +208,7 @@ final class BluetoothRfcomm {
     void close() {
         control = false;
         closePort();
+        closingPort = false;
         client = null;
         channel = 2;
     }
@@ -227,7 +233,17 @@ final class BluetoothRfcomm {
                         (byte) 0, (byte) frameSize, (byte) 0, (byte) 0, (byte) 7);
             }
         } else if (type == 0xe3 || type == 0xe1) {
-            require(port != null && data.length == 4 && (data[2] & 255) == (channel << 2 | 3));
+            if (port == null && (client == Client.CLOSED || closingPort)
+                    && (data.length == 4 || data.length == 5)
+                    && (data[2] & 255) == (channel << 2 | 3)) {
+                if (type == 0xe3) {
+                    data[0] = (byte) 0xe1;
+                    send(0, UIH, data);
+                }
+                return;
+            }
+            require(port != null && (data.length == 4 || data.length == 5)
+                    && (data[2] & 255) == (channel << 2 | 3));
             if (type == 0xe3) {
                 data[0] = (byte) 0xe1;
                 send(0, UIH, data);
@@ -258,7 +274,10 @@ final class BluetoothRfcomm {
         if (reply) {
             require(size == 0 && (dlci == 0 || dlci == channel));
             if (type == UA) acknowledged(dlci);
-            else closePort();
+            else {
+                closePort();
+                if (dlci == channel) closingPort = false;
+            }
             return;
         }
         if (type == SABM || type == DISC) {

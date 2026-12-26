@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -282,7 +283,6 @@ int main(void) {
     printf("server: getsockname is not 127.0.0.1:53\n");
     bad = 1;
   }
-
   int object = shm_open("udp53", O_RDWR | O_CREAT | O_EXCL, 0600);
   if (object < 0 || shm_unlink("udp53") != 0) {
     printf("server: independent shared memory name: errno %d\n", errno);

@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests of docker/web-panel.py's control request length parsing."""
 
 import importlib.util
 from pathlib import Path
 import sys
 import types
 import unittest
-
 
 if "PIL" not in sys.modules:
     pil = types.ModuleType("PIL")
@@ -35,8 +33,6 @@ class ContentLength(unittest.TestCase):
             web_panel.parse_content_length(str(web_panel.MAX_CONTROL_BODY + 1))
 
     def test_many_digits(self):
-
-
         with self.assertRaises(web_panel.ContentTooLarge):
             web_panel.parse_content_length("9" * 10000)
         self.assertEqual(web_panel.parse_content_length("0" * 10000), 0)
@@ -45,7 +41,6 @@ class ContentLength(unittest.TestCase):
 
 
 class ControlBody(unittest.TestCase):
-    """A control request the panel cannot carry out is answered, with the reason."""
 
     class Bridge:
         def __init__(self):

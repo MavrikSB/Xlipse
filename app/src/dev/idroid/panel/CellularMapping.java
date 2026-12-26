@@ -7,8 +7,15 @@ import java.util.Arrays;
 
 final class CellularMapping {
     static final int CARRIER_BYTES = 61;
+    static final int STATUS_NONE = 0;
+    private static final int STATUS_NO_SERVICE = 2, STATUS_CONNECTED = 5;
 
     private CellularMapping() {}
+
+    static int status(boolean radioOff, boolean callsInService, int type) {
+        if (radioOff) return STATUS_NONE;
+        return callsInService || type != 0 ? STATUS_CONNECTED : STATUS_NO_SERVICE;
+    }
 
     static int type(int network, int override) {
         if (network == 18) return 0;

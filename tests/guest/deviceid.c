@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
@@ -96,8 +97,6 @@ int main(void) {
     IOObjectRelease(ped);
   }
 
-
-
   int (*get_host_uuid)(uint8_t[16], const struct timespec*) = dlsym(RTLD_DEFAULT, "gethostuuid");
   uint8_t host_uuid[16] = {0};
   struct timespec wait = {0, 0};
@@ -105,7 +104,6 @@ int main(void) {
   int uuid_ok = get_host_uuid != NULL && get_host_uuid(host_uuid, &wait) == 0 &&
                 parse_uuid_str(uuid_str, parsed_uuid) && memcmp(host_uuid, parsed_uuid, 16) == 0;
   check(uuid_ok, "gethostuuid matches IOPlatformUUID");
-
 
   io_registry_entry_t chosen = IORegistryEntryFromPath(0, "IODeviceTree:/chosen");
   check(chosen != 0, "IODeviceTree:/chosen found");
@@ -126,7 +124,6 @@ int main(void) {
     }
     IOObjectRelease(chosen);
   }
-
 
   uint8_t en0_mac[6] = {0};
   int have_en0_mac = 0;
@@ -161,7 +158,6 @@ int main(void) {
           "IONetworkInterface IOMACAddress matches en0 MAC");
     IOObjectRelease(netif);
   }
-
 
   char boot_uuid[64] = {0};
   size_t blen = sizeof boot_uuid;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cstdio>
 
 #include "../../kernel/cred.h"
@@ -38,7 +39,6 @@ int main() {
   using cred::kSetEffective;
   const bool root = true, user = false;
   const Case cases[] = {
-
       {"setuid: root sets all three", kSet, 501, 0, root, {0, 0, 0}, true, {501, 501, 501}},
       {"setuid: another sets the effective to the real", kSet, 501, 0, user, {501, 502, 503},
        true, {501, 501, 503}},
@@ -46,7 +46,6 @@ int main() {
        true, {501, 503, 503}},
       {"setuid: another cannot set the effective id itself", kSet, 502, 0, user, {501, 502, 503},
        false, {501, 502, 503}},
-
       {"seteuid: root sets only the effective id", kSetEffective, 501, 0, root, {0, 0, 0}, true,
        {0, 501, 0}},
       {"seteuid: another sets the effective to the real", kSetEffective, 501, 0, user,
@@ -55,7 +54,6 @@ int main() {
        {501, 502, 503}, true, {501, 503, 503}},
       {"seteuid: another cannot set an id it has not", kSetEffective, 504, 0, user,
        {501, 502, 503}, false, {501, 502, 503}},
-
       {"setreuid: an id may be set to the effective one", kSetBoth, 700, kNone, user, {0, 700, 0},
        true, {700, 700, 700}},
       {"setreuid: the saved id follows the effective one", kSetBoth, kNone, 1000, user,

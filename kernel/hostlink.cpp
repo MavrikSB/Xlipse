@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "signals.h"
 #include "hostlink.h"
 
@@ -40,7 +41,9 @@
 #include "panel_reader.h"
 #include "pointer_pacer.h"
 #include "pidfd.h"
+#include "proc.h"
 #include "shm.h"
+#include "swap_warm.h"
 #include "torch.h"
 #include "wifi.h"
 
@@ -57,10 +60,7 @@ void ensure_brightness_watch();
 
 namespace {
 
-
 bool served() { return g_port > 0 || g_panel_socket; }
-
-
 
 bool peer_is_self(int fd) {
   ucred peer{};
@@ -119,16 +119,11 @@ std::atomic<bool (*)(Picture*)> g_scanout_lock{nullptr};
 std::atomic<void (*)()> g_scanout_unlock{nullptr};
 bool g_power = true;
 uint32_t g_brightness = 0;
-
-
 struct BrightnessShared {
   std::atomic<uint32_t> value{0};
   std::atomic<uint32_t> generation{0};
 };
 BrightnessShared* g_brightness_shm = nullptr;
-
-
-
 std::atomic<bool> g_brightness_watch_started{false};
 uint32_t g_sensor_us[kSensors + 1] = {};
 uint32_t g_sensor_set_mask = 0;
@@ -167,7 +162,6 @@ std::atomic<uint64_t> g_cursor_tick{0};
 uint32_t g_cursor_pos_hdr[3] = {};
 uint32_t g_color_seq = 0;
 float g_color_matrix[9] = {};
-
 struct PanelClient {
   int fd;
   bool gone = false;
@@ -175,9 +169,12 @@ struct PanelClient {
   bool host_shown = true;
   bool wants_cursor = false;
   bool wants_color = false;
+  bool counted_visible = false;
 };
 std::atomic<InputSink> g_sink{nullptr};
 std::atomic<bool> g_started{false};
+bool panel_client_enter_locked();
+void start_panel_resume_warm();
 
 bool write_all(int fd, const void* p, size_t n) {
   const uint8_t* b = static_cast<const uint8_t*>(p);
@@ -193,15 +190,12 @@ bool write_all(int fd, const void* p, size_t n) {
 
 uint64_t now_us();
 
-
 void* touch_main(void* arg) {
   pthread_setname_np(pthread_self(), "panel-touch");
   setpriority(PRIO_PROCESS, 0, -8);
   PanelClient* client = static_cast<PanelClient*>(arg);
   const int fd = client->fd;
   PanelReader reader;
-
-
   static std::mutex input_lock;
   static PointerPacer pointer(g_refresh_hz);
   PointerPacer::Source source;
@@ -210,8 +204,6 @@ void* touch_main(void* arg) {
     if (InputSink sink = g_sink.load()) sink(event);
   };
   auto receive = [&](uint8_t* p, size_t n) -> ssize_t {
-
-
     uint64_t deadline = 0;
     if (mac) {
       std::lock_guard hold(input_lock);
@@ -233,6 +225,7 @@ void* touch_main(void* arg) {
   };
   uint64_t at = 0;
   float pen_pressure = 0.f, pen_altitude = 0.f, pen_azimuth = 0.f;
+  bool skipped = false;
   while (const uint8_t* pkt = reader.next(receive)) {
     uint32_t magic, w[4];
     memcpy(&magic, pkt, 4);
@@ -353,16 +346,33 @@ void* touch_main(void* arg) {
       pthread_mutex_unlock(&g_lock);
       continue;
     } else if (magic == kCursorOptInMagic) {
+      bool should_warm = false;
       pthread_mutex_lock(&g_lock);
       client->wants_cursor = w[0] != 0;
+      if (w[0] != 0 && !client->counted_visible) {
+        client->counted_visible = true;
+        should_warm = panel_client_enter_locked();
+      }
       pthread_cond_broadcast(&g_cond);
       pthread_mutex_unlock(&g_lock);
+      if (should_warm) start_panel_resume_warm();
       continue;
     } else if (magic == kColorOptInMagic) {
+      bool should_warm = false;
       pthread_mutex_lock(&g_lock);
       client->wants_color = w[0] != 0;
+      if (w[0] != 0 && !client->counted_visible) {
+        client->counted_visible = true;
+        should_warm = panel_client_enter_locked();
+      }
       pthread_cond_broadcast(&g_cond);
       pthread_mutex_unlock(&g_lock);
+      if (should_warm) start_panel_resume_warm();
+      continue;
+    } else if (link_magic(magic)) {
+      if (!skipped) logf("ikernel: panel link: skipping records this ikernel does not know (%.4s)",
+                         reinterpret_cast<const char*>(pkt));
+      skipped = true;
       continue;
     } else {
       break;
@@ -399,7 +409,6 @@ uint64_t now_us() {
 }
 
 uint64_t now_ms() { return now_us() / 1000ULL; }
-
 
 uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
   auto lock = g_scanout_lock.load();
@@ -470,7 +479,69 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
   return hash ? hash : 1;
 }
 
+uint32_t g_panel_clients = 0;
+uint64_t g_panel_idle_since_us = 0;
+uint64_t g_panel_last_warm_us = 0;
+std::atomic<bool> g_panel_warm_running{false};
+std::atomic<bool> g_panel_warm_cancel{false};
 
+void* panel_resume_warm_main(void*) {
+  (void)setpriority(PRIO_PROCESS, 0, 2);
+  const auto t0 = now_us();
+  idroid::swap_warm::Config cfg;
+  cfg.max_warm_bytes = 128ULL << 20;
+  const auto st = idroid::swap_warm::warm_swapped_pages(cfg, &g_panel_warm_cancel);
+  const bool cancelled = st.cancelled || g_panel_warm_cancel.load(std::memory_order_relaxed);
+  if (!cancelled) {
+    pthread_mutex_lock(&g_lock);
+    g_panel_last_warm_us = now_us();
+    pthread_mutex_unlock(&g_lock);
+  }
+  if (st.bytes_advised > 0) {
+    const uint64_t ms = (now_us() - t0) / 1000;
+    logf("ikernel: panel resume warm%s: %.1f MiB swap populated in %llu ms",
+         cancelled ? " (cancelled)" : "",
+         static_cast<double>(st.bytes_advised) / (1024.0 * 1024.0),
+         static_cast<unsigned long long>(ms));
+  }
+  g_panel_warm_running.store(false, std::memory_order_release);
+  return nullptr;
+}
+
+void start_panel_resume_warm() {
+  proc::notify_panel_resume(getpid());
+  pthread_t warm_t;
+  if (create_host_thread(&warm_t, nullptr, panel_resume_warm_main, nullptr) == 0) {
+    pthread_detach(warm_t);
+  } else {
+    g_panel_warm_running.store(false, std::memory_order_release);
+  }
+}
+
+bool panel_client_enter_locked() {
+  constexpr uint64_t kMinHiddenUs = 3000000ULL;
+  constexpr uint64_t kCooldownUs = 10000000ULL;
+  const uint64_t now = now_us();
+  const bool was_zero = (g_panel_clients == 0);
+  if (was_zero) proc::set_panel_visible(true);
+  if (g_panel_clients++ == 0 && g_panel_idle_since_us != 0 &&
+      now >= g_panel_idle_since_us && (now - g_panel_idle_since_us) >= kMinHiddenUs &&
+      (g_panel_last_warm_us == 0 || (now >= g_panel_last_warm_us && (now - g_panel_last_warm_us) >= kCooldownUs))) {
+    if (!g_panel_warm_running.exchange(true, std::memory_order_acq_rel)) {
+      g_panel_warm_cancel.store(false, std::memory_order_relaxed);
+      return true;
+    }
+  }
+  return false;
+}
+
+void panel_client_leave() {
+  if (g_panel_clients > 0 && --g_panel_clients == 0) {
+    g_panel_idle_since_us = now_us();
+    g_panel_warm_cancel.store(true, std::memory_order_relaxed);
+    proc::set_panel_visible(false);
+  }
+}
 
 void* serve_client(void* arg) {
   PanelClient client{static_cast<int>(reinterpret_cast<intptr_t>(arg))};
@@ -489,7 +560,6 @@ void* serve_client(void* arg) {
   pthread_t reader;
   const int err = create_host_thread(&reader, nullptr, touch_main, &client);
   if (err != 0) {
-
     logf("ikernel: panel link: cannot start input reader: errno %d", err);
     close(fd);
     return nullptr;
@@ -620,8 +690,6 @@ void* serve_client(void* arg) {
       } else if (p.send_motors) {
         hdr[0] = kGamepadMotorMagic;
         hdr[1] = p.motors;
-
-
         p.send_motors = false;
         for (unsigned i = 0; i < 4; ++i) {
           if (!((p.sent | p.motors) & (255u << (i * 8)))) p.pulses[i] = std::max(p.pulses[i], p.peaks[i]);
@@ -666,6 +734,12 @@ void* serve_client(void* arg) {
   }
   shutdown(fd, SHUT_RDWR);
   pthread_join(reader, nullptr);
+  pthread_mutex_lock(&g_lock);
+  if (client.counted_visible) {
+    client.counted_visible = false;
+    panel_client_leave();
+  }
+  pthread_mutex_unlock(&g_lock);
   close(fd);
   return nullptr;
 }
@@ -683,7 +757,6 @@ in_addr_t panel_bind_addr(const char** label) {
   return htonl(INADDR_LOOPBACK);
 }
 
-
 int listen_tcp(int port, int backlog, const char* name, bool retry = false) {
   const char* bind_label = "127.0.0.1";
   sockaddr_in sa{};
@@ -694,7 +767,6 @@ int listen_tcp(int port, int backlog, const char* name, bool retry = false) {
   int one = 1;
   if (ls >= 0) setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
   if (ls < 0 || bind(ls, reinterpret_cast<sockaddr*>(&sa), sizeof sa) != 0 || listen(ls, backlog) != 0) {
-
     const int error = errno;
     if (!retry || error != EADDRINUSE)
       logf("ikernel: %s link: cannot listen on %s:%d: errno %d", name, bind_label, port, error);
@@ -705,8 +777,6 @@ int listen_tcp(int port, int backlog, const char* name, bool retry = false) {
   logf("ikernel: %s link on %s:%d", name, bind_label, port);
   return ls;
 }
-
-
 
 int accept_link(int ls, bool unix_socket) {
   int fd = accept4(ls, nullptr, nullptr, SOCK_CLOEXEC);
@@ -735,8 +805,6 @@ void* listen_main(void*) {
       pthread_detach(watcher);
   }
   while (true) {
-
-
     ensure_brightness_watch();
     pollfd fds[2] = {{ls_unix, POLLIN, 0}, {ls_tcp, POLLIN, 0}};
     const int timeout = g_brightness_watch_started.load(std::memory_order_acquire) ? -1 : 1000;
@@ -748,7 +816,6 @@ void* listen_main(void*) {
       if (!(fds[i].revents & POLLIN)) continue;
       int fd = accept_link(fds[i].fd, i == 0);
       if (fd < 0) {
-
         if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) usleep(100000);
         continue;
       }
@@ -769,8 +836,6 @@ void* listen_main(void*) {
   return nullptr;
 }
 
-
-
 constexpr uint32_t kBatteryMagic = 0x54424449;
 constexpr uint32_t kLocationMagic = 0x434c4449;
 std::mutex g_battery_fds_lock;
@@ -787,7 +852,6 @@ bool valid_battery_report(const battery::Report& r) {
          r.charge >= -1 && r.cycles >= -1;
 }
 
-
 void* battery_main(void*) {
   const int ls = g_battery_listener;
   const uid_t uid = getuid();
@@ -799,8 +863,6 @@ void* battery_main(void*) {
     }
     int fd;
     {
-
-
       std::lock_guard<std::mutex> hold(g_battery_fds_lock);
       fd = accept4(ls, nullptr, nullptr, SOCK_CLOEXEC);
       if (fd < 0) {
@@ -857,8 +919,6 @@ void* battery_main(void*) {
   g_battery_listener = -1;
   return nullptr;
 }
-
-
 
 std::mutex g_wifi_fds_lock;
 int g_wifi_listener = -1;
@@ -1067,8 +1127,6 @@ void* wifi_main(void*) {
   return nullptr;
 }
 
-
-
 std::mutex g_torch_fds_lock;
 int g_torch_listener = -1;
 int g_torch_client = -1;
@@ -1076,7 +1134,6 @@ int g_torch_wake = -1;
 int g_torch_owner_pidfd = -1;
 uint32_t g_torch_watch_start_gen = 0;
 std::atomic<bool> g_torch_stop{false};
-
 
 void* torch_cmd_watch(void* arg) {
   const int wake = static_cast<int>(reinterpret_cast<intptr_t>(arg));
@@ -1135,8 +1192,6 @@ void* torch_main(void*) {
   return nullptr;
 }
 
-
-
 int listen_unix(const char* path, const char* name, int backlog) {
   sockaddr_un addr{};
   addr.sun_family = AF_UNIX;
@@ -1146,13 +1201,9 @@ int listen_unix(const char* path, const char* name, int backlog) {
   }
   strcpy(addr.sun_path, path);
   auto bound = [&](int fd) { return bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0; };
-
-
-
   struct stat st;
   auto stale = [&]() {
     if (lstat(path, &st) != 0 || !S_ISSOCK(st.st_mode)) return false;
-
     for (int tries = 0; tries < 20; ++tries) {
       int probe = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
       if (probe < 0) return false;
@@ -1164,13 +1215,10 @@ int listen_unix(const char* path, const char* name, int backlog) {
     }
     return false;
   };
-
   auto still_there = [&]() {
     struct stat now;
     return lstat(path, &now) == 0 && now.st_dev == st.st_dev && now.st_ino == st.st_ino;
   };
-
-
   char lock_path[sizeof addr.sun_path + 8];
   int llen = snprintf(lock_path, sizeof lock_path, "%s.lock", path);
   if (llen < 0 || static_cast<size_t>(llen) >= sizeof lock_path) {
@@ -1197,11 +1245,7 @@ int listen_unix(const char* path, const char* name, int backlog) {
   return fd;
 }
 
-
-
 constexpr uint32_t kAudioMagic = 0x55414449;
-
-
 
 void* audio_main(void* arg) {
   pthread_setname_np(pthread_self(), "audio-link");
@@ -1209,7 +1253,6 @@ void* audio_main(void* arg) {
   const int in = static_cast<int>(reinterpret_cast<intptr_t>(arg));
   const int ls_unix = g_audio_socket ? listen_unix(g_audio_socket, "audio") : -1;
   if (ls_unix >= 0) logf("ikernel: audio link on %s", g_audio_socket);
-
   int ls_tcp = -1;
   uint64_t retry_at = 0;
   auto start_tcp = [&] {
@@ -1227,8 +1270,6 @@ void* audio_main(void* arg) {
     client = -1;
     out.clear();
   };
-
-
   auto queue_format = [&] {
     if (client < 0 || !format[0]) return;
     const uint8_t* f = reinterpret_cast<const uint8_t*>(format);
@@ -1246,7 +1287,6 @@ void* audio_main(void* arg) {
         break;
       }
     }
-
     int timeout = -1;
     if (retry_at) {
       const uint64_t now = now_ms();
@@ -1265,7 +1305,6 @@ void* audio_main(void* arg) {
       break;
     }
     if (fds[3].revents & (POLLIN | POLLHUP | POLLERR)) {
-
       uint8_t byte;
       ssize_t r = recv(client, &byte, 1, MSG_DONTWAIT);
       if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) drop_client();
@@ -1313,7 +1352,6 @@ void* audio_main(void* arg) {
 
 int audio_open(bool cloexec) {
   g_audio_owner = getpid();
-
   int pair[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) return -1;
   fcntl(pair[1], F_SETFL, fcntl(pair[1], F_GETFL) | O_NONBLOCK);
@@ -1333,8 +1371,6 @@ int audio_open(bool cloexec) {
   return pair[1];
 }
 
-
-
 const char* g_volume_socket = nullptr;
 
 std::mutex g_volume_fds_lock;
@@ -1351,7 +1387,6 @@ void volume_after_fork(bool child) {
   g_volume_fds_lock.unlock();
 }
 
-
 void* volume_main(void* arg) {
   const int in = static_cast<int>(reinterpret_cast<intptr_t>(arg));
   int ls = -1;
@@ -1364,11 +1399,9 @@ void* volume_main(void* arg) {
     sockaddr_un sa{};
     sa.sun_family = AF_UNIX;
     snprintf(sa.sun_path, sizeof sa.sun_path, "%s", g_volume_socket);
-
     auto bind_here = [&]() {
       if (bind(ls, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0) return listen(ls, 1) == 0;
       if (errno != EADDRINUSE) return false;
-
       std::string lock_path = std::string(g_volume_socket) + ".lock";
       int lf = open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
       if (lf >= 0) flock(lf, LOCK_EX);
@@ -1430,7 +1463,6 @@ void* volume_main(void* arg) {
       if (fd >= 0) {
         ucred peer{};
         socklen_t len = sizeof peer;
-
         if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0 || peer.uid != getuid()) {
           close(fd);
         } else {
@@ -1439,8 +1471,6 @@ void* volume_main(void* arg) {
           have_pending = false;
           have_in = 0;
           fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-
-
           if (have_last) {
             uint8_t replay[8];
             memcpy(replay, &kVolumeReplayMagic, sizeof kVolumeReplayMagic);
@@ -1462,8 +1492,6 @@ void* volume_main(void* arg) {
           memcpy(last, record, sizeof last);
           have_last = true;
         }
-
-
         if (magic == kVolumeMagic) {
           if (send(client, record, sizeof record, MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -1486,11 +1514,8 @@ void* volume_main(void* arg) {
         if (have_in == static_cast<int>(sizeof inrec)) {
           uint32_t magic;
           memcpy(&magic, inrec, 4);
-
           if (magic == kVolumeMagic) {
             send(in, inrec, sizeof inrec, MSG_DONTWAIT | MSG_NOSIGNAL);
-
-
             memcpy(last, inrec, sizeof last);
             have_last = true;
           }
@@ -1521,8 +1546,6 @@ void* volume_main(void* arg) {
 }
 
 int volume_open(bool cloexec) {
-
-
   if (g_audio_owner == 0 || getpid() != g_audio_owner) {
     errno = EPERM;
     return -1;
@@ -1564,13 +1587,11 @@ int volume_open(bool cloexec) {
 
 void start() {
   if (!served() || g_started.exchange(true)) return;
-
   static uint64_t retry_at = 0;
   if (retry_at && now_ms() < retry_at) {
     g_started = false;
     return;
   }
-
   ensure_brightness_watch();
   pthread_t t;
   pthread_attr_t attr;
@@ -1757,8 +1778,6 @@ void TorchSession::clear_owner_watch() {
   watched_pid = 0;
 }
 
-
-
 bool TorchSession::sync_owner_watch(uint32_t op, int32_t owner_pid) {
   if (op != torch::kRequestOn || owner_pid <= 0 || owner_pid == self_host_pid) {
     clear_owner_watch();
@@ -1777,8 +1796,6 @@ bool TorchSession::sync_owner_watch(uint32_t op, int32_t owner_pid) {
     }
     if (errno == ENOSYS) allow_pidfd = false;
   }
-
-
   if (kill(owner_pid, 0) < 0 && errno == ESRCH) {
     torch::release_process(owner_pid);
     return false;
@@ -1797,8 +1814,6 @@ void TorchSession::drop_client() {
   have = 0;
   torch::report_disconnect();
 }
-
-
 
 void TorchSession::send_desired() {
   for (int tries = 0; tries < 4; ++tries) {
@@ -1826,8 +1841,6 @@ bool TorchSession::handle_poll(short ls_revents, short wake_revents, short clien
                                short owner_revents, int polled_client, int polled_owner_pidfd,
                                int32_t polled_owner_pid) {
   static_assert(sizeof(rec) == sizeof(torch::Status));
-
-
   if (polled_owner_pidfd >= 0 && (owner_revents & (POLLIN | POLLHUP | POLLERR))) {
     clear_owner_watch();
     torch::release_process(polled_owner_pid);
@@ -1912,7 +1925,6 @@ void torch_after_fork(bool child) {
 
 void set_input_sink(InputSink sink) { g_sink.store(sink); }
 
-
 void* brightness_watch(void*) {
   BrightnessShared* s = g_brightness_shm;
   if (!s) return nullptr;
@@ -1957,14 +1969,12 @@ void ensure_brightness_watch() {
 void init_brightness() {
   if (g_brightness_shm) return;
   g_brightness_shm = new (shm::alloc(sizeof(BrightnessShared))) BrightnessShared();
-
 }
 
 void brightness(uint32_t slider) {
   const uint32_t value = slider + 1;
   BrightnessShared* s = g_brightness_shm;
   if (!s) {
-
     pthread_mutex_lock(&g_lock);
     if (g_brightness != value) {
       g_brightness = value;
@@ -2000,7 +2010,6 @@ void keyboard_leds(unsigned slot, int source, uint32_t mask) {
 void gamepad_owner(unsigned slot, int source, uint32_t generation) {
   pthread_mutex_lock(&g_lock);
   auto& p = g_outputs[slot];
-
   uint32_t lights = source < 0 ? 0 : p.lights;
   p = {source, generation, lights};
   if (lights) {

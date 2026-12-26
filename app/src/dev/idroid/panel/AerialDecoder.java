@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.media.MediaCodec;
@@ -20,16 +21,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 
-
-
-
-
-
-
 final class AerialDecoder implements Closeable {
     private static final int WINDOW = 5;
-
-
     private static final int FRAME_RATE = 30;
     private final MediaExtractor extractor;
     final MediaCodec codec;
@@ -39,8 +32,6 @@ final class AerialDecoder implements Closeable {
     private final ArrayDeque<byte[]> queued = new ArrayDeque<>();
     private final int limit;
     private boolean end;
-
-
 
     private static FileInputStream movie(File home, int peer) throws IOException {
         File[] files = new File("/proc/" + peer + "/fd").listFiles();
@@ -56,7 +47,6 @@ final class AerialDecoder implements Closeable {
                 movie = name;
                 found = fd;
             } catch (ErrnoException ignored) {
-
             }
         }
         if (found == null) return null;
@@ -82,15 +72,11 @@ final class AerialDecoder implements Closeable {
             if (source.getTrackCount() != 1) return null;
             MediaFormat track = source.getTrackFormat(0);
             String mime = MediaFormat.MIMETYPE_VIDEO_HEVC;
-
-
             if (!mime.equals(track.getString(MediaFormat.KEY_MIME))
                     || track.getInteger(MediaFormat.KEY_COLOR_TRANSFER, 0) != MediaFormat.COLOR_TRANSFER_SDR_VIDEO
                     || track.getInteger(MediaFormat.KEY_COLOR_RANGE, 0) != MediaFormat.COLOR_RANGE_LIMITED
                     || track.getInteger(MediaFormat.KEY_COLOR_STANDARD, 0) != MediaFormat.COLOR_STANDARD_BT709
                     || track.getInteger(MediaFormat.KEY_FRAME_RATE, 0) <= 30) return null;
-
-
             int limit = AvcProtocol.temporalLimit(track.getByteBuffer("csd-0"),
                     track.getInteger(MediaFormat.KEY_FRAME_RATE), FRAME_RATE);
             source.selectTrack(0);
@@ -154,8 +140,6 @@ final class AerialDecoder implements Closeable {
                 extractor.advance();
                 continue;
             }
-
-
             int index = codec.dequeueInputBuffer(0);
             if (index < 0) break;
             ByteBuffer input = codec.getInputBuffer(index);
@@ -163,9 +147,6 @@ final class AerialDecoder implements Closeable {
             byte[] bytes = new byte[(int) size];
             sample.get(bytes);
             input.put(bytes);
-
-
-
             if (referenceOnly) AvcProtocol.normalizeIdr(input);
             else queued.addLast(bytes);
             long time = referenceOnly ? 0 : (submitted + queued.size()) * 1000;

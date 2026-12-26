@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -12,8 +13,6 @@
 #include <unistd.h>
 
 static int g_dir = -1;
-
-
 
 struct cas_flags { uint32_t expected, desired, actual; };
 static int compare_flags(int fd, struct cas_flags* flags) {
@@ -31,7 +30,6 @@ static int compare_flags(int fd, struct cas_flags* flags) {
     }                                                                        \
   } while (0)
 
-
 static int set_at(const char* name, attrgroup_t common, void* buf, size_t size, uint32_t options) {
   struct attrlist al = {0};
   al.bitmapcount = ATTR_BIT_MAP_COUNT;
@@ -46,8 +44,6 @@ static uint32_t document_id(int fd) {
   CHECK(info.len == sizeof info && !!(info.flags & UF_TRACKED) == !!info.document);
   return info.document;
 }
-
-
 
 static void mac_safe_save(void) {
   int a = openat(g_dir, "doc", O_CREAT | O_EXCL | O_RDWR, 0600);
@@ -68,8 +64,6 @@ static void mac_safe_save(void) {
   close(b);
   CHECK(!unlinkat(g_dir, "moved", 0));
 }
-
-
 
 static void mac_lookup_race(const char* dir) {
   int a = openat(g_dir, "first", O_CREAT | O_EXCL | O_RDWR, 0600);
@@ -106,12 +100,10 @@ static void mac_lookup_race(const char* dir) {
   CHECK(!unlinkat(g_dir, "first", 0) && !unlinkat(g_dir, "second", 0));
 }
 
-
 static void as_another_user(void) {
   CHECK(setgid(501) == 0 && setuid(501) == 0);
   struct timespec ts[2] = {{1700001000, 0}, {1700001100, 0}};
   uint32_t word = 0600;
-
   errno = 0;
   CHECK(utimensat(g_dir, "roots", ts, 0) == -1 && errno == EACCES);
   CHECK(utimensat(g_dir, "roots", NULL, 0) == -1 && errno == EACCES);
@@ -127,12 +119,10 @@ static void as_another_user(void) {
   word = 501;
   CHECK(set_at("writable", ATTR_CMN_OWNERID, &word, 4, 0) == EPERM);
   CHECK(set_at("writable", ATTR_CMN_GRPID, &word, 4, 0) == EPERM);
-
   word = 0666;
   CHECK(set_at("writable", ATTR_CMN_ACCESSMASK, &word, 4, 0) == 0);
   word = 0;
   CHECK(set_at("writable", ATTR_CMN_OWNERID, &word, 4, 0) == 0);
-
   int fd = openat(g_dir, "mine", O_CREAT | O_RDWR, 0644);
   CHECK(fd >= 0);
   close(fd);
@@ -142,7 +132,6 @@ static void as_another_user(void) {
   CHECK(set_at("mine", ATTR_CMN_GRPID, &word, 4, 0) == EPERM);
   word = 0600;
   CHECK(set_at("mine", ATTR_CMN_ACCESSMASK, &word, 4, 0) == 0);
-
   word = 02644;
   CHECK(set_at("mine", ATTR_CMN_ACCESSMASK, &word, 4, 0) == 0);
   CHECK(set_at("theirs", ATTR_CMN_ACCESSMASK, &word, 4, 0) == EPERM);
@@ -163,14 +152,12 @@ int main(void) {
   }
   struct stat st;
 
-
   struct timespec ts[2] = {{1700000100, 123456789}, {1700000200, 987654321}};
   CHECK(mkdirat(g_dir, "made", 0755) == 0);
   CHECK(utimensat(g_dir, "made", ts, 0) == 0);
   CHECK(fstatat(g_dir, "made", &st, 0) == 0);
   CHECK(st.st_atimespec.tv_sec == 1700000100 && st.st_atimespec.tv_nsec == 123456789);
   CHECK(st.st_mtimespec.tv_sec == 1700000200 && st.st_mtimespec.tv_nsec == 987654321);
-
 
   int fd = openat(g_dir, "roots", O_CREAT | O_RDWR, 0644);
   CHECK(fd >= 0);
@@ -182,7 +169,6 @@ int main(void) {
   CHECK(st.st_mtimespec.tv_sec == 1700000400 && st.st_mtimespec.tv_nsec == 2);
   CHECK(fstat(fd, &st) == 0);
   CHECK(st.st_mtimespec.tv_sec == 1700000200 && st.st_mtimespec.tv_nsec == 987654321);
-
 
   struct {
     uint32_t uid, gid, mode;
@@ -202,7 +188,6 @@ int main(void) {
   CHECK(set_at("roots", ATTR_CMN_OWNERID | ATTR_CMN_GRPID | ATTR_CMN_ACCESSMASK, &own, sizeof own, 0) == 0);
   CHECK(fstat(fd, &st) == 0);
   CHECK(st.st_uid == 0 && st.st_gid == 0 && (st.st_mode & 07777) == 0644);
-
   CHECK(fchmod(fd, 06755) == 0);
   word = 33;
   CHECK(set_at("roots", ATTR_CMN_OWNERID, &word, 4, 0) == 0);
@@ -213,14 +198,11 @@ int main(void) {
   CHECK(fstat(fd, &st) == 0 && st.st_uid == 0 && (st.st_mode & 07777) == 06755);
   CHECK(fchmod(fd, 0644) == 0);
   word = 35;
-
   CHECK(set_at("link", ATTR_CMN_OWNERID, &word, 4, FSOPT_NOFOLLOW) == 0);
   CHECK(fstat(fd, &st) == 0 && st.st_uid == 0);
-
   word = SF_ARCHIVED | UF_HIDDEN;
   CHECK(set_at("roots", ATTR_CMN_FLAGS, &word, 4, 0) == 0);
   CHECK(fstat(fd, &st) == 0 && st.st_flags == (SF_ARCHIVED | UF_HIDDEN));
-
   struct cas_flags cas = {0, UF_HIDDEN, 0};
   CHECK(compare_flags(fd, &cas) == 0 && cas.actual == word);
   CHECK(fstat(fd, &st) == 0 && st.st_flags == word);

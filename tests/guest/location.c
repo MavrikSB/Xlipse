@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -18,7 +19,6 @@ static int fail(const char* what) {
   return 1;
 }
 
-
 static int receiver_first(void) {
   struct HostFixState state = {0};
   struct HostFixAction a = host_fix(&state, 1, kMaxFirstAgeMs + 1, true, false);
@@ -37,7 +37,6 @@ static int receiver_first(void) {
   if (a.simulate || state.sent != 4) return fail("a late update rewound the simulation");
   return 0;
 }
-
 
 static int read_both(int* err) {
   uint8_t value[64];

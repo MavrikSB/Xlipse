@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cstdint>
 
@@ -9,119 +10,30 @@ inline constexpr uint32_t kScalars = 16;
 inline constexpr uint32_t kStructMax = 64 * 1024;
 
 enum Op : uint32_t {
-
   kHello = 1,
-
   kOpen = 2,
-
   kAttach = 3,
-
   kMethod = 4,
 
-
-
-
-
-
-
   kEventPort = 5,
-
-
-
   kEventExport = 6,
-
-
   kEventImport = 7,
-
   kEventUnname = 8,
 
-
-
-
-
-
-
   kEventWait = 9,
-
   kEventSignal = 10,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   kPresent = 11,
 
-
-
-
-
-
-
-
-
-
   kSurfaceRam = 12,
-
-
-
   kSurfaceLock = 13,
-
-
   kSurfaceGone = 14,
 
-
-
-
-
-
-
-
-
-
-
   kSwap = 15,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   kShown = 16,
-
-
-
-
-
-
-
 
   kFrameThread = 17,
 
-
-
-
   kSurfacePoll = 18,
-
-
-
   kSurfaceClientGone = 19,
   kSurfacePublish = 20,
 };
@@ -149,14 +61,11 @@ enum class SwapResult : uint64_t {
   Unconfirmed,
 };
 
-
-
 inline SwapResult swap_reply(bool answered, uint64_t out) {
   if (!answered || !out || out > static_cast<uint64_t>(SwapResult::Released))
     return SwapResult::Unconfirmed;
   return static_cast<SwapResult>(out);
 }
-
 
 template <class Wait, class Present, class Signal>
 SwapResult run_swap(Wait wait, Present present, Signal signal) {
@@ -166,13 +75,6 @@ SwapResult run_swap(Wait wait, Present present, Signal signal) {
   if (!copied) return SwapResult::Held;
   return signal() ? SwapResult::Released : SwapResult::Copied;
 }
-
-
-
-
-
-
-
 
 template <class Ask>
 int32_t ask_swap(Ask ask, int32_t refused, bool* plain) {
@@ -204,14 +106,10 @@ struct Reply {
   uint32_t reserved;
   uint64_t client;
   uint64_t key;
-
-
   uint64_t map_offset;
   uint64_t map_size;
   uint64_t out[kScalars];
 };
-
-
 
 inline int read_shown(const Reply& rp, Shown* out, int max) {
   const uint64_t count = rp.out[0];

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -30,7 +31,6 @@ int main(void) {
   call("master getd null", master, TIOCGETD, NULL);
   ldisc = TTYDISC;
   call("master setd null", master, TIOCSETD, NULL);
-
 
   int pipefd[2];
   if (pipe(pipefd)) return 1;

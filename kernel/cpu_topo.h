@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 
 #include <dirent.h>
@@ -478,6 +479,23 @@ inline int qos_max_parallelism(const Info& t, uint64_t qos, uint64_t flags) {
   if (qos < 1 || qos > 6) return -1;
   if (t.heterogeneous && qos <= 2) return t.e_cpus;
   return t.total;
+}
+
+inline uint64_t cpu_register(const Info& t, uint32_t cpu) {
+  uint8_t cluster[256];
+  fill_cpu_to_cluster(t, cluster, sizeof cluster);
+  return cpu | (cpu < sizeof cluster ? static_cast<uint64_t>(cluster[cpu]) << 12 : 0);
+}
+
+inline uint32_t thread_cpu(const Info& t, uint32_t n) {
+  if (t.total < 1) return 0;
+  if (!t.heterogeneous) return n % static_cast<uint32_t>(t.total);
+  const bool on_p = n % 2 == 0;
+  uint32_t nth = n / 2 % static_cast<uint32_t>(on_p ? t.p_cpus : t.e_cpus);
+  for (int c = 0; c < t.total; ++c) {
+    if (CPU_ISSET(c, on_p ? &t.p_mask : &t.e_mask) && nth-- == 0) return static_cast<uint32_t>(c);
+  }
+  return 0;
 }
 
 }

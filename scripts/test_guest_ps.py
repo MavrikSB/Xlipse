@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Exercise the device profiling scripts against Linux procfs, without running simpleperf."""
 import os
 from pathlib import Path
 import shutil
@@ -16,16 +15,19 @@ class GuestPsTest(unittest.TestCase):
     def test_named_guests(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-
-            guest = root / "ikernel-fixture"
-            shutil.copy2("/bin/sh", guest)
-
             (root / "su").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n')
             (root / "su").chmod(0o755)
             calls = root / "calls"
             env = {**os.environ, "PATH": directory + os.pathsep + os.defpath, "CALLS": str(calls)}
-            for name in ("SpringBoard", "System Settings", "Guest ) Editor"):
-                with self.subTest(name=name), subprocess.Popen(
+            for binary, name in (
+                ("ikernel-fixture", "SpringBoard"),
+                ("ikernel-fixture", "System Settings"),
+                ("ikernel-fixture", "Guest ) Editor"),
+                ("libikernel.so", "App Guest"),
+            ):
+                guest = root / binary
+                shutil.copy2("/bin/sh", guest)
+                with self.subTest(binary=binary, name=name), subprocess.Popen(
                     [str(guest), "-c", 'printf "%s" "$1" > /proc/self/comm || exit 1; '
                      'i=0; while [ "$i" -lt 130000 ]; do i=$((i+1)); done; echo ready; read -r ack',
                      "fixture", name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True

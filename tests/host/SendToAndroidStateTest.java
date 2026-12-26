@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.File;
@@ -25,19 +26,16 @@ public final class SendToAndroidStateTest {
         File a = new File("/root/group-a/File Provider Storage");
         File b = new File("/root/group-b/File Provider Storage");
 
-
         check("unwatch when switching away from iOS", SendToAndroidState.shouldUnwatch(true, a, null));
         check("unwatch when storage path changes", SendToAndroidState.shouldUnwatch(true, a, b));
         check("keep watch when storage unchanged", !SendToAndroidState.shouldUnwatch(true, a, new File(a.getPath())));
         check("no unwatch when not watching", !SendToAndroidState.shouldUnwatch(false, a, null));
-
 
         long since = 10_000L;
         long mark = SendToAndroidState.downloadMark(since, since, Long.MAX_VALUE);
         Set<String> kept = SendToAndroidState.pruneDone(mark, Collections.emptySet());
         check("idle mark unchanged", mark == since);
         check("idle skips prefs write", !SendToAndroidState.downloadsChanged(since, mark, Collections.emptySet(), kept));
-
 
         long waiting = 11_000L;
         long markBehind = SendToAndroidState.downloadMark(since, 12_000L, waiting);
@@ -48,7 +46,6 @@ public final class SendToAndroidStateTest {
         check("first fast export writes prefs",
                 SendToAndroidState.downloadsChanged(since, markBehind, Collections.emptySet(), kept1));
 
-
         Set<String> afterFast2 = setOf("fast1.pdf\n42 12000", "fast2.pdf\n99 13000");
         long markSame = SendToAndroidState.downloadMark(markBehind, 13_000L, waiting);
         Set<String> kept2 = SendToAndroidState.pruneDone(markSame, afterFast2);
@@ -56,10 +53,8 @@ public final class SendToAndroidStateTest {
         check("done set growth still writes prefs when mark == since",
                 SendToAndroidState.downloadsChanged(markBehind, markSame, kept1, kept2));
 
-
         check("idle tick with unchanged done set skips write",
                 !SendToAndroidState.downloadsChanged(markBehind, markSame, kept2, kept2));
-
 
         long markDone = SendToAndroidState.downloadMark(markBehind, 13_000L, Long.MAX_VALUE);
         Set<String> afterSlow = setOf("slow.bin\n100 11000", "fast1.pdf\n42 12000", "fast2.pdf\n99 13000");
@@ -72,7 +67,6 @@ public final class SendToAndroidStateTest {
         Set<String> multiline = setOf("report\npart two.pdf\n42 12000");
         check("retain multiline name while waiting", SendToAndroidState.pruneDone(markBehind, multiline).equals(multiline));
         check("prune multiline name when covered", SendToAndroidState.pruneDone(12000L, multiline).isEmpty());
-
 
         Set<String> bad = SendToAndroidState.pruneDone(100L, setOf("broken", "a\n1 bad", "ok\n5 200"));
         check("malformed entries ignored cleanly", bad.equals(setOf("ok\n5 200")));

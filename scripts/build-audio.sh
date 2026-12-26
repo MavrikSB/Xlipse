@@ -1,14 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-
 set -e
 cd "$(dirname "$0")/.."
 O=build/guest-audio/iDroidAudio.driver
 rm -rf "$O" && mkdir -p "$O"
-
-
-
 IOS_HEADERS=$(xcrun --sdk iphoneos --show-sdk-path)/System/Library/Frameworks/CoreAudio.framework/Headers
 set --
 if [ ! -f "$IOS_HEADERS/AudioServerPlugIn.h" ]; then

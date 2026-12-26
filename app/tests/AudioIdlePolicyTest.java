@@ -2,7 +2,6 @@
 
 package dev.idroid.panel;
 
-
 public final class AudioIdlePolicyTest {
     private static void check(boolean cond, String msg) {
         if (!cond) throw new AssertionError(msg);
@@ -10,7 +9,6 @@ public final class AudioIdlePolicyTest {
 
     public static void main(String[] args) {
         AudioIdlePolicy p = new AudioIdlePolicy();
-
 
         check(p.currentHoldMs() == AudioIdlePolicy.BASE_HOLD_MS, "initial hold");
         long d0 = p.beginHold(1000);
@@ -23,7 +21,6 @@ public final class AudioIdlePolicyTest {
         check(p.nextWaitMs(1050, 10) == 10, "bounded wait capped by chunk");
         check(p.nextWaitMs(1100, 10) == 1, "minimum wait at deadline");
 
-
         p.onRealAudio(1060);
         check(!p.isHolding(), "hold cleared on real audio");
         check(p.currentHoldMs() == 200, "escalated to 200: " + p.currentHoldMs());
@@ -34,14 +31,12 @@ public final class AudioIdlePolicyTest {
         p.onRealAudio(1520);
         check(p.currentHoldMs() == AudioIdlePolicy.MAX_HOLD_MS, "clamped at MAX_HOLD_MS");
 
-
         p.onRealAudio(1520 + AudioIdlePolicy.STABLE_PLAY_MS);
         check(p.currentHoldMs() == 200, "decayed to 200: " + p.currentHoldMs());
         p.onRealAudio(1520 + 2 * AudioIdlePolicy.STABLE_PLAY_MS);
         check(p.currentHoldMs() == AudioIdlePolicy.BASE_HOLD_MS, "decayed to BASE_HOLD_MS");
         p.onRealAudio(1520 + 3 * AudioIdlePolicy.STABLE_PLAY_MS);
         check(p.currentHoldMs() == AudioIdlePolicy.BASE_HOLD_MS, "floor at BASE_HOLD_MS");
-
 
         p.onStopped(20000);
         check(!p.isHolding(), "stop clears holding");
@@ -51,25 +46,20 @@ public final class AudioIdlePolicyTest {
         p.onRealAudio(21000 + AudioIdlePolicy.CHURN_WINDOW_MS + 1);
         check(p.currentHoldMs() == AudioIdlePolicy.BASE_HOLD_MS, "long idle resets to base");
 
-
         p.beginHold(30000);
         p.reset();
         check(!p.isHolding() && p.currentHoldMs() == AudioIdlePolicy.BASE_HOLD_MS, "reset");
 
-
         check(AudioIdlePolicy.silencePadFrames(960, 960) == 0, "full queue pads 0");
         check(AudioIdlePolicy.silencePadFrames(1200, 960) == 0, "overfull queue pads 0");
         check(AudioIdlePolicy.silencePadFrames(720, 960) == 240, "small deficit pads exact");
-
         check(AudioIdlePolicy.silencePadFrames(300, 960) == 660, "deficit brings queue to keepFrames");
         check(AudioIdlePolicy.silencePadFrames(0, 960) == 960, "empty queue refills keepFrames");
         check(AudioIdlePolicy.silencePadFrames(-100, 960) == 960, "negative ahead clamped safely");
 
-
         check(AudioIdlePolicy.isRealAudioRemaining(1000, 999), "real frame remaining");
         check(!AudioIdlePolicy.isRealAudioRemaining(1000, 1000), "real tail drained");
         check(!AudioIdlePolicy.isRealAudioRemaining(1000, 1500), "playing silence only");
-
 
         long[] burstGapsMs = { 20, 40, 150, 260, 350, 1500 };
         AudioIdlePolicy sim = new AudioIdlePolicy();

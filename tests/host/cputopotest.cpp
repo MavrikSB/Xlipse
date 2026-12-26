@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cstdio>
 #include <initializer_list>
+#include <thread>
 
 #include "../../kernel/cpu_topo.h"
 #include "../../kernel/home_cores.h"
+#include "../../kernel/launch_boost.h"
 
 namespace idroid {
 void logf(const char*, ...) {}
@@ -11,6 +14,7 @@ void logf(const char*, ...) {}
 
 namespace cpu_topo = idroid::cpu_topo;
 namespace home_cores = idroid::home_cores;
+namespace launch_boost = idroid::launch_boost;
 
 static int failures;
 
@@ -58,7 +62,6 @@ int main() {
           "parse_cpu_list ranges spaces duplicates");
   }
 
-
   {
     const cpu_topo::Policy p[] = {
         make_policy(2000000, "0-3"),
@@ -70,7 +73,6 @@ int main() {
     check(has_exact_cpus(r.e_mask, {0, 1, 2, 3}) && has_exact_cpus(r.p_mask, {4, 5, 6, 7}),
           "exact 10% masks");
   }
-
 
   {
     const cpu_topo::Policy p[] = {
@@ -85,7 +87,6 @@ int main() {
           "below 10% fallback masks");
   }
 
-
   {
     const cpu_topo::Policy p[] = {
         make_policy(1000000, "0-1"),
@@ -98,7 +99,6 @@ int main() {
           "exact 5% tolerance groups both E clusters");
   }
 
-
   {
     const cpu_topo::Policy p[] = {
         make_policy(1000000, "0-1"),
@@ -110,7 +110,6 @@ int main() {
               has_exact_cpus(r.e_mask, {0, 1}) && has_exact_cpus(r.p_mask, {2, 3, 4, 5, 6, 7}),
           "above 5% splits middle cluster to P");
   }
-
 
   {
     const cpu_topo::Policy p[] = {
@@ -126,7 +125,6 @@ int main() {
               has_exact_cpus(r.p_mask, {4, 5, 6, 7, 8, 9}),
           "Exynos 2400e exact E/P masks");
   }
-
 
   {
     const cpu_topo::Info r0 = cpu_topo::classify(8, nullptr, 0);
@@ -157,7 +155,6 @@ int main() {
           "overlapping partition -> homogeneous fallback");
   }
 
-
   {
     const cpu_topo::Info& live = cpu_topo::info();
     check(live.total >= 1 && live.p_cpus + live.e_cpus == live.total,
@@ -176,7 +173,6 @@ int main() {
     printf("cputopotest: live total=%d heterogeneous=%d p=%d e=%d\n", live.total,
            live.heterogeneous ? 1 : 0, live.p_cpus, live.e_cpus);
   }
-
 
   {
     const cpu_topo::Policy p26[] = {
@@ -229,7 +225,6 @@ int main() {
           "invalid flags or qos return -1");
   }
 
-
   {
     auto make_mask = [](const char* list) {
       cpu_set_t s;
@@ -238,7 +233,6 @@ int main() {
       cpu_topo::parse_cpu_list(list, &s, &n);
       return s;
     };
-
 
     const cpu_topo::Policy p431[] = {
         make_policy(1804800, "0-3"),
@@ -251,7 +245,6 @@ int main() {
               has_exact_cpus(r431.p_mask, {4, 5, 6, 7}),
           "3-cluster 4+3+1 -> 4 P / 4 E");
 
-
     const cpu_set_t online_0_6 = make_mask("0-6");
     const cpu_topo::Info r431_off = cpu_topo::classify(8, p431, 2, &online_0_6);
     check(r431_off.total == 8 && r431_off.heterogeneous && r431_off.p_cpus == 4 &&
@@ -259,7 +252,6 @@ int main() {
               has_exact_cpus(r431_off.p_mask, {4, 5, 6, 7}) &&
               has_exact_cpus(r431_off.all_mask, {0, 1, 2, 3, 4, 5, 6, 7}),
           "3-cluster with offline prime CPU 7 preserves 4 P / 4 E and full masks");
-
 
     const cpu_topo::Policy p26_off[] = {
         make_policy(3532800, "0-5"),
@@ -270,7 +262,6 @@ int main() {
               r26_off.e_cpus == 6 && has_exact_cpus(r26_off.e_mask, {0, 1, 2, 3, 4, 5}) &&
               has_exact_cpus(r26_off.p_mask, {6, 7}),
           "2+6 with offline CPU 7 preserves 2 P / 6 E");
-
 
     const cpu_topo::Policy p1322[] = {
         make_policy(2265600, "0-1"),
@@ -284,20 +275,17 @@ int main() {
               has_exact_cpus(r1322.p_mask, {2, 3, 4, 5, 6, 7}),
           "1+3+2+2 -> 6 P / 2 E");
 
-
     const cpu_topo::Info r1322_off = cpu_topo::classify(8, p1322, 3, &online_0_6);
     check(r1322_off.total == 8 && r1322_off.heterogeneous && r1322_off.p_cpus == 6 &&
               r1322_off.e_cpus == 2 && has_exact_cpus(r1322_off.e_mask, {0, 1}) &&
               has_exact_cpus(r1322_off.p_mask, {2, 3, 4, 5, 6, 7}),
           "1+3+2+2 with offline CPU 7 preserves 6 P / 2 E");
 
-
     const cpu_set_t online_all = make_mask("0-7");
     const cpu_topo::Info r_miss_online = cpu_topo::classify(8, p431, 2, &online_all);
     check(!r_miss_online.heterogeneous && r_miss_online.p_cpus == 8 && r_miss_online.e_cpus == 0 &&
               CPU_COUNT(&r_miss_online.p_mask) == 0 && CPU_COUNT(&r_miss_online.e_mask) == 0,
           "missing online CPU -> homogeneous fallback");
-
 
     const cpu_set_t online_no_3 = make_mask("0-2,4-7");
     const cpu_topo::Policy p_aff[] = {
@@ -311,9 +299,7 @@ int main() {
           "offline E-core uncovered by affected_cpus stays out of e_mask");
   }
 
-
   {
-
     const cpu_topo::Policy p_oor_lo[] = {
         make_policy(1800000, "0-3"),
         make_policy(2800000, "4-7"),
@@ -343,7 +329,6 @@ int main() {
       return rp;
     };
 
-
     const cpu_topo::RawPolicy raw_ci[] = {
         make_raw(1800000, 1200000, "0-3"),
         make_raw(2800000, 1300000, "4-7"),
@@ -353,7 +338,6 @@ int main() {
     check(n == 2 && resolved[0].max_khz == 1800000 && resolved[1].max_khz == 2800000,
           "resolve_policy_freqs uses cpuinfo_max_freq uniformly when available");
 
-
     const cpu_topo::RawPolicy raw_partial[] = {
         make_raw(1800000, 1500000, "0-3"),
         make_raw(0, 2400000, "4-7"),
@@ -361,7 +345,6 @@ int main() {
     n = cpu_topo::resolve_policy_freqs(8, raw_partial, 2, resolved, 16);
     check(n == 2 && resolved[0].max_khz == 1500000 && resolved[1].max_khz == 2400000,
           "resolve_policy_freqs falls back uniformly to scaling_max_freq without mixing");
-
 
     const cpu_topo::RawPolicy raw_sc[] = {
         make_raw(0, 1800000, "0-3"),
@@ -371,7 +354,6 @@ int main() {
     check(n == 2 && resolved[0].max_khz == 1800000 && resolved[1].max_khz == 2800000,
           "resolve_policy_freqs uses scaling_max_freq when cpuinfo_max_freq unavailable");
 
-
     const cpu_topo::RawPolicy raw_disjoint[] = {
         make_raw(1800000, 0, "0-3"),
         make_raw(0, 2800000, "4-7"),
@@ -380,8 +362,6 @@ int main() {
     const cpu_topo::Info r_disjoint = cpu_topo::classify(8, resolved, n);
     check(n == 1 && !r_disjoint.heterogeneous,
           "resolve_policy_freqs never mixes disjoint cpuinfo/scaling sources");
-
-
 
     const cpu_topo::RawPolicy raw_oor_sc[] = {
         make_raw(1800000, 1200000, "0-3"),
@@ -396,7 +376,6 @@ int main() {
               has_exact_cpus(r_oor_sc.p_mask, {4, 5, 6, 7}),
           "out-of-range scaling-only policy does not tip freq source away from cpuinfo");
 
-
     const cpu_topo::RawPolicy raw_span[] = {
         make_raw(1800000, 1200000, "0-3"),
         make_raw(2800000, 1200000, "4-9"),
@@ -407,7 +386,6 @@ int main() {
               r_span.heterogeneous && r_span.e_cpus == 4 && r_span.p_cpus == 4,
           "partially out-of-range policy strips CPU bits >= ncpu");
   }
-
 
   {
     const cpu_topo::Policy p_het[] = {
@@ -425,7 +403,6 @@ int main() {
     }
     check(het_ok, "heterogeneous 4E+4P cluster map assigns E=0, P=1, tail=0");
 
-
     const cpu_topo::Policy p_rev[] = {
         make_policy(3200000, "0-1"),
         make_policy(1800000, "2-7"),
@@ -440,7 +417,6 @@ int main() {
     }
     check(rev_ok, "heterogeneous P-first cluster map assigns P=1, E=0, tail=0");
 
-
     const cpu_topo::Info hom = cpu_topo::classify(8, nullptr, 0);
     memset(map, 0xFF, sizeof map);
     cpu_topo::fill_cpu_to_cluster(hom, map, sizeof map);
@@ -450,12 +426,191 @@ int main() {
     }
     check(hom_ok, "homogeneous cluster map reports 1 cluster and all zeros");
 
-
     uint8_t small_buf[6];
     memset(small_buf, 0xAA, sizeof small_buf);
     cpu_topo::fill_cpu_to_cluster(het, small_buf, 5);
     check(small_buf[0] == 0 && small_buf[3] == 0 && small_buf[4] == 1 && small_buf[5] == 0xAA,
           "fill_cpu_to_cluster respects buffer length");
+
+    check(cpu_topo::cpu_register(het, 0) == 0 && cpu_topo::cpu_register(het, 3) == 3 &&
+              cpu_topo::cpu_register(het, 4) == 0x1004 && cpu_topo::cpu_register(het, 7) == 0x1007 &&
+              cpu_topo::cpu_register(rev, 1) == 0x1001 && cpu_topo::cpu_register(hom, 7) == 7,
+          "cpu_register packs the CPU and its cluster");
+    auto alternates = [](const cpu_topo::Info& t) {
+      uint32_t cpus = 0;
+      for (uint32_t n = 0; n < 16; ++n) {
+        const uint32_t cpu = cpu_topo::thread_cpu(t, n);
+        if (cpu >= 8 || !CPU_ISSET(cpu, n % 2 == 0 ? &t.p_mask : &t.e_mask)) return false;
+        cpus |= 1u << cpu;
+      }
+      return cpus == 0xFF;
+    };
+    check(alternates(het) && alternates(rev), "consecutive threads alternate between the clusters");
+    uint32_t cpus = 0;
+    for (uint32_t n = 13; n < 21; ++n) cpus |= 1u << cpu_topo::thread_cpu(hom, n);
+    check(cpus == 0xFF && cpu_topo::thread_cpu(het, UINT32_MAX) < 8, "one cluster: every CPU in turn");
+  }
+
+  {
+    check(launch_boost::should_boost("/Applications/Preferences.app/Preferences", true),
+          "launch_boost accepts system UI app");
+    check(launch_boost::should_boost("/var/containers/Bundle/Application/1234/Demo.app/Demo", true),
+          "launch_boost accepts user-installed app");
+    check(!launch_boost::should_boost("/Applications/Preferences.app/Preferences", false),
+          "launch_boost rejects non-app process type");
+    check(!launch_boost::should_boost("/System/Library/CoreServices/SpringBoard.app/SpringBoard", true),
+          "launch_boost excludes SpringBoard / CoreServices");
+    check(!launch_boost::should_boost("/Applications/PosterBoard.app/PosterBoard", true) &&
+              !launch_boost::should_boost("/Applications/Spotlight.app/Spotlight", true) &&
+              !launch_boost::should_boost("/Applications/InputUI.app/InputUI", true) &&
+              !launch_boost::should_boost(
+                  "/Applications/WidgetRenderer_Default.app/WidgetRenderer_Default", true) &&
+              !launch_boost::should_boost("/Applications/MomentsUIService.app/MomentsUIService", true) &&
+              !launch_boost::should_boost("/Applications/AAUIViewService.app/AAUIViewService", true) &&
+              !launch_boost::should_boost(
+                  "/Applications/SystemVoiceAssistant.app/SystemVoiceAssistant", true) &&
+              !launch_boost::should_boost(
+                  "/System/Library/PrivateFrameworks/Foo.framework/Helper.app/Helper", true),
+          "launch_boost excludes persistent shells, widget renderers, and background UI services");
+    check(!launch_boost::should_boost(
+              "/System/Library/ExtensionKit/Extensions/Widget.appex/Widget", true) &&
+              !launch_boost::should_boost(
+                  "/Applications/Maps.app/PlugIns/GeneralMapsWidget.appex/GeneralMapsWidget", true),
+          "launch_boost excludes .appex extensions");
+    check(!launch_boost::should_boost(nullptr, true) && !launch_boost::should_boost("", true),
+          "launch_boost rejects null or empty paths");
+
+    struct FakeAff {
+      int64_t now = 1000000000LL;
+      cpu_set_t mask{};
+      int set_calls = 0;
+    };
+    static FakeAff fake;
+    auto set_mask = [](std::initializer_list<int> cpus) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c : cpus) CPU_SET(c, &s);
+      return s;
+    };
+    const launch_boost::Seams saved_seams = launch_boost::seams();
+    launch_boost::seams().now_ns = []() { return fake.now; };
+    launch_boost::seams().getaffinity = [](pid_t, size_t, cpu_set_t* m) {
+      *m = fake.mask;
+      return 0;
+    };
+    launch_boost::seams().setaffinity = [](pid_t, size_t, const cpu_set_t* m) {
+      fake.mask = *m;
+      ++fake.set_calls;
+      return 0;
+    };
+
+    const cpu_topo::Policy sm8850_p[] = {
+        make_policy(3628800, "0-5"),
+        make_policy(4608000, "6-7"),
+    };
+    const cpu_topo::Info sm8850 = cpu_topo::classify(8, sm8850_p, 2);
+    const cpu_topo::Info hom = cpu_topo::classify(8, nullptr, 0);
+
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.set_calls = 0;
+    check(!launch_boost::begin_with(hom) && !launch_boost::active() && fake.set_calls == 0,
+          "launch_boost no-op on homogeneous topology");
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5});
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() && fake.set_calls == 0,
+          "launch_boost respects --e-cores restriction");
+    fake.mask = set_mask({6, 7});
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() && fake.set_calls == 0,
+          "launch_boost respects --p-cores restriction");
+
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.now = 1000000000LL;
+    check(launch_boost::begin_with(sm8850) && launch_boost::active() &&
+              has_exact_cpus(fake.mask, {6, 7}),
+          "launch_boost pins launching main thread to fast P-cores");
+
+    {
+      launch_boost::CloneGuard guard;
+      check(has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+            "CloneGuard restores full affinity while cloning thread or process");
+    }
+    check(launch_boost::active() && has_exact_cpus(fake.mask, {6, 7}),
+          "CloneGuard re-applies fast-core placement on parent before deadline");
+
+    fake.now += launch_boost::kLimitNs - 1;
+    launch_boost::tick();
+    check(launch_boost::active() && has_exact_cpus(fake.mask, {6, 7}),
+          "launch_boost stays active until deadline");
+    fake.now += 1;
+    launch_boost::tick();
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "launch_boost restores original affinity on deadline expiry");
+
+    fake.now = 5000000000LL;
+    check(launch_boost::begin_with(sm8850) && has_exact_cpus(fake.mask, {6, 7}),
+          "launch_boost re-arms cleanly");
+    {
+      launch_boost::CloneGuard guard;
+      fake.now += launch_boost::kLimitNs;
+    }
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "CloneGuard does not re-apply placement after deadline passed");
+
+    fake.now = 9000000000LL;
+    check(launch_boost::begin_with(sm8850) && has_exact_cpus(fake.mask, {6, 7}),
+          "launch_boost active before fork");
+    {
+      launch_boost::CloneGuard guard;
+      guard.after_fork(true);
+    }
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "fork child clears launch_boost state and keeps full affinity");
+
+    fake.now = 12000000000LL;
+    check(launch_boost::begin_with(sm8850) && has_exact_cpus(fake.mask, {6, 7}),
+          "launch_boost active before external cpuset change");
+    fake.mask = set_mask({0, 1, 2, 3});
+    const int sets_before = fake.set_calls;
+    launch_boost::end();
+    check(!launch_boost::active() && fake.set_calls == sets_before &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3}),
+          "launch_boost::end preserves intervening external affinity change");
+
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850), "launch_boost re-armed for CloneGuard external test");
+    fake.mask = set_mask({0, 1, 2, 3});
+    const int sets_before_clone = fake.set_calls;
+    {
+      launch_boost::CloneGuard guard;
+    }
+    check(!launch_boost::active() && fake.set_calls == sets_before_clone &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3}),
+          "CloneGuard preserves intervening external affinity change and ends cleanly");
+
+    launch_boost::seams() = saved_seams;
+
+    cpu_set_t orig{};
+    cpu_set_t live_fast{};
+    if (sched_getaffinity(0, sizeof orig, &orig) == 0 &&
+        home_cores::choose(cpu_topo::info(), orig, &live_fast)) {
+      check(launch_boost::begin("/Applications/Preferences.app/Preferences", true),
+            "live launch_boost activates on heterogeneous host");
+      cpu_set_t cur{};
+      check(sched_getaffinity(0, sizeof cur, &cur) == 0 && CPU_EQUAL(&cur, &live_fast),
+            "live main thread affinity matches p_mask");
+      cpu_set_t child_mask{};
+      {
+        launch_boost::CloneGuard guard;
+        std::thread worker([&] { sched_getaffinity(0, sizeof child_mask, &child_mask); });
+        worker.join();
+      }
+      check(CPU_EQUAL(&child_mask, &orig), "live spawned worker thread inherits full original mask");
+      check(sched_getaffinity(0, sizeof cur, &cur) == 0 && CPU_EQUAL(&cur, &live_fast),
+            "live main thread resumes p_mask after worker spawn");
+      launch_boost::end();
+      check(!launch_boost::active() && sched_getaffinity(0, sizeof cur, &cur) == 0 &&
+                CPU_EQUAL(&cur, &orig),
+            "live launch_boost::end restores exact original affinity");
+    }
   }
 
   printf("cputopotest: %s\n", failures == 0 ? "PASS" : "FAIL");

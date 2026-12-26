@@ -72,7 +72,6 @@ public final class FirmwareStagingTest {
             reject(phone);
             Path pending = watch.resolve("root.new/System/cache");
             write(pending);
-            
             Path gone = phone.resolve("root.new/System/partial");
             write(gone);
             Files.delete(gone);

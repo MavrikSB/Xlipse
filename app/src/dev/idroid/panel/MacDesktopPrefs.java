@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -12,10 +13,6 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Set;
-
-
-
-
 
 final class MacDesktopPrefs {
     private static final String PREFS = "mac-desktop";
@@ -37,10 +34,6 @@ final class MacDesktopPrefs {
     private static volatile Set<MacDesktop.VideoCodec> cachedCodecs;
 
     private MacDesktopPrefs() { }
-
-
-
-
 
     static Set<MacDesktop.VideoCodec> availableVideoCodecs() {
         Set<MacDesktop.VideoCodec> cached = cachedCodecs;

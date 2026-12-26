@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -129,8 +130,6 @@ bool send_reply(int fd, const gpulink::Reply& rp, const void* extra, size_t extr
   return n == static_cast<ssize_t>(sizeof rp + extra_len);
 }
 
-
-
 struct Record {
   uint32_t magic, wire_version;
   uint64_t region_size, features, taken;
@@ -218,7 +217,6 @@ struct MockHost {
           break;
         case gpulink::kOpen: {
           open_seen.store(true, std::memory_order_release);
-
           while (!stop.load() && !release_open.load(std::memory_order_acquire)) usleep(1000);
           rp.client = 1;
           rp.key = 2;
@@ -285,8 +283,6 @@ int main() {
     call_result = gpu::method(gpu::kBundleClient, 0x102 , in, "", 0, out, struct_out);
     call_done = now_ms();
   });
-
-
   std::atomic<bool> done{false};
   std::thread watchdog([&] {
     for (int i = 0; i < 2000 && !done.load(std::memory_order_acquire); ++i) usleep(1000);
@@ -300,7 +296,6 @@ int main() {
   gpu::close(gpu::kBundleClient);
   const int64_t close_ms = now_ms() - before_close;
   check(close_ms < 500, "close is not held behind the handshake");
-
 
   while (!call_done && now_ms() - before_close < 1500) usleep(1000);
   check(call_done != 0 && call_done - before_close < 1200, "the call ends with the client's close");
@@ -321,8 +316,6 @@ int main() {
   check(gpu::released_surfaces(ids) == 5, "the surface poll preserves the order of the request");
   check(!gpu::released_surfaces({ids, 1}) && !gpu::released_surfaces(bad),
         "an invalid release mask or missing scalar cannot free pixels");
-
-
   check(gpu::open(gpu::kBundleClient) == 0, "reopen for delayed registration");
   std::thread registering([&] {
     const uint64_t in[] = {0x4000, 16384, 16384, 1, 11, 1};
@@ -397,7 +390,6 @@ int main() {
   check(request() == not_ready && gone_lines == 1, "a second outage immediately reports its first refusal");
   gpu::close(gpu::kBundleClient);
   close(host.region_fd);
-
   auto check_bad_arch = [&](const char* arch, const char* label) {
     pid_t pid = fork();
     if (pid == 0) {

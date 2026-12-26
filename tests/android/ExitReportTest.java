@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 import java.io.File;
 import java.nio.file.Files;
 
-
 public class ExitReportTest extends ContextWrapper {
     private static final class SaveAttempt extends RuntimeException {}
     private final File dir;
@@ -27,7 +26,6 @@ public class ExitReportTest extends ContextWrapper {
     private boolean records(int code) throws Exception {
         Process child = new ProcessBuilder("/system/bin/sh", "-c", "exit " + code).start();
         if (child.waitFor() != code) throw new AssertionError();
-        
         synchronized (Kernel.class) {
             ExitReport.watch(this, child);
             try {

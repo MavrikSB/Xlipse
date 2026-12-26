@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -10,7 +11,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
-
 
 final class BootHelp {
     private final Activity activity;
@@ -49,7 +49,6 @@ final class BootHelp {
         }
     }
 
-
     void update() {
         BootStats boot = Kernel.stats;
         long now = SystemClock.elapsedRealtime();
@@ -63,7 +62,6 @@ final class BootHelp {
         if (dialog != null && dialog.isShowing() && !confirming) {
             dialog.setTitle(title);
             dialog.setMessage(BootDiagnostics.summary(activity, boot));
-
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(waiting != BootStats.Waiting.PREPARATION);
         }
     }

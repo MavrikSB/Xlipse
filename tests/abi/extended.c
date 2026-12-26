@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -8,8 +9,6 @@
 #include <unistd.h>
 
 #include "abi.h"
-
-
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -11,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstdarg>
@@ -55,6 +57,15 @@ void report(const Report&) {}
 }
 namespace sensors {
 void report_location(const Report&) {}
+}
+namespace proc {
+static std::atomic<int> g_panel_visible_calls{0};
+static std::atomic<int> g_panel_visible_last{-1};
+void set_panel_visible(bool visible) {
+  g_panel_visible_last.store(visible ? 1 : 0, std::memory_order_release);
+  g_panel_visible_calls.fetch_add(1, std::memory_order_acq_rel);
+}
+void notify_panel_resume(pid_t) {}
 }
 }
 
@@ -116,9 +127,6 @@ static bool read_status(int fd, torch::Status* out, int timeout_ms = 1000) {
   return r == static_cast<ssize_t>(sizeof *out);
 }
 
-
-
-
 static void test_status_capability_across_disconnect() {
   int ro = torch::open_device(O_RDONLY, true, true);
   check(ro >= 0, "open O_RDONLY for capability test");
@@ -126,7 +134,6 @@ static void test_status_capability_across_disconnect() {
   check(read_status(ro, &st) && st.magic == torch::kStatusMagic && st.flags == 0 &&
             st.max_strength == 0 && st.level == 0.0f,
         "initial status with disabled bridge has neither kFlagBridgeEnabled nor kFlagKnown");
-
 
   torch::set_bridge_enabled();
   check(read_status(ro, &st) && st.magic == torch::kStatusMagic &&
@@ -144,7 +151,6 @@ static void test_status_capability_across_disconnect() {
   s.client = client_pair[0];
   s.self_host_pid = static_cast<int32_t>(getpid());
 
-
   torch::Status flash_on{torch::kStatusMagic,
                          torch::kFlagKnown | torch::kFlagHasFlash | torch::kFlagAvailable |
                              torch::kFlagOn,
@@ -158,15 +164,12 @@ static void test_status_capability_across_disconnect() {
             st.max_strength == 21 && std::fabs(st.level - 0.5f) < 0.01f,
         "guest sees flash ON status with kFlagBridgeEnabled and kFlagKnown");
 
-
-
   close(client_pair[1]);
   check(s.handle_poll(0, 0, POLLHUP, 0, s.client, -1, 0), "handle_poll client disconnect");
   check(read_status(ro, &st) &&
             st.flags == (torch::kFlagBridgeEnabled | torch::kFlagKnown | torch::kFlagHasFlash) &&
             st.max_strength == 21 && st.level == 0.0f,
         "disconnect preserves flash capability while clearing availability and ON");
-
 
   int pair2[2] = {-1, -1};
   check(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair2) == 0,
@@ -189,8 +192,6 @@ static void test_status_capability_across_disconnect() {
   close(wake);
   close(ro);
 }
-
-
 
 static void test_simultaneous_owner_exit_and_new_on() {
   int probe = pidfd::open(getpid());
@@ -261,16 +262,13 @@ static void test_simultaneous_owner_exit_and_new_on() {
         "client received A ON");
   check(s.owner_pidfd >= 0 && s.watched_pid == pid_a, "watching owner A pidfd");
 
-
   const int polled_client = s.client;
   const int polled_owner_pidfd = s.owner_pidfd;
   const int32_t polled_owner_pid = s.watched_pid;
 
-
   kill(pid_a, SIGKILL);
   pollfd apfd = {polled_owner_pidfd, POLLIN, 0};
   check(poll(&apfd, 1, 2000) > 0 && (apfd.revents & POLLIN), "A pidfd signaled");
-
 
   char go = 1;
   check(write(go_b[1], &go, 1) == 1, "signal B");
@@ -278,10 +276,8 @@ static void test_simultaneous_owner_exit_and_new_on() {
   uint64_t one = 1;
   check(write(wake, &one, sizeof one) == sizeof one, "write wake");
 
-
   check(s.handle_poll(0, POLLIN, 0, POLLIN, polled_client, polled_owner_pidfd, polled_owner_pid),
         "handle_poll simultaneous exit + ON");
-
 
   check(recv_request(client_pair[1], &r) && r.magic == torch::kRequestMagic &&
             r.on == torch::kRequestOn && std::fabs(r.level - 0.8f) < 0.01f,
@@ -290,7 +286,6 @@ static void test_simultaneous_owner_exit_and_new_on() {
   check(poll(&extra, 1, 50) == 0, "no spurious release after B ON");
   check(s.watched_pid == pid_b && s.owner_pidfd >= 0, "now watching owner B pidfd");
   check(wait_desired(torch::kRequestOn, pid_b, 0.8f, 50), "B remains active owner");
-
 
   const int b_pidfd = s.owner_pidfd;
   const int32_t b_watched = s.watched_pid;
@@ -311,9 +306,6 @@ static void test_simultaneous_owner_exit_and_new_on() {
   waitpid(pid_a, nullptr, 0);
   waitpid(pid_b, nullptr, 0);
 }
-
-
-
 
 static void test_owner_watch_without_pidfd() {
   torch::request(false, 0.0f);
@@ -354,7 +346,6 @@ static void test_owner_watch_without_pidfd() {
   check(s.sync_owner_watch(torch::kRequestOn, pid_a), "fallback keeps live owner A");
   check(wait_desired(torch::kRequestOn, pid_a, 0.45f, 50), "fallback A remains active while live");
 
-
   kill(pid_a, SIGKILL);
   waitpid(pid_a, nullptr, 0);
   check(wait_desired(torch::kRequestOn, pid_a, 0.45f, 50),
@@ -369,8 +360,6 @@ static void test_owner_watch_without_pidfd() {
   close(client_pair[1]);
   close(hold_a[1]);
 }
-
-
 
 static void test_inherited_descriptor_writes() {
   torch::request(false, 0.0f);
@@ -394,7 +383,6 @@ static void test_inherited_descriptor_writes() {
     if (own < 0 || torch::is_inherited_writable(own)) _exit(33);
     close(own);
 
-
     torch::Request on_req{torch::kRequestMagic, torch::kRequestOn, 0.7f};
     if (write(rw, &on_req, sizeof on_req) != static_cast<ssize_t>(sizeof on_req)) _exit(34);
     _exit(0);
@@ -409,7 +397,6 @@ static void test_inherited_descriptor_writes() {
   check(torch::desired(&op, nullptr, &gen, &owner) && op == torch::kRequestOff && owner == 0,
         "child direct write on inherited O_RDWR did not claim parent ownership");
 
-
   torch::Request p_on{torch::kRequestMagic, torch::kRequestOn, 0.6f};
   check(write(rw, &p_on, sizeof p_on) == static_cast<ssize_t>(sizeof p_on), "parent write ON");
   check(wait_desired(torch::kRequestOn, static_cast<int32_t>(getpid()), 0.6f), "parent ON accepted");
@@ -417,7 +404,6 @@ static void test_inherited_descriptor_writes() {
   close(wo);
   check(wait_desired(torch::kRequestRelease, 0, 0.0f), "parent close released ON");
 }
-
 
 static void test_wronly_packet_mode() {
   int wo = torch::open_device(O_WRONLY, true, false);
@@ -518,8 +504,6 @@ static bool test_lock_scanout(hostlink::Picture* pic) {
 
 static void test_unlock_scanout() { pthread_mutex_unlock(&g_scan_lock); }
 
-
-
 static void test_panel_cursor_protocol() {
   int port = pick_loopback_port();
   check(port > 0, "ephemeral panel port picked");
@@ -532,7 +516,8 @@ static void test_panel_cursor_protocol() {
   hostlink::cursor_image(2, 2, c_rgba);
   hostlink::cursor_pos(10, 20, 2, 2, 1920, 1080, true);
 
-
+  proc::g_panel_visible_calls.store(0, std::memory_order_relaxed);
+  proc::g_panel_visible_last.store(-1, std::memory_order_relaxed);
   int fd_a = connect_loopback(port);
   check(fd_a >= 0, "Client A connected to hostlink");
   if (fd_a >= 0) {
@@ -548,7 +533,9 @@ static void test_panel_cursor_protocol() {
     check(poll(&pfd, 1, 60) == 0, "Client A without IDCU never receives IDCB/IDCP");
     close(fd_a);
   }
-
+  usleep(20000);
+  check(proc::g_panel_visible_calls.load(std::memory_order_acquire) == 0,
+        "non-IDCU client does not toggle panel visibility");
 
   int fd_b = connect_loopback(port);
   check(fd_b >= 0, "Client B connected to hostlink");
@@ -584,7 +571,6 @@ static void test_panel_cursor_protocol() {
     }
     check(saw_pw && saw_cb && saw_cp, "Client B received IDPW, IDCB, and IDCP");
 
-
     hostlink::changed();
     bool got_frame = false;
     for (int i = 0; i < 4; ++i) {
@@ -609,15 +595,34 @@ static void test_panel_cursor_protocol() {
     int16_t wx = static_cast<int16_t>(hdr[1] & 0xFFFFu);
     int16_t wy = static_cast<int16_t>((hdr[1] >> 16) & 0xFFFFu);
     check(wx == 42 && wy == 84 && elapsed < 25, "IDCP woke immediately during scanout gap");
+    check(proc::g_panel_visible_calls.load(std::memory_order_acquire) == 1 &&
+              proc::g_panel_visible_last.load(std::memory_order_acquire) == 1,
+          "IDCU persistent panel marks panel visible");
     close(fd_b);
+    for (int i = 0; i < 100 && proc::g_panel_visible_calls.load(std::memory_order_acquire) < 2; ++i)
+      usleep(5000);
+    check(proc::g_panel_visible_calls.load(std::memory_order_acquire) == 2 &&
+              proc::g_panel_visible_last.load(std::memory_order_acquire) == 0,
+          "disconnecting persistent panel marks panel hidden");
   }
+
+  int probe = connect_loopback(port);
+  if (probe >= 0) close(probe);
+  int companion = connect_loopback(port);
+  if (companion >= 0) {
+    uint32_t np[5] = {0x504e4449u, 1u, 0u, 0u, 0u};
+    (void)send(companion, np, sizeof np, 0);
+    close(companion);
+  }
+  usleep(30000);
+  check(proc::g_panel_visible_calls.load(std::memory_order_acquire) == 2 &&
+            proc::g_panel_visible_last.load(std::memory_order_acquire) == 0,
+        "socket probes and IDNP-only clients never toggle panel visibility");
 
   hostlink::set_scanout(nullptr, nullptr);
 }
 
 void test_scanout_pacer() {
-
-
   for (int cap_fps : {30, 60}) {
     hostlink::ScanPacer pacer;
     uint64_t now = 1000000ULL;
@@ -633,11 +638,9 @@ void test_scanout_pacer() {
       ++scans;
       now += 1000ULL;
     }
-
     check(scans >= cap_fps * 10 && scans <= cap_fps * 10 + 1,
           "ScanPacer holds sustained faster-than-refresh rate at cap_fps");
   }
-
 
   {
     hostlink::ScanPacer pacer;
@@ -652,7 +655,6 @@ void test_scanout_pacer() {
     check(delayed == 0, "ScanPacer delivers jittered 60 Hz swaps without phase-beating");
   }
 
-
   {
     hostlink::ScanPacer pacer;
     pacer.note_scan(1000000ULL, 60);
@@ -663,14 +665,11 @@ void test_scanout_pacer() {
           "ScanPacer does not accumulate burst credit across an idle gap");
   }
 
-
-
   {
     hostlink::ScanPacer pacer;
     pacer.note_scan(1000000ULL, 30);
     const uint64_t wait1 = pacer.wait_us(1001000ULL, 60);
     check(wait1 == 15000ULL, "ScanPacer clamps 30->60 Hz deadline on first check");
-
     const uint64_t wait2 = pacer.wait_us(1010000ULL, 60);
     check(wait2 == 6000ULL, "ScanPacer preserves clamped deadline across repeated checks");
     check(pacer.wait_us(1016000ULL, 60) == 0, "ScanPacer delivers at clamped 60 Hz boundary");

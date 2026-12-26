@@ -26,7 +26,6 @@ import (
 	"syscall"
 )
 
-
 const (
 	pageAttrNoRebase = 0xFFFF
 	mrsTpidrroMask   = 0xFFFFFFE0
@@ -116,6 +115,8 @@ var codePatches = []codePatch{
 		words: []uint32{0x911E8108}},
 	{addr: 0x1B41B2640, cpuSubcache: ".13", always: true, padCPU: true, sum: "1239d82441fbff8dac609ced4f401f6f5aba694f4442a062fb46c0ca8a689db0",
 		words: []uint32{0x911E8108}},
+	{addr: 0x19692D6E4, phone: true, sum: "25bf99d71a3670d53ce414cec458f5dca0d00305cfa6694de97b6d7f359001e5",
+		words: []uint32{0x52800000, 0xD65F03C0}},
 	{addr: 0x2460E7C48, cpuSubcache: ".44", always: true, sum: "9b8402508b5fcaa482a2300aacc7bbe77762bd698de8c86b7de0ea0d67b7511c",
 		words: []uint32{0x34000068}},
 	{addr: 0x204EF2CE0, cpuSubcache: ".28", cpuApp: true, sum: "c693e1a59039b59acf290d351674b8d49d6a2a0bd8383f90ef41b2c1e19295e6",
@@ -154,6 +155,8 @@ var codePatches = []codePatch{
 	{addr: 0x22C7A5298, phone: true, sum: "5a376905b758f6550042c329a2377c53b247fdc62698ea494096e2a706df4359",
 		words: []uint32{branch(0x22C7A5298, 0x22C7A5314)}},
 	{addr: fullScreenPC, phone: true, sum: "7dd1a1ecdefa542f95b57739ec0c4ff80484e6ac6420cb9f3661f1f22c81fe0f", words: fullScreenApps()},
+	{addr: 0x1A5F10D10, phone: true, sum: "d03414dba7970e7ba2c1f5520768ee55f916496a57c2b2baeaf3aa2f2b51cbe6",
+		words: []uint32{branch(0x1A5F10D10, 0x1A5EA3D14) | 0x80000000}},
 }
 
 const fullScreenPC = 0x226A19290
@@ -613,6 +616,8 @@ var macCodePatches = []codePatch{
 	{addr: 0x181E8C00C, expect: []uint32{0x39556108}, words: []uint32{0x52800008}},
 
 	{addr: macNativeGlyphAddr, sum: "e10ae31aa3d6786c60df39869a99d9d07b89b7a79a6041fd6940598a83edd1a0", words: []uint32{0x5280001A}},
+
+	{addr: 0x18DEB6E6C, sum: "8827bb009e0a8b6285424166efa0775023ce98505b067fdfddf8131cb9ad65ca", words: []uint32{0xF9416E68, 0xFD401101}},
 }
 
 var patchesByCache = map[string][]codePatch{
@@ -1074,13 +1079,13 @@ func prepareCacheFile(path string, o Options, patch bool) error {
 func mapFile(path string, fn func(b []byte) error) error {
 	var restoreMode os.FileMode
 	restore := false
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if err != nil && os.IsPermission(err) {
 		if st, serr := os.Stat(path); serr == nil && st.Mode().Perm()&0o200 == 0 {
 			if os.Chmod(path, st.Mode().Perm()|0o200) == nil {
 				restoreMode = st.Mode().Perm()
 				restore = true
-				f, err = os.OpenFile(path, os.O_RDWR, 0)
+				f, err = os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 			}
 		}
 	}
@@ -1128,7 +1133,7 @@ func patchCache(dir string) error {
 
 const (
 	watchCachePatchVersion = "2\n"
-	phoneCachePatchVersion = "phone-13\n"
+	phoneCachePatchVersion = "phone-15\n"
 )
 
 func refreshCachePatches(root string) error {
@@ -1272,7 +1277,7 @@ func imageAddresses(main string, names []string) ([]uint64, error) {
 	return at, err
 }
 
-const macCachePatchVersion = "mac-5\n"
+const macCachePatchVersion = "mac-6\n"
 
 const macIconIndexRetryFile = "System/Library/Caches/idroid/mac-icon-index-retry.json"
 
@@ -1453,7 +1458,7 @@ func refreshMacCachePatches(root string) error {
 	if err := patchCache(dir); err != nil {
 		return err
 	}
-	if string(previous) != "mac-4\n" {
+	if string(previous) != "mac-4\n" && string(previous) != "mac-5\n" {
 		if err := repairMacOSData(root); err != nil {
 			return err
 		}
@@ -1469,6 +1474,10 @@ func refreshMacCachePatches(root string) error {
 				return nil
 			}
 		}
+	case "mac-5\n":
+		if _, err := refreshMacIconIndexes(root, false); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot retry macOS icon indexes: %v\n", err)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
 		return err
@@ -1479,7 +1488,11 @@ func refreshMacCachePatches(root string) error {
 var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e(\.[0-9]+(\.dyld[a-z]+)?)?$`)
 
 func cloneCache(src, dir string) error {
-	all, err := filepath.Glob(filepath.Join(src, "dyld_shared_cache_arm64e*"))
+	if dir == "" {
+		return errors.New("missing cache destination directory")
+	}
+	src, dir = filepath.Clean(src), filepath.Clean(dir)
+	all, err := fs.Glob(os.DirFS(src), "dyld_shared_cache_arm64e*")
 	if err != nil {
 		return err
 	}
@@ -1489,12 +1502,25 @@ func cloneCache(src, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	for _, p := range all {
-		if !cacheFileName.MatchString(filepath.Base(p)) {
+	from, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	dest, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(from, dest) {
+		return errors.New("cache -from requires a separate destination directory")
+	}
+	for _, name := range all {
+		if !cacheFileName.MatchString(name) {
 			continue
 		}
-		to := filepath.Join(dir, filepath.Base(p))
-		os.Remove(to)
+		p, to := filepath.Join(src, name), filepath.Join(dir, name)
+		if err := os.Remove(to); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		if runtime.GOOS == "darwin" && exec.Command("cp", "-c", p, to).Run() == nil {
 			continue
 		}

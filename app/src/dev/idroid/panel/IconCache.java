@@ -8,7 +8,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 
-
 final class IconCache {
     private IconCache() {}
 
@@ -16,11 +15,9 @@ final class IconCache {
     static final String CACHE = "private/var/containers/Shared/SystemGroup/"
             + "systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache";
 
-
     static boolean eligible(boolean ios, List<String> program, List<String> gpu, List<String> extra) {
         return ios && program.isEmpty() && !gpu.isEmpty() && unrestricted(gpu) && unrestricted(extra);
     }
-
 
     private static boolean unrestricted(List<String> args) {
         for (int i = 0; i < args.size(); ) {
@@ -33,8 +30,6 @@ final class IconCache {
         }
         return true;
     }
-
-
 
     static File prepare(File home, List<String> command) throws IOException {
         Path base = home.toPath().toRealPath();
@@ -52,8 +47,6 @@ final class IconCache {
             }
             discarded = temp.toFile();
         }
-
-
         command.add("--gpu-not");
         command.add("iconservicesagent");
         return discarded;

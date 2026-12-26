@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -37,7 +38,6 @@ struct Region {
   bool operator==(const Region&) const = default;
 };
 
-
 Region plain(const std::vector<std::string>& lines, uint64_t at) {
   for (const auto& l : lines) {
     unsigned long long a = 0, b = 0, o = 0;
@@ -71,7 +71,6 @@ Region lookup_snap(const std::vector<Region>& snap, uint64_t at) {
                              [](uint64_t addr, const Region& r) { return addr < r.hi; });
   return it == snap.end() ? Region{} : *it;
 }
-
 
 Region read_in_pieces(const std::string& text, uint64_t at, std::mt19937& g, size_t piece) {
   MapsReader m(at, kLo, kHi);
@@ -196,7 +195,6 @@ void test_notes() {
           for (uint64_t x = a; x < b; ++x) right = right && model.count(x);
           break;
         }
-
         a = 0, b = 5000;
         notes.clip(lo, &a, &b);
         parted = parted && a <= lo && lo < b;
@@ -236,7 +234,6 @@ void test_threads() {
 }
 
 void test_parse_and_procmap_query() {
-
   const char* cases[] = {
       "100000000-100004000 r-xp 00000000 fe:01 12345    /usr/bin/foo bar\n",
       "100004000-100008000 rw-s 00004000 00:05 67890    /tmp/mem-1 (deleted)",
@@ -269,7 +266,6 @@ void test_parse_and_procmap_query() {
     }
   }
   check(parse_ok, "parse_maps_line matches sscanf on synthetic lines");
-
 
   const size_t ps = static_cast<size_t>(sysconf(_SC_PAGESIZE));
   void* anon = mmap(nullptr, ps * 3, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -343,7 +339,6 @@ void test_parse_and_procmap_query() {
       if (used_pq) {
         pq_ok = found_rw && got_lo == rw_lo && got_hi == rw_hi &&
                 got_prot == (PROT_READ | PROT_WRITE) && !got_shared;
-
         for (const auto& e : text_vmas) {
           if (!e.path.empty() && e.path[0] == '/' && (e.prot & PROT_EXEC)) {
             bool matched = false;
@@ -362,7 +357,6 @@ void test_parse_and_procmap_query() {
       }
       close(fd);
     }
-
     bool text_scan_ok = false;
     int tfd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
     if (tfd >= 0) {
@@ -376,10 +370,6 @@ void test_parse_and_procmap_query() {
           false);
       close(tfd);
     }
-
-
-
-
     if (text_vmas.size() >= 3) {
       const bool saved_enabled = procmap_query_enabled().load(std::memory_order_relaxed);
       procmap_query_enabled().store(true, std::memory_order_relaxed);
@@ -421,7 +411,6 @@ void test_parse_and_procmap_query() {
         resume_ok = seen.size() == 3 && seen[1] == std::make_pair(v1.lo, v1.hi) &&
                     seen[2] == std::make_pair(v2.lo, v2.hi);
       }
-
       resume_ok = resume_ok && procmap_query_enabled().load(std::memory_order_relaxed);
       procmap_query_enabled().store(saved_enabled, std::memory_order_relaxed);
       check(resume_ok, "mid-walk PROCMAP_QUERY E2BIG resumes via text scan without loss or duplication");
@@ -436,23 +425,18 @@ void test_parse_and_procmap_query() {
 void test_mprotect_range() {
   uint64_t len = 0;
   const uint64_t aligned = idroid::vm::kAllocHint;
-
-
   check(!idroid::vm::mprotect_range(aligned + 0x1000, 0x1000, &len),
         "mprotect_range rejects 4 KiB-unaligned address");
   check(!idroid::vm::mprotect_range(aligned + 0x87000, 0x1000, &len),
         "mprotect_range rejects guard-page address misaligned modulo 16 KiB");
   check(!idroid::vm::mprotect_range(aligned + 0x1000, 0, &len),
         "mprotect_range rejects unaligned address even when length is 0");
-
   check(!idroid::vm::mprotect_range(aligned, UINT64_MAX - 10, &len),
         "mprotect_range rejects overflowing length");
-
   check(!idroid::vm::mprotect_range(idroid::vm::kGuestLo - idroid::vm::kPage, idroid::vm::kPage, &len),
         "mprotect_range rejects below guest range");
   check(!idroid::vm::mprotect_range(idroid::vm::guest_hi() - idroid::vm::kPage, idroid::vm::kPage * 2, &len),
         "mprotect_range rejects range extending past guest_hi");
-
   len = 0;
   check(idroid::vm::mprotect_range(aligned, 0x1000, &len) && len == idroid::vm::kPage,
         "mprotect_range accepts 16 KiB-aligned start and rounds 4 KiB length up to kPage");

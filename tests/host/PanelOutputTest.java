@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.ByteArrayOutputStream;
@@ -6,7 +7,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
-
 
 public final class PanelOutputTest {
     private static final int MOUSE = 0x524D4449, KEY = 0x4B4B4449;
@@ -58,7 +58,6 @@ public final class PanelOutputTest {
             out.recycle(batch);
         }
         check(i == 200 && writes < i, "burst was lost or not batched");
-
 
         byte[] device = new byte[188];
         device[0] = 'I';

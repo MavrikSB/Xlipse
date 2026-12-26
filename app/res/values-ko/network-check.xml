@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-
 <resources>
     <string name="net_lan">로컬 네트워크</string>
     <string name="net_lan_on">허용됨 · Android 설정에서 권한 관리</string>

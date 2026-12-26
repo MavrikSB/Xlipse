@@ -20,7 +20,6 @@ int main(void) {
     struct kevent e;
     EV_SET(&e, SIGUSR1, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
     if (kevent(q, &e, 1, NULL, 0, NULL)) _exit(1);
-
     if (i % 2) {
       EV_SET(&e, getppid(), EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
       if (kevent(q, &e, 1, NULL, 0, NULL)) _exit(1);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "bsd_lock.h"
 
 #include <fcntl.h>
@@ -16,12 +17,9 @@ namespace idroid::trap {
 namespace d = idroid::darwin;
 
 Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
-
   struct DFlock { int64_t start, len; int32_t pid; int16_t type, whence; } df;
   if (!copy_in(&df, arg, sizeof df)) return Sys::fail(d::EFAULT_);
   struct flock64 lf {};
-
-
   switch (df.type) {
     case 1: lf.l_type = F_RDLCK; break;
     case 2: lf.l_type = (cmd == 7 || cmd == 92) ? F_RDLCK : F_UNLCK; break;
@@ -37,8 +35,6 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
   int lcmd = cmd == 7 ? F_GETLK64 : cmd == 8 ? F_SETLK64 : cmd == 9 ? F_SETLKW64
            : cmd == 90 ? F_OFD_SETLK : cmd == 91 ? F_OFD_SETLKW : F_OFD_GETLK;
   if (cmd == 10 || cmd == 93) {
-
-
     struct { int64_t sec, nsec; } to;
     if (arg > UINT64_MAX - sizeof df || !copy_in(&to, arg + sizeof df, sizeof to))
       return Sys::fail(d::EFAULT_);
@@ -73,8 +69,6 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
     df.whence = lf.l_whence;
     df.start = lf.l_start;
     df.len = lf.l_len;
-
-
     df.pid = lf.l_pid > 0 ? proc::guest_pid_of(lf.l_pid) : lf.l_pid;
     if (!copy_out(arg, &df, sizeof df)) return Sys::fail(d::EFAULT_);
   }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
 #include <errno.h>
 #include <sys/select.h>
 #include "abi.h"
@@ -37,8 +36,6 @@ int main(void) {
   REC("ready", "result=%d readable=%d blocked=%d", r, !!FD_ISSET(p[0], &reads), blocked());
   close(p[0]);
   close(p[1]);
-
-
 
   if (kill(getpid(), SIGCHLD)) return 1;
   r = pselect(0, NULL, NULL, NULL, &zero, NULL);

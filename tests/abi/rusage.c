@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "abi.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -8,8 +9,6 @@
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <time.h>
-
-
 
 static void burn(void) {
   uint64_t start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), now = start;
@@ -24,7 +23,6 @@ static double secs(struct timeval tv) { return tv.tv_sec + tv.tv_usec / 1e6; }
 
 int main(void) {
   struct rusage ru;
-
 
   char path[] = "/tmp/abi-rusage-XXXXXX";
   int fd = mkstemp(path);
@@ -55,7 +53,6 @@ int main(void) {
   REC("wait4 child user time shows", "%d", secs(child.ru_utime) >= 0.1);
   REC("children", "%d", getrusage(RUSAGE_CHILDREN, &ru));
   REC("children user time shows", "%d", secs(ru.ru_utime) >= 0.1);
-
 
   struct rusage before = ru;
   pid = fork();

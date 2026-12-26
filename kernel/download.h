@@ -11,10 +11,6 @@
 
 namespace idroid::download {
 
-
-
-
-
 inline bool staging(std::string_view path) {
   return path.find("/Library/Safari/Downloads/") != path.npos;
 }
@@ -28,8 +24,6 @@ inline bool importing(const char* exe, const char* path) {
   return std::string_view(exe).ends_with("/com.apple.DocumentManagerCore.Downloads") && staging(path);
 }
 
-
-
 inline int lock_writer(int fd, const char* path) {
   if (flock(fd, LOCK_EX | LOCK_NB) == 0) return 0;
   int error = errno;
@@ -40,10 +34,6 @@ inline int lock_writer(int fd, const char* path) {
   return error;
 }
 
-
-
-
-
 inline int snapshot(int fd, struct stat& st) {
   for (int tries = 0; flock(fd, LOCK_SH | LOCK_NB) != 0; ++tries) {
     if (errno != EWOULDBLOCK) return errno;
@@ -53,4 +43,4 @@ inline int snapshot(int fd, struct stat& st) {
   return fstat(fd, &st) == 0 ? 0 : errno;
 }
 
-}  
+}

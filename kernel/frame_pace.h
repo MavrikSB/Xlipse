@@ -6,10 +6,6 @@
 
 namespace idroid {
 
-
-
-
-
 class FramePace {
  public:
   static constexpr uint64_t kWayNs = 2 * (1000000000ull / 60);
@@ -21,16 +17,12 @@ class FramePace {
     return whole < 2 ? 0 : static_cast<uint32_t>(std::min<uint64_t>(whole - 1, kDeepest));
   }
 
-
-
   uint64_t not_before(uint32_t swap, uint64_t asked, uint64_t given, uint64_t lead, uint64_t period) {
     if (!period || !asked || !lead) return 0;
     if (period != period_ || given < given_ || given - given_ >= 120 * period) {
       *this = {};
       period_ = period;
     } else if (given - given_ >= 4 * period) {
-
-
       if (later_ && spare_ >= 4) --later_;
       clear_votes();
       for (auto& f : pending_) f = {};
@@ -41,15 +33,10 @@ class FramePace {
     return target > period / 4 ? target - period / 4 : 0;
   }
 
-
-
   void returned(uint32_t swap, uint64_t now) {
     auto& f = pending_[swap % kSlots];
     if (f.swap == swap && f.asked) f.reply = now;
   }
-
-
-
 
   void shown(uint32_t swap, uint64_t glass, uint64_t age, uint64_t transit,
              bool has_slack = false, int64_t slack = 0) {
@@ -67,7 +54,6 @@ class FramePace {
       if (count_ < kWindow) ++count_;
       uint64_t sorted[kWindow];
       std::copy_n(samples_, count_, sorted);
-
       const unsigned tail = (count_ - 1) * 9 / 10;
       std::nth_element(sorted, sorted + tail, sorted + count_);
       budget_ = sorted[tail];
@@ -84,8 +70,6 @@ class FramePace {
     const bool reply = f.reply >= f.given && f.reply <= glass;
     const int64_t ready = estimate ? glass - age + budget_ : reply ? f.reply : glass;
     const int64_t room = target - int64_t(f.lead) - ready;
-
-
     const bool miss = late || (estimate && room < 0) || (has_slack && slack < 0);
     const int64_t reserve = period / 12;
     const bool spare = (estimate || reply) && room >= period + reserve &&

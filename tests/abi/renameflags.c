@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -17,7 +18,6 @@ static const char* there(const char* name) {
   struct stat st;
   return lstat(name, &st) == 0 ? "yes" : "no";
 }
-
 
 static void call(const char* key, unsigned flags) {
   unlink("b");
@@ -38,7 +38,6 @@ int main(void) {
   call("0x100", 0x100);
   call("0x80000000", 0x80000000u);
   call("RENAME_EXCL and 0x100", RENAME_EXCL | 0x100);
-
   unlink("a");
   unlink("b");
   int r = renameatx_np(AT_FDCWD, "a", AT_FDCWD, "b", 0x100);

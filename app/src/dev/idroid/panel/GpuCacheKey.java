@@ -11,21 +11,13 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 
-
 final class GpuCacheKey {
     private GpuCacheKey() {}
-
-
-
-
-
 
     private static final Set<String> NOT_GPU = new HashSet<>(Arrays.asList(
             "libikernel.so", "libidroidpanel.so", "libidroidrelay.so", "libfwprep.so"));
 
     static String content(File host, File bundle, String system) throws IOException {
-
-
         File[] libs = host.getParentFile().listFiles(
                 (dir, name) -> name.endsWith(".so") && !NOT_GPU.contains(name));
         if (libs == null || !host.isFile()) throw new IOException("Cannot enumerate GPU libraries");

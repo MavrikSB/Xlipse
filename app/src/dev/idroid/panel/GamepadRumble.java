@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
-
-
 
 final class GamepadRumble {
     static final int FRAME_MS = 16;
@@ -15,16 +14,12 @@ final class GamepadRumble {
     private int levels, playing, peaks, pulses;
     private boolean pending;
 
-
-
     static boolean sameMotors(int channels, int[] ids, int next, int[] available) {
         return channels == next && java.util.Arrays.equals(ids, available);
     }
 
-
     void offer(int motors, int pulse) {
         levels = motors;
-
         peaks = maxChannels(peaks, motors);
         if ((pulse & 255) != 0) {
             int shift = ((pulse >>> 8) & 3) * 8;
@@ -49,8 +44,6 @@ final class GamepadRumble {
         return renew;
     }
 
-
-
     boolean resume() {
         pending = levels != 0;
         renew = Long.MAX_VALUE;
@@ -69,7 +62,6 @@ final class GamepadRumble {
             result |= Math.max((a >>> shift) & 255, (b >>> shift) & 255) << shift;
         return result;
     }
-
 
     static int amplitude(int values, int index, int count) {
         int level = 0;

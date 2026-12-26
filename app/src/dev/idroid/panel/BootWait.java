@@ -43,8 +43,6 @@ final class BootWait {
         return await(p, seconds, null);
     }
 
-
-
     static boolean await(Process p, int seconds, BooleanSupplier ready) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         long step = TimeUnit.MILLISECONDS.toNanos(8);
@@ -57,13 +55,11 @@ final class BootWait {
         }
     }
 
-
     static long retryDelayMs(int attempt, long maxMs) {
         if (maxMs <= 0) return 0;
         int shift = Math.max(0, Math.min(attempt, 10));
         return Math.min(10L << shift, maxMs);
     }
-
 
     static void joinUninterruptibly(Thread worker) {
         boolean interrupted = false;

@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.IOException;
 import java.util.Arrays;
-
-
-
-
-
 
 final class BluetoothSink {
     interface Output {
@@ -24,6 +20,7 @@ final class BluetoothSink {
     private final BluetoothRfcomm rfcomm;
     private final boolean audio;
     private BluetoothRfcommClient client;
+    private boolean reconnectCarPlay;
     private int serverChannel;
     private int identifier;
     private byte[] configuration;
@@ -43,8 +40,10 @@ final class BluetoothSink {
         this.audio = audio;
         channels = new Channel[accessory == null ? 3 : audio ? 4 : 5];
         for (int i = 0; i < channels.length; ++i) channels[i] = new Channel(SDP + i);
-        rfcomm = accessory == null ? null : new BluetoothRfcomm(accessory,
-                frame -> send(channel(RFCOMM).remote, frame));
+        rfcomm = accessory == null ? null : new BluetoothRfcomm(toGuest -> {
+            if (reconnectCarPlay) throw new IOException("CarPlay RFCOMM retiring");
+            return accessory.open(toGuest);
+        }, frame -> send(channel(RFCOMM).remote, frame));
     }
 
     void close() {
@@ -55,6 +54,44 @@ final class BluetoothSink {
         if (rfcomm == null || audio || client != null || channel(RFCOMM).remote != 0) return;
         client = new BluetoothRfcommClient();
         connectToGuest(channel(SDP_CLIENT), 1);
+    }
+
+    void restartCarPlayClient() throws IOException {
+        if (rfcomm == null || audio) return;
+        reconnectCarPlay = true;
+        advanceCarPlayRestart();
+    }
+
+    private void advanceCarPlayRestart() throws IOException {
+        if (!reconnectCarPlay || rfcomm == null || audio) return;
+        Channel sdpClient = channel(SDP_CLIENT);
+        Channel serial = channel(RFCOMM);
+        if (sdpClient.pending != 0 || sdpClient.closing != 0) return;
+        if (sdpClient.remote != 0) {
+            sdpClient.closing = nextId();
+            signal(6, sdpClient.closing, bytes(sdpClient.remote, sdpClient.remote >> 8, sdpClient.local, 0));
+            return;
+        }
+        if (serial.pending != 0 || serial.closing != 0) return;
+        if (serial.remote != 0) {
+            rfcomm.close();
+            serverChannel = 0;
+            serial.closing = nextId();
+            signal(6, serial.closing, bytes(serial.remote, serial.remote >> 8, serial.local, 0));
+            return;
+        }
+        reconnectCarPlay = false;
+        rfcomm.close();
+        serverChannel = 0;
+        client = null;
+        startCarPlayClient();
+    }
+
+    private boolean hasClosingOrRetired() {
+        for (Channel ch : channels) {
+            if (ch.closing != 0 || ch.retiredClosing != 0) return true;
+        }
+        return false;
     }
 
     private int nextId() {
@@ -83,6 +120,7 @@ final class BluetoothSink {
         if (result != 0) {
             ch.pending = 0;
             if (ch.local == RFCOMM) serverChannel = 0;
+            advanceCarPlayRestart();
             return;
         }
         int remote = le(p, 0);
@@ -100,7 +138,7 @@ final class BluetoothSink {
         ch.closing = nextId();
         signal(6, ch.closing, bytes(ch.remote, ch.remote >> 8, ch.local, 0));
         Channel serial = channel(RFCOMM);
-        if (found > 0 && serial.remote == 0 && serial.pending == 0) {
+        if (!reconnectCarPlay && found > 0 && serial.remote == 0 && serial.pending == 0 && serial.closing == 0) {
             serverChannel = found;
             connectToGuest(serial, 3);
         }
@@ -109,6 +147,7 @@ final class BluetoothSink {
     private static final class Channel {
         final int local;
         int remote, pending, mtu, closing;
+        int retiredClosing, retiredRemote;
         boolean configured;
 
         Channel(int local) { this.local = local; }
@@ -164,6 +203,7 @@ final class BluetoothSink {
             return;
         }
         Channel ch = channel(cid);
+        if ((cid == RFCOMM || cid == SDP_CLIENT) && ch.remote != 0 && ch.closing != 0) return;
         require(ch.ready());
         if (cid == MEDIA) media(pdu);
         else {
@@ -199,11 +239,24 @@ final class BluetoothSink {
             connect(id, le(p, 0), le(p, 2));
         } else if (client != null && code == 3) {
             responseFromGuest(id, p);
-        } else if (client != null && code == 7) {
-            Channel ch = channel(SDP_CLIENT);
-            require(ch.closing == id && p.length == 4 && le(p, 0) == ch.remote && le(p, 2) == ch.local);
+        } else if ((client != null || reconnectCarPlay || hasClosingOrRetired()) && code == 7) {
+            require(p.length == 4);
+            int localCid = le(p, 2);
+            require(localCid == SDP_CLIENT || localCid == RFCOMM);
+            Channel ch = channel(localCid);
+            int remoteCid = le(p, 0);
+            if (ch.closing == 0 && ch.retiredClosing == id && ch.retiredRemote == remoteCid) {
+                ch.retiredClosing = ch.retiredRemote = 0;
+                return;
+            }
+            require(ch.closing == id && remoteCid == ch.remote);
+            if (ch.local == RFCOMM) {
+                rfcomm.close();
+                serverChannel = 0;
+            }
             ch.remote = ch.closing = 0;
             ch.configured = false;
+            advanceCarPlayRestart();
         } else if (code == 4 || code == 5 || code == 6) {
             require(p.length >= 4);
             Channel ch = channel(le(p, 0));
@@ -235,22 +288,32 @@ final class BluetoothSink {
             } else {
                 require(p.length == 4 && le(p, 2) == ch.remote);
                 signal(7, id, p);
+                if (ch.closing != 0) {
+                    ch.retiredClosing = ch.closing;
+                    ch.retiredRemote = ch.remote;
+                }
                 if (ch.local == RFCOMM) {
                     rfcomm.close();
                     serverChannel = 0;
+                    if (!audio) {
+                        Channel sdpClient = channel(SDP_CLIENT);
+                        if (sdpClient.remote == 0 && sdpClient.pending == 0 && sdpClient.closing == 0)
+                            client = null;
+                    }
                 } else if (ch.local != SDP && ch.local != SDP_CLIENT) reset();
                 ch.remote = ch.pending = ch.closing = 0;
                 ch.configured = false;
+                advanceCarPlayRestart();
             }
-            if (!ready && ch.ready()) {
+            if (reconnectCarPlay && (ch.local == SDP_CLIENT || ch.local == RFCOMM)) {
+                advanceCarPlayRestart();
+            } else if (!ready && ch.ready()) {
                 if (ch.local == SDP_CLIENT) send(ch.remote, client.query());
                 if (ch.local == RFCOMM && serverChannel != 0) rfcomm.initiate(serverChannel, ch.mtu);
             }
         } else if (code == 8 && p.length <= 44) signal(9, id, p);
         else if (code != 1) signal(1, id, bytes(0, 0));
     }
-
-
 
     private static final byte[] RECORD = bytes(
             9,0,0, 10,0,1,0,1,
@@ -376,7 +439,6 @@ final class BluetoothSink {
         if (p.length < 3 || p[2] != SEID) return bytes(p[0] | 3, op, 0x12);
         if ((op == 2 || op == 12) && p.length == 3) return append(accept, CAPABILITIES);
         if (op == 3 && configuration == null) {
-
             if (p.length != 14 || (p[3] & 3) != 0 || (p[3] & 255) < 4 || (p[3] & 255) >= 252
                     || p[4] != 1 || p[5] != 0 || p[6] != 7 || p[7] != 6 || p[8] != 0 || p[9] != 0
                     || (p[10] != 0x21 && p[10] != 0x22 && p[10] != 0x11 && p[10] != 0x12)
@@ -403,7 +465,6 @@ final class BluetoothSink {
     }
 
     private void media(byte[] p) throws IOException {
-
         require(streaming && p.length >= 17 && (p[4] & 255) == 0x80 && p[16] > 0 && p[16] <= 15);
         int pos = 17, count = 0;
         for (int i = 0; i < p[16]; ++i) {

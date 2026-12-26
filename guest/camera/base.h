@@ -2,7 +2,6 @@
 #pragma once
 #include <CoreFoundation/CoreFoundation.h>
 
-
 extern int CMDerivedObjectCreate(CFAllocatorRef, const void *, const void *,
                                  CFTypeRef *);
 extern void *CMBaseObjectGetDerivedStorage(CFTypeRef);

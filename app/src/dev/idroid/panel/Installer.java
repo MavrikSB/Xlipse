@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -36,28 +37,14 @@ import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-
-
-
-
-
-
-
-
 final class Installer {
     private static final String TAG = "iDroid";
     static final String ACTION = "dev.idroid.panel.INSTALL";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
-
     private static final java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger();
 
     private Installer() { }
-
-
-
-
-
 
     private static void run(File home, Runnable task) {
         enqueue(() -> {
@@ -65,7 +52,6 @@ final class Installer {
             else Log.w(TAG, "IPA work for " + home + " dropped: its system is deleted");
         });
     }
-
 
     static void enqueue(Runnable task) {
         pending.incrementAndGet();
@@ -78,7 +64,6 @@ final class Installer {
         });
     }
 
-
     static boolean busy() {
         return pending.get() > 0;
     }
@@ -87,11 +72,9 @@ final class Installer {
         return MacApps.extracting() ? R.string.mac_dmg_busy : R.string.settings_delete_system_installing;
     }
 
-
     static <T> T between(java.util.concurrent.Callable<T> task) throws Exception {
         return worker.submit(task).get();
     }
-
 
     static String displayName(Context c, Uri u) {
         if ("file".equals(u.getScheme())) return u.getLastPathSegment();
@@ -105,7 +88,7 @@ final class Installer {
 
     static void recover(Context c) {
         Device device = Device.current(c);
-        if (!device.ios()) return;
+        if (!device.supportsIpa()) return;
         File home = device.home(c);
         run(home, () -> {
             try { new InstallJobs(home).recover(); }
@@ -113,13 +96,11 @@ final class Installer {
         });
     }
 
-
     static void handle(Activity activity, Intent intent) {
         if (intent == null || !ACTION.equals(intent.getAction()) || intent.getClipData() == null) return;
         Context app = activity.getApplicationContext();
-
         Device device = Device.current(app);
-        if (!device.ios()) return;
+        if (!device.supportsIpa()) return;
         File home = device.home(app);
         ClipData clip = intent.getClipData();
         run(home, () -> {
@@ -173,10 +154,8 @@ final class Installer {
             if (found != 0) {
                 failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
             } else if (incomplete != null) {
-
                 failure = incomplete;
             } else {
-
                 store.save(job, "waiting", "");
                 if (!part.renameTo(new File(inbox, job.id))) throw new IOException("Cannot publish IPA");
             }
@@ -229,7 +208,6 @@ final class Installer {
                         if (newer) dialog.setNeutralButton(R.string.helper_update, (d, i) -> installHelper(activity, device));
                     } else dialog.setPositiveButton(R.string.helper_install, (d, i) -> installHelper(activity, device));
                     AlertDialog shown = dialog.show();
-
                     if (installed) Dialogs.danger(shown);
                 });
             } catch (IOException e) {
@@ -253,8 +231,6 @@ final class Installer {
         Context c = context.getApplicationContext();
         run(device.home(c), () -> {
             File inbox = new InstallJobs(device.home(c)).inbox;
-
-
             File entry = new File(inbox, InstallJobs.newId());
             File stage = new File(entry + ".part");
             try {
@@ -287,12 +263,10 @@ final class Installer {
         });
     }
 
-
     private static int unpack(Context c, Uri uri, File to, InstallJobs store, InstallJobs.Job job) throws IOException {
         IpaSpace space = new IpaSpace(to::getUsableSpace);
         try (AssetFileDescriptor asset = c.getContentResolver().openAssetFileDescriptor(uri, "r")) {
             if (asset == null) throw new IOException("no stream");
-
             long length = asset.getParcelFileDescriptor().getStatSize();
             boolean whole = length >= 0 && asset.getStartOffset() == 0
                     && (asset.getDeclaredLength() < 0 || asset.getDeclaredLength() == length);
@@ -300,12 +274,6 @@ final class Installer {
             space.check(whole ? IpaSpace.payloadBytes(fd) : 0);
             IpaPayload.Symlinks symlinks = whole ? IpaPayload.readSymlinks(fd) : IpaPayload.Symlinks.EMPTY;
             if (whole) {
-
-
-
-
-
-
                 android.os.ParcelFileDescriptor dup = null;
                 java.io.FileInputStream fis = null;
                 CdEntries cd = null;
@@ -314,13 +282,6 @@ final class Installer {
                     fis = new java.io.FileInputStream(dup.getFileDescriptor());
                     cd = new CdEntries(fis.getChannel());
                 } catch (IOException | RuntimeException notSeekable) {
-
-
-
-
-
-
-
                     if (dup != null) try { dup.close(); } catch (IOException ignored) { }
                 }
                 if (cd != null) {
@@ -337,8 +298,6 @@ final class Installer {
                         return zip.getNextEntry();
                     }
                     @Override public InputStream open(ZipEntry e) {
-
-
                         return new java.io.FilterInputStream(zip) {
                             @Override public void close() { }
                         };
@@ -348,20 +307,10 @@ final class Installer {
         }
     }
 
-
-
     private interface Entries {
         ZipEntry next() throws IOException;
         InputStream open(ZipEntry e) throws IOException;
     }
-
-
-
-
-
-
-
-
 
     private static final class CdEntries implements Entries {
         private static final class CdEntry extends ZipEntry {
@@ -423,13 +372,9 @@ final class Installer {
             }
             if (cdOffset < 0 || cdSize <= 0 || cdOffset > len || cdSize > len - cdOffset
                     || count <= 0 || count > cdSize / 46
-
-
                     || count > 1_000_000)
                 throw new IOException("central directory out of range");
             long nameBytes = 0;
-
-
             long pos = cdOffset;
             long cdEnd = cdOffset + cdSize;
             for (long i = 0; i < count; i++) {
@@ -453,8 +398,6 @@ final class Installer {
                     throw new IOException("bad central directory entry");
                 byte[] rest = readAt(pos + 46, nameLen + extraLen + commentLen);
                 int nameAt = 0;
-
-
                 int extraAt = nameAt + nameLen;
                 int extraEnd = extraAt + extraLen;
                 for (int x = extraAt; x + 4 <= extraEnd; ) {
@@ -491,14 +434,8 @@ final class Installer {
                 list.add(e);
                 pos += 46L + nameLen + extraLen + commentLen;
             }
-
-
-
             if (pos + 4 <= cdEnd && le32(readAt(pos, 4), 0) == 0x02014b50L)
                 throw new IOException("more entries than declared");
-
-
-
             java.util.Collections.sort(list, new java.util.Comparator<CdEntry>() {
                 @Override public int compare(CdEntry a, CdEntry b) {
                     return Long.compare(a.localOffset, b.localOffset);
@@ -545,8 +482,6 @@ final class Installer {
             else if (inflater != null)
                 raw = new java.util.zip.InflaterInputStream(bounded, inflater, 1 << 16);
             else throw new IOException("unsupported compression method " + e.method);
-
-
             return new java.io.FilterInputStream(raw) {
                 private final java.util.zip.CRC32 crc = new java.util.zip.CRC32();
                 private long total;
@@ -611,8 +546,6 @@ final class Installer {
         for (ZipEntry e; (e = entries0.next()) != null; ) {
             any = true;
             boolean isSymlink = symlinks.nextIsSymlink(e.getName());
-
-
             if (IpaPayload.sidecar(e.getName())) continue;
             File f = entries.entry(to, e.getName());
             if (f == null) continue;
@@ -639,8 +572,6 @@ final class Installer {
             try (InputStream in = entries0.open(e);
                  OutputStream out = new FileOutputStream(f)) {
                 for (int n; (n = in.read(buf)) > 0; ) {
-
-
                     while (n < buf.length && android.os.SystemClock.elapsedRealtime() - last < progressMs) {
                         int more = in.read(buf, n, buf.length - n);
                         if (more <= 0) break;
@@ -676,7 +607,6 @@ final class Installer {
                                       IpaSpace space) throws IOException {
         if (pending.isEmpty()) return;
         Path root = payloadRoot.toPath().toAbsolutePath().normalize();
-
         for (Map.Entry<File, String> entry : pending.entrySet()) {
             File linkFile = entry.getKey();
             File parent = linkFile.getParentFile();
@@ -707,7 +637,6 @@ final class Installer {
         }
         return false;
     }
-
 
     private static void wake(File fifo) {
         signal(fifo, (byte)'\n');

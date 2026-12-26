@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,11 +15,9 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-
 const localeStamp = "private/var/idroid/locale.json"
 
 type localeSettings struct {
-
 	UKPhone   bool     `json:"ukPhone,omitempty"`
 	Locale    string   `json:"locale,omitempty"`
 	Languages []string `json:"languages,omitempty"`
@@ -83,12 +82,15 @@ func applyLocale(root string, want localeSettings) error {
 	if raw, err := os.ReadFile(stamp); err == nil {
 		json.Unmarshal(raw, &last)
 	}
+	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
+		return err
+	}
+	next := last
 	v := filepath.Join(root, "private/var")
 	global := map[string]any{}
-	changed := false
 	if want.Locale != "" && want.Locale != last.Locale {
 		global["AppleLocale"] = want.Locale
-		changed = true
+		next.Locale = want.Locale
 	}
 	if len(want.Languages) > 0 && strings.Join(want.Languages, ",") != strings.Join(last.Languages, ",") {
 		langs := make([]any, len(want.Languages))
@@ -96,16 +98,18 @@ func applyLocale(root string, want localeSettings) error {
 			langs[i] = l
 		}
 		global["AppleLanguages"] = langs
-		changed = true
+		next.Languages = want.Languages
 	}
 	if want.Hour24 != "" && want.Hour24 != last.Hour24 {
 		global["AppleICUForce24HourTime"] = want.Hour24 == "yes"
 		global["AppleICUForce12HourTime"] = want.Hour24 == "no"
-		changed = true
+		next.Hour24 = want.Hour24
 	}
 	prefs := filepath.Join(v, "mobile/Library/Preferences")
 	globalPath := filepath.Join(prefs, ".GlobalPreferences.plist")
-	if len(want.Keyboards) > 0 && strings.Join(want.Keyboards, ",") != strings.Join(last.Keyboards, ",") {
+	keyboardsChanged := len(want.Keyboards) > 0 && strings.Join(want.Keyboards, ",") != strings.Join(last.Keyboards, ",")
+	if keyboardsChanged {
+		next.Keyboards = want.Keyboards
 		var have []any
 		if raw, err := os.ReadFile(globalPath); err == nil {
 			doc := map[string]any{}
@@ -133,11 +137,15 @@ func applyLocale(root string, want localeSettings) error {
 		if seeded || len(kbs) != len(have) {
 			global["AppleKeyboards"] = kbs
 			global["AppleKeyboardsExpanded"] = 1
-			changed = true
 		}
 	}
-	if changed {
+	if len(global) > 0 {
 		if err := mergePlist(globalPath, global); err != nil {
+			return err
+		}
+	}
+	if len(global) > 0 || keyboardsChanged {
+		if err := writeLocaleStamp(root, next); err != nil {
 			return err
 		}
 	}
@@ -166,10 +174,18 @@ func applyLocale(root string, want localeSettings) error {
 				return err
 			}
 		}
+		next.Dark = want.Dark
+		if err := writeLocaleStamp(root, next); err != nil {
+			return err
+		}
 	}
 	if want.TextSize != "" && want.TextSize != last.TextSize {
 		if err := mergePlist(filepath.Join(prefs, "com.apple.UIKit.plist"),
 			map[string]any{"UIPreferredContentSizeCategoryName": want.TextSize}); err != nil {
+			return err
+		}
+		next.TextSize = want.TextSize
+		if err := writeLocaleStamp(root, next); err != nil {
 			return err
 		}
 	}
@@ -189,20 +205,29 @@ func applyLocale(root string, want localeSettings) error {
 			return err
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
+	if want.ReduceMotion != "" {
+		next.ReduceMotion = want.ReduceMotion
+	}
+	if want.BoldText != "" {
+		next.BoldText = want.BoldText
+	}
+	if want.ReduceTransparency != "" {
+		next.ReduceTransparency = want.ReduceTransparency
+	}
+	if err := writeLocaleStamp(root, next); err != nil {
 		return err
 	}
-
-
-	next := stampAfter(last, want)
 	if uk := ukLocale(want.Locale); want.Locale != "" && (uk || last.UKPhone) {
 		owned, err := syncPhoneRegion(root, uk, next)
 		if err != nil {
 			return fmt.Errorf("phone sales region: %w", err)
 		}
-		next.UKPhone = owned
+		if owned != next.UKPhone {
+			next.UKPhone = owned
+			return writeLocaleStamp(root, next)
+		}
 	}
-	return writeLocaleStamp(root, next)
+	return nil
 }
 
 func writeLocaleStamp(root string, settings localeSettings) error {
@@ -213,8 +238,6 @@ func writeLocaleStamp(root string, settings localeSettings) error {
 	return writeFileAtomic(filepath.Join(root, localeStamp), raw)
 }
 
-
-
 func ukLocale(locale string) bool {
 	base, _, _ := strings.Cut(locale, "@")
 	parts := strings.Split(strings.ReplaceAll(base, "-", "_"), "_")
@@ -223,9 +246,6 @@ func ukLocale(locale string) bool {
 	}
 	return len(parts) > 1 && strings.EqualFold(parts[1], "GB")
 }
-
-
-
 
 func syncPhoneRegion(root string, uk bool, next localeSettings) (bool, error) {
 	path := filepath.Join(root, registryDir, registryFile)
@@ -265,16 +285,10 @@ func syncPhoneRegion(root string, uk bool, next localeSettings) (bool, error) {
 		if !atTarget && (data("region-info") != from || data("regulatory-model-number") != oldModel) {
 			return false, nil
 		}
-
-
-
 		next.UKPhone = true
 		if err := writeLocaleStamp(root, next); err != nil {
 			return false, err
 		}
-
-
-
 		cache := filepath.Join(root, "private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist")
 		if err := os.Remove(cache); err != nil && !os.IsNotExist(err) {
 			return false, err
@@ -291,7 +305,19 @@ func syncPhoneRegion(root string, uk bool, next localeSettings) (bool, error) {
 
 func mergePlist(path string, keys map[string]any) error {
 	doc := map[string]any{}
-	if raw, err := os.ReadFile(path); err == nil {
+	var info os.FileInfo
+	var xattrs map[string][]byte
+	if f, err := os.Open(path); err == nil {
+		defer f.Close()
+		info, err = f.Stat()
+		if err != nil {
+			return err
+		}
+		xattrs = readGuestMetaXattrs(int(f.Fd()))
+		raw, err := io.ReadAll(f)
+		if err != nil {
+			return err
+		}
 		if _, err := plist.Unmarshal(raw, &doc); err != nil {
 			return fmt.Errorf("%s: %v", path, err)
 		}
@@ -303,6 +329,13 @@ func mergePlist(path string, keys map[string]any) error {
 	}
 	for k, val := range keys {
 		doc[k] = val
+	}
+	if info != nil {
+		data, err := plist.Marshal(doc, plist.BinaryFormat)
+		if err != nil {
+			return err
+		}
+		return writeFileAtomicWithXattrs(path, data, info.Mode().Perm(), xattrs)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -338,36 +371,4 @@ func localeCmd(args []string) error {
 		s.Keyboards = strings.Split(*kbs, ",")
 	}
 	return applyLocale(*root, s)
-}
-
-func stampAfter(last, want localeSettings) localeSettings {
-	next := last
-	if want.Locale != "" {
-		next.Locale = want.Locale
-	}
-	if len(want.Languages) > 0 {
-		next.Languages = want.Languages
-	}
-	if want.Hour24 != "" {
-		next.Hour24 = want.Hour24
-	}
-	if want.Dark != "" {
-		next.Dark = want.Dark
-	}
-	if want.TextSize != "" {
-		next.TextSize = want.TextSize
-	}
-	if want.ReduceMotion != "" {
-		next.ReduceMotion = want.ReduceMotion
-	}
-	if want.BoldText != "" {
-		next.BoldText = want.BoldText
-	}
-	if want.ReduceTransparency != "" {
-		next.ReduceTransparency = want.ReduceTransparency
-	}
-	if len(want.Keyboards) > 0 {
-		next.Keyboards = want.Keyboards
-	}
-	return next
 }

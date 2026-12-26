@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cstdint>
 #include <dirent.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -21,6 +23,7 @@
 #include "device_id.h"
 #include "diskimage.h"
 #include "fileport.h"
+#include "fsevents.h"
 #include "sensors.h"
 #include "gpu.h"
 #include "home_cores.h"
@@ -41,6 +44,7 @@
 #include "sandbox.h"
 #include "shm.h"
 #include "sysv_sem.h"
+#include "sysv_shm.h"
 #include "proc.h"
 #include "iokit.h"
 #include "iosurface.h"
@@ -59,7 +63,7 @@ namespace {
 void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--direct-lookup] [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
-          "[--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--home-cores] [--adaptive-phase] [--no-frame-pace] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
+          "[--device-model MODEL] [--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--home-cores] [--adaptive-phase] [--no-frame-pace] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
           "[--bluetooth-socket PATH] [--carplay-bluetooth] [--carplay] [--casefold-volume PATH] "
           "[--scratch DIR] [--pacga-trap] [--rcv-spin US] [--battery-socket PATH] [--torch-socket PATH] [--wifi-socket PATH] "
           "[--gamepad SLOT VID PID FLAGS UUID NAME]... [--keyboard SLOT VID PID FLAGS UUID NAME]... [--mouse SLOT VID PID FLAGS UUID NAME]... "
@@ -84,8 +88,6 @@ uint32_t parse_log(const char* s) {
   return m;
 }
 
-
-
 void host_rejects_syscall(int, siginfo_t* si, void*) {
   char line[96];
   int n = snprintf(line, sizeof line, "ikernel: the host's seccomp filter rejects system call %d\n", si->si_syscall);
@@ -106,6 +108,7 @@ int main(int argc, char** argv) {
     sigaction(SIGSYS, &sa, nullptr);
   }
   const char* root = nullptr;
+  const char* device_model = nullptr;
   const char* display = nullptr;
   const char* gpu_record = nullptr;
   const char* gpu_host = nullptr;
@@ -116,7 +119,6 @@ int main(int argc, char** argv) {
   const char* wifi_socket = nullptr;
   int first_pid = -1;
   bool sileo_enabled = false;
-  bool island_fill = false;
   bool home_placement = false;
   const char* envs[64];
   int nenv = 0;
@@ -157,11 +159,11 @@ int main(int argc, char** argv) {
     }
     else if (!strcmp(argv[i], "--pid") && i + 1 < argc) first_pid = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--pacga-trap")) isa_compat::set_pacga_stubs(false);
+    else if (!strcmp(argv[i], "--device-model") && i + 1 < argc) device_model = argv[++i];
     else if (!strcmp(argv[i], "--phone-display") && i + 1 < argc) display = argv[++i];
     else if (!strcmp(argv[i], "--dynamic-island") && i + 1 < argc) {
       const char* how = argv[++i];
-      if (!strcmp(how, "always")) island_fill = true;
-      else if (strcmp(how, "activities")) usage();
+      if (strcmp(how, "always") && strcmp(how, "activities")) usage();
       iokit::g_dynamic_island = true;
     }
     else if (!strcmp(argv[i], "--panel-port") && i + 1 < argc) hostlink::g_port = atoi(argv[++i]);
@@ -211,12 +213,6 @@ int main(int argc, char** argv) {
     }
     else if (!strcmp(argv[i], "--serial") && i + 1 < argc) iokit::set_serial(argv[++i]);
     else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {
-
-
-
-
-
-
       const int hz = atoi(argv[++i]);
       static char beat[40];
       if (hz >= 10 && hz <= 240) {
@@ -270,7 +266,6 @@ int main(int argc, char** argv) {
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
   if (bluetooth::socket_path) {
-
     const auto& model = identity::get();
     if (!bluetooth::supported(model.machine, model.os_build, bluetooth::socket_path))
       bluetooth::socket_path = nullptr;
@@ -283,101 +278,37 @@ int main(int argc, char** argv) {
                 !strcmp(program, "/sbin/launchd");
     if (g_carplay) bluetooth::wireless_iap = true;
   }
+  if (device_model && !identity::configure_device_model(device_model)) usage();
   if (display) {
     if (!identity::configure_display(display)) usage();
-
     const auto& phone = identity::get();
     iokit::g_panel_width = phone.panel_width;
     iokit::g_panel_height = phone.panel_height;
     iokit::g_panel_ppi = phone.panel_ppi;
   }
-
-
   darwin::g_macos_ssv = identity::mac();
   if (fold_volume && !trap::set_casefold_volume(fold_volume)) {
     logf("ikernel: --casefold-volume requires a casefold directory under /Users/darwin/");
     return 2;
   }
-
-
-
-
   if (!aks::init_master_key(path::root(), scratch)) {
     logf("ikernel: cannot initialize AppleKeyStore master key beside %s (errno %d)", path::root(), errno);
   }
-
-
   device_id::init();
   if (!scratch) device_id::sync_mobilegestalt_cache(root);
   {
-
-
     std::string d(root);
     size_t slash = d.find_last_of('/');
     if (slash != std::string::npos) d.resize(slash);
     hostlink::g_volume_socket = strdup((d + "/volume.sock").c_str());
   }
-  if (identity::phone() && !scratch) {
-
-
-
-
-
-
-
+  if (identity::ios() && !scratch) {
     const auto& phone = identity::get();
     const unsigned width = iokit::g_panel_width ? iokit::g_panel_width : phone.panel_width;
     const unsigned height = iokit::g_panel_height ? iokit::g_panel_height : phone.panel_height;
-    char mode[48];
-    snprintf(mode, sizeof mode, "%ux%u@%u%s\n", width, height, identity::display_scale(),
-             iokit::g_dynamic_island ? " island" : "");
-    std::string d(root);
-    while (d.size() > 1 && d.back() == '/') d.pop_back();
-    size_t slash = d.find_last_of('/');
-    if (slash != std::string::npos) d.resize(slash ? slash : 1);
-    else d = ".";
-    const std::string marker = (d == "/" ? "" : d) + "/display-mode";
-    char last[48] = {};
-    if (FILE* f = fopen(marker.c_str(), "r")) {
-      if (!fgets(last, sizeof last, f)) last[0] = 0;
-      fclose(f);
-    }
-    if (strcmp(last, mode) != 0) {
-      const std::string cache = std::string(root) +
-          "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache"
-          "/Library/Caches/com.apple.MobileGestalt.plist";
-      if (unlink(cache.c_str()) == 0 || errno == ENOENT) {
-        if (FILE* f = fopen(marker.c_str(), "w")) {
-          fputs(mode, f);
-          fclose(f);
-        }
-      }
-    }
-
-
-
-
-
-    const std::string managed = std::string(root) + "/Library/Managed Preferences";
-    const std::string fill = managed + "/mobile/com.apple.springboard.plist";
-    if (island_fill) {
-      mkdir(managed.c_str(), 0755);
-      mkdir((managed + "/mobile").c_str(), 0755);
-      if (FILE* f = fopen(fill.c_str(), "w")) {
-        fputs("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-              "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-              "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-              "<plist version=\"1.0\"><dict>"
-              "<key>SBAlwaysRenderSystemApertureFillOnGPU</key><true/>"
-              "</dict></plist>\n", f);
-        fclose(f);
-      }
-    } else {
-      unlink(fill.c_str());
-    }
+    identity::sync_mobilegestalt_mode(root, width, height, iokit::g_dynamic_island);
   }
   {
-
     const char* cmd = path::shm_dir();
     if (DIR* d = opendir(cmd)) {
       while (dirent* e = readdir(d)) {
@@ -391,6 +322,7 @@ int main(int argc, char** argv) {
   }
   cpu_topo::init();
   shm::init();
+  path::init_root_cache_gen(shm::make<std::atomic<uint32_t>>());
   if (home_placement && cpu_topo::info().heterogeneous && cpu_topo::info().p_cpus >= 2)
     home_cores::until = shm::make<std::atomic<uint32_t>>();
   sandbox::init();
@@ -399,8 +331,6 @@ int main(int argc, char** argv) {
   hostlink::init_brightness();
   hostlink::init();
   trap::init_ino_cache();
-
-
   if (identity::mac() && !scratch && !strcmp(program, "/sbin/launchd")) diskimage::boot();
   trap::init_boot_session();
   iokit::init_panel_power();
@@ -410,29 +340,25 @@ int main(int argc, char** argv) {
   wifi::init();
   torch::init();
   if (wifi_socket) wifi::enable();
-
-
   const bool wait_battery = battery_socket && hostlink::serve_battery(battery_socket);
   if (wait_battery) battery::enable();
   const bool wait_wifi = wifi_socket && hostlink::serve_wifi(wifi_socket);
   if (torch_socket) hostlink::serve_torch(torch_socket);
   iokit::init();
-
-
   if (first_pid < 0) first_pid = strcmp(program, "/sbin/launchd") == 0 ? 1 : 100;
   ipc::init(first_pid);
   proc::init_first(first_pid);
   sysv_sem::init();
+  sysv_shm::init();
   proc::load_tweak_daemons();
   fileport::init();
+  fsevents::init();
   if (darwin::g_macos_ssv) tcp_endpoints::init();
   memobj::init();
   if (first_pid == 1) memobj::start_collector();
   iosurface::init();
   iokit::init_input();
-
   if (gpu_host ? !gpu::use_host(gpu_host) : gpu_record && !gpu::use_record(gpu_record)) exit(2);
-
   if (first_pid == 1) gpu::write_corevideo_alignment();
   vm::reserve_all();
   if (wait_battery || wait_wifi) {
@@ -442,6 +368,7 @@ int main(int argc, char** argv) {
     if (wait_wifi && !wifi::wait_for_report_until(deadline))
       logf("ikernel: wifi link: no initial reading");
   }
+  umask(0022);
   install_signal_handlers();
   install_seccomp();
   char* gargv[64];

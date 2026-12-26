@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.BroadcastReceiver;
@@ -17,24 +18,12 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-
-
-
-
-
-
-
-
-
-
 final class BatteryLink {
     private static final int MAGIC = 0x54424449;
     private static BatteryLink instance;
 
     private final Context app;
     private final Object lock = new Object();
-
-
     private final java.util.LinkedHashMap<Integer, byte[]> last = new java.util.LinkedHashMap<>();
     private final java.util.LinkedHashSet<Integer> fresh = new java.util.LinkedHashSet<>();
     private LocalSocket socket;
@@ -58,7 +47,6 @@ final class BatteryLink {
         instance.begin();
     }
 
-
     static void poke() {
         BatteryLink link;
         synchronized (BatteryLink.class) {
@@ -70,7 +58,6 @@ final class BatteryLink {
             link.lock.notifyAll();
         }
     }
-
 
     static void post(Context c, byte[] record) {
         BatteryLink link;
@@ -106,18 +93,10 @@ final class BatteryLink {
             app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         else
             app.registerReceiver(receiver, filter);
-
-
         Intent now = app.registerReceiver(null, filter);
         if (now != null) publish(now);
         new Thread(this::run, "battery-link").start();
     }
-
-
-
-
-
-
 
     static boolean watchOnCharger(Context c) {
         return new File(c.getFilesDir(), "watch-on-charger").exists();
@@ -144,7 +123,6 @@ final class BatteryLink {
         }
     }
 
-
     private void publish(Intent i) {
         int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
         int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
@@ -153,8 +131,6 @@ final class BatteryLink {
         int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
         int plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
         BatteryManager bm = app.getSystemService(BatteryManager.class);
-
-
         int microamps = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
         int current = microamps == Integer.MIN_VALUE ? 0 : Math.abs(microamps / 1000);
         if (status != BatteryManager.BATTERY_STATUS_CHARGING) current = -current;
@@ -175,11 +151,6 @@ final class BatteryLink {
         put(b.array());
     }
 
-
-
-
-
-
     private void run() {
         Device device = null;
         int attempt = 0;
@@ -196,9 +167,6 @@ final class BatteryLink {
                     }
                 }
                 seenPoke = pokeGen;
-
-
-
                 s = socket;
                 if (s == null) device = Device.current(app);
                 boolean ios = device.ios() && Device.current(app).ios();
@@ -207,7 +175,6 @@ final class BatteryLink {
                     if (e.getKey() != MAGIC && !ios) continue;
                     byte[] record = e.getValue();
                     if (e.getKey() == MAGIC && device == Device.WATCH && !watchOnCharger(app)) {
-
                         record = record.clone();
                         ByteBuffer b = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN);
                         b.putInt(8, BatteryManager.BATTERY_STATUS_DISCHARGING);
@@ -257,8 +224,6 @@ final class BatteryLink {
         synchronized (lock) {
             socket = s;
         }
-
-
         new Thread(() -> {
             try {
                 InputStream in = new LocalSocketInput(s.getInputStream());
@@ -270,7 +235,6 @@ final class BatteryLink {
         }, "battery-link-watch").start();
         return s;
     }
-
 
     private void lost(LocalSocket s) {
         synchronized (lock) {

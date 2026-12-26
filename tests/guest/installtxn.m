@@ -133,17 +133,13 @@ static void exerciseJBSync(void) {
     return [NSURL fileURLWithPath:dir];
   };
 
-
-
   writeBundle(at(jbApps, @"Sileo.app"), @"org.coolstar.SileoStore", @"Sileo", @"1", @"sileo-bin-v1");
-
   NSString *sileoInstalled = at(at(containers, @"org.coolstar.SileoStore"), @"Sileo.app");
   NSString *blockedTracking = at(root, @"blocked.plist");
   assert(absent(blockedTracking));
   __block BOOL stagedBeforeWrite = NO;
   syncJailbreakApps(jbApps, blockedTracking, pkgClient,
       ^NSURL *(NSString *bid, NSError **err) {
-
         makeDir(blockedTracking);
         return lookup(bid, err);
       },
@@ -180,7 +176,6 @@ static void exerciseJBSync(void) {
       });
   assert(sawAppExtensionOnStage);
   assert(realDirectory(sileoInstalled));
-
   assert([duringRegistration writeToFile:tracking atomically:YES]);
   [registered removeAllObjects];
   syncJailbreakApps(jbApps, tracking, pkgClient, lookup, nil,
@@ -192,8 +187,6 @@ static void exerciseJBSync(void) {
         return [registered containsObject:bid];
       });
   assert([registered containsObject:@"org.coolstar.SileoStore"]);
-
-
   NSString *ipaJob = at(root, @"ipa-job");
   NSString *ipaBundle = at(ipaJob, @"input/Payload/New.app");
   NSString *ident = @"org.coolstar.SileoStore";
@@ -211,7 +204,6 @@ static void exerciseJBSync(void) {
   assert([[NSString stringWithContentsOfFile:at(sileoInstalled, @"giveMeRoot")
                                     encoding:NSUTF8StringEncoding
                                        error:nil] isEqualToString:@"pkgclient-v1"]);
-
 
   NSString *resource = at(at(jbApps, @"Sileo.app"), @"resource");
   assert([@"new" writeToFile:resource atomically:YES encoding:NSUTF8StringEncoding error:nil]);
@@ -234,7 +226,6 @@ static void exerciseJBSync(void) {
   syncJailbreakApps(jbApps, tracking, pkgClient, lookup, nil, restore, present);
   assert(registrations == 1);
 
-
   NSString *saved = at(sileoInstalled.stringByDeletingLastPathComponent, @".jb-backup");
   makeDir(saved);
   assert(moveAside(sileoInstalled, at(saved, @"Sileo.app")));
@@ -247,7 +238,6 @@ static void exerciseJBSync(void) {
   assert([@"sileo-bin-v1" writeToFile:at(sileoInstalled, @"Sileo") atomically:YES
                                encoding:NSUTF8StringEncoding error:nil]);
 
-
   NSString *renamed = at(sileoInstalled.stringByDeletingLastPathComponent, @"New.app");
   makeDir(saved);
   assert(moveAside(sileoInstalled, at(saved, @"Sileo.app")));
@@ -258,7 +248,6 @@ static void exerciseJBSync(void) {
   assert([fm copyItemAtPath:renamed toPath:at(saved, @"Sileo.app") error:nil]);
   assert(recoverJBBackup(saved, @"org.coolstar.SileoStore", restore, nil));
   assert(absent(saved) && realDirectory(sileoInstalled) && absent(renamed));
-
 
   writeBundle(at(jbApps, @"Sileo.app"), @"org.coolstar.SileoStore", @"Sileo", @"2", @"sileo-bin-v2-longer");
   syncJailbreakApps(
@@ -280,7 +269,6 @@ static void exerciseJBSync(void) {
                                     encoding:NSUTF8StringEncoding
                                        error:nil] isEqualToString:@"sileo-bin-v1"]);
 
-
   syncJailbreakApps(
       jbApps, tracking, at(root, @"libexec/missing-client"), lookup,
       ^enum AdhocSignResult(NSString *binPath, NSMutableDictionary<NSString *, id> *cache) {
@@ -299,7 +287,6 @@ static void exerciseJBSync(void) {
                                     encoding:NSUTF8StringEncoding
                                        error:nil] isEqualToString:@"sileo-bin-v1"]);
 
-
   failBackup = YES;
   syncJailbreakApps(jbApps, tracking, pkgClient, lookup,
       ^enum AdhocSignResult(NSString *path, NSMutableDictionary<NSString *, id> *cache) {
@@ -309,7 +296,6 @@ static void exerciseJBSync(void) {
   assert(!failBackup);
   assert([[NSString stringWithContentsOfFile:at(sileoInstalled, @"Sileo")
                                     encoding:NSUTF8StringEncoding error:nil] isEqualToString:@"sileo-bin-v1"]);
-
 
   __block BOOL restoredV1 = NO;
   syncJailbreakApps(
@@ -337,8 +323,6 @@ static void exerciseJBSync(void) {
                                     encoding:NSUTF8StringEncoding
                                        error:nil] isEqualToString:@"sileo-bin-v1"]);
 
-
-
   assert([@"corrupt-not-plist" writeToFile:at(at(jbApps, @"Sileo.app"), @"Info.plist")
                                 atomically:YES
                                   encoding:NSUTF8StringEncoding
@@ -364,7 +348,6 @@ static void exerciseJBSync(void) {
     chmod(jbApps.fileSystemRepresentation, 0755);
     assert(realDirectory(sileoInstalled));
   }
-
 
   assert([fm removeItemAtPath:at(jbApps, @"Sileo.app") error:nil]);
   syncJailbreakApps(

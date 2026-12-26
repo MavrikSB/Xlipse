@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package dev.idroid.panel;
 
+package dev.idroid.panel;
 
 abstract class VolumeKeys implements Runnable {
     static final int CHORD_MS = 150;
-
     static final int POWER = 0x30, VOLUME_UP = 0xE9, VOLUME_DOWN = 0xEA;
 
     abstract void delay(boolean start);
     abstract void key(int usage, boolean down);
-    abstract void pair(int first, boolean firstDown, int second, boolean secondDown);
+    abstract void chord(int... changes);
 
     private enum State { IDLE, PENDING, VOLUME, SCREENSHOT, DRAIN }
     private State state = State.IDLE;
@@ -26,23 +25,21 @@ abstract class VolumeKeys implements Runnable {
         if (!down) {
             if (state == State.PENDING && !canceled) {
                 int usage = up ? VOLUME_UP : VOLUME_DOWN;
-                pair(usage, true, usage, false);
+                chord(usage, -usage);
             } else {
                 release(up);
             }
             state = upHeld || downHeld ? State.DRAIN : State.IDLE;
         } else if (upHeld && downHeld) {
-
-
             if (state == State.VOLUME && !up) {
                 key(POWER, true);
+            } else if (state == State.VOLUME) {
+                chord(-VOLUME_DOWN, VOLUME_UP, POWER);
             } else {
-                if (state == State.VOLUME) key(VOLUME_DOWN, false);
-                pair(POWER, true, VOLUME_UP, true);
+                chord(POWER, VOLUME_UP);
             }
             state = State.SCREENSHOT;
         } else {
-
             state = State.PENDING;
             if (defer) delay(true); else run();
         }
@@ -55,7 +52,7 @@ abstract class VolumeKeys implements Runnable {
     }
 
     private void release(boolean up) {
-        if (state == State.SCREENSHOT) pair(VOLUME_UP, false, POWER, false);
+        if (state == State.SCREENSHOT) chord(-VOLUME_UP, -POWER);
         if (state == State.VOLUME) key(up ? VOLUME_UP : VOLUME_DOWN, false);
     }
 

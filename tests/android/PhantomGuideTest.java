@@ -37,13 +37,11 @@ public final class PhantomGuideTest {
         check(PhantomGuide.TURN_SWITCH_ON, true, false, true, false, true);
         check(PhantomGuide.COMPUTER, false, false, false, true, true);
 
-
         for (int sdk : new int[]{30, 31, 32, 33, 34, 35, 36, 37}) {
             for (boolean devOpts : new boolean[]{false, true}) {
                 expect(false, devOpts, sdk, PhantomGuide.NOTHING);
             }
         }
-
 
         for (int sdk : new int[]{30, 31, 32}) {
             for (boolean devOpts : new boolean[]{false, true}) {
@@ -51,13 +49,10 @@ public final class PhantomGuideTest {
             }
         }
 
-
         for (int sdk : new int[]{33, 34, 35, 36, 37}) {
             expect(true, false, sdk, PhantomGuide.BOTH_STEPS);
             expect(true, true, sdk, PhantomGuide.TURN_SWITCH_ON);
         }
-
-
 
         PhantomGuide unknown = PhantomGuide.of(true, false, 37);
         PhantomGuide confirmed = PhantomGuide.of(true, true, 34);

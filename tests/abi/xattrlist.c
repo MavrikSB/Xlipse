@@ -11,8 +11,6 @@ int main(void) {
   char name[] = "/tmp/xattrlist.XXXXXX";
   int fd = mkstemp(name);
   if (fd < 0) return 1;
-
-
   ssize_t initial = flistxattr(fd, NULL, 0, 0);
   if (initial < 0) return 1;
   const char a[] = "org.example.a", b[] = "org.example.second";

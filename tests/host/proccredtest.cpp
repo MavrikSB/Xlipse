@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <unistd.h>
 
 #include <atomic>
@@ -98,8 +99,6 @@ void race(const proc::Cred& initial, Operation a, Operation b, const char* text)
   {
     std::unique_lock<std::mutex> hold(mutex);
     changed.wait(hold, [] { return second_reached; });
-
-
     if (!second_locked) changed.wait(hold, [] { return second_done; });
     release_first = true;
     changed.notify_all();
@@ -171,8 +170,6 @@ int main() {
   race(root, {true, cred::kSetBoth, cred::kNone, 21}, {true, cred::kSetBoth, 30, cred::kNone},
        "concurrent setregid preserves updates to opposite fields");
 
-
-
   proc::cred() = root;
   second_reached = second_locked = second_done = false;
   int assume_error = -1;
@@ -207,7 +204,6 @@ int main() {
         "a denied ID update leaves the selected credential unchanged");
   check(proc::assume_identity(proc::kAuthIdNone, proc::kAuthIdNone) == 0 && same(proc::cred(), root),
         "return from the assumed identity to the process credential");
-
 
   proc::cred() = {0, 0, 0, 10, 10, 10, false};
   check(proc::set_ids(false, cred::kSet, 0, 0, &snapshot) && !snapshot.sugid,

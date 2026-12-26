@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 
 #include <atomic>
@@ -21,8 +22,6 @@ struct Request {
   }
 };
 
-
-
 class PendingRequests {
  public:
   static constexpr uint32_t kCapacity = 1024;
@@ -38,9 +37,6 @@ class PendingRequests {
     if (rq.constrained()) {
       limited_[limited_tail_++ % kCapacity] = rq;
     } else {
-
-
-
       const auto index = ready_tail_++ % kCapacity;
       fence_[index] = limited_tail_;
       ready_[index] = rq;
@@ -49,8 +45,6 @@ class PendingRequests {
   }
 
   unsigned size() const { return count_; }
-
-
 
   void undo_constrained_push() {
     if (--count_) --limited_tail_;
@@ -66,7 +60,6 @@ class PendingRequests {
     }
     out = front_;
     if (--count_ == 0) return true;
-
 
     if (ready_head_ != ready_tail_ && limited_head_ == fence_[ready_head_ % kCapacity])
       front_ = ready_[ready_head_++ % kCapacity];
@@ -85,10 +78,7 @@ class PendingRequests {
   }
 
  private:
-
   static_assert(kCapacity <= UINT16_MAX && (kCapacity & (kCapacity - 1)) == 0);
-
-
 
   uint32_t count_ = 0;
   uint16_t limited_head_ = 0, limited_tail_ = 0;
@@ -98,10 +88,6 @@ class PendingRequests {
   uint16_t fence_[kCapacity]{};
 };
 
-
-
-
-
 template <unsigned MaxWorkloops>
 class EventOverflow {
  public:
@@ -110,9 +96,6 @@ class EventOverflow {
   bool push(PendingRequests& queue, const Request& rq) {
     const bool workq = (rq.upcall_flags & kFlagKevent) && !(rq.upcall_flags & kFlagWorkloop);
     const bool manager = rq.upcall_flags & kFlagManager;
-
-
-
     if (workq && position_[manager]) {
       if (position_[!manager] > position_[manager]) --position_[!manager];
       position_[manager] = 0;
@@ -120,8 +103,6 @@ class EventOverflow {
     }
     if (queue.push(rq)) return true;
     if (!(rq.upcall_flags & kFlagKevent)) return false;
-
-
 
     const auto limited = queue.limited_count();
     const Event e{rq.wl_id, rq.upcall_flags, rq.sched_qos,
@@ -170,9 +151,6 @@ class EventOverflow {
   }
 
  private:
-
-
-
   struct Event {
     uint64_t id;
     uint32_t flags;

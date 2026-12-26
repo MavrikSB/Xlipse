@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.util.Arrays;
 import org.json.JSONObject;
 
-
 public final class CameraProfileTest {
     public static void main(String[] args) throws Exception {
         File root = Files.createTempDirectory(new File(args[0]).toPath(), "camera").toFile();
@@ -25,7 +24,8 @@ public final class CameraProfileTest {
             if (!provider.getParentFile().mkdirs() || !provider.createNewFile()) throw new AssertionError();
             for (JSONObject failed : new JSONObject[]{null, new JSONObject()}) {
                 ProcessBuilder off = GuestFiles.cameraCommand(tool, root, provider, inventory, failed, false);
-                if (off == null || !off.command().equals(on.command().subList(0, 5))
+                java.util.List<String> onCommand = on.command();
+                if (off == null || !off.command().equals(onCommand.subList(0, onCommand.size() - 1))
                         || !Arrays.equals(saved, Files.readAllBytes(inventory.toPath())))
                     throw new AssertionError("lost cached lenses or retained input");
             }

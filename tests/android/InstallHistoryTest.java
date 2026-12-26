@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
-
 public final class InstallHistoryTest {
     private static void check(String receipt, int expected) {
         if (InstallHistory.executableProblem(receipt) != expected) throw new AssertionError(receipt);

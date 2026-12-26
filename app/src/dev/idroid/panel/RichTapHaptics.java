@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -14,10 +15,6 @@ import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 
-
-
-
-
 final class RichTapHaptics extends Haptics {
     private static final int HE_1_MIN_MAJOR = 0x16;
 
@@ -28,11 +25,7 @@ final class RichTapHaptics extends Haptics {
     private Object tapPlayer;
     private boolean failed;
 
-
     static RichTapHaptics create(Context c) {
-
-
-
         if (Build.VERSION.SDK_INT == 37 && "duchamp".equals(Build.DEVICE)
                 && "Xiaomi".equalsIgnoreCase(Build.MANUFACTURER)) return null;
         try {
@@ -56,11 +49,9 @@ final class RichTapHaptics extends Haptics {
         guard = new RichTapWorker(worker, e -> Log.w(TAG, "RichTap worker call", e));
     }
 
-
     private static ExecutorService workerOf(Class<?> player) {
         if (Build.VERSION.SDK_INT < 28) return null;
         try {
-
             for (Field f : HiddenApiBypass.getStaticFields(player)) {
                 if (!f.getName().equals("mExcutor")) continue;
                 f.setAccessible(true);
@@ -74,21 +65,14 @@ final class RichTapHaptics extends Haptics {
 
     private static boolean supportsHe1(Class<?> player) throws ReflectiveOperationException {
         try {
-
             int major = (int) player.getMethod("getMajorVersion").invoke(null);
             return major >= HE_1_MIN_MAJOR && major <= 0xff;
         } catch (NoSuchMethodException e) {
-
             if (!"Xiaomi".equalsIgnoreCase(Build.MANUFACTURER)) return false;
             Object version = player.getMethod("getVersion").invoke(null);
             return "1.0".equals(version) || "2.0".equals(version);
         }
     }
-
-
-
-
-
 
     private static int frequency(float hz) {
         return Math.round(Math.max(40, Math.min(53, 40 + (hz - 80) * 13 / 120)));
@@ -124,10 +108,6 @@ final class RichTapHaptics extends Haptics {
 
     @Override
     public void sustain(float strength, float hz) {
-
-
-
-
         if (stopTap() && worker != null) {
             try {
                 worker.submit(() -> { }).get();
@@ -137,7 +117,6 @@ final class RichTapHaptics extends Haptics {
         }
         super.sustain(strength, hz);
     }
-
 
     private boolean stopTap() {
         if (tapPlayer == null) return false;

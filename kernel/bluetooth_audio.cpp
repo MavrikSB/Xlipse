@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "bluetooth_audio.h"
 
 #include <fcntl.h>
@@ -53,8 +54,6 @@ struct Pipe {
 };
 Pipe* pipe;
 
-
-
 struct Channel {
   std::atomic<int> fd{-1};
   uint64_t address = 0;
@@ -66,8 +65,6 @@ struct Channel {
   Sys sync(unsigned mode);
 };
 Channel channel;
-
-
 std::atomic<int> controllers[] = {-1, -1, -1, -1};
 int controller = -1;
 Id provider{};
@@ -85,9 +82,6 @@ uint64_t retire() {
 template <class T> void put(uint8_t* data, unsigned offset, T v) {
   memcpy(data + offset, &v, sizeof v);
 }
-
-
-
 
 void format(uint8_t* mem, unsigned ring) {
   const bool tx = ring == kTx;
@@ -141,7 +135,6 @@ Sys Channel::describe(uint64_t info, uint32_t size) {
   uint8_t data[384]{};
   put(data, 0, instance);
   put(data, 20, UINT32_MAX);
-
   put(data, 136, 2u);
   put(data, 140, 2u);
   put(data, 152, 1u);
@@ -161,8 +154,6 @@ Sys Channel::describe(uint64_t info, uint32_t size) {
 
 constexpr unsigned next(unsigned i) { return (i + 1) % kSlots; }
 
-
-
 Sys Channel::sync(unsigned mode) {
   if (mode > 1 || !address) return Sys::fail(d::EINVAL_);
   unsigned head;
@@ -171,40 +162,71 @@ Sys Channel::sync(unsigned mode) {
   if (head >= kSlots) return Sys::fail(d::EINVAL_);
   uint8_t packet[kBuffer];
   if (ring == kTx) {
+    const unsigned start_tx = tx;
+    int err = 0;
     while (tx != head) {
       const uint64_t md = address + meta(kTx, tx);
       uint32_t length, bounds[2];
-      if (!copy_in(&length, md + 32, sizeof length) || !copy_in(bounds, md + 80, sizeof bounds))
-        return Sys::fail(d::EFAULT_);
-      if (!length || length > kBuffer || bounds[0] > kBuffer - length || bounds[1] != length)
-        return Sys::fail(d::EINVAL_);
-      if (!copy_in(packet, address + buffer(kTx, tx) + bounds[0], length)) return Sys::fail(d::EFAULT_);
+      if (!copy_in(&length, md + 32, sizeof length) || !copy_in(bounds, md + 80, sizeof bounds)) {
+        err = d::EFAULT_;
+        break;
+      }
+      if (!length || length > kBuffer || bounds[0] > kBuffer - length || bounds[1] != length) {
+        err = d::EINVAL_;
+        break;
+      }
+      if (!copy_in(packet, address + buffer(kTx, tx) + bounds[0], length)) {
+        err = d::EFAULT_;
+        break;
+      }
       ssize_t n = send(fd, packet, length, MSG_NOSIGNAL | MSG_DONTWAIT);
-      if (n < 0) return Sys::fail(d::err(errno));
+      if (n < 0) {
+        err = d::err(errno);
+        break;
+      }
+      if (n != static_cast<ssize_t>(length)) {
+        err = d::EIO_;
+        break;
+      }
       tx = next(tx);
     }
-    unsigned cursor[] = {(tx + kSlots - 1) % kSlots, tx};
-    if (!copy_out(address + kTx + 4, cursor, sizeof cursor)) return Sys::fail(d::EFAULT_);
+    if (!err || tx != start_tx) {
+      unsigned cursor[] = {(tx + kSlots - 1) % kSlots, tx};
+      if (!copy_out(address + kTx + 4, cursor, sizeof cursor) && !err) err = d::EFAULT_;
+    }
+    return err ? Sys::fail(err) : Sys::ok();
   } else {
     if ((head + kSlots - rx) % kSlots > (tail + kSlots - rx) % kSlots)
       return Sys::fail(d::EINVAL_);
+    const unsigned start_rx = rx, start_tail = tail;
     rx = head;
+    int err = 0;
     while (next(tail) != rx) {
       ssize_t n = recv(fd, packet, kBuffer, MSG_DONTWAIT | MSG_TRUNC);
       if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
-      if (n < 0) return Sys::fail(d::err(errno));
-      if (n == 0 || n > kBuffer) return Sys::fail(d::EPIPE_);
+      if (n < 0) {
+        err = d::err(errno);
+        break;
+      }
+      if (n == 0 || n > kBuffer) {
+        err = d::EPIPE_;
+        break;
+      }
       const uint64_t md = address + meta(kRx, tail);
       uint32_t length = static_cast<uint32_t>(n), bounds[] = {0, length};
       if (!copy_out(address + buffer(kRx, tail), packet, length) ||
-          !copy_out(md + 32, &length, 4) || !copy_out(md + 80, bounds, sizeof bounds))
-        return Sys::fail(d::EFAULT_);
+          !copy_out(md + 32, &length, 4) || !copy_out(md + 80, bounds, sizeof bounds)) {
+        err = d::EFAULT_;
+        break;
+      }
       tail = next(tail);
     }
-    unsigned cursor[] = {tail, rx};
-    if (!copy_out(address + kRx + 4, cursor, sizeof cursor)) return Sys::fail(d::EFAULT_);
+    if (!err || rx != start_rx || tail != start_tail) {
+      unsigned cursor[] = {tail, rx};
+      if (!copy_out(address + kRx + 4, cursor, sizeof cursor) && !err) err = d::EFAULT_;
+    }
+    return err ? Sys::fail(err) : Sys::ok();
   }
-  return Sys::ok();
 }
 
 struct Open {
@@ -296,8 +318,6 @@ Sys run(bool server, int n, const uint64_t* a, uint64_t& release) {
     uint32_t reg[64];
     if (a[2] != sizeof reg || a[4] != sizeof(Id)) return Sys::fail(d::EINVAL_);
     if (!copy_in(reg, a[1], sizeof reg)) return Sys::fail(d::EFAULT_);
-
-
     if (reg[0] != 1 || reg[1] != 0x41f || reg[33] != 0 || reg[38] != 1 || reg[39] != 1 ||
         reg[40] != kSlots || reg[41] != kSlots || reg[42] != kBuffer)
       return Sys::fail(d::ENOTSUP_);
@@ -305,7 +325,6 @@ Sys run(bool server, int n, const uint64_t* a, uint64_t& release) {
     Id id;
     if (!generate(id)) return Sys::fail(d::EIO_);
     if (!copy_out(a[3], id.data(), id.size())) return Sys::fail(d::EFAULT_);
-
     release = retire();
     controller = fd;
     provider = id;
@@ -356,8 +375,6 @@ Sys run(bool server, int n, const uint64_t* a, uint64_t& release) {
 void init() { pipe = shm::make<Pipe>(); }
 
 void reset_after_fork() {
-
-
   for (auto& entry : controllers) entry = -1;
   controller = -1;
   provider = {};

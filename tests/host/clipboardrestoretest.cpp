@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "../../guest/installer/clipboard_restore.h"
 
 #include <cstdio>
@@ -25,7 +26,6 @@ void test_restore_previous_app() {
   check(action == kClipboardRestoreApp, "restores previous app");
   check(std::strcmp(target, "com.apple.mobilenotes") == 0, "restores exact bundle ID");
   check(!st.active, "state cleared after restore");
-
 
   action = clipboard_restore_finish(&st, "dev.idroid.install", target, sizeof target);
   check(action == kClipboardRestoreNone, "second restore is a no-op");
@@ -61,13 +61,11 @@ void test_skip_restore_after_manual_navigation() {
   char target[128];
 
   clipboard_restore_begin(&st, "com.apple.Music", "dev.idroid.install");
-
   auto action = clipboard_restore_finish(&st, "com.apple.mobilesafari", target, sizeof target);
   check(action == kClipboardRestoreNone, "never overrides manual app switch");
   check(!st.active, "clears state even when skipped");
 
   clipboard_restore_begin(&st, "com.apple.Music", "dev.idroid.install");
-
   action = clipboard_restore_finish(&st, nullptr, target, sizeof target);
   check(action == kClipboardRestoreNone, "never overrides manual return Home");
 }
@@ -77,7 +75,6 @@ void test_repeated_open_preserves_original_screen() {
   char target[128];
 
   clipboard_restore_begin(&st, "com.apple.mobilesafari", "dev.idroid.install");
-
   clipboard_restore_begin(&st, "dev.idroid.install", "dev.idroid.install");
   check(st.active, "stays active across repeated open");
 

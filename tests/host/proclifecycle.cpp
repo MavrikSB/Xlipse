@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <pthread.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -10,7 +11,6 @@
 #include "../../kernel/proc.cpp"
 #include "../../kernel/ipc.cpp"
 #include "../../kernel/mig.cpp"
-
 
 namespace idroid {
 bool thread_ending() { return false; }
@@ -63,7 +63,6 @@ namespace memobj {
 void task_gone(int) {}
 void note_region(uint64_t, uint64_t) { fatal("unexpected memory region"); }
 }
-
 namespace trap {
 AuditIdentity audit_identity_of_pid(int32_t) { fatal("unexpected audit query"); }
 void task_counters(int, uint8_t (&)[96], bool) { fatal("unexpected task statistics"); }
@@ -81,8 +80,6 @@ extern "C" int idroid_guest_write(void* dst, const void* src, size_t n) {
 }
 
 
-
-
 pid_t interrupt_wait;
 extern "C" pid_t __real_waitpid(pid_t, int*, int);
 extern "C" pid_t __wrap_waitpid(pid_t pid, int* status, int options) {
@@ -90,15 +87,12 @@ extern "C" pid_t __wrap_waitpid(pid_t pid, int* status, int options) {
   if (interrupt_wait > 0 && result == interrupt_wait) raise(SIGKILL);
   return result;
 }
-
 extern "C" pid_t __real_wait4(pid_t, int*, int, struct rusage*);
 extern "C" pid_t __wrap_wait4(pid_t pid, int* status, int options, struct rusage* ru) {
   pid_t result = __real_wait4(pid, status, options, ru);
   if (interrupt_wait > 0 && result == interrupt_wait) raise(SIGKILL);
   return result;
 }
-
-
 
 std::atomic<int> g_waitid_fail_left{0};
 int g_waitid_fail_errno = 0;
@@ -123,9 +117,23 @@ extern "C" int __wrap_waitid(idtype_t type, id_t id, siginfo_t* si, int options)
   return __real_waitid(type, id, si, options);
 }
 
-
-
-namespace idroid::iosurface { void port_gone(uint32_t) { fatal("unexpected IOSurface"); } }
+#ifndef IDROID_REAL_IOSURFACE
+namespace idroid::iosurface {
+void port_gone(uint32_t) { fatal("unexpected IOSurface"); }
+void process_gone(int32_t pid) {
+  for (const auto& p : proc::g->procs) {
+    if (p.pid != pid || p.host_pid <= 0) continue;
+    char path[32], stat[256] = {};
+    snprintf(path, sizeof path, "/proc/%d/stat", p.host_pid);
+    FILE* f = fopen(path, "re");
+    if (!f) continue;
+    const char* state = fgets(stat, sizeof stat, f) ? strrchr(stat, ')') : nullptr;
+    if (state && state[2] != 'Z' && state[2] != 'X') fatal("surfaces taken from pid %d, which still runs", pid);
+    fclose(f);
+  }
+}
+}
+#endif
 namespace idroid::memobj { void port_gone(uint64_t) { fatal("unexpected memory entry"); } }
 namespace idroid::gpu { void event_port_gone(uint64_t) { fatal("unexpected GPU event"); } }
 
@@ -256,7 +264,6 @@ void pending_waits() {
     shm::Hold h(p::g->lock);
     p::g->procs[c.slot].host_pid = c.host;
   }
-
   byte(c.go, true); close(c.go);
   host_ended(c);
   Sys pending = wait_guest(-1, WNOHANG, &status);
@@ -315,8 +322,6 @@ void blocking_wait(int32_t selector) {
   pthread_t th;
   check(pthread_create(&th, nullptr, wait_thread, &w) == 0, "waiting thread");
   while (!w.entered.load(std::memory_order_acquire)) sched_yield();
-
-
   usleep(100000);
   publish(c);
   byte(c.go, true); close(c.go);
@@ -334,7 +339,6 @@ void silent_termination() {
   check(!pthread_create(&th, nullptr, wait_thread, &w), "wildcard waiter");
   while (!w.entered.load(std::memory_order_acquire)) sched_yield();
   usleep(100000);
-
   check(!::kill(c.host, SIGTERM), "silent host signal");
   check(!pthread_join(th, nullptr), "join wildcard waiter");
   close(c.go);
@@ -401,13 +405,10 @@ void loader_failure_and_terminate() {
   puts("ok concurrent loader error and proc_terminate wake");
 }
 
-
-
 void exit_knote() {
   namespace k = idroid::kevent;
   auto queue = k::kqueue_create();
   check(!queue.err, "exit queue");
-
   struct Event {
     uint64_t ident;
     int16_t filter;
@@ -441,8 +442,6 @@ void exit_knote() {
           out.data == 6, "actual NOTE_EXITSTATUS after collection");
     check(!p::g->watches, "one-shot watch released");
   }
-
-
   Event watch{1, -5, 0x41, 0x84000000u}, out{};
   idroid::trap::Ctx ctx{};
   uint64_t args[] = {queue.v0, reinterpret_cast<uint64_t>(&watch), 1,
@@ -504,8 +503,6 @@ void guest_abort() {
   check(wait_guest(c.pid, 0, &status).err == 0 && status == event_status,
         "wait4 and NOTE_EXITSTATUS agree on reported SIGABRT");
   check(p::signal_posts(p::self_pid(), 20) == before + 1, "wait does not repost SIGCHLD");
-
-
   Child bus = child(false, false, 10, 128 + SIGBUS);
   byte(bus.go, true); close(bus.go);
   check(wait_guest(-1, 0, &status).v0 == static_cast<uint64_t>(bus.pid) && status == 10,
@@ -519,8 +516,6 @@ void guest_abort() {
   refs(baseline_refs);
   puts("ok wait4 and NOTE_EXITSTATUS preserve guest signals across normal host exit");
 }
-
-
 
 void exit_with_fileport() {
   alarm(8);
@@ -629,7 +624,6 @@ void initial_exit(Interrupted interrupted) {
           bool exited;
           check(p::event_state(sibling.pid, &execs, &forks, &exited, &status, &owned),
                 "grandchild owns an exit watch");
-
           {
             shm::Hold lock(p::g->lock);
             p::self().exit_reported = true;
@@ -640,7 +634,6 @@ void initial_exit(Interrupted interrupted) {
         }
         if (kill_parent) {
           while (getppid() == original) usleep(1000);
-
           Child target = child(false, false);
           auto q = idroid::kevent::kqueue_create();
           struct Event {
@@ -671,7 +664,6 @@ void initial_exit(Interrupted interrupted) {
         shm::Hold lock(p::g->lock);
         check(p::g->procs[grand.slot].exited, "observer confirmed interrupted exit");
       }
-
       exit_with_fileport();
     }
     p::g->procs[sibling.slot].host_pid = sibling.host;
@@ -703,8 +695,6 @@ void initial_exit(Interrupted interrupted) {
             "watch the surviving sibling's child");
       byte(go[1], true); close(go[1]);
       for (;;) {
-
-
         if (!p::event_state(sibling.pid, &execs, &forks, &exited, &final_status, &watch) &&
             !ipc::port_type(sibling_port, &type) && (type & ipc::TYPE_DEAD_NAME)) {
           shm::Hold lock(p::g->lock);
@@ -759,7 +749,6 @@ void initial_exit(Interrupted interrupted) {
   }
   int st;
   check(waitpid(initial, &st, 0) == initial && st == 0, "initial host exited normally");
-
   bool watched = false, watcher = false, descendant = false;
   for (int i = 0; i < 3; ++i) {
     check(waitpid(-1, &st, 0) > 0, "surviving sibling exited");
@@ -774,10 +763,6 @@ void initial_exit(Interrupted interrupted) {
   puts(kill_child ? "ok host kill during detached exit releases slot and watches" :
                     "ok standalone initial process exits before task port watcher");
 }
-
-
-
-
 
 void initial_killed_watcher() {
   pid_t initial = ::fork();
@@ -806,7 +791,6 @@ void initial_killed_watcher() {
       check(p::watch_proc(100, &execs, &forks, &exited, &status, nullptr) && !exited,
             "watcher subscribes to the initial process");
       byte(ready[1], true);
-
       std::atomic<uint32_t>& word = p::self().wake_seq;
       bool woken = true;
       for (;;) {
@@ -855,7 +839,6 @@ void initial_killed_watcher() {
   int st;
   check(waitpid(initial, &st, 0) == initial && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL,
         "initial process killed by the host");
-
   for (int i = 0; i < 2; ++i) {
     check(waitpid(-1, &st, 0) > 0, "survivor and watcher exited");
     check(WIFEXITED(st) && WEXITSTATUS(st) == 0,
@@ -903,8 +886,6 @@ void background_and_orphan_cleanup() {
       byte(go[0], false);
       p::on_exit(17 << 8); _exit(17);
     }
-
-
     {
       shm::Hold h(p::g->lock);
       p::g->procs[grand.slot].host_pid = host;
@@ -999,7 +980,6 @@ bool host_reaped(pid_t host) {
   siginfo_t si{};
   return waitid(P_PID, host, &si, WEXITED | WNOHANG | WNOWAIT) < 0 && errno == ECHILD;
 }
-
 
 void interrupted_cleanup(bool automatic, bool at_wait) {
   Child parent = reserve_child(false), grand = reserve_child(false, parent.slot);
@@ -1104,8 +1084,6 @@ void orphaned_spawn(bool committed) {
   puts("ok adoption observes suspended image commit boundary");
 }
 
-
-
 void orphaned_helper() {
   char name[64] = "/tmp/idroid-flock-XXXXXX";
   int fd = mkstemp(name), ready[2];
@@ -1160,7 +1138,6 @@ void orphaned_helper() {
   puts("ok adopted locked-open helper collected");
 }
 
-
 void q1_no_fork() {
   Child parent = reserve_child(false);
   int info[2];
@@ -1194,8 +1171,6 @@ void q1_no_fork() {
   puts("ok A: reservation without a host child is retired; no slot, task or phantom child left");
 }
 
-
-
 void suspended_timeout() {
   Child c = child(true, false);
   auto& proc = p::g->procs[c.slot];
@@ -1211,7 +1186,6 @@ void suspended_timeout() {
   refs(baseline_refs);
   puts("ok suspended spawn timeout transfers ownership to the observer");
 }
-
 
 void q1_late_child(bool with_reaper) {
   if (with_reaper) {
@@ -1249,7 +1223,6 @@ void q1_late_child(bool with_reaper) {
   check(::read(info[0], &in, sizeof in) == sizeof in, "B recv");
   close(info[0]);
   host_ended(parent);
-
   for (int i = 0; i < 500; ++i) {
     if (slot_retired(in.kid) && ipc::pid_of_task(in.kid.task) == -1) break;
     if (!with_reaper) p::poll_children(); else usleep(10000);
@@ -1259,7 +1232,6 @@ void q1_late_child(bool with_reaper) {
   int status = 0;
   check(wait_guest(parent.pid, 0, &status).err == 0, "B: collect killed parent");
   refs(baseline_refs);
-
   Child reuse[16]; int nreuse = 0;
   do { reuse[nreuse] = reserve_child(false); } while (reuse[nreuse++].slot != in.kid.slot && nreuse < 16);
   const Child& other = reuse[nreuse - 1];
@@ -1274,7 +1246,6 @@ void q1_late_child(bool with_reaper) {
   check(::read(res[0], &c, 1) == 0, "B: late child's claim rejected (it exited without publishing)");
   close(res[0]);
   bool reaped = false;
-
   for (int i = 0; i < 500; ++i) {
     reaped = host_reaped(in.host);
     if (reaped && strays_empty()) break;
@@ -1301,8 +1272,6 @@ void q1_late_child(bool with_reaper) {
   printf("ok B%s: late real child rejected, slot reuse safe, task released, host child reaped\n",
          with_reaper ? " (observer thread)" : " (manual polls)");
 }
-
-
 
 struct Rejected { Child r; pid_t host[24]; int n; int res; };
 Rejected rejected_children(int n) {
@@ -1358,7 +1327,6 @@ void finish_rejected(Rejected& x, const char* what) {
   refs(baseline_refs);
 }
 
-
 void q1_stray_overflow() {
   constexpr int kN = 20;
   Rejected x = rejected_children(kN);
@@ -1375,7 +1343,6 @@ void q1_stray_overflow() {
   finish_rejected(x, "all rejected children collected by pid 1 by exact pid");
   printf("ok stray records: %d rejected children with %d records, none left unreaped\n", kN, p::kStrays);
 }
-
 
 void q1_stray_waitid_errors() {
   Rejected x = rejected_children(1);
@@ -1433,8 +1400,6 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 8; ++i) killed_after_exit_report();
   }
   if (!strcmp(group, "all") || !strcmp(group, "dyld")) dyld_record();
-
-
   if (!strcmp(group, "all") || !strcmp(group, "q1")) {
     loader_failure_and_terminate();
     for (bool automatic : {false, true}) {
@@ -1447,7 +1412,6 @@ int main(int argc, char** argv) {
     q1_stray_overflow(); q1_stray_waitid_errors();
   }
   if (!strcmp(group, "all") || !strcmp(group, "note")) {
-
     fflush(stdout);
     pid_t pid = ::fork();
     check(pid >= 0, "fork note test");
@@ -1464,4 +1428,5 @@ int main(int argc, char** argv) {
   if (!strcmp(group, "all") || !strcmp(group, "reap")) background_and_orphan_cleanup();
   if (!strcmp(group, "all") || !strcmp(group, "q1")) q1_late_child(true);
   puts("done");
+  return 0;
 }

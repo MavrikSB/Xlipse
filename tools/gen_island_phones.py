@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+
 """Generate kernel/gen/island_phones.inc: the iPhones with a Dynamic Island that an iOS
 version knows, as the shapes ikernel --dynamic-island can give the phone's screen.
 

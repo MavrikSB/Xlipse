@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IODataQueueClient.h>
@@ -111,8 +112,6 @@ static struct Keyboard open_keyboard(const char* name) {
 }
 
 static void expect(struct Keyboard* k, unsigned page, unsigned usage, unsigned down) {
-
-
   if (!k->last || !IODataQueueDataAvailable(k->queue)) {
     do {
       struct { mach_msg_header_t h; mach_msg_max_trailer_t trailer; } msg;
@@ -144,7 +143,6 @@ static void receive(int fd, uint32_t words[4]) {
 }
 
 static int panel(struct sockaddr_in* addr) {
-
   for (int i = 0; i < 100; ++i) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(fd >= 0);
@@ -188,7 +186,6 @@ static void led(int fd, struct Keyboard* k, unsigned slot, unsigned usage, unsig
   uint64_t input[] = {8, usage, on};
   CHECK(!IOConnectCallScalarMethod(k->conn, 3, input, 3, NULL, NULL));
   uint32_t words[4];
-
   for (int i = 0; i < 3; ++i) {
     receive(fd, words);
     CHECK(!memcmp(words, "IDKL", 4));
@@ -198,14 +195,12 @@ static void led(int fd, struct Keyboard* k, unsigned slot, unsigned usage, unsig
 }
 
 int main(int argc, char** argv) {
-
   int boot = argc == 3 && !strcmp(argv[1], "boot");
   CHECK(argc == 2 || boot);
   int port = atoi(argv[argc - 1]);
   CHECK(port >= 40000 && port < 60000);
   struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET, .sin_port = htons(port),
                              .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-
   int probe = socket(AF_INET, SOCK_STREAM, 0);
   CHECK(probe >= 0 && !bind(probe, (struct sockaddr*)&addr, sizeof addr));
   close(probe);
@@ -217,7 +212,6 @@ int main(int argc, char** argv) {
   CFRunLoopAddSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(notifications), kCFRunLoopDefaultMode);
   int fd = panel(&addr);
   if (boot) {
-
     struct Keyboard old = open_keyboard("keyboard7");
     expect(&old, 7, 0x66, 1);
     const struct Device empty = {.magic = "IDKB", .slot = 7};
@@ -266,8 +260,6 @@ int main(int argc, char** argv) {
     expect(&a, code >> 16, code & 0xffff, 0);
   }
 
-
-
   key(fd, 0, 7, 0xe1, 1);
   for (int i = 0; i < 1100; ++i) key(fd, 0, 7, 6, !(i & 1));
   key(fd, 0, 7, 0xe1, 0);
@@ -275,7 +267,6 @@ int main(int argc, char** argv) {
   expect(&a, 7, 0xe1, 1);
   for (int i = 0; i < 1100; ++i) expect(&a, 7, 6, !(i & 1));
   expect(&a, 7, 0xe1, 0);
-
 
   key(fd, 0, 7, 0xe3, 1);
   struct Device changed = first;
@@ -302,7 +293,6 @@ int main(int argc, char** argv) {
   led(fd, &a, 0, 3, 1, 4);
   led(fd, &b, 1, 2, 0, 1);
 
-
   key(fd, 0, 7, 0xe1, 1);
   key(fd, 1, 7, 0xe1, 1);
   expect(&a, 7, 0xe1, 1);
@@ -319,8 +309,6 @@ int main(int argc, char** argv) {
   key(fd, 1, 7, 4, 0);
   expect(&b, 7, 4, 1);
   expect(&b, 7, 4, 0);
-
-
   CHECK(write(fd, &first, sizeof first) == sizeof first);
   wait_for(3, 1);
   struct Keyboard c = open_keyboard("keyboard");
@@ -334,13 +322,11 @@ int main(int argc, char** argv) {
   led(fd, &c, 0, 2, 1, 2);
   key(fd, 0, 7, 5, 1);
   expect(&c, 7, 5, 1);
-
   int replacement = panel(&addr);
   CHECK(write(replacement, &second, sizeof second) == sizeof second);
   expect(&b, 7, 0xe1, 0);
   expect(&b, 7, 0x66, 0);
   expect(&b, 7, 0x66, 1);
-
   led(replacement, &b, 1, 3, 1, 4);
   led(fd, &c, 0, 1, 1, 3);
   close(fd);

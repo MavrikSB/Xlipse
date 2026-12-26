@@ -13,7 +13,6 @@ if [ -d "$SDK/build-tools" ]; then
 fi
 [ -n "$BT_VERSION" ] || { echo "build-apk.sh: install Android SDK Build-Tools under $SDK/build-tools" >&2; exit 1; }
 BT="$SDK/build-tools/$BT_VERSION"
-
 tool() {
   for cand in "$BT/$1" "$BT/$1.bat" "$BT/$1.exe"; do
     if [ -f "$cand" ]; then printf '%s\n' "$cand"; return 0; fi
@@ -31,10 +30,9 @@ if [ -z "$VERSION_NAME" ]; then
   [ -n "$VERSION_NAME" ] || { VERSION_NAME=0.0-unknown; echo "build-apk.sh: no git tag: version $VERSION_NAME"; }
 fi
 if [ -z "$VERSION_CODE" ]; then
-  VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null)"
+  VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null)" || VERSION_CODE=
   [ -n "$VERSION_CODE" ] || { VERSION_CODE=1; echo "build-apk.sh: no git history: version code 1"; }
 fi
-
 command -v zip >/dev/null || { echo "build-apk.sh: no zip: it packs the APK (install zip, or zip.exe on Windows)"; exit 1; }
 rm -rf "$O" && mkdir -p "$O/classes" "$O/hidden-classes" "$O/dex" "$O/gen"
 "$AAPT2" compile --dir app/res -o "$O/res.zip"
@@ -44,8 +42,6 @@ if [ -d app/hidden-api ]; then
   javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/hidden-classes" $(find app/hidden-api -name '*.java')
 fi
 JAVAC_CP="$JAR:$O/hidden-classes"
-
-
 for rj in app/libs/runtime/*.jar; do
   [ -f "$rj" ] || continue
   JAVAC_CP="$JAVAC_CP:$rj"
@@ -57,17 +53,17 @@ for rj in app/libs/runtime/*.jar; do
   printf '%s\n' "$rj" >> "$O/dex-args.txt"
 done
 "$D8" --lib "$JAR" --min-api 26 --output "$O/dex" "@$O/dex-args.txt"
-
-
 DEXDUMP=
 for cand in "$BT/dexdump" "$BT/dexdump.exe"; do
   if [ -f "$cand" ]; then DEXDUMP="$cand"; break; fi
 done
-if [ -n "$DEXDUMP" ] && "$DEXDUMP" "$O/dex/classes.dex" | grep -qE "Class descriptor.*Landroid/(net/wifi/IWifiManager|bluetooth/IBluetoothManager|app/IActivityManager)"; then
-  echo "build-apk.sh: compile-only hidden-api stub leaked into classes.dex" >&2
-  exit 1
-fi
-(cd "$O/dex" && zip -q -j ../base.apk classes.dex)
+for dex in "$O"/dex/classes*.dex; do
+  if [ -n "$DEXDUMP" ] && "$DEXDUMP" "$dex" | grep -qE "Class descriptor.*Landroid/(net/wifi/IWifiManager|bluetooth/IBluetoothManager|app/IActivityManager)"; then
+    echo "build-apk.sh: compile-only hidden-api stub leaked into ${dex##*/}" >&2
+    exit 1
+  fi
+done
+(cd "$O/dex" && zip -q -j ../base.apk classes*.dex)
 mkdir -p "$O/lib/arm64-v8a"
 cp build/android/ikernel "$O/lib/arm64-v8a/libikernel.so"
 NDK="${ANDROID_NDK:-$SDK/ndk/29.0.14206865}"
@@ -75,7 +71,9 @@ CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1
 "$CC" -O2 -Wall -Wextra -shared -fPIC -o "$O/lib/arm64-v8a/libidroidpanel.so" app/jni/display.c app/jni/video.c \
   -landroid -lnativewindow -llog -ldl
 "$CC" -O2 -Wall -Wextra -fPIE -pie -o "$O/lib/arm64-v8a/libidroidrelay.so" tools/display-relay.c
-(cd "$O" && zip -q base.apk lib/arm64-v8a/libikernel.so lib/arm64-v8a/libidroidpanel.so lib/arm64-v8a/libidroidrelay.so)
+"$CC" -O2 -Wall -Wextra -fPIE -pie -o "$O/lib/arm64-v8a/libidroidkeygrab.so" app/jni/keygrab.c
+(cd "$O" && zip -q base.apk lib/arm64-v8a/libikernel.so lib/arm64-v8a/libidroidpanel.so lib/arm64-v8a/libidroidrelay.so \
+  lib/arm64-v8a/libidroidkeygrab.so)
 if [ -f build/gpu/host/bin/gpu-host ] && { [ -d build/gpu/bundle/reims-graphics.bundle ] || [ -d build/gpu/bundle-mac/reims-graphics.bundle ]; }; then
   STRIP="$(dirname "$CC")/llvm-strip"
   "$STRIP" -o "$O/lib/arm64-v8a/libgpuhost.so" build/gpu/host/bin/gpu-host
@@ -161,7 +159,6 @@ if [ -f build/camera/ISP.mediacapture ]; then
 else
   echo "build-apk.sh: no build/camera/ISP.mediacapture: guest camera unavailable"
 fi
-
 if [ -f build/guest-airplay/H264H7.videoencoder ]; then
   mkdir -p "$O/assets/airplay"
   cp build/guest-airplay/H264H7.videoencoder "$O/assets/airplay/"
@@ -169,8 +166,6 @@ if [ -f build/guest-airplay/H264H7.videoencoder ]; then
 else
   echo "build-apk.sh: no build/guest-airplay: iOS cannot mirror its screen to an AirPlay receiver"
 fi
-
-
 if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
   mkdir -p "$O/assets/audio"
   cp -R build/guest-audio/iDroidAudio.driver "$O/assets/audio/"
@@ -185,7 +180,6 @@ if [ -f build/guest-gamepad/GamepadOutput.plugin/GamepadOutput ] &&
   (cd "$O" && zip -q -r base.apk assets/gamepad)
 
 else
-
   echo "build-apk.sh: no complete gamepad plug-in; run scripts/build-gamepad.sh for controller feedback"
 fi
 if [ -f build/guest-audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio ]; then
@@ -199,6 +193,7 @@ mkdir -p "$O/assets/daemons"
 for daemon in build/guest-installer/idroid-installd build/guest-installer/idroid-pkgclient \
               build/camera/idroid-camera-zoom.dylib \
               build/guest-installer/idroid-map-snapshot.dylib build/guest-installer/idroid-sensors.dylib \
+              build/guest-installer/idroid-airdrop.dylib \
               build/guest-installer/idroid-status-bar.dylib \
               build/guest-dns/idroid-dns build/guest-location/idroid-location; do
   if [ -f "$daemon" ]; then
@@ -214,6 +209,17 @@ if [ -f build/guest-cellular/idroid-cellular ]; then
   (cd "$O" && zip -q -r base.apk assets/cellular)
 else
   echo "build-apk.sh: no build/guest-cellular/idroid-cellular"
+fi
+clock=build/guest-stopwatch
+if [ -s "$clock/native-clock-phone/idroid-stopwatch.dylib" ] &&
+   [ -s "$clock/native-clock-watch/idroid-stopwatch.dylib" ]; then
+  for side in phone watch; do
+    mkdir -p "$O/assets/native-clock-$side"
+    cp "$clock/native-clock-$side/idroid-stopwatch.dylib" "$O/assets/native-clock-$side/"
+  done
+  (cd "$O" && zip -q base.apk assets/native-clock-phone/idroid-stopwatch.dylib assets/native-clock-watch/idroid-stopwatch.dylib)
+else
+  echo "build-apk.sh: no complete stopwatch pair; run scripts/build-installer.sh for companion sync"
 fi
 mkdir -p "$O/assets/daemons-mac"
 if [ -f build/guest-dns/idroid-dns-mac ]; then
@@ -239,7 +245,6 @@ if [ -e .git ] && revision=$(git describe --always --exclude='*' --abbrev=64 --d
   (cd "$O" && zip -q base.apk assets/revision.txt)
 fi
 "$ZIPALIGN" -f 4 "$O/base.apk" "$O/aligned.apk"
-
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
   -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1

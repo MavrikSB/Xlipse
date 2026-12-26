@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.bluetooth.BluetoothDevice;
@@ -24,11 +25,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
-
 final class BluetoothGattClient extends BluetoothGattCallback {
     private static final UUID CCC = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
-
-
     private static final LinkedHashMap<BluetoothDevice, BluetoothAttributes.Declarations> cache =
             new LinkedHashMap<>();
     private static int boot;
@@ -58,12 +56,8 @@ final class BluetoothGattClient extends BluetoothGattCallback {
         return table;
     }
 
-
-
     void run(Context context, BluetoothDevice device, StructPollfd[] fds) throws ErrnoException, IOException {
         try {
-
-
             BluetoothManager manager = context.getSystemService(BluetoothManager.class);
             if (manager == null || manager.getConnectedDevices(BluetoothProfile.GATT).contains(device)
                     || manager.getConnectedDevices(BluetoothProfile.GATT_SERVER).contains(device)) return;
@@ -159,8 +153,6 @@ final class BluetoothGattClient extends BluetoothGattCallback {
 
     @Override public synchronized void onServiceChanged(BluetoothGatt g) {
         if (g != client || stopped) return;
-
-
         if (ready) stop();
         else changed = true;
     }
@@ -201,8 +193,6 @@ final class BluetoothGattClient extends BluetoothGattCallback {
     private synchronized void complete(BluetoothGatt g, BluetoothGattCharacteristic c,
                                        int op, int status, byte[] value) {
         if (g != client || !ready || op != operation || attributes.pending().target != c) return;
-
-
         if (op == 0x2902 && status != BluetoothGatt.GATT_SUCCESS) {
             try {
                 if (!g.setCharacteristicNotification(c, attributes.pending().subscribed)) {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "shm.h"
 #include "threads.h"
 
@@ -10,6 +11,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstddef>
 #include <climits>
 #include <cstring>
@@ -22,13 +24,8 @@
 namespace idroid::shm {
 namespace {
 
-
-
-
 constexpr uint64_t kArenaSize = 8ull << 30;
 constexpr int kClasses = 16;
-
-
 constexpr uint64_t kPunchedBit = 1;
 
 struct Block {
@@ -64,17 +61,12 @@ int class_of(size_t n) {
 namespace {
 
 constexpr uint32_t kWaiters = FUTEX_WAITERS, kTid = FUTEX_TID_MASK;
-
 constexpr long kOwnerCheckNs = 100 * 1000 * 1000;
 constexpr uint64_t kLookUs = 4;
 
 #ifndef MADV_WIPEONFORK
 #define MADV_WIPEONFORK 18
 #endif
-
-
-
-
 
 constexpr uint32_t kStopping = 1u << 31;
 constexpr uint32_t kActiveMask = kStopping - 1;
@@ -83,9 +75,6 @@ constexpr int64_t kQuiesceTimeoutNs = 50ll * 1000 * 1000;
 struct alignas(64) QuiesceState {
   std::atomic<uint32_t> quiesce{0};
   std::atomic<int> stopper_tid{0};
-
-
-
   std::atomic<int> owner_pid{0};
 };
 
@@ -94,9 +83,17 @@ QuiesceState* g_q = &g_quiesce_fallback;
 thread_local uint32_t t_lock_depth = 0;
 thread_local int t_tid = 0;
 thread_local int t_pid = 0;
+thread_local uint32_t t_seen = 0;
+
+uint32_t boot_ticks() {
+  struct timespec ts;
+  clock_gettime(CLOCK_BOOTTIME, &ts);
+  return static_cast<uint32_t>(static_cast<uint64_t>(ts.tv_sec) * 100 + ts.tv_nsec / 10000000);
+}
 
 int refresh_tid() {
   const int tid = static_cast<int>(gettid());
+  t_seen = boot_ticks();
   if (g_q == &g_quiesce_fallback) return tid;
   int qpid = g_q->owner_pid.load(std::memory_order_relaxed);
   if (qpid == 0) {
@@ -131,7 +128,7 @@ void wake_quiescer_if_low(uint32_t prev) {
   }
 }
 
-bool try_enter_lock(int tid, std::atomic<uint32_t>* relay_word = nullptr) {
+bool try_enter_lock(int tid, uint32_t* relay_word = nullptr) {
   if (t_lock_depth > 0) {
     ++t_lock_depth;
     return true;
@@ -139,8 +136,6 @@ bool try_enter_lock(int tid, std::atomic<uint32_t>* relay_word = nullptr) {
   uint32_t prev = g_q->quiesce.fetch_add(1, std::memory_order_acq_rel);
   if (__builtin_expect((prev & kStopping) != 0, 0)) {
     if (tid != g_q->stopper_tid.load(std::memory_order_acquire)) {
-
-
       if (relay_word) syscall(SYS_futex, relay_word, FUTEX_WAKE, 1, nullptr, nullptr, 0);
       uint32_t before = g_q->quiesce.fetch_sub(1, std::memory_order_acq_rel);
       wake_quiescer_if_low(before);
@@ -163,6 +158,10 @@ bool leave_outer_lock() {
   return false;
 }
 
+uint32_t* futex_word(std::atomic<uint64_t>* w) {
+  return reinterpret_cast<uint32_t*>(w);
+}
+
 inline uint64_t ticks() {
   uint64_t t;
   asm volatile("mrs %0, cntvct_el0" : "=r"(t));
@@ -170,19 +169,24 @@ inline uint64_t ticks() {
 }
 inline uint64_t tick_rate() { return commpage::host_frequency(); }
 
-
-
-bool thread_alive(uint32_t tid) {
-  char path[40], buf[256];
+bool thread_alive(uint32_t tid, uint32_t seen) {
+  char path[40], buf[512];
   snprintf(path, sizeof path, "/proc/%u/stat", tid);
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return errno != ENOENT && errno != ESRCH;
   ssize_t n = read(fd, buf, sizeof buf - 1);
+  const int e = errno;
   close(fd);
-  if (n <= 0) return false;
+  if (n <= 0) return n == 0 || e != ESRCH;
   buf[n] = 0;
   const char* paren = strrchr(buf, ')');
-  return !(paren && paren[1] == ' ' && (paren[2] == 'Z' || paren[2] == 'X'));
+  if (!paren || paren[1] != ' ') return true;
+  if (paren[2] == 'Z' || paren[2] == 'X') return false;
+  const char* f = paren + 1;
+  for (int i = 3; f && i < 22; ++i) f = strchr(f + 1, ' ');
+  if (!f) return true;
+  const uint32_t started = static_cast<uint32_t>(strtoull(f + 1, nullptr, 10));
+  return static_cast<int32_t>(started - seen) <= 0;
 }
 
 }
@@ -191,52 +195,44 @@ void Lock::lock() {
   const int tid_i = cached_tid();
   const uint32_t tid = static_cast<uint32_t>(tid_i);
   if (!try_enter_lock(tid_i)) park_forever();
+  const uint64_t self = static_cast<uint64_t>(t_seen) << 32 | tid;
   bool waited = false, looked = false;
   while (true) {
-    uint32_t v = s_.load(std::memory_order_relaxed);
+    uint64_t v = s_.load(std::memory_order_relaxed);
     if ((v & kTid) == 0) {
-
-      uint32_t nv = tid | (waited || (v & kWaiters) ? kWaiters : 0);
+      uint64_t nv = self | (waited || (v & kWaiters) ? kWaiters : 0);
       if (s_.compare_exchange_weak(v, nv, std::memory_order_acquire)) return;
       continue;
     }
     if (!looked) {
-
-
       looked = true;
-      static const uint64_t kLimit = [] {
-        uint64_t l = tick_rate() * kLookUs / 1000000;
-        return l ? l : 1;
-      }();
+      const uint64_t limit = tick_rate() * kLookUs / 1000000;
       uint64_t t0 = ticks();
       do {
         asm volatile("yield");
         v = s_.load(std::memory_order_relaxed);
-      } while ((v & kTid) != 0 && ticks() - t0 < kLimit);
+      } while ((v & kTid) != 0 && ticks() - t0 < limit);
       continue;
     }
     if (!(v & kWaiters)) {
       if (!s_.compare_exchange_weak(v, v | kWaiters, std::memory_order_relaxed)) continue;
       v |= kWaiters;
     }
-
-
-
     const bool drop_quiesce = (t_lock_depth == 1) &&
                               tid_i != g_q->stopper_tid.load(std::memory_order_acquire);
     if (drop_quiesce && leave_outer_lock()) park_forever();
     struct timespec ts = {0, kOwnerCheckNs};
-    long r = syscall(SYS_futex, &s_, FUTEX_WAIT, v, &ts, nullptr, 0);
+    long r = syscall(SYS_futex, futex_word(&s_), FUTEX_WAIT, static_cast<uint32_t>(v), &ts,
+                     nullptr, 0);
     const int wait_errno = errno;
-    if (drop_quiesce && !try_enter_lock(tid_i, r == 0 ? &s_ : nullptr)) {
+    if (drop_quiesce && !try_enter_lock(tid_i, r == 0 ? futex_word(&s_) : nullptr)) {
       park_forever();
     }
     waited = true;
-    if (r < 0 && wait_errno == ETIMEDOUT && !thread_alive(v & kTid)) {
-
-
-      if (s_.compare_exchange_strong(v, tid | kWaiters, std::memory_order_acquire)) {
-        logf("ikernel: recovered a lock whose owner (thread %u) died", v & kTid);
+    if (r < 0 && wait_errno == ETIMEDOUT && !thread_alive(v & kTid, v >> 32)) {
+      if (s_.compare_exchange_strong(v, self | kWaiters, std::memory_order_acquire)) {
+        logf("ikernel: recovered a lock whose owner (thread %u) died",
+             static_cast<uint32_t>(v & kTid));
         return;
       }
     }
@@ -244,8 +240,8 @@ void Lock::lock() {
 }
 
 void Lock::unlock() {
-  uint32_t v = s_.exchange(0, std::memory_order_release);
-  if (v & kWaiters) syscall(SYS_futex, &s_, FUTEX_WAKE, 1, nullptr, nullptr, 0);
+  uint64_t v = s_.exchange(0, std::memory_order_release);
+  if (v & kWaiters) syscall(SYS_futex, futex_word(&s_), FUTEX_WAKE, 1, nullptr, nullptr, 0);
   if (t_lock_depth > 0) {
     if (t_lock_depth > 1) {
       --t_lock_depth;
@@ -377,11 +373,11 @@ bool spin_for_change(SpinSite site, uint32_t key, std::atomic<uint32_t>* w, uint
   SpinSlot& slot = t_spin[(key * 0x9e3779b1u + static_cast<uint32_t>(site)) >> 29];
   if (slot.tag != tag) slot = {tag, {}};
   if (!slot.budget.watch()) return false;
-  static const uint64_t kRate = tick_rate();
+  const uint64_t rate = tick_rate();
   uint64_t limit_ns = cap * 1000ull;
   if (timeout_ns && *timeout_ns > 0 && static_cast<uint64_t>(*timeout_ns) < limit_ns)
     limit_ns = static_cast<uint64_t>(*timeout_ns);
-  const uint64_t limit = ns_to_ticks(limit_ns, kRate);
+  const uint64_t limit = ns_to_ticks(limit_ns, rate);
   const uint32_t signals = t_signals.load(std::memory_order_relaxed);
   const uint64_t t0 = ticks();
   uint64_t spent;
@@ -395,19 +391,17 @@ bool spin_for_change(SpinSite site, uint32_t key, std::atomic<uint32_t>* w, uint
   } while ((spent = ticks() - t0) < limit);
   slot.budget.watched(false);
   if (timeout_ns && *timeout_ns > 0) {
-    const uint64_t ns = ticks_to_ns(spent, kRate);
+    const uint64_t ns = ticks_to_ns(spent, rate);
     *timeout_ns = static_cast<uint64_t>(*timeout_ns) > ns ? *timeout_ns - static_cast<int64_t>(ns) : 0;
   }
   return false;
 }
 
 void init() {
-
+  tick_rate();
   const long page = sysconf(_SC_PAGESIZE);
   if (page < 4096 || (page & (page - 1))) fatal("shared arena: bad host page size");
   g_page = static_cast<size_t>(page);
-
-
   void* qp = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (qp != MAP_FAILED) {
     if (madvise(qp, 4096, MADV_WIPEONFORK) == 0) {
@@ -472,8 +466,6 @@ void* alloc_impl(size_t n, bool zero_fill) {
           extra_head = e;
         }
         if (extra_head) {
-
-
           Hold ch(g_hdr->classes[c].lock);
           extra_tail->next = g_hdr->classes[c].head;
           g_hdr->classes[c].head = extra_head;
@@ -509,8 +501,6 @@ void* alloc_impl(size_t n, bool zero_fill) {
     }
     b->size = size;
   }
-
-
   b->next = nullptr;
   void* r = b + 1;
   if (zero_fill && !fresh && n > 0) {
@@ -531,7 +521,6 @@ void* alloc_raw(size_t n) { return alloc_impl(n, false); }
 
 void zero(void* p, size_t len) {
   uintptr_t a = reinterpret_cast<uintptr_t>(p), e = a + len;
-
   const uintptr_t mask = g_page - 1;
   uintptr_t pa = (a + mask) & ~mask, pe = e & ~mask;
   if (pe <= pa) { memset(p, 0, len); return; }
@@ -546,8 +535,6 @@ void free(void* p) {
   Block* b = static_cast<Block*>(p) - 1;
   int c = class_of(b->size);
   const bool small = c >= 0 && (32ull << c) == b->size;
-
-
   bool punched = false;
   const bool reclaim_small = small && b->size >= 65536 && b->size > g_page &&
                              (reinterpret_cast<uintptr_t>(b) & (g_page - 1)) == 0;

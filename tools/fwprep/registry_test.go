@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package main
 
 import (
@@ -417,7 +418,7 @@ func TestFuseStateIsThePhonesAlone(t *testing.T) {
 	}
 }
 
-func TestMotionServicesAreThePhonesAlone(t *testing.T) {
+func TestMotionServicesByDevice(t *testing.T) {
 	tree := func(model string) *dtNode {
 		return &dtNode{props: []dtProp{{name: "model", value: []byte(model + "\x00")}}}
 	}
@@ -438,14 +439,27 @@ func TestMotionServicesAreThePhonesAlone(t *testing.T) {
 	if n := count(buildRegistry(tree("iPhone14,7"), false)); n != want {
 		t.Errorf("phone: %d motion services, want %d", n, want)
 	}
-	if n := count(buildRegistry(tree("Watch7,1"), false)); n != 0 {
-		t.Errorf("watch: %d motion services, want none", n)
+	watch := buildRegistry(tree("Watch7,1"), false)
+	if n := count(watch); n != 1 {
+		t.Errorf("watch: %d motion services, want only the accelerometer", n)
+	}
+	if !slices.ContainsFunc(watch.children[0].children, func(n *regNode) bool {
+		page, _ := n.props.get("PrimaryUsagePage")
+		usage, _ := n.props.get("PrimaryUsage")
+		return n.name == "accel" && slices.Contains(n.chain, "IOHIDEventService") &&
+			page == vNum(0xFF00) && usage == vNum(3)
+	}) {
+		t.Error("watch: missing accelerometer HID usage")
+	}
+	for _, model := range []string{"AppleTV14,1", "HomeAccessory17,1"} {
+		if n := count(buildRegistry(tree(model), false)); n != 0 {
+			t.Errorf("%s: %d motion services, want none", model, n)
+		}
 	}
 	if n := count(buildRegistry(tree("iPad14,1"), false)); n != want {
 		t.Errorf("iPad: %d motion services, want %d", n, want)
 	}
 }
-
 
 func TestBacklightControl(t *testing.T) {
 	tree := func(model string, lit bool) *dtNode {
@@ -544,6 +558,50 @@ func TestMacChosenSysCfgAndHousingColor(t *testing.T) {
 	}
 }
 
+func TestMacAPFSVolumeGroup(t *testing.T) {
+	dt, err := parseDT(tinyMacTree())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := buildMacRegistry(dt)
+	var sysVol, dataVol *regNode
+	var walk func(*regNode)
+	walk = func(n *regNode) {
+		if n.class == "AppleAPFSVolume" {
+			if bsd, idx := n.props.get("BSD Name"); idx >= 0 {
+				switch bsd {
+				case vStr("disk1s1"):
+					sysVol = n
+				case vStr("disk1s2"):
+					dataVol = n
+				}
+			}
+		}
+		for _, c := range n.children {
+			walk(c)
+		}
+	}
+	walk(reg)
+	if sysVol == nil || dataVol == nil {
+		t.Fatalf("missing boot APFS volumes: sys=%v data=%v", sysVol != nil, dataVol != nil)
+	}
+	sysUUID, idx := sysVol.props.get("UUID")
+	if idx < 0 {
+		t.Fatal("System volume missing UUID")
+	}
+	if vg, idx := sysVol.props.get("VolGroupUUID"); idx < 0 || vg != sysUUID {
+		t.Errorf("System VolGroupUUID = %v, want %v", vg, sysUUID)
+	}
+	if vg, idx := dataVol.props.get("VolGroupUUID"); idx < 0 || vg != sysUUID {
+		t.Errorf("Data VolGroupUUID = %v, want %v", vg, sysUUID)
+	}
+	for _, c := range sysVol.children {
+		if c.class == "AppleAPFSSnapshot" {
+			t.Errorf("unexpected unmounted AppleAPFSSnapshot child %q under System volume", c.name)
+		}
+	}
+}
+
 func TestMacTouchRegistry(t *testing.T) {
 	dt, err := parseDT(tinyMacTree())
 	if err != nil {
@@ -579,6 +637,27 @@ func TestMacTouchRegistry(t *testing.T) {
 		if got, _ := touch.props.get(want.k); got != want.v {
 			t.Errorf("touchscreen %s = %v, want %v", want.k, got, want.v)
 		}
+	}
+	for _, want := range (vDict{
+		{"Built-In", vBool(true)},
+		{"PrimaryUsagePage", vNum(0x01)},
+		{"PrimaryUsage", vNum(0x02)},
+		{"SupportedHIDEventMask", vNum(1<<17 | 1<<6)},
+		{"HIDPointerButtonCount", vU32(5)},
+		{"HIDPointerAccelerationType", vStr("HIDTrackpadAcceleration")},
+		{"HIDScrollAccelerationType", vStr("HIDTrackpadScrollAcceleration")},
+		{"HIDPointerResolution", vU32(400 << 16)},
+		{"HIDScrollResolution", vU32(9 << 16)},
+	}) {
+		if got, _ := pointer.props.get(want.k); got != want.v {
+			t.Errorf("pointer %s = %v, want %v", want.k, got, want.v)
+		}
+	}
+	if _, idx := pointer.props.get("RelativePointer"); idx < 0 {
+		t.Error("pointer is missing RelativePointer elements")
+	}
+	if _, idx := pointer.props.get("Scroll"); idx < 0 {
+		t.Error("pointer is missing Scroll elements")
 	}
 }
 
@@ -991,7 +1070,6 @@ func TestOmitANEDeviceTreeNode(t *testing.T) {
 		return false
 	}
 
-
 	for _, tc := range []struct {
 		model string
 		mac   bool
@@ -1058,7 +1136,6 @@ func TestOmitANEDeviceTreeNode(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, registryTree), encodeDT(treeNode), 0o644); err != nil {
 			t.Fatal(err)
 		}
-
 		prior := buildRegistry(&dtNode{props: treeNode.props}, false)
 		attachANE(prior)
 		if err := writeRegistryAndStamp(dir, nodeValue(prior), tc.oldStamp); err != nil {
@@ -1084,8 +1161,6 @@ func TestOmitANEDeviceTreeNode(t *testing.T) {
 			t.Fatalf("%s second refresh: made=%v, err=%v (want no-op)", tc.model, made, err)
 		}
 	}
-
-
 
 	root := t.TempDir()
 	dir := filepath.Join(root, registryDir)
@@ -1201,7 +1276,6 @@ func TestBuildRegistryDiskHasBlockStorageParent(t *testing.T) {
 }
 
 func TestMigrateWrapBlockStorageDevice(t *testing.T) {
-
 	disk := &regNode{
 		name:   "APPLE SSD",
 		class:  "IOMedia",
@@ -1219,7 +1293,6 @@ func TestMigrateWrapBlockStorageDevice(t *testing.T) {
 	})
 	next := &ids{50}
 	wrapBlockStorageDevice(root, next)
-
 	wrapBlockStorageDevice(root, next)
 
 	_, topKids, _ := registryNodes(root)
@@ -1242,7 +1315,6 @@ func TestMigrateWrapBlockStorageDevice(t *testing.T) {
 		t.Fatalf("child name = %v, want APPLE SSD", name)
 	}
 
-
 	tmpRoot := t.TempDir()
 	dir := filepath.Join(tmpRoot, registryDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -1253,7 +1325,6 @@ func TestMigrateWrapBlockStorageDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	v16 := buildRegistry(dt, false)
-
 	platform := v16.children[0]
 	unwrapped := false
 	for i, child := range platform.children {
@@ -1332,7 +1403,6 @@ func TestRefreshRegistryClearsMobileGestaltCache(t *testing.T) {
 	groupRel := filepath.Join("private", "var", "containers", "Shared", "SystemGroup",
 		"systemgroup.com.apple.mobilegestaltcache", "Library", "Caches", "com.apple.MobileGestalt.plist")
 
-
 	for _, tc := range []struct {
 		name, oldStamp, wantStamp string
 		tree                      []byte
@@ -1361,7 +1431,6 @@ func TestRefreshRegistryClearsMobileGestaltCache(t *testing.T) {
 			}
 			assertGone(mobileCache)
 			assertGone(groupCache)
-
 
 			writeFile(mobileCache, []byte("fresh-mobile"))
 			writeFile(groupCache, []byte("fresh-group"))
@@ -1400,7 +1469,6 @@ func TestRefreshRegistryClearsMobileGestaltCache(t *testing.T) {
 		assertGone(mobileCache)
 		assertGone(groupCache)
 	})
-
 
 	t.Run("symlinks-skipped", func(t *testing.T) {
 		root := t.TempDir()

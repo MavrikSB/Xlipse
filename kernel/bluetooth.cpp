@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "bluetooth.h"
 
 #include <fcntl.h>
@@ -41,8 +42,6 @@ struct Controller {
   bool enhanced_complete = false, listed = false;
   uint8_t filter[7]{};
   Clock::time_point inquiry = never;
-
-
 
   unsigned command(unsigned opcode, const uint8_t* p, unsigned n, uint8_t* event) {
     event[0] = 4;
@@ -87,7 +86,6 @@ struct Controller {
       }
       case 0x1002:
         if (required(0)) {
-
           data[0] = 0xb3;
           data[1] = 0xcf;
           data[2] = 0xa9;
@@ -147,7 +145,6 @@ struct Controller {
           results[0] = p[0] & 2;
           results[1] = p[4] & 2;
           results[2] = p[5] & 0x40;
-
           pairing_events = (p[0] & 0x5c) == 0x5c && (p[2] & 0xc0) == 0xc0 && (p[6] & 0x27) == 0x27;
           meta_events = p[7] & 0x20;
         }
@@ -243,7 +240,6 @@ struct Controller {
           inquiry = never;
         }
         break;
-
       case 0xfc01: write(address, sizeof address); break;
       case 0xfce2:
         if (n < 4 || n > 251) status = 0x12;
@@ -251,7 +247,6 @@ struct Controller {
         break;
       case 0xfe29:
         if (required(9)) {
-
           if (p[0] > 1 && p[0] != 0x19) status = 0x12;
           else scanning = p[0] != 0;
         }
@@ -268,8 +263,6 @@ struct Controller {
   bool discovering() const { return scanning && meta_events && reports; }
   bool inquiring() const { return inquiry != never && results[inquiry_mode]; }
 };
-
-
 
 int connect_panel(char notice = 0, const uint8_t* target = nullptr) {
   sockaddr_un addr{};
@@ -297,10 +290,6 @@ int connect_panel(char notice = 0, const uint8_t* target = nullptr) {
   return fd;
 }
 
-
-
-
-
 unsigned advertisement(const uint8_t* record, size_t n, uint8_t* out) {
   if (n < 9 || n > 9 + 62 || record[6] > 1 || record[7] > 1) return 0;
   const int rssi = static_cast<int8_t>(record[8]);
@@ -317,8 +306,6 @@ unsigned advertisement(const uint8_t* record, size_t n, uint8_t* out) {
       p += field;
     }
     unsigned size = p - start;
-
-
     if (!part && end - start > 31 && !*p &&
         std::all_of(p, start + 31, [](uint8_t b) { return b == 0; }))
       p = start + 31;
@@ -352,9 +339,6 @@ bool classic_record(const uint8_t* record, size_t n, unsigned prefix) {
          !std::any_of(record + prefix, record + n, [](uint8_t b) { return b < 32 || b == 127; });
 }
 
-
-
-
 unsigned inquiry_result(unsigned mode, const uint8_t* record, size_t n, uint8_t* out) {
   if (!classic_record(record, n, 10)) return 0;
   int rssi = static_cast<int8_t>(record[9]);
@@ -370,7 +354,6 @@ unsigned inquiry_result(unsigned mode, const uint8_t* record, size_t n, uint8_t*
   if (mode == 2) {
     const uint8_t* name = record + 10;
     size_t length = n - 10;
-
     if (length > 238) {
       length = 238;
       while (length && (name[length] & 0xc0) == 0x80) --length;
@@ -383,17 +366,11 @@ unsigned inquiry_result(unsigned mode, const uint8_t* record, size_t n, uint8_t*
   return 3u + out[2];
 }
 
-
-
 bool send_event(int fd, const uint8_t* p, size_t n) {
   ssize_t k;
   do { k = write(fd, p, n); } while (k < 0 && errno == EINTR);
   return k == static_cast<ssize_t>(n);
 }
-
-
-
-
 
 struct ClassicPairing {
   enum Stage { Idle, Paging, Request, Key, Capability, Confirm, Verify, Disconnect, Audio } stage = Idle;
@@ -403,8 +380,6 @@ struct ClassicPairing {
   bool serial_peer = false;
   uint8_t key_size = 0;
   uint16_t flush_timeout = 0;
-
-
   uint8_t pdu[1004]{};
   unsigned used = 0;
   uint8_t info[10]{};
@@ -424,14 +399,11 @@ struct ClassicPairing {
     if (total > sizeof pdu || used > total) return finish(events);
     if (used < total) return true;
     used = 0;
-
     if (stage != Audio) {
       if (total == sizeof info && pdu[2] == 1 && !pdu[3] && pdu[4] == 10)
         memcpy(info, pdu, sizeof info);
       return true;
     }
-
-
     if (!encrypted && (pdu[3] || (pdu[2] != 1 && pdu[2] != 0x40))) return finish(events);
     return send(panel, pdu, total, MSG_NOSIGNAL) == total || finish(events);
   }
@@ -497,8 +469,6 @@ struct ClassicPairing {
       return send_event(events, rejected, sizeof rejected);
     }
     if (!resume && previous >= Capability && previous <= Verify) {
-
-
       uint8_t key[26] = {4, 0x18, 23};
       memcpy(key + 3, address, 6);
       key[25] = 4;
@@ -512,15 +482,11 @@ struct ClassicPairing {
           stage = Audio;
           return true;
         }
-
-
-
         stage = Disconnect;
         deadline = Clock::now() + std::chrono::seconds(1);
         return true;
       }
     }
-
     constexpr uint8_t down[] = {4, 5, 4, 0, 1,0, 0x13};
     return send_event(events, down, sizeof down);
   }
@@ -552,8 +518,6 @@ struct ClassicPairing {
       }
       return send_event(events, reply, sizeof reply) && (reply[6] || finish(events, false, 2));
     }
-
-
     if (op == 0x0411 || op == 0x0413) {
       bool auth = op == 0x0411;
       if (n != (auth ? 2u : 3u) || (!auth && p[2] > 1)) return status(0x12);
@@ -569,9 +533,6 @@ struct ClassicPairing {
       return send_event(events, change, sizeof change);
     }
     if (op == 0x0c27 || op == 0x0c28) {
-
-
-
       bool read = op == 0x0c27;
       uint8_t reply[] = {4,14,uint8_t(read ? 8 : 6),1,uint8_t(op),0x0c,0,0,0,0,0};
       if (n != (read ? 2u : 4u)) reply[6] = 0x12;
@@ -633,7 +594,6 @@ struct ClassicPairing {
       memcpy(remote + 10, name, sizeof name);
       return status(0) && send_event(events, remote, sizeof remote);
     }
-
     unsigned length;
     Stage expected;
     switch (op) {
@@ -650,8 +610,6 @@ struct ClassicPairing {
     if (!send_event(events, reply, sizeof reply)) return false;
     if (reply[6]) return true;
     if (op == 0x040c && !resume) {
-
-
       uint8_t remote[] = {4, 0x32, 9, 0,0,0,0,0,0, 3,0,4};
       memcpy(remote + 3, address, 6);
       uint8_t local[9] = {4, 0x31, 6};
@@ -665,12 +623,8 @@ struct ClassicPairing {
       stage = Confirm;
       return send_event(events, confirm, sizeof confirm);
     }
-
-
     if (op == 0x040b && outgoing) resume = true;
     if (op == 0x042c || (op == 0x040b && resume)) {
-
-
       uint8_t extra;
       if (recv(panel, &extra, 1, MSG_PEEK) >= 0 || errno != EAGAIN) return finish(events);
       stage = Verify;
@@ -679,9 +633,6 @@ struct ClassicPairing {
     return finish(events);
   }
 };
-
-
-
 
 struct Central {
   enum { Idle, Initiating, Connected } stage = Idle;
@@ -706,10 +657,6 @@ struct Central {
   }
 
   bool end(int events, uint8_t reason) {
-
-
-
-
     if (stage == Initiating) {
       if (panel >= 0) close(std::exchange(panel, -1));
       deadline = never;
@@ -729,8 +676,6 @@ struct Central {
       if (n != 2) return status(0x12);
       if (stage != Connected || p[0] != 2 || p[1]) return status(2);
       if (!status(0)) return false;
-
-
       constexpr uint8_t version[] = {4, 12, 8, 0, 2,0, 9, 0xff,0xff, 0,0};
       constexpr uint8_t features[15] = {4, 62, 12, 4, 0, 2,0};
       return op == 0x041d ? send_event(events, version, sizeof version)
@@ -747,8 +692,6 @@ struct Central {
       else if (stage != Initiating) reply[6] = 0x0c;
       return send_event(events, reply, sizeof reply) && (reply[6] || complete(events, 2));
     }
-
-
     if (n < 10 || p[0] > 1 || p[1] > 3 || p[2] > 1 ||
         !p[9] || p[9] > 7 || n != 10u + 16u * __builtin_popcount(p[9])) return status(0x12);
     if (stage != Idle || !state.meta_events || !state.enhanced_complete || (p[0] && !state.listed))
@@ -777,7 +720,6 @@ struct Central {
     if (stage != Connected || p[1] != 2 || (p[2] & 15)) return true;
     constexpr uint8_t credit[] = {4, 19, 5, 1, 2, 0, 1, 0};
     if (!send_event(events, credit, sizeof credit)) return false;
-
     if ((p[2] != 0 && p[2] != 0x20) || p[3] < 5 || p[3] > 27 ||
         p[5] + 4 != p[3] || p[6]) return end(events, 0x13);
     if (p[7] != 4 || p[8]) return true;
@@ -792,9 +734,6 @@ void* serve(void* opaque) {
   const auto [commands, events] = *transport;
   delete transport;
   Controller state;
-
-
-
   int power = connect_panel('P');
   if (power >= 0) close(power);
   int scan = -1, inquiry = -1, visibility = -1, accessory = -1;
@@ -816,8 +755,6 @@ void* serve(void* opaque) {
         constexpr uint8_t complete[] = {4, 1, 1, 0};
         if (state.inquiry_complete && !send_event(events, complete, sizeof complete)) break;
         state.inquiry = never;
-
-
         if (waiting && send(visibility, "D", 1, MSG_NOSIGNAL) != 1) end_offer();
         waiting = false;
       } else timeout = std::chrono::ceil<std::chrono::milliseconds>(state.inquiry - now).count();
@@ -863,8 +800,6 @@ void* serve(void* opaque) {
           classic.routing = true;
           classic.deadline = now + std::chrono::seconds(12);
         } else if (n == 1 && record[0] == 'R' && paging && !classic.routing) {
-
-
           classic.resume = true;
           if (!classic.connected(events)) break;
         } else if (n == 2 && (record[0] == 'A' || record[0] == 'S') && classic.stage == ClassicPairing::Verify) {
@@ -974,15 +909,7 @@ void* serve(void* opaque) {
       if (accessory >= 0) close(std::exchange(accessory, -1));
     }
     if (!send_event(events, event, size)) break;
-
-
-
-
-
-
     bool left = op == 0x0402 && searching && !state.inquiring() && classic.stage == ClassicPairing::Idle;
-
-
     bool audio = classic.stage == ClassicPairing::Audio;
     if (reset || (!audio && (!(state.page_scan & 2) || left))) {
       offered = false;
@@ -1024,9 +951,6 @@ void* serve(void* opaque) {
 
 }
 
-
-
-
 int open_endpoint(bool commands, int flags) {
   static std::mutex endpoints;
   static int pending = -1;
@@ -1034,7 +958,6 @@ int open_endpoint(bool commands, int flags) {
   if (!commands && pending < 0) { errno = ENXIO; return -1; }
   int fds[2];
   if (pipe2(fds, O_CLOEXEC)) return -1;
-
   if ((!commands && fcntl(fds[1], F_SETFL, O_NONBLOCK) < 0) ||
       ((flags & O_NONBLOCK) && fcntl(fds[commands ? 1 : 0], F_SETFL, O_NONBLOCK) < 0)) {
     int error = errno;

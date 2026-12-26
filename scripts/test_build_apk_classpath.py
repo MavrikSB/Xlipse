@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Check that build-apk.sh keeps a runtime jar whose name holds a space in one piece.
 
-The script's javac classpath and d8 argument file are built from the jars in
-app/libs/runtime. A name with a space in it is one path, and must reach both as one.
-"""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,7 +10,6 @@ SCRIPT = ROOT / "scripts" / "build-apk.sh"
 
 
 def classpath_block():
-    """The script's own lines that build the classpath and the d8 arguments."""
     lines = SCRIPT.read_text(encoding="utf-8").splitlines()
     start = next((i for i, line in enumerate(lines)
                   if line.startswith('RUNTIME_JARS=') or line.startswith('JAVAC_CP="$JAR:')), None)
@@ -47,7 +42,6 @@ class RuntimeJars(unittest.TestCase):
             (self.root / jar).write_text("")
 
     def build(self):
-
         script = ("set -e\n"
                   f'JAR={self.root}/android.jar\n'
                   "O=build/apk\n"

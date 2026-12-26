@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -41,20 +42,7 @@ uint64_t cntvct() {
 const uint64_t host_rate = host_frequency();
 const uint64_t boot_counter = cntvct();
 
-
-
-
-
-
-
-
-
-
-
 constexpr uint32_t kQuiescentCounter = 0x180;
-
-
-
 
 struct Shared {
   uint8_t page[vm::kPage];
@@ -62,10 +50,7 @@ struct Shared {
 };
 constexpr size_t kSharedSize = 2 * vm::kPage;
 static_assert(sizeof(Shared) <= kSharedSize);
-
-
 Shared* g_shared = nullptr;
-
 
 uint64_t capabilities(int ncpu) {
   unsigned long hw = getauxval(AT_HWCAP), hw2 = getauxval(AT_HWCAP2);
@@ -96,7 +81,6 @@ uint64_t capabilities(int ncpu) {
   if (hw2 & HWCAP2_DCPODP) c |= 0x20000000000000ull;
   if (hw & HWCAP_USCAT) c |= 0x40000000000000ull;
   if (hw & HWCAP_DIT) c |= 0x200000000000000ull;
-
   return c;
 }
 
@@ -183,8 +167,6 @@ void install() {
     put<uint32_t>(p, 0x084, 0);
     cpu_topo::fill_cpu_to_cluster(topo, p + 0x200, 256);
   }
-
-
   const bool direct = host_rate == kFrequency;
   put<uint64_t>(rw, 0x088, direct ? kFrequency - boot_counter : 0);
   put<uint8_t>(rw, 0x090, direct ? 1 : 0);

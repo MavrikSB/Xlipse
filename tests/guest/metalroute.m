@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-
-
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <mach-o/getsect.h>
@@ -82,7 +80,6 @@ static int check(id<MTLDevice> device, id<MTLLibrary> lib, NSUInteger samples, B
   }
   uint8_t pixels[32 * 32][4] = {0};
   [result getBytes:pixels bytesPerRow:128 fromRegion:MTLRegionMake2D(0, 0, 32, 32) mipmapLevel:0];
-
   int blue = samples == 1 ? 0 : 96;
   for (int i = 0; i < 32 * 32; i++) {
     uint8_t* c = pixels[i];

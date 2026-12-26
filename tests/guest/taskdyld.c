@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <mach-o/dyld_images.h>
 #include <mach/mach.h>
@@ -41,8 +42,6 @@ static int malformed_task_info(mach_port_t self, int payload_words, int complex)
   return kr != KERN_SUCCESS || result != MIG_BAD_ARGUMENTS;
 }
 
-
-
 static int suspended_load_failure(const posix_spawnattr_t* attr) {
   char path[] = "/tmp/taskdyld.XXXXXX";
   int fd = mkstemp(path);
@@ -77,14 +76,11 @@ int main(int argc, char** argv) {
   bad |= malformed_task_info(self, 3, 0);
   bad |= malformed_task_info(self, 2, 1);
 
-
   task_dyld_info_data_t info = {0};
   mach_msg_type_number_t cnt = 0;
   bad |= task_info(self, TASK_DYLD_INFO, (task_info_t)&info, &cnt) != KERN_INVALID_ARGUMENT;
   cnt = 3;
   bad |= task_info(self, TASK_DYLD_INFO, (task_info_t)&info, &cnt) != KERN_INVALID_ARGUMENT;
-
-
 
   mach_port_t tname = MACH_PORT_NULL;
   if (task_name_for_pid(self, getpid(), &tname) != KERN_SUCCESS || tname == MACH_PORT_NULL) {
@@ -103,12 +99,10 @@ int main(int argc, char** argv) {
     bad |= mach_port_deallocate(self, tname) != KERN_SUCCESS;
   }
 
-
   uint32_t legacy[4] = {0};
   cnt = 4;
   bad |= task_info(self, TASK_DYLD_INFO, (task_info_t)legacy, &cnt) != KERN_SUCCESS;
   bad |= cnt != 4;
-
 
   cnt = TASK_DYLD_INFO_COUNT;
   if (task_info(self, TASK_DYLD_INFO, (task_info_t)&info, &cnt) != KERN_SUCCESS ||
@@ -124,12 +118,10 @@ int main(int argc, char** argv) {
   __builtin_memcpy(&legacy_size, legacy + 2, 8);
   bad |= legacy_addr != info.all_image_info_addr || legacy_size != info.all_image_info_size;
 
-
   uint32_t wide[6] = {0};
   cnt = 6;
   bad |= task_info(self, TASK_DYLD_INFO, (task_info_t)wide, &cnt) != KERN_SUCCESS;
   bad |= cnt != TASK_DYLD_INFO_COUNT;
-
 
   vm_offset_t data = 0;
   mach_msg_type_number_t data_cnt = 0;
@@ -141,7 +133,6 @@ int main(int argc, char** argv) {
     bad |= dyld->version < 15 || dyld->infoArrayCount == 0;
     mach_vm_deallocate(self, data, data_cnt);
   }
-
 
   pid_t child = fork();
   if (child < 0) {
@@ -160,7 +151,6 @@ int main(int argc, char** argv) {
     if (waitpid(child, &st, 0) != child || !WIFEXITED(st) || WEXITSTATUS(st) != 0) bad = 1;
   }
 
-
   if (argc > 0 && argv[0]) {
     posix_spawnattr_t attr;
     if (posix_spawnattr_init(&attr) == 0) {
@@ -176,7 +166,6 @@ int main(int argc, char** argv) {
           bad |= scnt != TASK_DYLD_INFO_COUNT || sinfo.all_image_info_addr == 0 ||
                  sinfo.all_image_info_size == 0 ||
                  sinfo.all_image_info_format != TASK_DYLD_ALL_IMAGE_INFO_64;
-
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
           int err = syscall(539, self, spid, &read_port);

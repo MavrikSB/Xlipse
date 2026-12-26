@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "abi.h"
 #include <TargetConditionals.h>
 #include <errno.h>
@@ -8,7 +9,6 @@
 #if TARGET_OS_OSX
 #include <mach/mach_vm.h>
 #else
-
 kern_return_t mach_vm_map(vm_map_t, mach_vm_address_t*, mach_vm_size_t, mach_vm_offset_t mask, int flags,
                           mem_entry_name_port_t, memory_object_offset_t offset, boolean_t copy, vm_prot_t cur,
                           vm_prot_t max, vm_inherit_t);
@@ -28,21 +28,14 @@ static void try_map(const char* key, mach_port_t entry, vm_prot_t cur, vm_prot_t
   if (!kr) mach_vm_deallocate(mach_task_self(), at, 0x4000);
 }
 
-
-
-
 static void access_of(const char* key, mach_port_t entry, vm_prot_t cur, vm_prot_t max) {
   mach_vm_address_t at = 0;
-
   kern_return_t kr = mach_vm_map(mach_task_self(), &at, 0x4000, 0, VM_FLAGS_ANYWHERE, entry, 0, FALSE, cur, max,
                                  VM_INHERIT_SHARE);
   if (kr) {
     REC(key, "kr=%d", kr);
     return;
   }
-
-
-
   char outcome[2][16];
   for (int write = 0; write < 2; write++) {
     fflush(stdout);
@@ -78,7 +71,6 @@ int main(void) {
   REC("rw entry mapped for writing", "%d", map(rw, VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, &at));
   *(volatile char*)at = 42;
 
-
   size = 0x4000;
   mach_port_t ro = MACH_PORT_NULL;
   REC("ro from mapping", "%d", mach_make_memory_entry_64(task, &size, at, VM_PROT_READ, &ro, MACH_PORT_NULL));
@@ -92,19 +84,15 @@ int main(void) {
     mach_vm_deallocate(task, r, 0x4000);
   }
 
-
   size = 0x4000;
   mach_port_t view = MACH_PORT_NULL;
   REC("ro view of rw parent", "%d", mach_make_memory_entry_64(task, &size, 0, VM_PROT_READ, &view, rw));
   if (view) try_map("ro view mapped rw", view, VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE);
 
-
   size = 0x4000;
   mach_port_t wider = MACH_PORT_NULL;
   REC("rw view of ro parent", "%d",
       mach_make_memory_entry_64(task, &size, 0, VM_PROT_READ | VM_PROT_WRITE, &wider, ro));
-
-
 
   try_map("ro entry mapped r max rw masked", ro, VM_PROT_READ, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_IS_MASK);
   try_map("ro entry mapped rw masked", ro, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_IS_MASK,
@@ -120,10 +108,6 @@ int main(void) {
     try_map("masked view mapped r", masked, VM_PROT_READ, VM_PROT_READ);
   }
 
-
-
-
-
   access_of("ro entry mapped x masked, max x masked", ro, VM_PROT_EXECUTE | VM_PROT_IS_MASK,
             VM_PROT_EXECUTE | VM_PROT_IS_MASK);
   access_of("ro entry mapped x masked, max r", ro, VM_PROT_EXECUTE | VM_PROT_IS_MASK, VM_PROT_READ);
@@ -134,7 +118,6 @@ int main(void) {
   access_of("rw entry mapped wx masked, max rwx masked", rw, VM_PROT_WRITE | VM_PROT_EXECUTE | VM_PROT_IS_MASK,
             VM_PROT_ALL | VM_PROT_IS_MASK);
   access_of("ro entry mapped r, max r", ro, VM_PROT_READ, VM_PROT_READ);
-
 
   size = 0x4000;
   mach_port_t rdonly = MACH_PORT_NULL;

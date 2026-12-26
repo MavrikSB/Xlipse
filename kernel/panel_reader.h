@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cerrno>
 #include <cstdint>
@@ -14,9 +15,7 @@ constexpr uint32_t kGamepadDeviceMagic = 0x44474449;
 constexpr uint32_t kMouseDeviceMagic = 0x444d4449;
 constexpr uint32_t kMouseMagic = 0x524d4449;
 constexpr uint32_t kPadTouchMagic = 0x54474449;
-
 constexpr size_t kDeviceRecordSize = 20 + 40 + 128;
-
 
 constexpr size_t record_size(uint32_t magic) {
   switch (magic) {
@@ -32,7 +31,22 @@ constexpr size_t record_size(uint32_t magic) {
   }
 }
 
-
+constexpr bool link_magic(uint32_t magic) {
+  if ((magic & 0xff) != 'I') return false;
+  for (int shift = 8; shift < 32; shift += 8) {
+    const uint32_t c = (magic >> shift) & 0xff;
+    if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return false;
+  }
+  return true;
+}
+constexpr uint32_t magic_of(const char (&tag)[5]) {
+  return static_cast<uint32_t>(tag[0]) | static_cast<uint32_t>(tag[1]) << 8 | static_cast<uint32_t>(tag[2]) << 16 |
+         static_cast<uint32_t>(tag[3]) << 24;
+}
+static_assert(magic_of("IDDM") == kDeviceMotionMagic);
+static_assert(link_magic(magic_of("IDDM")) && link_magic(magic_of("IDX0")) && link_magic(magic_of("IXLO")));
+static_assert(!link_magic(0) && !link_magic(0xffffffff));
+static_assert(!link_magic(magic_of("IDdm")) && !link_magic(magic_of("XDDM")) && !link_magic(magic_of("IDD ")));
 
 class PanelReader {
  public:

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -25,8 +26,6 @@ static void run_errno_child(void) {
   execv(g_script, g_argv);
   _exit(errno);
 }
-
-
 
 static void interpret(int argc, char** argv) {
   int i = 1;
@@ -141,7 +140,6 @@ int main(int argc, char** argv) {
     abi_child("shebang non-executable interpreter", run_errno_child);
   }
 
-
   if (chmod(interp, 0755) != 0) REC("restore interpreter mode", "failed");
   char nested[] = "/tmp/abi-shebang-nested-XXXXXX";
   int nested_fd = mkstemp(nested);
@@ -196,7 +194,6 @@ int main(int argc, char** argv) {
     } else {
       abi_child("shebang fifo interpreter", run_errno_child);
     }
-
 
     char chain[4][PATH_MAX] = {};
     int chain_ok = 1;

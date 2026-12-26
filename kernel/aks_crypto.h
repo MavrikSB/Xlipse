@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 
 #include <cstddef>
@@ -48,8 +49,6 @@ inline void store_le64(uint8_t* p, uint64_t v) {
 
 inline uint32_t rotl32(uint32_t x, unsigned n) { return (x << n) | (x >> (32 - n)); }
 inline uint32_t rotr32(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
-
-
 
 inline void sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
   static constexpr uint32_t kK[64] = {
@@ -120,8 +119,6 @@ inline void hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* msg, 
   secure_zero(outer, sizeof outer);
   secure_zero(inner.data(), inner.size());
 }
-
-
 
 namespace detail {
 
@@ -198,7 +195,6 @@ inline void aes256_encrypt_block_rk(const uint8_t rk[240], const uint8_t in[16],
   uint8_t s[16];
   for (int i = 0; i < 16; ++i) s[i] = static_cast<uint8_t>(in[i] ^ rk[i]);
   for (int r = 1; r <= 14; ++r) {
-
     uint8_t t[16];
     t[0]  = kAesSbox[s[0]];  t[4]  = kAesSbox[s[4]];  t[8]  = kAesSbox[s[8]];  t[12] = kAesSbox[s[12]];
     t[1]  = kAesSbox[s[5]];  t[5]  = kAesSbox[s[9]];  t[9]  = kAesSbox[s[13]]; t[13] = kAesSbox[s[1]];
@@ -227,7 +223,6 @@ inline void aes256_decrypt_block_rk(const uint8_t rk[240], const uint8_t in[16],
   uint8_t s[16];
   for (int i = 0; i < 16; ++i) s[i] = static_cast<uint8_t>(in[i] ^ rk[14 * 16 + i]);
   for (int r = 13; r >= 0; --r) {
-
     uint8_t t[16];
     t[0]  = kAesInvSbox[s[0]];  t[4]  = kAesInvSbox[s[4]];  t[8]  = kAesInvSbox[s[8]];  t[12] = kAesInvSbox[s[12]];
     t[1]  = kAesInvSbox[s[13]]; t[5]  = kAesInvSbox[s[1]];  t[9]  = kAesInvSbox[s[5]];  t[13] = kAesInvSbox[s[9]];
@@ -299,7 +294,6 @@ inline void aes256_kw_core_unwrap(const uint8_t rk[240], const uint8_t* wrapped,
 
 }
 
-
 inline bool aes256_kw_wrap(const uint8_t kek[32], const uint8_t* in, size_t in_len,
                            std::vector<uint8_t>& out) {
   if (!in || in_len < 16 || (in_len % 8) != 0) return false;
@@ -330,7 +324,6 @@ inline bool aes256_kw_unwrap(const uint8_t kek[32], const uint8_t* in, size_t in
   out = std::move(tmp);
   return true;
 }
-
 
 inline bool aes256_kwp_wrap(const uint8_t kek[32], const uint8_t* in, size_t in_len,
                             std::vector<uint8_t>& out) {
@@ -394,8 +387,6 @@ inline bool aes256_kwp_unwrap(const uint8_t kek[32], const uint8_t* in, size_t i
   return true;
 }
 
-
-
 namespace detail {
 
 inline void chacha20_quarter_round(uint32_t& a, uint32_t& b, uint32_t& c, uint32_t& d) {
@@ -442,7 +433,6 @@ inline void chacha20_xor(const uint8_t key[32], uint32_t counter, const uint8_t 
   }
   secure_zero(ks, sizeof ks);
 }
-
 
 struct Poly1305 {
   uint32_t r[5]{};
@@ -545,7 +535,6 @@ struct Poly1305 {
     c = h3 >> 26; h3 &= 0x03ffffffu; h4 += c;
     c = h4 >> 26; h4 &= 0x03ffffffu; h0 += c * 5;
     c = h0 >> 26; h0 &= 0x03ffffffu; h1 += c;
-
 
     uint32_t g0 = h0 + 5; c = g0 >> 26; g0 &= 0x03ffffffu;
     uint32_t g1 = h1 + c; c = g1 >> 26; g1 &= 0x03ffffffu;

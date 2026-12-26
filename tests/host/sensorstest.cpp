@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <atomic>
 #include <cstdarg>
 #include <cstring>
@@ -13,7 +14,6 @@
 #include "../../kernel/signals.h"
 
 namespace idroid {
-
 static bool inject, other_signal;
 static std::atomic<int> rechecks{0};
 bool guest_signal_has_pending(ThreadHost* th) {
@@ -25,7 +25,6 @@ bool guest_signal_has_pending(ThreadHost* th) {
   }
   if (other_signal) {
     other_signal = false;
-
     shm::wake_all(th->location_wait);
   }
   ++rechecks;
@@ -87,8 +86,6 @@ static void unrelated_deadline(uint32_t seen) {
   std::thread unrelated([&] {
     const auto ready_by = boottime_ns() + 2000000000LL;
     while (!__atomic_load_n(&th.location_wait, __ATOMIC_ACQUIRE) && boottime_ns() < ready_by) usleep(1000);
-
-
     usleep(600000);
     if (auto* word = __atomic_load_n(&th.location_wait, __ATOMIC_ACQUIRE)) {
       unrelated_at.store(boottime_ns(), std::memory_order_release);
@@ -143,13 +140,11 @@ int main(int argc, char** argv) {
   check(sensors::location(&f, &generation, &age) && generation == 3 && f.latitude == 40 && age < 5000,
         "a fix from the future counts as made now");
 
-
   sensors::Fix wf{};
   uint32_t wgen = 0;
   int64_t wage = 0;
   check(!sensors::wait_location(3, 20, &wf, &wgen, &wage),
         "wait_location returns false on timeout without new fix");
-
 
   const int64_t wait_start_ns = boottime_ns();
   std::thread poster([] {
@@ -161,8 +156,6 @@ int main(int argc, char** argv) {
   poster.join();
   check(woke && wgen == 4 && wf.latitude > 31.23 && wf.latitude < 31.24 && elapsed_ms < 500,
         "wait_location wakes via futex on fresh report before timeout");
-
-
 
   check(sensors::wait_location(3, 0, &wf, &wgen, &wage) && wgen == 4,
         "wait_location sees a fix published before waiting");
@@ -186,8 +179,6 @@ int main(int argc, char** argv) {
   other_signal = true;
   rechecks = 0;
   std::thread next([] {
-
-
     const auto deadline = boottime_ns() + 2000000000LL;
     while (rechecks.load() < 2 && boottime_ns() < deadline) usleep(1000);
     sensors::report_location(report(42, boottime_ns()));

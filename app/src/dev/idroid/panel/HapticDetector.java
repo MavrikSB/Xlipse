@@ -1,31 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
-
-
-
-
-
-
-
-
-
-
 
 final class HapticDetector {
     interface Sink {
-
         default boolean separateAttacks() { return false; }
-
 
         void tap(float strength, float hz);
 
-
         void sustain(float strength, float hz);
-
 
         void sustainEnd();
     }
-
 
     static final int AGAIN_MS = 1000;
 
@@ -66,21 +52,16 @@ final class HapticDetector {
         this.sink = sink;
     }
 
-
     void feed(byte[] pcm, int length) {
         for (int i = 0; i + 1 < length; i += 2) sample((short) (pcm[i] & 0xff | pcm[i + 1] << 8));
     }
 
-
     boolean active() { return started >= 0; }
-
 
     boolean awaitingAttack() { return pendingAttack; }
 
-
     void end() {
         if (started < 0) return;
-
         if (pendingAttack) finishAttack();
         else if (tapPeak == 0 && previousPeak > FAINT / 2) tap(previousPeak, pitch);
         if (sustained) sink.sustainEnd();
@@ -121,8 +102,6 @@ final class HapticDetector {
         }
         windowPeak = Math.max(windowPeak, level);
         if (pendingAttack) {
-
-
             if (t - lastLoud > ms(SWING_MS)) {
                 finishAttack();
             } else if (t - started >= ms(SETTLE_MS)) {
@@ -174,9 +153,7 @@ final class HapticDetector {
         windowStart = t;
     }
 
-
     private void endLobe(long t) {
-
         float hz = Math.max(LOWEST_HZ, Math.min(HIGHEST_HZ, rate / 4f / Math.max(1, t - lobeTop)));
         pitch = pitch == 0 ? hz : pitch + (hz - pitch) / 8;
         if (pendingAttack) {

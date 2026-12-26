@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -139,7 +140,6 @@ int main() {
   proc::ExecImage img{};
   proc::Info info{};
 
-
   proc::record_exec_image("/var/containers/Bundle/Application/UUID-1/Demo.app/Demo", canonical, sizeof canonical);
   check_str("var symlink canonical_out", canonical, want);
   check("path_of after /var exec", proc::path_of(100, got_path, sizeof got_path));
@@ -152,7 +152,6 @@ int main() {
   if (have_private_fd)
     check("image_of holds open executable fd", img.fd >= 0 && proc::is_image_fd(img.fd));
 
-
   canonical[0] = 0;
   proc::record_exec_image("/usr/bin/demo-alias", canonical, sizeof canonical);
   check_str("chained symlink canonical_out", canonical, want);
@@ -161,7 +160,6 @@ int main() {
   check("info_of_pid after alias exec", proc::info_of_pid(100, &info));
   check_str("comm matches resolved target basename", info.comm, "Demo");
 
-
   check("chdir into /var bundle dir", path::chdir("/var/containers/Bundle/Application/UUID-1/Demo.app") == 0);
   canonical[0] = 0;
   proc::record_exec_image("../Demo.app/./Demo", canonical, sizeof canonical);
@@ -169,19 +167,16 @@ int main() {
   check("path_of after relative exec", proc::path_of(100, got_path, sizeof got_path));
   check_str("path_of resolves relative path", got_path, want);
 
-
   proc::record_exec_image("/var/missing/tool", canonical, sizeof canonical);
   check_str("missing leaf canonicalizes prefix", canonical, "/private/var/missing/tool");
   check("image_of missing leaf", proc::image_of(100, img_path, sizeof img_path, &img));
   check_str("path_of missing leaf", img_path, "/private/var/missing/tool");
   check("missing leaf leaves no image fd", img.fd == -1 && img.ino == 0);
 
-
   proc::record_exec_image("/loop_a", canonical, sizeof canonical);
   check_str("ELOOP fallback canonical_out", canonical, "/loop_a");
   check("path_of ELOOP fallback", proc::path_of(100, got_path, sizeof got_path));
   check_str("path_of preserves caller path on ELOOP", got_path, "/loop_a");
-
 
   std::string long_rel = "/private/var";
   std::string long_dirs[10];
@@ -212,8 +207,6 @@ int main() {
   check_str("image_of long canonical path untruncated", img_path, long_want.c_str());
   check("image_of long canonical path records inode", img.ino != 0);
 
-
-
   {
     const char* path_a =
         "/private/var/mobile/Containers/Data/Application/11111111-1111-1111-1111-111111111111";
@@ -243,7 +236,6 @@ int main() {
           proc::set_container(0, "") && !proc::has_container() &&
               !proc::self_container(snap, sizeof snap));
 
-
     check("sandbox_bypass defaults false", !proc::sandbox_bypass_of_pid(100));
     proc::set_sandbox_bypass(true);
     check("sandbox_bypass reflects published true state", proc::sandbox_bypass_of_pid(100));
@@ -252,12 +244,10 @@ int main() {
     check("sandbox_bypass_of_pid returns false for unknown pid", !proc::sandbox_bypass_of_pid(99999));
   }
 
-
   {
     char hpath[path::kMax] = {};
     char spath[path::kMax] = {};
     check("chdir back to / for spawn tests", path::chdir("/") == 0);
-
 
     uint8_t attr_buf[16] = {};
     uint32_t proc_type = 0x100;
@@ -270,7 +260,6 @@ int main() {
     check("out-of-guest attr returns EFAULT",
           proc::read_spawn_attr(0x1000, 16, attr_buf, proc_type) == darwin::EFAULT_);
 
-
     check("out-of-guest fa returns EFAULT",
           proc::resolve_spawn_path("./Demo", 0x1000, 1048, hpath, spath) == darwin::EFAULT_);
     check("null fa with nonzero size returns EFAULT",
@@ -281,7 +270,6 @@ int main() {
           proc::resolve_spawn_path("/var/containers/Bundle/Application/UUID-1/Demo.app/Demo",
                                    0x1000, 0, hpath, spath) == 0 &&
               strcmp(spath, want) == 0);
-
 
     void* fa_mem = nullptr;
     const size_t fa_map_len = 2 * vm::kPage;
@@ -303,7 +291,6 @@ int main() {
       const uint64_t guard_addr = fa_addr + vm::kPage;
       check("protect adjacent guard page PROT_NONE",
             mprotect(reinterpret_cast<void*>(guard_addr), vm::kPage, PROT_NONE) == 0);
-
 
       check("PROT_NONE attr returns EFAULT",
             proc::read_spawn_attr(guard_addr, 16, attr_buf, proc_type) == darwin::EFAULT_);
@@ -335,6 +322,21 @@ int main() {
                 memcmp(attr_buf, &want_flags, 2) == 0);
       check("an incomplete psa_apptype leaves the inherited type alone",
             proc::read_spawn_attr(fa_addr, 39, attr_buf, proc_type) == 0 && proc_type == 0);
+      uint16_t jflags = 0x8030;
+      int32_t jprio = 90;
+      memcpy(fa_bytes + 64, &jflags, sizeof jflags);
+      memcpy(fa_bytes + 68, &jprio, sizeof jprio);
+      uint16_t got_jflags = 0;
+      int32_t got_jprio = 0;
+      check("spawn attr reads psa_jetsam_flags and psa_priority at +64/+68",
+            proc::read_spawn_attr(fa_addr, 72, attr_buf, proc_type, &got_jflags, &got_jprio) == 0 &&
+                got_jflags == jflags && got_jprio == jprio && proc_type == 0x200);
+      check("short spawn attr (<72) leaves jetsam flags and priority zero",
+            proc::read_spawn_attr(fa_addr, 68, attr_buf, proc_type, &got_jflags, &got_jprio) == 0 &&
+                got_jflags == 0 && got_jprio == 0);
+      check("jetsam fields crossing the guard page return EFAULT",
+            proc::read_spawn_attr(guard_addr - 68, 72, attr_buf, proc_type, &got_jflags,
+                                  &got_jprio) == darwin::EFAULT_);
       auto set_hdr = [&](int count) {
         memset(fa_bytes, 0, vm::kPage);
         memcpy(fa_bytes, &count, 4);
@@ -346,7 +348,6 @@ int main() {
         memcpy(act, &type, 4);
         snprintf(reinterpret_cast<char*>(act + 8), 1024, "%s", dir);
       };
-
 
       set_hdr(2);
       check("count exceeding fa_size returns EINVAL",
@@ -361,7 +362,6 @@ int main() {
       check("action crossing guest_hi returns EFAULT",
             proc::resolve_spawn_path("./Demo", fa_addr, 8 + 1040, hpath, spath) == darwin::EFAULT_);
       vm::g_guest_hi = saved_hi;
-
 
       {
         const size_t big_sz = 8 + 257 * 1040;
@@ -392,7 +392,6 @@ int main() {
         }
       }
 
-
       set_hdr(1);
       set_chdir(0, "/var/containers/Bundle/Application/UUID-1/Demo.app");
       std::vector<uint8_t> snap;
@@ -401,8 +400,6 @@ int main() {
       check("relative spawn with CHDIR returns action snapshot", snap.size() == 1040);
       check_str("relative spawn with CHDIR canonical path", spath, want);
       check("relative spawn with CHDIR host binary is executable", access(hpath, X_OK) == 0);
-
-
 
       check("chdir into /var for chained CHDIR test", path::chdir("/var") == 0);
       set_hdr(2);
@@ -423,7 +420,6 @@ int main() {
       check_str("mixed actions absolute CHDIR canonical path", spath, want);
       check("chdir back to / after chained CHDIR test", path::chdir("/") == 0);
 
-
       check("per-thread chdir into /var/containers/Bundle",
             path::chdir("/var/containers/Bundle", true) == 0);
       set_hdr(1);
@@ -433,7 +429,6 @@ int main() {
       check_str("per-thread cwd + relative CHDIR canonical path", spath, want);
       path::thread_cwd_clear();
 
-
       set_hdr(1);
       {
         int fchdir_type = 6;
@@ -441,7 +436,6 @@ int main() {
       }
       check("PSFA_FCHDIR returns ENOTSUP",
             proc::resolve_spawn_path("./Demo", fa_addr, 8 + 1040, hpath, spath) == darwin::ENOTSUP_);
-
 
       set_hdr(1);
       set_chdir(0, "");
@@ -482,7 +476,6 @@ int main() {
       munmap(fa_mem, fa_map_len);
     }
   }
-
 
   unlink(long_host.c_str());
   for (int i = 9; i >= 0; --i) rmdir((std::string(root) + long_dirs[i]).c_str());

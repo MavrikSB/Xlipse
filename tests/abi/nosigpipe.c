@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "abi.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -28,7 +29,6 @@ static void broken(void) {
   write(p[1], &byte, 1);
 }
 
-
 static void partial(void) {
   static char data[2 * 1024 * 1024];
   signal(SIGPIPE, SIG_DFL);
@@ -48,13 +48,10 @@ static void partial(void) {
     close(p[1]);
     int st;
     if (waitpid(reader, &st, 0) != reader || st) _exit(3);
-
-
     if (!(n > 0 && n < (ssize_t)sizeof data) && !(n == -1 && err == EPIPE)) _exit(4);
     REC(vector ? "writev reader got data" : "write reader got data", "%d", WEXITSTATUS(st) == 0);
   }
 }
-
 
 static void aliases(void) {
   int p[2], start[2], done[2];
@@ -90,7 +87,6 @@ static void aliases(void) {
 
 static volatile sig_atomic_t received;
 static void on_pipe(int sig) { received = 1; }
-
 
 static void external(void) {
   signal(SIGPIPE, on_pipe);

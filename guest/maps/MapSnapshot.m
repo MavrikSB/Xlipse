@@ -3,13 +3,7 @@
 #import <objc/runtime.h>
 #include <dlfcn.h>
 
-
-
-
 static BOOL useSnapshotService(id options, SEL cmd) { return NO; }
-
-
-
 
 static BOOL rendersInBackground(id options, SEL cmd) { return YES; }
 

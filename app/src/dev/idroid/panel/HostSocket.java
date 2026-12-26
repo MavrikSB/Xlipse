@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.net.LocalSocket;
@@ -16,14 +17,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.SocketTimeoutException;
 
-
-
-
-
-
-
-
-
 final class HostSocket implements Closeable {
     private final LocalSocket socket;
     private final InputStream in;
@@ -33,7 +26,6 @@ final class HostSocket implements Closeable {
         this.socket = socket;
         this.in = new TimedInput(new LocalSocketInput(socket.getInputStream()), socket.getFileDescriptor());
     }
-
 
     static HostSocket connect(File path) throws IOException {
         LocalSocket s = new LocalSocket(LocalSocket.SOCKET_STREAM);
@@ -56,11 +48,9 @@ final class HostSocket implements Closeable {
         return socket.getOutputStream();
     }
 
-
     void setSoTimeout(int ms) {
         timeoutMs = Math.max(0, ms);
     }
-
 
     @Override
     public void close() throws IOException {
@@ -72,8 +62,6 @@ final class HostSocket implements Closeable {
     private final class TimedInput extends InputStream {
         private final InputStream in;
         private final FileDescriptor fd;
-
-
         private StructPollfd[] poll;
 
         TimedInput(InputStream in, FileDescriptor fd) {
@@ -103,7 +91,6 @@ final class HostSocket implements Closeable {
         public void close() throws IOException {
             HostSocket.this.close();
         }
-
 
         private void await() throws IOException {
             int timeout = timeoutMs;

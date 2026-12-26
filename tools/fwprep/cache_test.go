@@ -797,6 +797,111 @@ func TestMacIconIndexUpgrade(t *testing.T) {
 	}
 }
 
+func TestMacVibrantTextUpgrade(t *testing.T) {
+	old := activePatches
+	defer func() { activePatches = old }()
+	const addr, at = 0x18DEB6E6C, 0x1000 + 0x18DEB6E6C&0xfff
+	const nop = 0xD503201F
+	i := slices.IndexFunc(macCodePatches, func(p codePatch) bool { return p.addr == addr })
+	if i < 0 {
+		t.Fatal("no patch of the vibrant text")
+	}
+	sum := macCodePatches[i].sum
+	defer func() { macCodePatches[i].sum = sum }()
+	digest := sha256.Sum256(le.AppendUint32(le.AppendUint32(nil, nop), nop))
+	macCodePatches[i].sum = hex.EncodeToString(digest[:])
+
+	for _, c := range []struct {
+		name                 string
+		pending, regenerated bool
+		want                 string
+	}{
+		{name: "no pending removal", want: "stale"},
+		{name: "pending removal", pending: true},
+		{name: "pending removal of a regenerated index", pending: true, regenerated: true, want: "fresh"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, index, _ := macIconRetryFixture(t)
+			stamp := filepath.Join(root, "System/Library/Caches/idroid/cache-patches.version")
+			if err := os.WriteFile(stamp, []byte("mac-5\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cache := filepath.Join(root, "System/Library/dyld/dyld_shared_cache_arm64e")
+			b, err := os.ReadFile(cache)
+			if err != nil {
+				t.Fatal(err)
+			}
+			le.PutUint64(b[0x100:], addr&^0xfff)
+			le.PutUint32(b[at:], nop)
+			le.PutUint32(b[at+4:], nop)
+			if err := os.WriteFile(cache, b, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			other := filepath.Join(root, "private/var/folders/cd/other/C/com.apple.iconservices/store.index")
+			if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(other, []byte("kept"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.pending {
+				rel, err := filepath.Rel(root, index)
+				if err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Lstat(index)
+				if err != nil {
+					t.Fatal(err)
+				}
+				item, err := iconIndexIdentity(rel, info)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := writeMacIconIndexRetries(root, []macIconIndexIdentity{item}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.regenerated {
+				if err := os.Rename(index, index+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(index, []byte("fresh"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := refreshMacCachePatches(root); err != nil {
+				t.Fatal(err)
+			}
+			if b, err = os.ReadFile(cache); err != nil {
+				t.Fatal(err)
+			}
+			if a, c := le.Uint32(b[at:]), le.Uint32(b[at+4:]); a != 0xF9416E68 || c != 0xFD401101 {
+				t.Fatalf("patched words = %#08x %#08x", a, c)
+			}
+			if got, err := os.ReadFile(stamp); err != nil || string(got) != macCachePatchVersion {
+				t.Fatalf("stamp = %q (%v), want %q", got, err, macCachePatchVersion)
+			}
+			got, err := os.ReadFile(index)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if string(got) != c.want {
+				t.Errorf("the icon index holds %q, want %q", got, c.want)
+			}
+			if got, err := os.ReadFile(other); err != nil || string(got) != "kept" {
+				t.Errorf("another user's icon index = %q (%v)", got, err)
+			}
+			if _, err := os.Stat(filepath.Join(root, macIconIndexRetryFile)); !os.IsNotExist(err) {
+				t.Errorf("a removal is still pending: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "Users")); !os.IsNotExist(err) {
+				t.Errorf("the data repairs ran again: %v", err)
+			}
+		})
+	}
+}
+
 func TestMacCodePatchesAppliedAndNotRestored(t *testing.T) {
 	old := activePatches
 	defer func() {
@@ -867,7 +972,7 @@ func TestMacCodePatchesAppliedAndNotRestored(t *testing.T) {
 	}
 }
 
-func TestPhoneAndPadDisplayPatches(t *testing.T) {
+func TestPhoneAndPadCachePatches(t *testing.T) {
 	old := activePatches
 	defer func() { activePatches = old }()
 	dir := t.TempDir()
@@ -886,7 +991,7 @@ func TestPhoneAndPadDisplayPatches(t *testing.T) {
 		if found := slices.ContainsFunc(activePatches, func(p codePatch) bool { return p.addr == 0x1A88B49DC }); found != (uuid != unknown) {
 			t.Errorf("cache %s selected snapshot gamut patch: %t", uuid, found)
 		}
-		for _, addr := range []uint64{0x18BFF7CAC, 0x18C07A738, 0x227045778, 0x2270457B8, 0x1C5B15168, layeredIconPC, fullScreenPC, 0x222CE8D14, 0x222CE8D5C, 0x222CE8D74} {
+		for _, addr := range []uint64{0x18BFF7CAC, 0x18C07A738, 0x227045778, 0x2270457B8, 0x1C5B15168, layeredIconPC, fullScreenPC, 0x222CE8D14, 0x222CE8D5C, 0x222CE8D74, 0x1A5F10D10} {
 			found := slices.ContainsFunc(activePatches, func(p codePatch) bool { return p.addr == addr })
 			if found != (uuid == phoneCacheUUID) {
 				t.Errorf("cache %s selected patch %#x: %t", uuid, addr, found)
@@ -1204,7 +1309,6 @@ func TestPacgaByCore(t *testing.T) {
 	if want := runtime.GOARCH == "arm64" && runtime.GOOS != "darwin"; want != (len(cores) > 0) {
 		t.Errorf("%d cores answered on %s/%s", len(cores), runtime.GOOS, runtime.GOARCH)
 	}
-
 	asked := map[int]int{}
 	for _, c := range cores {
 		asked[c.cpu]++
@@ -1364,5 +1468,32 @@ func TestRefreshSoftPacgaMacOS(t *testing.T) {
 	stamp := filepath.Join(root, "System/Library/Caches/idroid/soft-pacga.version")
 	if sb, err := os.ReadFile(stamp); err != nil || string(sb) != softPacgaVersion {
 		t.Fatalf("stamp %q, %v", sb, err)
+	}
+}
+
+func TestCloneCachePreservesSource(t *testing.T) {
+	src := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(src, alias); err != nil {
+		t.Fatal(err)
+	}
+	const name = "dyld_shared_cache_arm64e"
+	for _, dir := range []string{src, alias} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte("original"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := cloneCache(src, dir); err == nil {
+			t.Errorf("accepted source directory as destination: %s", dir)
+		}
+		if b, err := os.ReadFile(filepath.Join(src, name)); err != nil || string(b) != "original" {
+			t.Errorf("source after clone to %s: %q, %v", dir, b, err)
+		}
+	}
+	dst := t.TempDir()
+	if err := cloneCache(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(b) != "original" {
+		t.Fatalf("copied cache: %q, %v", b, err)
 	}
 }

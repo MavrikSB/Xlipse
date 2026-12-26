@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package dev.idroid.panel;
 
+package dev.idroid.panel;
 
 public final class GamepadRumbleTest implements GamepadRumble.Sink {
     final GamepadRumble output = new GamepadRumble();
@@ -23,7 +23,6 @@ public final class GamepadRumbleTest implements GamepadRumble.Sink {
     }
 
     private void identify() {
-
         for (int ms = 0; ms < 160; ms++) {
             int value = 160 - ms;
             output.offer(value | (value + 1) << 8, 0);

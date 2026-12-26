@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "../guest/installer/adhoc_sign.h"
 
 int main(int argc, char** argv) {

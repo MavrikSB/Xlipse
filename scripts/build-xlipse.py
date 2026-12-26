@@ -17,8 +17,8 @@ SHARE_ASSETS = ("assets/share/", "assets/daemons/idroid-sensors.dylib", "assets/
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.12-xlipse47")
-VERSION_CODE = os.environ.get("VERSION_CODE", "590")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.12-xlipse48")
+VERSION_CODE = os.environ.get("VERSION_CODE", "600")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -164,6 +164,8 @@ def main():
          "-landroid", "-lnativewindow", "-llog", "-ldl"])
     run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-fPIE", "-pie"] + page + [
          "-o", os.path.join(lib, "libidroidrelay.so"), os.path.join(ROOT, "tools", "display-relay.c")])
+    run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-fPIE", "-pie"] + page + [
+         "-o", os.path.join(lib, "libidroidkeygrab.so"), os.path.join(ROOT, "app", "jni", "keygrab.c")])
     run([clangxx, "--target=aarch64-linux-android29", "-std=c++17", "-O3", "-Wall", "-Wextra", "-shared", "-fPIC",
          "-static-libstdc++"] + page + ["-o", os.path.join(lib, "libidroidavc.so"),
          os.path.join(ROOT, "app", "jni", "avc_service.cpp"), os.path.join(ROOT, "app", "hw_avc.cpp"),
@@ -260,7 +262,8 @@ def main():
             zipfile.ZipFile(unsigned, "w", zipfile.ZIP_DEFLATED) as z:
         for i in b.infolist():
             z.writestr(i, b.read(i.filename))
-        z.write(os.path.join(OUT, "dex", "classes.dex"), "classes.dex")
+        for f in sorted(os.listdir(os.path.join(OUT, "dex"))):
+            z.write(os.path.join(OUT, "dex", f), f)
         for f in sorted(os.listdir(lib)):
             z.write(os.path.join(lib, f), "lib/arm64-v8a/" + f)
         for name, (path, how) in GUEST_BUILT.items():

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.util.Arrays;
@@ -28,8 +29,6 @@ public final class BluetoothAttributesTest {
         att.characteristic(other, 2, first);
         att.characteristic(id, 10, second);
         check(att.request(bytes(8,4,0,5,0,3,40))[0] == 9);
-
-
 
         att = new BluetoothAttributes<>(cache);
         att.service(service);
@@ -61,7 +60,6 @@ public final class BluetoothAttributesTest {
         expect(att.request(bytes(18,5,0,9)), 1,18,5,0,18);
         check(att.request(bytes(8,4,0,5,0,3,40))[0] == 9);
         check(att.request(bytes(18,5,0,9)) == null && att.pending().target == second);
-
 
         att = new BluetoothAttributes<>(cache);
         att.service(service);
@@ -123,8 +121,6 @@ public final class BluetoothAttributesTest {
         check(att.request(bytes(18,6,0,0,0)) == null);
         expect(att.complete(true, null), 19);
         check(att.notification(updates, bytes(88)) == null);
-
-
 
         BluetoothAttributes<Object> next = new BluetoothAttributes<>(cache);
         next.service(service);

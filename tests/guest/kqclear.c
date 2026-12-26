@@ -17,8 +17,6 @@ struct race {
   atomic_int go;
 };
 
-
-
 static void *replace_fd(void *arg) {
   struct race *r = arg;
   while (!atomic_load_explicit(&r->go, memory_order_acquire)) {
@@ -63,8 +61,6 @@ int main(void) {
     assert(kevent(q, NULL, 0, &event, 1, &quiet) == 0);
     assert(read(s[0], &c, 1) == 1);
   }
-
-
   assert(dup2(s[1], 901) == 901);
   assert(write(s[1], "y", 1) == 1);
   assert(kevent(q, NULL, 0, &event, 1, &wait) == 1);
@@ -76,7 +72,6 @@ int main(void) {
     if (pid == 0) {
       assert(fcntl(900, F_GETFD) >= 0);
       assert(fcntl(901, F_GETFD) >= 0);
-
       for (int fd = 902; fd < 932; ++fd) assert(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
       _exit(0);
     }
@@ -90,13 +85,6 @@ int main(void) {
   close(901);
   close(s[0]);
   close(s[1]);
-
-
-
-
-
-
-
 
   signal(SIGPIPE, SIG_IGN);
   int tq = kqueue();
@@ -128,8 +116,6 @@ int main(void) {
     (void)write(old_sp[1], "w", 1);
     assert(kevent(tq, NULL, 0, &event, 1, &quiet) == 0);
 
-
-
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
     assert(dup2(sp[0], r.fd) == r.fd);
     EV_SET(&change, r.fd, EVFILT_READ, EV_DELETE | EV_RECEIPT, 0, 0, NULL);
@@ -150,14 +136,11 @@ int main(void) {
   close(sp[0]);
   close(sp[1]);
 
-
   EV_SET(&change, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 60000, NULL);
   assert(kevent(tq, &change, 1, NULL, 0, NULL) == 0);
   EV_SET(&change, 2, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 20, NULL);
   assert(kevent(tq, &change, 1, &event, 1, &wait) == 1);
   assert(!(event.flags & EV_ERROR) && event.ident == 2);
-
-
   {
     int cf_sp[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, cf_sp) == 0);

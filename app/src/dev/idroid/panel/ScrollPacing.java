@@ -33,7 +33,6 @@ final class ScrollPacing {
         return guestHz >= 90 && Math.abs(screenHz - guestHz) < 1 ? Math.round(1e9 / screenHz) : 0;
     }
 
-
     static long retouchPeriodNanos(int guestHz, float screenHz) {
         return guestHz == 120 ? dragWaitNanos(guestHz, screenHz) : 0;
     }

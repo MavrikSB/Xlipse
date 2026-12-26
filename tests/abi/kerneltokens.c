@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <string.h>
 
 #include "abi.h"
-
 
 mach_port_name_t mk_timer_create(void);
 kern_return_t mk_timer_destroy(mach_port_name_t name);
@@ -28,8 +21,6 @@ static const char* audit_of(const audit_token_t* a) {
   if (!memcmp(a, &kernel, sizeof kernel)) return "kernel";
   return (pid_t)a->val[5] == getpid() && a->val[1] == geteuid() ? "self" : "other";
 }
-
-
 
 static void receive(const char* key, mach_port_t port) {
   struct {
@@ -61,13 +52,10 @@ int main(void) {
   mach_port_t notify;
   mach_port_allocate(me, MACH_PORT_RIGHT_RECEIVE, &notify);
 
-
   mach_port_t lone;
   mach_port_allocate(me, MACH_PORT_RIGHT_RECEIVE, &lone);
   request("no-senders request", lone, MACH_NOTIFY_NO_SENDERS, notify);
   receive("no-senders", notify);
-
-
 
   mach_port_t dying;
   mach_port_allocate(me, MACH_PORT_RIGHT_RECEIVE, &dying);
@@ -91,7 +79,6 @@ int main(void) {
   receive("dead-name", notify);
   mach_port_deallocate(me, dying);
 
-
   mach_port_t once_port, once;
   mach_msg_type_name_t type;
   mach_port_allocate(me, MACH_PORT_RIGHT_RECEIVE, &once_port);
@@ -99,19 +86,16 @@ int main(void) {
   REC("drop send-once", "%d", mach_port_deallocate(me, once));
   receive("send-once", once_port);
 
-
   mach_port_t doomed;
   mach_port_allocate(me, MACH_PORT_RIGHT_RECEIVE, &doomed);
   request("port-destroyed request", doomed, MACH_NOTIFY_PORT_DESTROYED, notify);
   mach_port_mod_refs(me, doomed, MACH_PORT_RIGHT_RECEIVE, -1);
   receive("port-destroyed", notify);
 
-
   mach_port_t timer = mk_timer_create();
   REC("timer arm", "%d", mk_timer_arm(timer, mach_absolute_time()));
   receive("timer", timer);
   mk_timer_destroy(timer);
-
 
   mach_port_t other;
   mach_port_allocate(me, MACH_PORT_RIGHT_RECEIVE, &other);

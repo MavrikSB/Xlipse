@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
 #include <mach/mach.h>
 #include <pthread.h>
 #include <sched.h>
@@ -67,7 +64,6 @@ int main(void) {
   mach_port_t self = mach_thread_self();
   thread_info_data_t big;
 
-
   thread_basic_info_data_t bi;
   memset(&bi, 0, sizeof bi);
   mach_msg_type_number_t cnt = THREAD_BASIC_INFO_COUNT;
@@ -81,7 +77,6 @@ int main(void) {
   REC("basic self running and timeshare", "%d",
       bi.run_state == TH_STATE_RUNNING && bi.policy == POLICY_TIMESHARE && bi.suspend_count == 0);
   REC("basic self times in range", "%d", basic_times_valid(&bi));
-
 
   thread_identifier_info_data_t id1, id2;
   memset(&id1, 0, sizeof id1);
@@ -105,7 +100,6 @@ int main(void) {
       kr == KERN_SUCCESS && id1.thread_handle != 0 && id1.thread_id == id2.thread_id &&
           id1.thread_handle == id2.thread_handle);
 
-
   thread_extended_info_data_t ext;
   memset(&ext, 0, sizeof ext);
   cnt = THREAD_EXTENDED_INFO_COUNT;
@@ -121,7 +115,6 @@ int main(void) {
   REC("extended self nanoseconds at least basic", "%d",
       ext.pth_user_time + ext.pth_system_time >= basic_total_us(&bi) * 1000ULL);
   REC("extended self name terminated", "%d", memchr(ext.pth_name, '\0', sizeof ext.pth_name) != NULL);
-
 
   struct Peer peer;
   memset(&peer, 0, sizeof peer);
@@ -193,8 +186,6 @@ int main(void) {
   pthread_cond_destroy(&peer.cv);
   pthread_mutex_destroy(&peer.lock);
 
-
-
   alarm(15);
   struct SelfSuspendPeer sp = {0, 0, MACH_PORT_NULL, -1};
   pthread_t spt;
@@ -227,7 +218,6 @@ int main(void) {
         atomic_load_explicit(&sp.resumed, memory_order_acquire));
   }
   alarm(0);
-
 
   cnt = THREAD_BASIC_INFO_COUNT - 1;
   REC("basic short count", "kr=%d",

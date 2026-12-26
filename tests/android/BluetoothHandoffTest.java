@@ -76,6 +76,12 @@ public final class BluetoothHandoffTest {
         check(CarPlayRoute.onLink(CarPlayRoute.ipv4("192.0.2.255"), 23, CarPlayRoute.ipv4("192.0.3.0")));
     }
 
+    private static void channels() {
+        int[][] known = {{1, 2412}, {6, 2437}, {13, 2472}, {14, 2484}, {32, 5160}, {36, 5180}, {149, 5745},
+                {177, 5885}, {-1, 0}, {0, 0}, {15, 0}, {31, 0}, {178, 0}, {255, 0}};
+        for (int[] pair : known) check(CarPlayRoute.frequency(pair[0]) == pair[1]);
+    }
+
     private static byte[] session(String host, int port) {
         byte[] address = host == null ? new byte[0] : param(3, text(host));
         byte[] endpoint = port < 0 ? new byte[0] : param(2, ByteBuffer.allocate(4).putInt(port).array());
@@ -86,8 +92,9 @@ public final class BluetoothHandoffTest {
 
     private static void sessionBoundaries() {
         List<String> endpoints = new ArrayList<>();
+        int[] incompleteCalls = new int[1];
         BluetoothHandoff.Target target = (ssid, password, host, port) -> {
-            if (host == null || port == 0) check(host == null && port == 0);
+            if (host == null || port == 0) ++incompleteCalls[0];
             else endpoints.add(host + ":" + port);
         };
         BluetoothHandoff first = new BluetoothHandoff(target);
@@ -98,6 +105,7 @@ public final class BluetoothHandoffTest {
         first.accept(session("127.0.0.1", 443));
         first.accept(session("192.0.2.11", 0));
         first.accept(session("192.0.2.11", 65536));
+        check(incompleteCalls[0] == 0);
         check(endpoints.equals(Arrays.asList("192.0.2.10:1")));
 
         byte[] next = session("198.51.100.17", 65535);
@@ -111,6 +119,7 @@ public final class BluetoothHandoffTest {
 
     public static void main(String[] args) {
         routeBoundaries();
+        channels();
         sessionBoundaries();
         byte[] name = text("Test radio");
         byte[] synthetic = text("test-only");
@@ -149,6 +158,118 @@ public final class BluetoothHandoffTest {
         check(calls[0] == before);
         for (byte b : stream) handoff.accept(new byte[]{b});
         check(calls[0] == before + 2);
+
+        boolean[] lastImmediate = new boolean[1];
+        int[] factoryCalls = new int[1];
+        BluetoothHandoff.Target factoryTarget = new BluetoothHandoff.Target() {
+            @Override public void handoff(String ssid, String password, String host, int port) {
+                throw new AssertionError("expected 6-arg handoff");
+            }
+            @Override public void handoff(String ssid, String password, String host, int port, int security,
+                    boolean immediateFactory) {
+                check(host == null && port == 0 && security == 2);
+                lastImmediate[0] = immediateFactory;
+                ++factoryCalls[0];
+            }
+        };
+        BluetoothHandoff noIdent = new BluetoothHandoff(factoryTarget);
+        noIdent.accept(config);
+        check(factoryCalls[0] == 1 && !lastImmediate[0]);
+
+        byte[] identFactoryOnly = packet(message(0x1d01,
+                param(6, new byte[]{0x57, 0x03, (byte) 0xae, 0x00})));
+        BluetoothHandoff bmwStyle = new BluetoothHandoff(factoryTarget);
+        bmwStyle.accept(identFactoryOnly);
+        bmwStyle.accept(config);
+        check(factoryCalls[0] == 2 && lastImmediate[0]);
+
+        byte[] identWithDirect = packet(message(0x1d01,
+                param(6, new byte[]{0x57, 0x03, 0x43, 0x01})));
+        BluetoothHandoff dongleStyle = new BluetoothHandoff(factoryTarget);
+        dongleStyle.accept(identWithDirect);
+        dongleStyle.accept(config);
+        check(factoryCalls[0] == 3 && !lastImmediate[0]);
+
+        byte[] concatPacket = packet(join(
+                message(0x1d01, param(6, new byte[]{0x57, 0x03})),
+                message(0x5703, join(param(1, name), param(2, synthetic), param(3, mode)))));
+        BluetoothHandoff concat = new BluetoothHandoff(factoryTarget);
+        concat.accept(concatPacket);
+        check(factoryCalls[0] == 4 && lastImmediate[0]);
+
+        int[] wifiInfoCalls = new int[1];
+        int[] wifiInfoSec = new int[1];
+        BluetoothHandoff.Target wifiInfoTarget = new BluetoothHandoff.Target() {
+            @Override public void handoff(String ssid, String password, String host, int port) {
+                throw new AssertionError("expected 6-arg handoff");
+            }
+            @Override public void handoff(String ssid, String password, String host, int port, int security,
+                    boolean immediateFactory) {
+                check(host == null && port == 0);
+                wifiInfoSec[0] = security;
+                ++wifiInfoCalls[0];
+            }
+        };
+        BluetoothHandoff wi = new BluetoothHandoff(wifiInfoTarget);
+        wi.accept(packet(message(0x5701, join(param(0, new byte[]{0}),
+                param(1, "OEM-AP".getBytes(StandardCharsets.UTF_8)),
+                param(2, "secret12".getBytes(StandardCharsets.UTF_8))))));
+        check(wifiInfoCalls[0] == 1 && wifiInfoSec[0] == 2);
+        wi.accept(packet(message(0x5701, join(param(0, new byte[]{0}), param(1, name),
+                param(2, synthetic), param(3, new byte[]{3})))));
+        check(wifiInfoCalls[0] == 2 && wifiInfoSec[0] == 3);
+        wi.accept(packet(message(0x5701, join(param(1, name), param(2, synthetic), param(3, mode)))));
+        wi.accept(packet(message(0x5701, join(param(0, new byte[]{1}), param(1, name), param(2, synthetic), param(3, mode)))));
+        wi.accept(packet(message(0x5701, join(param(0, new byte[]{0, 0}), param(1, name), param(2, synthetic), param(3, mode)))));
+        wi.accept(packet(message(0x5701, join(param(0, new byte[]{0}), param(0, new byte[]{0}), param(1, name), param(2, synthetic), param(3, mode)))));
+        check(wifiInfoCalls[0] == 2);
+
+        int[] cancelDeferredCalls = new int[1];
+        int[] directCalls = new int[1];
+        BluetoothHandoff.Target cancelTarget = new BluetoothHandoff.Target() {
+            @Override public void handoff(String ssid, String password, String host, int port) {
+                if (host != null && port > 0) ++directCalls[0];
+            }
+            @Override public void cancelDeferred() {
+                ++cancelDeferredCalls[0];
+            }
+        };
+        BluetoothHandoff ipv6Drop = new BluetoothHandoff(cancelTarget);
+        ipv6Drop.accept(config);
+        check(cancelDeferredCalls[0] == 0);
+        ipv6Drop.accept(bad);
+        ipv6Drop.accept(packet(message(0x1234, message(0x4301, join(endpoint, group)))));
+        ipv6Drop.accept(packet(message(0x4301, new byte[4096])));
+        check(cancelDeferredCalls[0] == 0);
+        ipv6Drop.accept(session("fe80::1", 53217));
+        check(cancelDeferredCalls[0] == 1 && directCalls[0] == 0);
+        ipv6Drop.accept(session(null, 53217));
+        ipv6Drop.accept(session("192.0.2.10", 0));
+        check(cancelDeferredCalls[0] == 3 && directCalls[0] == 0);
+        ipv6Drop.accept(session("192.0.2.10", 53217));
+        check(cancelDeferredCalls[0] == 4 && directCalls[0] == 1);
+
+        int[] lastChannel = {-1};
+        BluetoothHandoff channel = new BluetoothHandoff(new BluetoothHandoff.Target() {
+            @Override public void handoff(String ssid, String password, String host, int port) {
+                throw new AssertionError("expected 7-arg handoff");
+            }
+            @Override public void handoff(String ssid, String password, String host, int port, int security,
+                    boolean immediateFactory, int named) {
+                lastChannel[0] = named;
+            }
+        });
+        channel.accept(start);
+        check(lastChannel[0] == 36);
+        channel.accept(session("192.0.2.10", 443));
+        check(lastChannel[0] == 0);
+        channel.accept(packet(message(0x5703, join(param(1, name), param(2, synthetic), param(3, mode),
+                param(4, new byte[]{(byte) 149})))));
+        check(lastChannel[0] == 149);
+        channel.accept(packet(message(0x5703, join(param(1, name), param(2, synthetic), param(3, mode),
+                param(4, new byte[]{0, 36})))));
+        check(lastChannel[0] == 0);
+
         System.out.println("BluetoothHandoffTest: ok");
     }
 }

@@ -13,7 +13,6 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-
 public final class AudioEofTest {
     private static void burst(boolean eof, int bits) throws Exception {
         AudioLink link = new AudioLink();

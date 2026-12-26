@@ -3,15 +3,8 @@
 package dev.idroid.panel;
 
 final class ExitSummary {
-    
     static final int SIGKILL_STATUS = 128 + 9;
-    
     static final int PHANTOM_LIMIT = 32;
-    
-
-
-
-
     static final int PHANTOM_SURVIVOR_FLOOR = 16;
 
     static int category(String line) {
@@ -22,12 +15,6 @@ final class ExitSummary {
         if (line.contains("exits, status")) return 4;
         return 0;
     }
-
-    
-
-
-
-
 
     static boolean likelyPhantomKill(int sdkInt, boolean monitorEnabled, int exitCode, String why,
             int survivingChildren) {

@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-
 public final class PanelOutboxTest {
     private static final int TOUCH = 0x43544449, SENSOR = 0x4E534449, MOTION = 0x4D444449;
     private static final int KEY = 0x594B4449, POINTER = 0x54504449;
@@ -89,7 +88,6 @@ public final class PanelOutboxTest {
             }
         }
         if (drain(out).remaining() != 9 * 68 || !out.isEmpty()) throw new AssertionError("lost samples");
-
 
         PanelOutput keys = out.input;
         keys.packet(KEY).putInt(227).put(new byte[12]);

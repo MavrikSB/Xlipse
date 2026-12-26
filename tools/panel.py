@@ -6,6 +6,7 @@
   adb forward tcp:27042 tcp:27042
   tools/panel.py shot out.png              # the current frame
   tools/panel.py tap 0.5 0.5               # coordinates are 0..1 across the panel
+  tools/panel.py hold 0.5 0.5 [seconds]    # press and hold (default 0.6 s)
   tools/panel.py swipe 0.5 0.98 0.5 0.4 [seconds]
   tools/panel.py key power|volup|voldown|home   # press and release a button (home: a watch's crown)
   tools/panel.py crown 200                 # turn a watch's Digital Crown (negative: the other way)
@@ -49,19 +50,30 @@ def recv_exact(s, n):
     return bytes(buf)
 
 
+MAX_FRAME_BYTES = 64 << 20
+
+
+def link_magic(magic):
+    tag = struct.pack("<I", magic)
+    return tag[:1] == b"I" and all(65 <= c <= 90 or 48 <= c <= 57 for c in tag[1:])
+
+
 def read_message(s):
-    """Read frames and power, skipping peripheral requests this viewer cannot serve."""
+
     magic, a, b, c = struct.unpack("<4I", recv_exact(s, 16))
-    while magic in (SENSOR_RATE, KEYBOARD_LEDS, GAMEPAD_LIGHTS, GAMEPAD_MOTOR, GAMEPAD_COLOR, GAMEPAD_ENABLE):
+    while magic not in (POWER, FRAME) and link_magic(magic):
         magic, a, b, c = struct.unpack("<4I", recv_exact(s, 16))
     if magic == POWER:
         return "power", bool(a)
-    assert magic == FRAME, hex(magic)
-    return "frame", (a, b, c, recv_exact(s, a * b * 4))
+    if magic != FRAME:
+        raise ValueError(f"unexpected panel message magic: {magic:#x}")
+    size = a * b * 4
+    if a == 0 or b == 0 or size > MAX_FRAME_BYTES:
+        raise ValueError(f"invalid panel frame dimensions: {a}x{b}")
+    return "frame", (a, b, c, recv_exact(s, size))
 
 
 class Frames(threading.Thread):
-    """Reads every frame the link sends; keeps the newest."""
 
     def __init__(self, sock):
         super().__init__(daemon=True)
@@ -84,7 +96,7 @@ class Frames(threading.Thread):
                     self.cond.notify_all()
         except EOFError:
             self.close_reason = "panel link closed"
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self.close_reason = f"{type(exc).__name__}: {exc}"
         finally:
             with self.cond:
@@ -92,8 +104,6 @@ class Frames(threading.Thread):
                 self.cond.notify_all()
 
     def settled(self, quiet):
-        """The newest frame once none has arrived for `quiet` seconds, or after twice that
-        if the screen keeps animating."""
         with self.cond:
             while self.last is None and not self.closed:
                 self.cond.wait()
@@ -138,7 +148,6 @@ def touch(s, phase, x, y, finger=0):
 
 
 def panel_port():
-    """The panel port, or a message saying which setting cannot be one."""
     value = os.environ.get("IDROID_PANEL_PORT", "27042")
     try:
         port = int(value)
@@ -150,21 +159,18 @@ def panel_port():
 
 
 def argument(argv, i):
-    """The argument the command at `i` needs, or the usage text."""
     if i + 1 >= len(argv):
         sys.exit(__doc__)
     return argv[i + 1]
 
 
 def directory(path):
-    """The directory the command writes into, or a message saying it is not one."""
     if not os.path.isdir(path):
         sys.exit(f"{path}: not a directory")
     return path
 
 
 def numbers(argv, i, count):
-    """The `count` numbers the command at `i` needs, or the usage text."""
     if i + count >= len(argv):
         sys.exit(__doc__)
     try:
@@ -174,16 +180,22 @@ def numbers(argv, i, count):
 
 
 def positions(argv, i, count):
-    """The `count` positions across the panel the command at `i` needs, or the usage text."""
     values = numbers(argv, i, count)
     if not all(math.isfinite(v) and 0 <= v <= 1 for v in values):
         sys.exit(__doc__)
     return values
 
 
+def _optional_duration(argv, i, default):
+    if i < len(argv) and argv[i] and all(c in "+-0123456789." for c in argv[i]):
+        dur = numbers(argv, i - 1, 1)[0]
+        if not math.isfinite(dur) or dur <= 0:
+            sys.exit(__doc__)
+        return dur, i + 1
+    return default, i
+
+
 def listen(path, seconds):
-    """Writes what the speaker plays in the next `seconds` to a WAV file (silence where
-    nothing plays, as the link sends samples only while there is sound)."""
     s = socket.create_connection(("127.0.0.1", panel_port() + 1))
     try:
         _listen(s, path, seconds)
@@ -195,7 +207,7 @@ def _listen(s, path, seconds):
     import wave
 
     magic, rate, channels, bits = struct.unpack("<4I", recv_exact(s, 16))
-    if magic != AUDIO or bits not in (16, 32):
+    if magic != AUDIO or bits not in (16, 32) or rate == 0 or channels == 0:
         sys.exit("not the audio link")
     frame = channels * bits // 8
     total = int(seconds * rate) * frame
@@ -246,11 +258,7 @@ def _listen(s, path, seconds):
 
 
 def parse(argv):
-    """The actions the command line asks for, or the usage text.
 
-    Everything that can be wrong with the arguments is found here, before the panel link is
-    opened, so a bad command line says what is wrong instead of failing to connect.
-    """
     actions = []
     i = 0
     while i < len(argv):
@@ -262,15 +270,13 @@ def parse(argv):
             x, y = positions(argv, i, 2)
             actions.append(("tap", x, y))
             i += 3
+        elif cmd == "hold":
+            x, y = positions(argv, i, 2)
+            dur, i = _optional_duration(argv, i + 3, 0.6)
+            actions.append(("hold", x, y, dur))
         elif cmd == "swipe":
             x1, y1, x2, y2 = positions(argv, i, 4)
-            i += 5
-            dur = 0.3
-            if i < len(argv) and argv[i] and all(c in "+-0123456789." for c in argv[i]):
-                dur = numbers(argv, i - 1, 1)[0]
-                if not math.isfinite(dur) or dur <= 0:
-                    sys.exit(__doc__)
-                i += 1
+            dur, i = _optional_duration(argv, i + 5, 0.3)
             actions.append(("swipe", x1, y1, x2, y2, dur))
         elif cmd == "wake":
             actions.append(("wake",))
@@ -364,6 +370,12 @@ def _run_panel(s, actions):
             _, x, y = action
             touch(s, 0, x, y)
             time.sleep(0.08)
+            touch(s, 2, x, y)
+            acted = True
+        elif cmd == "hold":
+            _, x, y, seconds = action
+            touch(s, 0, x, y)
+            time.sleep(seconds)
             touch(s, 2, x, y)
             acted = True
         elif cmd == "swipe":

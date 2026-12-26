@@ -10,12 +10,36 @@ import java.util.Arrays;
 final class BluetoothHandoff {
     interface Target {
         void handoff(String ssid, String passphrase, String host, int port);
+
+        default void handoff(String ssid, String passphrase, String host, int port, int security) {
+            handoff(ssid, passphrase, host, port);
+        }
+
+        default void handoff(String ssid, String passphrase, String host, int port, int security,
+                boolean immediateFactory) {
+            handoff(ssid, passphrase, host, port, security);
+        }
+
+        default void handoff(String ssid, String passphrase, String host, int port, int security,
+                boolean immediateFactory, int channel) {
+            handoff(ssid, passphrase, host, port, security, immediateFactory);
+        }
+
+        default boolean joining() { return false; }
+
+        default boolean requested() { return false; }
+
+        default void cancelDeferred() {}
+
+        default void cancel() {}
     }
 
     private final Target target;
     private final byte[] header = new byte[9];
-    private final byte[] message = new byte[2048];
+    private final byte[] message = new byte[4096];
     private int used, remaining, checksum;
+    private boolean sawIdentification;
+    private boolean advertisesDirectSession;
 
     BluetoothHandoff(Target target) {
         this.target = target;
@@ -46,36 +70,77 @@ final class BluetoothHandoff {
             }
             checksum += b;
             if (--remaining != 0) {
-                if (used < message.length && (used < 6 || wifiType(u16(message, 4)))) message[used] = b;
+                if (used < message.length && (used < 2 || u16(message, 0) == 0x4040)) message[used] = b;
                 ++used;
                 continue;
             }
-            if ((checksum & 255) == 0 && used >= 6 && used <= message.length
-                    && u16(message, 0) == 0x4040 && u16(message, 2) == used && wifiType(u16(message, 4)))
-                control(u16(message, 4), used);
+            if ((checksum & 255) == 0 && used >= 6 && used <= message.length) {
+                dispatchControlMessages(used);
+            }
             Arrays.fill(message, 0, Math.min(used, message.length), (byte) 0);
             used = 0;
         }
     }
 
-    private static boolean wifiType(int id) {
-        return id == 0x5703 || id == 0x4301;
+    private void dispatchControlMessages(int total) {
+        int off = 0;
+        while (off + 6 <= total && u16(message, off) == 0x4040) {
+            int msgLen = u16(message, off + 2);
+            if (msgLen < 6 || off + msgLen > total) break;
+            int msgId = u16(message, off + 4);
+            if (msgId == 0x1d01) inspectIdentification(off + 6, off + msgLen);
+            if (target != null && wifiType(msgId)) control(msgId, off + 6, off + msgLen);
+            off += msgLen;
+        }
     }
 
-    private String text(int start, int end, int maxBytes) {
-        if (start >= end || message[end - 1] != 0 || end - start - 1 > maxBytes) return null;
-        for (int i = start; i < end - 1; ++i) if (message[i] == 0) return null;
+    private void inspectIdentification(int start, int end) {
+        for (int p = start; p + 4 <= end; ) {
+            int size = u16(message, p), type = u16(message, p + 2);
+            if (size < 4 || p + size > end) return;
+            int bodyLen = size - 4;
+            if (type == 6 && (bodyLen & 1) == 0) {
+                sawIdentification = true;
+                advertisesDirectSession = false;
+                for (int i = 0; i < bodyLen; i += 2) {
+                    if (u16(message, p + 4 + i) == 0x4301) {
+                        advertisesDirectSession = true;
+                        break;
+                    }
+                }
+                return;
+            }
+            p += size;
+        }
+    }
+
+    private static boolean wifiType(int id) {
+        return id == 0x5701 || id == 0x5703 || id == 0x4301;
+    }
+
+    private String text(int start, int end, int maxBytes, boolean allowUnterminated) {
+        if (start >= end) return null;
+        int len = end - start;
+        if (message[end - 1] == 0) {
+            --len;
+        } else if (!allowUnterminated) {
+            return null;
+        }
+        if (len <= 0 || len > maxBytes) return null;
+        for (int i = start; i < start + len; ++i) if (message[i] == 0) return null;
         try {
-            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(message, start, end - start - 1)).toString();
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(message, start, len)).toString();
         } catch (CharacterCodingException malformed) {
             return null;
         }
     }
 
-    private void control(int id, int end) {
-        int start = 6, port = 0;
+    private void control(int id, int bodyStart, int end) {
+        int start = bodyStart, port = 0;
         boolean session = id == 0x4301;
+        boolean wifiInfo = id == 0x5701;
         if (session) {
+            target.cancelDeferred();
             int group = 0, groupEnd = 0;
             for (int p = start; p < end; ) {
                 if (end - p < 4) return;
@@ -97,25 +162,36 @@ final class BluetoothHandoff {
             end = groupEnd;
         }
         String ssid = null, passphrase = null, host = null;
-        int security = -1;
+        int security = -1, channel = 0;
+        int statusCount = 0;
         for (int p = start; p < end; ) {
             if (end - p < 4) return;
             int size = u16(message, p), type = u16(message, p + 2);
             if (size < 4 || p + size > end) return;
-            if (type == (session ? 0 : 1)) {
-                if (ssid != null || (ssid = text(p + 4, p + size, 32)) == null) return;
+            if (wifiInfo && type == 0) {
+                if (statusCount != 0 || size != 5 || (message[p + 4] & 255) != 0) return;
+                ++statusCount;
+            } else if (type == (session ? 0 : 1)) {
+                if (ssid != null || (ssid = text(p + 4, p + size, 32, wifiInfo)) == null) return;
             } else if (type == (session ? 1 : 2)) {
-                if (passphrase != null || (passphrase = text(p + 4, p + size, 63)) == null) return;
+                if (passphrase != null || (passphrase = text(p + 4, p + size, 63, wifiInfo)) == null) return;
             } else if (session && type == 3 && host == null) {
-                String address = text(p + 4, p + size, 64);
+                String address = text(p + 4, p + size, 64, false);
                 if (CarPlayRoute.ipv4(address) != null) host = address;
             } else if (type == (session ? 4 : 3)) {
                 if (security != -1 || size != 5) return;
                 security = message[p + 4] & 255;
+            } else if (!wifiInfo && type == (session ? 2 : 4) && size == 5) {
+                channel = message[p + 4] & 255;
             }
             p += size;
         }
-        if (security != 2 || ssid == null || ssid.isEmpty() || passphrase == null || passphrase.length() < 8) return;
-        target.handoff(ssid, passphrase, port == 0 ? null : host, host == null ? 0 : port);
+        if (wifiInfo && statusCount != 1) return;
+        if (wifiInfo && security == -1) security = 2;
+        if (session && (host == null || port == 0)) return;
+        boolean validSec = security == 2 || (!session && security == 3);
+        if (!validSec || ssid == null || ssid.isEmpty() || passphrase == null || passphrase.length() < 8) return;
+        target.handoff(ssid, passphrase, session ? host : null, session ? port : 0, security,
+                !session && sawIdentification && !advertisesDirectSession, channel);
     }
 }

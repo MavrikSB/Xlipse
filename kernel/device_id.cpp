@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "device_id.h"
 
 #include <errno.h>
@@ -425,8 +426,6 @@ void init(bool* created) {
     return;
   }
 
-
-
   char var_dir[path::kMax];
   if (path::resolve("/private/var", true, var_dir) != 0) return;
   struct stat vst;
@@ -448,8 +447,6 @@ void init(bool* created) {
     logf("ikernel: cannot lock %s (errno %d); keeping legacy identity", lock_path, errno);
     return;
   }
-
-
 
   st = load_file(hp, &loaded);
   if (st == LoadStatus::kOk) {

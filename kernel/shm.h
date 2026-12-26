@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -10,7 +11,6 @@ namespace idroid::shm {
 void init();
 
 void* alloc(size_t size);
-
 void* alloc_raw(size_t size);
 void free(void* p);
 void zero(void* p, size_t len);
@@ -22,7 +22,7 @@ class Lock {
   void lock();
   void unlock();
 
-  std::atomic<uint32_t> s_{0};
+  std::atomic<uint64_t> s_{0};
 };
 
 struct Hold {
@@ -33,17 +33,9 @@ struct Hold {
   Lock& l_;
 };
 
-
-
-
-
 void quiesce_others();
-
 void reset_after_fork();
-
 void clear_tid_cache();
-
-
 
 struct QuiesceGuard {
   QuiesceGuard();
@@ -52,14 +44,11 @@ struct QuiesceGuard {
   QuiesceGuard& operator=(const QuiesceGuard&) = delete;
 };
 
-
 void wake_all(std::atomic<uint32_t>* word);
 void futex_wake_one(std::atomic<uint32_t>* word);
 void futex_wake_all(std::atomic<uint32_t>* word);
 bool wait(std::atomic<uint32_t>* word, uint32_t expect, int64_t timeout_ns,
           bool* interrupted = nullptr);
-
-
 bool wait_raw(std::atomic<uint32_t>* word, uint32_t expect, int64_t timeout_ns,
               bool* interrupted = nullptr);
 

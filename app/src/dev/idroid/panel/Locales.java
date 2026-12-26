@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.UiModeManager;
@@ -14,13 +15,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-
-
-
-
-
-
-
 final class Locales {
     private static final String TAG = "iDroid";
 
@@ -35,10 +29,6 @@ final class Locales {
         cmd.add("locale");
         cmd.add("-root");
         cmd.add(root.getPath());
-
-
-
-
         LocaleList all = AppLanguage.guestLocales(c);
         Locale l = all.isEmpty() ? Locale.getDefault() : all.get(0);
         cmd.add("-locale");
@@ -68,9 +58,6 @@ final class Locales {
         }
         cmd.add("-hour24");
         cmd.add(DateFormat.is24HourFormat(host) ? "yes" : "no");
-
-
-
         cmd.add("-dark");
         switch (host.getSystemService(UiModeManager.class).getNightMode()) {
             case UiModeManager.MODE_NIGHT_YES: cmd.add("yes"); break;
@@ -81,15 +68,6 @@ final class Locales {
         run(cmd, ProcessBuilder.Redirect.to(new File(root.getParentFile(), "fwprep-locale.log")));
     }
 
-
-
-
-
-
-
-
-
-
     static void reduceTransparency(Context c, File root, boolean cpu) {
         File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
         if (!fwprep.exists()) return;
@@ -99,7 +77,6 @@ final class Locales {
             last = new org.json.JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8))
                     .optString("reducetransparency", "");
         } catch (IOException | org.json.JSONException e) {
-
         }
         String want = cpu ? "yes" : "no";
         if (want.equals(last) || !cpu && !"yes".equals(last)) return;
@@ -111,6 +88,7 @@ final class Locales {
 
     private static void run(List<String> cmd, ProcessBuilder.Redirect log) {
         try {
+            Pin.wrap(cmd);
             Process p = new ProcessBuilder(cmd)
                     .redirectErrorStream(true)
                     .redirectOutput(log)
@@ -124,17 +102,12 @@ final class Locales {
         }
     }
 
-
     private static Context host(Context c) {
         Context app = c.getApplicationContext();
         if (app instanceof android.content.ContextWrapper)
             return ((android.content.ContextWrapper) app).getBaseContext();
         return app != null ? app : c;
     }
-
-
-
-
 
     private static void accessibility(Context c, List<String> cmd) {
         cmd.add("-textsize");
@@ -152,7 +125,6 @@ final class Locales {
         }
     }
 
-
     static String textSize(float scale) {
         String size;
         if (scale < 0.9f) size = "S";
@@ -165,21 +137,15 @@ final class Locales {
         return "UICTContentSizeCategory" + size;
     }
 
-
-
-
-
     private static final java.util.Set<String> SIMPLE_KEYBOARDS = new java.util.HashSet<>(java.util.Arrays.asList(
             "en", "de", "fr", "es", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "cs", "sk", "hu", "ro",
             "tr", "ru", "uk", "el", "hr", "ca", "id", "ms", "vi"));
-
 
     private static String iosLang(Locale l) {
         String lang = l.getLanguage();
         if (lang.isEmpty()) return "";
         return "in".equals(lang) ? "id" : lang;
     }
-
 
     static String iosLocale(Locale l) {
         String s = iosLang(l);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <mach/mach_time.h>
 #include <signal.h>
 #include <stdint.h>
@@ -25,7 +26,6 @@ int main(void) {
   printf("Mach timebase %u/%u, frequency %llu Hz\n", tb.numer, tb.denom, (unsigned long long)hz);
   if (hz != 24000000 || tb.numer * 3ull != tb.denom * 125ull) return 1;
 
-
   int64_t before = wall_us();
   uint64_t start = mach_absolute_time();
   uint64_t continuous = mach_continuous_time();
@@ -51,8 +51,6 @@ int main(void) {
     return 1;
   }
 
-
-
   timer.flags = EV_ADD;
   timer.fflags = NOTE_ABSOLUTE | NOTE_MACHTIME;
   timer.data = 1;
@@ -66,7 +64,6 @@ int main(void) {
     puts("replacement timer fired early or was lost");
     return 1;
   }
-
 
   if (signal(SIGALRM, on_alarm) == SIG_ERR) return 1;
   struct itimerval once = {.it_value = {.tv_sec = 0, .tv_usec = 30000}};

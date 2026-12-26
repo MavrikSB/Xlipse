@@ -1,4 +1,3 @@
-
 <resources>
     <string name="mic_input">Mikrofon</string>
     <string name="mic_disabled">Kapalı · Mikrofon bir sonraki iOS başlatmasında gizlenecek.</string>

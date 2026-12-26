@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "loader.h"
 #include "identity.h"
 #include "isa_compat.h"
@@ -47,10 +48,6 @@ namespace {
 
 struct CacheMapping { uint64_t addr, size, file_off; uint32_t max_prot, init_prot; };
 
-
-
-
-
 constexpr int kMaxWrFiles = 64;
 constexpr int kMaxWrMaps = 256;
 constexpr int kMaxRoRanges = 256;
@@ -62,8 +59,6 @@ struct WrMap {
 };
 
 char g_cache_dir[256];
-
-
 
 constexpr int kMaxExecMaps = 192;
 constexpr int kMaxPacgaRegions = 64;
@@ -82,7 +77,6 @@ vm::Range g_pacga_keep;
 uint64_t g_pacga_sites;
 std::atomic_flag g_pacga_lock = ATOMIC_FLAG_INIT;
 
-
 const char* cache_guest_path() {
   static char p[320];
   snprintf(p, sizeof p, "%s/dyld_shared_cache_arm64e", g_cache_dir);
@@ -95,19 +89,13 @@ int g_nwr_maps = 0;
 vm::Range g_ro_ranges[kMaxRoRanges];
 int g_nro_ranges = 0;
 bool g_cache_ready = false;
-
-
 bool g_cache_metal = false;
 bool needs_metal() {
   if (!gpu::present()) return false;
-
-
   if (gpu::restricted() || (identity::ios() && gpu::kept_from("backboardd")))
     return !gpu::kept_from_here();
   return true;
 }
-
-
 bool g_cache_cpu_apps = false;
 bool needs_cpu_apps() {
   return identity::phone() && (!gpu::present() || gpu::kept_from_here());
@@ -185,9 +173,6 @@ void map_cache_file(const char* host_path, bool first) {
     CacheMapping cm{rd<uint64_t>(m), rd<uint64_t>(m + 8), rd<uint64_t>(m + 16),
                     rd<uint32_t>(m + 24), rd<uint32_t>(m + 28)};
     if (!vm::range_in_guest(cm.addr, cm.size)) fatal("cache mapping %#llx outside the guest", (unsigned long long)cm.addr);
-
-
-
     void* r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, to_host_prot(cm.init_prot),
                    MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(cm.file_off));
     if (r == MAP_FAILED) fatal("map %s @%#llx: %s", host_path, (unsigned long long)cm.addr, strerror(errno));
@@ -229,7 +214,6 @@ void map_cache_file(const char* host_path, bool first) {
   }
   if (first) {
     memcpy(g_cache.uuid, hdr + 0x58, 16);
-
     g_cache.dyld_mh = rd<uint64_t>(hdr + 0x78);
     g_cache.dyld_entry = rd<uint64_t>(hdr + 0x80);
     g_cache.size = rd<uint64_t>(hdr + 0xE8);
@@ -237,16 +221,11 @@ void map_cache_file(const char* host_path, bool first) {
     g_cache.dynamic_size = rd<uint64_t>(hdr + 0x1F8);
     struct stat st;
     fstat(fd, &st);
-
     g_cache.dev = static_cast<uint32_t>(trap::volume_dev(host_path));
     g_cache.ino = st.st_ino;
   }
   close(fd);
 }
-
-
-
-
 
 void make_dynamic_region(const char* guest_dir) {
   if (!g_cache.dynamic_offset || !g_cache.dynamic_size) return;
@@ -262,7 +241,6 @@ void make_dynamic_region(const char* guest_dir) {
   uint32_t objid[2] = {static_cast<uint32_t>(g_cache.ino), static_cast<uint32_t>(g_cache.ino >> 32)};
   memcpy(p + 16, fsid, 8);
   memcpy(p + 24, objid, 8);
-
   static const char kCryptex[] = "/System/Cryptexes/OS";
   bool cryptex = strncmp(guest_dir, kCryptex, sizeof kCryptex - 1) == 0;
   uint32_t cryptex_off = 80;
@@ -274,11 +252,6 @@ void make_dynamic_region(const char* guest_dir) {
   mprotect(p, len, PROT_READ);
   register_file(g_cache.dev, g_cache.ino, cache_guest_path());
 }
-
-
-
-
-
 
 void restore_metal_compositor() {
   struct Word { uint64_t addr; uint32_t patched, original; };
@@ -298,19 +271,6 @@ void restore_metal_compositor() {
     if (*reinterpret_cast<uint32_t*>(w.addr) != w.original && !vm::write_code(w.addr, &w.original, 4))
       fatal("cache code at %#llx: %s", (unsigned long long)w.addr, strerror(errno));
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 void apply_cache_words(const char* host_dir, const char* file) {
   char p[path::kMax];
@@ -367,17 +327,6 @@ void apply_cache_words(const char* host_dir, const char* file) {
       fatal("cache code at %#llx: %s", (unsigned long long)words[i].addr, strerror(errno));
   logf("ikernel: %d cache words applied (%s)", count, p);
 }
-
-
-
-
-
-
-
-
-
-
-
 
 void set_counter_rate() {
   constexpr double kPhoneRate = 24000000.0;
@@ -452,8 +401,6 @@ bool is_safe_svc_next(uint32_t next) {
          (next & 0xFF00001Fu) == 0x54000002u;
 }
 
-
-
 uint64_t alloc_trampoline_near(uint64_t lo, uint64_t hi, uint64_t len, uint64_t span = 120ull << 20) {
   uint64_t up_start = vm::round_up(hi);
   uint64_t up_end = lo + span;
@@ -472,12 +419,6 @@ uint64_t alloc_trampoline_near(uint64_t lo, uint64_t hi, uint64_t len, uint64_t 
   }
   return 0;
 }
-
-
-
-
-
-
 
 bool emit_svc_trampoline(uint64_t tramp, uint64_t tramp_len, const std::vector<uint64_t>& sites) {
   if (sites.empty() || sites.size() > 65535) return false;
@@ -547,14 +488,6 @@ void patch_pages_words(std::vector<std::pair<uint64_t, uint32_t>>& patches) {
   }
 }
 
-
-
-
-
-
-
-
-
 bool is_tsd_library(std::string_view name) {
   if (name == "/usr/lib/libobjc.A.dylib") return true;
   constexpr std::string_view dir = "/usr/lib/system/";
@@ -568,11 +501,14 @@ bool is_tsd_read(uint32_t insn) {
   return (insn & 0xFFFFFFE0u) == kMovFromX18 && rd != 18 && rd != 31;
 }
 
+constexpr uint32_t kOffTsd = __builtin_offsetof(ThreadHost, tsd);
+constexpr uint32_t kOffCpuRegister = __builtin_offsetof(ThreadHost, cpu_register);
+static_assert(kOffTsd % 8 == 0 && kOffTsd / 8 < 4096);
+static_assert(kOffCpuRegister % 8 == 0 && kOffCpuRegister / 8 < 4096);
 
-bool emit_tsd_read(uint32_t* stub, uint64_t site, uint32_t rd, uint32_t* branch) {
-  constexpr uint32_t off = __builtin_offsetof(ThreadHost, tsd);
-  static_assert(off % 8 == 0 && off / 8 < 4096);
+bool emit_host_read(uint32_t* stub, uint64_t site, uint32_t rd, uint32_t off, uint32_t* branch) {
   const uint64_t at = reinterpret_cast<uint64_t>(stub);
+  if (rd == 31) return false;
   if (!encode_b(site, at, branch) || !encode_b(at + 8, site + 4, &stub[2])) return false;
   stub[0] = kMrsTpidrEl0 | rd;
   stub[1] = 0xF9400000u | ((off / 8) << 10) | (rd << 5) | rd;
@@ -580,6 +516,33 @@ bool emit_tsd_read(uint32_t* stub, uint64_t site, uint32_t rd, uint32_t* branch)
 }
 
 using TSDSites = std::vector<std::pair<uint64_t, uint32_t>>;
+
+bool emit_host_reads(TSDSites& sites, uint32_t off) {
+  const uint64_t len = vm::round_up(sites.size() * 12);
+  const uint64_t addr = alloc_trampoline_near(sites.front().first, sites.back().first + 4, len, 1ull << 27);
+  if (!addr || g_nro_ranges >= kMaxRoRanges) return false;
+  void* mem = mmap(reinterpret_cast<void*>(addr), len, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+  if (mem == MAP_FAILED) return false;
+  auto* stub = static_cast<uint32_t*>(mem);
+  TSDSites branches = sites;
+  for (auto& [pc, word] : branches) {
+    if (!emit_host_read(stub, pc, word, off, &word)) {
+      vm::release(addr, len);
+      return false;
+    }
+    stub += 3;
+  }
+  __builtin___clear_cache(static_cast<char*>(mem), reinterpret_cast<char*>(stub));
+  if (mprotect(mem, len, PROT_READ | PROT_EXEC) != 0) {
+    vm::release(addr, len);
+    return false;
+  }
+  vm::mark(addr, len, true);
+  g_ro_ranges[g_nro_ranges++] = {addr, addr + len};
+  sites.swap(branches);
+  return true;
+}
 
 bool read_tsd_index(int dir, int map, TSDSites& sites) {
   const vm::Range r = g_exec_maps[map];
@@ -680,33 +643,11 @@ void patch_tsd_branches(TSDSites& patches, vm::Range mapping) {
 
 void patch_tsd_sites(TSDSites& patches, vm::Range mapping = {}) {
   if (patches.empty()) return;
-
   const uint64_t first = patches.front().first;
-  const uint64_t len = vm::round_up(patches.size() * 12);
-  const uint64_t addr = alloc_trampoline_near(first, patches.back().first + 4, len, 1ull << 27);
-  if (!addr || g_nro_ranges >= kMaxRoRanges) {
-    ILOG(kLoad, "no room for TSD stubs near %#llx", (unsigned long long)first);
+  if (!emit_host_reads(patches, kOffTsd)) {
+    ILOG(kLoad, "no TSD stubs near %#llx", (unsigned long long)first);
     return;
   }
-  void* mem = mmap(reinterpret_cast<void*>(addr), len, PROT_READ | PROT_WRITE,
-                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-  if (mem == MAP_FAILED) return;
-  auto* stub = static_cast<uint32_t*>(mem);
-  for (auto& [pc, word] : patches) {
-    const uint32_t rd = word;
-    if (!emit_tsd_read(stub, pc, rd, &word)) {
-      vm::release(addr, len);
-      return;
-    }
-    stub += 3;
-  }
-  __builtin___clear_cache(static_cast<char*>(mem), reinterpret_cast<char*>(stub));
-  if (mprotect(mem, len, PROT_READ | PROT_EXEC) != 0) {
-    vm::release(addr, len);
-    return;
-  }
-  vm::mark(addr, len, true);
-  g_ro_ranges[g_nro_ranges++] = {addr, addr + len};
   const size_t count = patches.size();
   patch_tsd_branches(patches, mapping);
   ILOG(kLoad, "patched %zu TSD reads in shared cache at %#llx", count, (unsigned long long)first);
@@ -732,10 +673,7 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
   }
 }
 
-
-
-
-void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text) {
+void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text, std::vector<TSDSites>& cpu_reads) {
   const uint64_t base = g_cache.base;
   if (!base) return;
   uint32_t images[2];
@@ -743,7 +681,7 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text) {
   if (images[1] > 20000) return;
 
   std::vector<std::pair<uint64_t, uint32_t>> word_patches;
-  size_t total_svc = 0, total_tpidr = 0;
+  size_t total_svc = 0;
 
   for (uint32_t idx = 0; idx < images[1]; ++idx) {
     struct { uint64_t address, mod_time, inode; uint32_t path_offset, pad; } info;
@@ -766,6 +704,7 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text) {
     const uint8_t* cmds = reinterpret_cast<const uint8_t*>(info.address + 32);
 
     std::vector<uint64_t> svc_sites;
+    TSDSites tpidr_sites;
     for (uint32_t at = 0, k = 0; k < mh[4] && at + 8 <= mh[5]; ++k) {
       uint32_t cmd = rd<uint32_t>(cmds + at), len = rd<uint32_t>(cmds + at + 4);
       if (len < 8 || len > mh[5] - at) break;
@@ -799,11 +738,8 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text) {
             for (uint64_t i = 0; i < nw; ++i) {
               uint32_t insn = w[i];
               if (do_tpidr && (insn & kMrsTpidrMask) == kMrsTpidrEl0) {
-                word_patches.emplace_back(saddr + i * 4, kMovFromXzr | (insn & 31u));
-                ++total_tpidr;
+                tpidr_sites.emplace_back(saddr + i * 4, insn & 31u);
               } else if (do_svc && insn == kSvcInsn && i + 1 < nw && is_safe_svc_next(w[i + 1])) {
-
-
                 uint32_t prev = i > 0 ? w[i - 1] : 0;
                 bool skip_fast = (prev == 0xD2801710u || prev == 0x52801710u ||
                                   prev == 0xD2800010u || prev == 0x52800010u);
@@ -814,6 +750,11 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text) {
         }
       }
       at += len;
+    }
+
+    if (!tpidr_sites.empty()) {
+      std::sort(tpidr_sites.begin(), tpidr_sites.end());
+      cpu_reads.push_back(std::move(tpidr_sites));
     }
 
     if (!svc_sites.empty()) {
@@ -837,9 +778,21 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text) {
   }
 
   patch_pages_words(word_patches);
-  ILOG(kLoad, "fast-svc: patched %zu svc + %zu tpidr_el0 sites in shared cache", total_svc, total_tpidr);
+  ILOG(kLoad, "fast-svc: patched %zu svc sites in shared cache", total_svc);
 }
 
+void patch_cpu_reads(std::vector<TSDSites>& images) {
+  std::vector<std::pair<uint64_t, uint32_t>> word_patches;
+  size_t total = 0, zero = 0;
+  for (TSDSites& sites : images) {
+    const bool stubs = emit_host_reads(sites, kOffCpuRegister);
+    total += sites.size();
+    if (!stubs) zero += sites.size();
+    for (auto& [pc, word] : sites) word_patches.emplace_back(pc, stubs ? word : kMovFromXzr | word);
+  }
+  patch_pages_words(word_patches);
+  ILOG(kLoad, "patched %zu tpidr_el0 reads in shared cache, %zu of them to 0", total, zero);
+}
 
 
 vm::Range image_text(const char* name) {
@@ -868,15 +821,6 @@ vm::Range image_text(const char* name) {
   }
   return {};
 }
-
-
-
-
-
-
-
-
-
 
 constexpr uint64_t kPacgaRegionBytes = 0x80000;
 void reserve_pacga_regions() {
@@ -913,8 +857,6 @@ void reserve_pacga_regions() {
 namespace {
 struct KnownFile { uint64_t dev, ino; char path[path::kMax]; };
 
-
-
 constexpr uint64_t kMainStackSize = 8 << 20;
 constexpr uint64_t kMainStackTop = 0x170000000ull;
 constexpr uint64_t kMainStackGuard = kMainStackTop - kMainStackSize - vm::kPage;
@@ -924,8 +866,6 @@ int g_nknown;
 
 void register_file(uint64_t dev, uint64_t ino, const char* guest_path) {
   if (g_nknown < 16) {
-
-
     KnownFile& file = g_known[g_nknown];
     if (file.dev != dev || file.ino != ino || strcmp(file.path, guest_path) != 0) {
       file.dev = dev;
@@ -955,7 +895,6 @@ const char* cache_region_path(const char* name, uint64_t lo, uint64_t hi, uint64
 }
 
 const char* shared_cache_dir() {
-
   static const char* const kDirs[] = {
       "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
       "/System/Cryptexes/OS/System/Library/dyld",
@@ -1001,13 +940,10 @@ void map_shared_cache(const char* guest_dir) {
   }
   g_cache_metal = needs_metal();
   if (g_cache_metal) {
-
-
     if (identity::ios()) restore_metal_compositor();
     else if (!identity::mac())
       apply_cache_words(host, gpu::kept_from("backboardd") ? "idroid-restore-apps" : "idroid-restore");
   }
-
   if (identity::ios() && (!gpu::present() || gpu::kept_from("backboardd"))) {
     apply_cache_words(host, "idroid-cpu");
   }
@@ -1016,7 +952,8 @@ void map_shared_cache(const char* guest_dir) {
   if (g_cache_cpu_apps) apply_cache_words(host, "idroid-cpu-apps");
   if (identity::phone()) set_counter_rate();
   std::vector<vm::Range> tsd_text;
-  patch_shared_cache_fast_svc(tsd_text);
+  std::vector<TSDSites> cpu_reads;
+  patch_shared_cache_fast_svc(tsd_text, cpu_reads);
   make_dynamic_region(guest_dir);
   {
     char soft_stamp[path::kMax];
@@ -1036,6 +973,7 @@ void map_shared_cache(const char* guest_dir) {
       g_cache_overflow = true;
     }
   }
+  patch_cpu_reads(cpu_reads);
   patch_tsd_reads(dirfd(d), tsd_text);
   closedir(d);
   if (!g_cache_overflow && g_nro_ranges > 0) {
@@ -1078,7 +1016,6 @@ void patch_pacga(uint64_t site, uint32_t insn) {
   bool code = false;
   for (int i = 0; i < g_nexec_maps && !code; ++i)
     code = site >= g_exec_maps[i].lo && site + 4 <= g_exec_maps[i].hi;
-
   if (!code || *reinterpret_cast<const uint32_t*>(site) != insn) return;
   for (int i = 0; i < g_npacga_regions; ++i) {
     pacga::Region& r = g_pacga_regions[i];
@@ -1089,8 +1026,6 @@ void patch_pacga(uint64_t site, uint32_t insn) {
     const uint32_t stub_insn = pacga::decode_soft_pacga(insn);
     const size_t size = pacga::emit_stub(stub, at, r.lo + pacga::kRoutineEntry, site, stub_insn);
     if (!size || !pacga::region_has_room(r, size) || !pacga::encode_b(site, at, &branch)) continue;
-
-
     if (!vm::write_code(at, stub, size, true)) return;
     r.used.store(used + size, std::memory_order_release);
     if (!vm::write_code(site, &branch, 4, true)) return;
@@ -1110,7 +1045,6 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
 }
 
 void reset_and_map_shared_cache(const char* guest_dir) {
-
   g_pacga_lock.clear();
   if (g_cache_ready && g_cache_metal == needs_metal() && g_cache_cpu_apps == needs_cpu_apps() &&
       !vm::ro_cache_dirty() && strcmp(guest_dir, g_cache_dir) == 0) {
@@ -1152,9 +1086,6 @@ static bool rewrite_thread_read(uint32_t& insn) {
 }
 
 void rewrite_tpidrro(uint64_t addr, uint64_t len) {
-
-
-
   auto* w = reinterpret_cast<uint32_t*>(addr);
   uint64_t n = len / 4, hits = 0, i = 0;
 #if defined(__aarch64__)
@@ -1178,8 +1109,6 @@ void rewrite_tpidrro(uint64_t addr, uint64_t len) {
   }
 }
 
-
-
 static void find_dyld_info(const uint8_t* seg, uint32_t cmdsize, uint64_t mapped, Image* out) {
   const char* name = reinterpret_cast<const char*>(seg + 8);
   if (strncmp(name, "__DATA", 16) && strncmp(name, "__DATA_DIRTY", 16)) return;
@@ -1197,7 +1126,6 @@ static void find_dyld_info(const uint8_t* seg, uint32_t cmdsize, uint64_t mapped
     return;
   }
 }
-
 
 static bool read_macho_header(int fd, const char* guest_path, uint64_t& base, uint64_t& limit,
                               uint8_t (&hdr)[macho::kHeaderSize]) {
@@ -1233,9 +1161,6 @@ static bool read_macho_header(int fd, const char* guest_path, uint64_t& base, ui
   }
   return true;
 }
-
-
-
 
 static const std::vector<uint32_t>& dyld_candidates(const struct stat& file, uint64_t offset,
                                                     const uint32_t* words, uint64_t size) {
@@ -1283,8 +1208,6 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
     close(fd);
     return 8;
   }
-
-
   uint32_t ncmds = header.ncmds, sizeofcmds = header.sizeofcmds;
   if (!macho::commands_in_file(sizeofcmds, limit)) {
     close(fd);
@@ -1313,9 +1236,6 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   uint8_t cdhash[20] = {};
   bool has_cdhash = false;
   const long host_page = sysconf(_SC_PAGESIZE);
-
-
-
   uint64_t slide = 0, dyld_tramp = 0;
   if (filetype == 2 && (header.flags & 0x200000u ) && !probes_configured()) {
     uint64_t lo = ~0ull, hi = 0;
@@ -1341,7 +1261,6 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
       uint64_t max_pages = (ceiling - hi) / vm::kPage;
       uint64_t cap = max_pages < 0x400ull ? max_pages : 0x400ull;
       uint64_t cand = (1ull + (r % cap)) * vm::kPage;
-
       if (lo + cand >= kMainStackTop || hi + cand <= kMainStackGuard) slide = cand;
     }
   }
@@ -1362,6 +1281,8 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
     if (!slide) { close(fd); return 12; }
     dyld_tramp = slide + aligned_total;
   }
+  uint64_t prefetched_ro = 0;
+  constexpr uint64_t kMaxPrefetchRo = 16ull << 20;
   for (uint32_t i = 0, off = 0; i < ncmds; ++i) {
     uint32_t cmd, size = macho::command_at(cmds, sizeofcmds, off, &cmd);
     if (!size) { close(fd); return 8; }
@@ -1398,10 +1319,13 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
                          MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(base + fileoff));
           if (r == MAP_FAILED) { close(fd); return darwin::err(errno); }
           if (mapped > filesize) memset(reinterpret_cast<void*>(vmaddr + filesize), 0, mapped - filesize);
+          const bool seq_scan = (initprot & 4) && filetype == 2 && mapped >= 64 * 1024;
+          if (seq_scan) (void)madvise(r, mapped, MADV_SEQUENTIAL);
           if (initprot & 4) {
             auto* w = reinterpret_cast<uint32_t*>(vmaddr);
             const std::vector<uint32_t>* candidates = nullptr;
-            if (filetype == 7 && filesize <= UINT32_MAX && darwin::is_macos_sealed_guest_path(canonical)) {
+            if (filetype == 7 && filesize <= UINT32_MAX &&
+                (!darwin::g_macos_ssv || darwin::is_macos_sealed_guest_path(canonical))) {
               candidates = &dyld_candidates(st, base + fileoff, w, filesize);
               for (uint32_t i : *candidates) {
                 if (rewrite_thread_read(w[i])) flush_word(w + i);
@@ -1409,12 +1333,9 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
             } else {
               rewrite_tpidrro(vmaddr, filesize);
             }
-
-
             if (!fileoff && prot == (PROT_READ | PROT_EXEC) && vmaddr == vm::round_down(vmaddr))
               isa_compat::note_image(vmaddr, mapped == vm::round_down(mapped) ? filesize : vm::round_down(mapped));
             if (filetype == 7 && dyld_tramp) {
-
               const uint64_t nw = filesize / 4;
               std::vector<uint64_t> sites;
               auto collect = [&](uint64_t k) {
@@ -1445,6 +1366,17 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
             }
           }
           mprotect(r, mapped, prot);
+          if (seq_scan) (void)madvise(r, mapped, MADV_NORMAL);
+          if (filetype == 2 && !(initprot & 4) && !(initprot & 2) && (initprot & 1) &&
+              prefetched_ro < kMaxPrefetchRo) {
+            const uint64_t take = std::min(mapped, kMaxPrefetchRo - prefetched_ro);
+            constexpr uint64_t kWillneedChunk = 1ull << 20;
+            for (uint64_t off_p = 0; off_p < take; off_p += kWillneedChunk) {
+              const uint64_t chunk = std::min(kWillneedChunk, take - off_p);
+              (void)madvise(reinterpret_cast<uint8_t*>(r) + off_p, chunk, MADV_WILLNEED);
+            }
+            prefetched_ro += take;
+          }
           if (fileoff == 0) mh = vmaddr;
         }
         if (vmsize > mapped) {
@@ -1566,7 +1498,6 @@ uint64_t layout_stack_args(uint64_t lo, uint64_t hi, uint64_t exe_mh, const char
 
 uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const char* const* argv,
                      const char* const* envp, uint64_t* stack_lo, uint64_t* stack_hi, uint32_t main_thread_port) {
-
   constexpr uint64_t kSize = kMainStackSize;
   constexpr uint64_t kTop = kMainStackTop;
   uint64_t lo = kTop - kSize;
@@ -1581,11 +1512,6 @@ uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const c
 
   uint64_t rnd[6];
   if (getrandom(rnd, sizeof rnd, 0) != sizeof rnd) memset(rnd, 0, sizeof rnd);
-
-
-
-
-
   char host[path::kMax], canonical[path::kMax];
   const char* exe_path =
       path::resolve(guest_path, true, host, canonical) == 0 ? canonical : guest_path;

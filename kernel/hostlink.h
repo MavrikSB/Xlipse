@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +12,6 @@ extern const char* g_panel_socket;
 extern const char* g_audio_socket;
 extern int g_refresh_hz;
 
-
 enum Sensor : int {
   kAccelerometer = 1,
   kGyro = 2,
@@ -20,19 +20,14 @@ enum Sensor : int {
   kOrientation = 5,
   kAmbientLight = 6,
   kCompassMotion = 7,
+  kLocation = 8,
 };
-inline constexpr int kSensors = 7;
+inline constexpr int kSensors = 8;
 
 inline constexpr unsigned kKeyboards = 8;
 inline constexpr unsigned kMice = 8;
 inline constexpr unsigned kGamepads = 4;
 struct DeviceInfo {
-
-
-
-
-
-
   uint32_t vendor, product, flags;
   char uuid[40], name[128];
 };
@@ -59,29 +54,21 @@ struct Input {
 };
 using InputSink = void (*)(const Input&);
 
-
 void start();
 void set_input_sink(InputSink sink);
-
-
-
 
 bool serve_battery(const char* path);
 void battery_before_fork();
 void battery_after_fork(bool child);
 
-
-
 bool serve_torch(const char* path);
 void torch_before_fork();
 void torch_after_fork(bool child);
-
 
 bool serve_wifi(const char* path);
 void serve_wifi_client(int fd);
 void wifi_before_fork();
 void wifi_after_fork(bool child);
-
 
 struct TorchSession {
   int ls = -1;
@@ -105,35 +92,19 @@ struct TorchSession {
   void shutdown();
 };
 
-
-
 void init();
 
-
 void power(bool on);
-
-
-
 void init_brightness();
 void brightness(uint32_t slider);
 
-
 void sensor_interval(Sensor sensor, uint32_t us);
-
-
 bool sensor_interval_of(Sensor sensor, uint32_t* out_us);
 void gamepad_owner(unsigned slot, int source, uint32_t generation = 0);
 void gamepad_color(unsigned slot, uint32_t rgb);
 void gamepad_motion(unsigned slot, bool enabled);
-
 void player_light(unsigned slot, uint32_t mask, uint32_t value);
-
-
 void gamepad_motor(unsigned slot, uint32_t report);
-
-
-
-
 
 struct Picture {
   const uint8_t* pixels;
@@ -142,10 +113,6 @@ struct Picture {
   bool rgba16f;
 };
 inline constexpr int kMaxFps = 60;
-
-
-
-
 struct ScanPacer {
   uint64_t next_scan_us = 0;
 
@@ -170,28 +137,17 @@ struct ScanPacer {
   }
 };
 void set_scanout(bool (*lock)(Picture*), void (*unlock)());
-
-
 void changed(bool shown_by_host = false);
 void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba);
 void color_matrix(const float m[9]);
 void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w, uint32_t panel_h,
                 bool visible);
 
-
-
 inline constexpr char kAudioDevice[] = "/dev/idroid-audio";
 int audio_open(bool cloexec);
 
-
-
-
 inline constexpr char kVolumeDevice[] = "/dev/idroid-volume";
 inline constexpr uint32_t kVolumeMagic = 0x4C564449;
-
-
-
-
 inline constexpr uint32_t kVolumeReplayMagic = 0x52564449;
 extern const char* g_volume_socket;
 int volume_open(bool cloexec);

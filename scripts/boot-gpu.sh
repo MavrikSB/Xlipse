@@ -1,7 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-
 set -eu
 . "$(dirname "$0")/../gpu/env.sh"
 : "${ANDROID_SERIAL:?the device to boot on}"

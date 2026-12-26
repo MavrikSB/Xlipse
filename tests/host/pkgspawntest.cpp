@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "../../guest/installer/pkg_spawn.h"
 
 #include <cstdio>
@@ -22,8 +23,6 @@ void check(bool ok, const char* what) {
 }
 
 int main() {
-
-
   close(5);
   close(6);
   int p1[2] = {-1, -1};
@@ -37,8 +36,6 @@ int main() {
         "all relocated endpoints are >= 7");
   check((fcntl(p1[0], F_GETFD) & FD_CLOEXEC) != 0 && (fcntl(p1[1], F_GETFD) & FD_CLOEXEC) != 0,
         "relocated pipe endpoints carry FD_CLOEXEC");
-
-
   check(dup2(p2[1], 5) == 5 && dup2(p1[1], 6) == 6, "dup2 onto APT fds 5 and 6");
   close(p1[1]);
   close(p2[1]);

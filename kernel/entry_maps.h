@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <algorithm>
 #include <cerrno>
@@ -7,8 +8,6 @@
 #include <cstring>
 
 namespace idroid::memobj {
-
-
 
 template <size_t N, typename Read>
 bool exclude_mapped_entries(bool (&cand)[N], size_t& remaining, Read read) {
@@ -38,7 +37,6 @@ bool exclude_mapped_entries(bool (&cand)[N], size_t& remaining, Read read) {
       p = result.ptr;
     }
     if (!got) return true;
-
     kept = std::min(n, overlap);
     memmove(chunk, chunk + n - kept, kept);
   }

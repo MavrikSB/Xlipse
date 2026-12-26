@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import static dev.idroid.panel.GamepadAudio.identifies;
 import static dev.idroid.panel.GamepadAudio.playback;
-
 
 public final class GamepadAudioTest {
     private static void check(boolean condition, String message) {

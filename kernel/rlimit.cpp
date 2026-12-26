@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "rlimit.h"
 
 #include <sys/resource.h>
 
 namespace idroid::rlimit {
-
-
 
 int host_resource(unsigned which) {
   switch (which) {

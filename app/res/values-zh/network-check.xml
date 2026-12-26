@@ -1,4 +1,3 @@
-
 <resources>
     <string name="net_lan">局域网</string>
     <string name="net_lan_on">已允许 · 在 Android 设置中管理权限</string>

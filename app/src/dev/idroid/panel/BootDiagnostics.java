@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -60,13 +61,12 @@ final class BootDiagnostics {
     }
 
     private static String seconds(long stamp, long base) {
-        return stamp < 0 ? "—" : String.format("%.1f s", Math.max(0, stamp - base) / 1000.0);
+        return stamp < 0 ? "—" : String.format(java.util.Locale.ROOT, "%.1f s", Math.max(0, stamp - base) / 1000.0);
     }
 
     private static SharedPreferences history(Context c) {
         return c.getSharedPreferences("boot-diagnostics", Context.MODE_PRIVATE);
     }
-
 
     static synchronized void keepPrevious(Context c, String report) {
         String at = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString();

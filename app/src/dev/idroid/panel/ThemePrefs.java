@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
-
-
-
-
-
 
 final class ThemePrefs {
     static final int SYSTEM = 0;
@@ -23,7 +19,7 @@ final class ThemePrefs {
     }
 
     static int mode(Context context) {
-        return prefs(context).getInt(KEY, SYSTEM);
+        return WatchSettings.mode(context, KEY, SYSTEM);
     }
 
     static void setMode(Context context, int mode) {
@@ -32,7 +28,7 @@ final class ThemePrefs {
 
     static boolean monet(Context context) {
         return android.os.Build.VERSION.SDK_INT >= 31
-                && prefs(context).getBoolean(KEY_MONET, false);
+                && WatchSettings.flag(context, KEY_MONET, false);
     }
 
     static void setMonet(Context context, boolean enabled) {
@@ -109,8 +105,6 @@ final class ThemePrefs {
     static Context wrap(Context base) {
         int mode = mode(base);
         if (mode == SYSTEM) return base;
-
-
 
         Configuration override = new Configuration();
         int baseUiMode = base.getResources().getConfiguration().uiMode;

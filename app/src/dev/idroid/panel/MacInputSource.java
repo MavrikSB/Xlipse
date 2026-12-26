@@ -8,7 +8,6 @@ import java.io.File;
 import java.io.IOException;
 import java.util.function.Consumer;
 
-
 final class MacInputSource {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile HostSocket client;
@@ -28,10 +27,8 @@ final class MacInputSource {
                 if (socket.getInputStream().read() != 'U') return;
                 socket.setSoTimeout(0);
                 ui.post(() -> { if (!closed) state.accept(true); });
-
                 socket.getInputStream().read();
             } catch (IOException ignored) {
-
             } finally {
                 client = null;
                 ui.post(() -> { if (!closed) state.accept(false); });

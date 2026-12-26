@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package dev.idroid.panel;
 
+package dev.idroid.panel;
 
 final class BootStats {
     final long start;
@@ -9,8 +9,6 @@ final class BootStats {
     int displayHz;
     boolean failed, gpu, serviceGpu;
     Process child;
-
-
 
     enum Waiting { PREPARATION, PANEL, FRAME, HOME }
     private long offerAt = -1;
@@ -31,7 +29,6 @@ final class BootStats {
         return first < 0 ? Waiting.FRAME : Waiting.HOME;
     }
 
-
     synchronized Waiting help(long now) {
         return restarting ? null : waiting(now);
     }
@@ -50,23 +47,34 @@ final class BootStats {
                 || "--vp9-decoder".equals(option) || "--av1-decoder".equals(option);
     }
 
-
-
     static int optionWidth(String arg) {
         if ("--keyboard".equals(arg) || "--mouse".equals(arg) || "--gamepad".equals(arg)) return 7;
-        if ("--direct-lookup".equals(arg) || "--carplay-bluetooth".equals(arg) || "--carplay".equals(arg)) return 1;
+        if ("--direct-lookup".equals(arg) || "--carplay-bluetooth".equals(arg) || "--carplay".equals(arg)
+                || "--no-carplay".equals(arg)) return 1;
         return "--no-qos-nice".equals(arg) || "--sileo".equals(arg)
                 || "--tweaks".equals(arg) || decoderFlag(arg) || "--pacga-trap".equals(arg)
                 || "--home-cores".equals(arg) || "--adaptive-phase".equals(arg)
                 || "--no-frame-pace".equals(arg) ? 1 : 2;
     }
 
-    static boolean takeCarPlayBluetooth(java.util.List<String> args) {
-        return takeFlag(args, "--carplay-bluetooth");
+    enum CarPlayMode { OFF, BLUETOOTH, DISPLAY }
+
+    static CarPlayMode takeCarPlay(java.util.List<String> args) {
+        boolean off = takeFlag(args, "--no-carplay");
+        boolean bluetooth = takeFlag(args, "--carplay-bluetooth");
+        boolean display = takeFlag(args, "--carplay");
+        if (off || guestProgram(args)) return CarPlayMode.OFF;
+        return bluetooth && !display ? CarPlayMode.BLUETOOTH : CarPlayMode.DISPLAY;
     }
 
-    static boolean takeCarPlay(java.util.List<String> args) {
-        return takeFlag(args, "--carplay");
+    private static boolean guestProgram(java.util.List<String> args) {
+        int i = 0;
+        while (i < args.size()) {
+            String option = args.get(i);
+            if (!option.startsWith("-") || "--".equals(option)) return true;
+            i += optionWidth(option);
+        }
+        return i != args.size();
     }
 
     private static boolean takeFlag(java.util.List<String> args, String flag) {
@@ -130,15 +138,6 @@ final class BootStats {
         return new int[] {(int) w, (int) h, (int) ppi};
     }
 
-
-
-
-
-
-
-
-
-
     static String resolvePanelSpec(String defaultSpec, java.util.List<String> extra) {
         int[] spec = parsePanelSpec(defaultSpec);
         if (spec == null) return defaultSpec;
@@ -165,12 +164,14 @@ final class BootStats {
         return spec[0] + "x" + spec[1] + "@" + spec[2];
     }
 
+    static Boolean macPanelPortrait(String panelSpec) {
+        int[] dimensions = parsePanelSpec(panelSpec);
+        return dimensions == null ? null : dimensions[1] > dimensions[0];
+    }
 
     static boolean macDesktopRestartNeeded(String runningSpec, String effectiveSpec) {
         return runningSpec != null && !runningSpec.equals(effectiveSpec);
     }
-
-
 
     static boolean requestsGpu(java.util.List<String> command) {
         boolean gpu = false;
@@ -186,7 +187,6 @@ final class BootStats {
         return gpu;
     }
 
-    
     static String dynamicIslandOverride(java.util.List<String> extra) {
         String mode = null;
         for (int i = 0; i < extra.size(); ) {
@@ -201,7 +201,6 @@ final class BootStats {
         return mode;
     }
 
-    
     static String resolveDynamicIslandMode(String configured, java.util.List<String> extra) {
         String override = dynamicIslandOverride(extra);
         String mode = override != null ? override : configured;
@@ -246,7 +245,6 @@ final class BootStats {
     }
 
     synchronized void resume(long now, long count) {
-
         sampled = fps = -1;
         displayHz = 0;
         since = now;
@@ -259,5 +257,15 @@ final class BootStats {
 
     synchronized void home(long now) {
         if (ready < 0) ready = now;
+    }
+
+    private boolean shown;
+
+    synchronized void show() {
+        shown = true;
+    }
+
+    synchronized boolean wasShown() {
+        return shown;
     }
 }

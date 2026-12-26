@@ -20,6 +20,7 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -60,6 +61,20 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <activity
+            android:name=".WatchActivity"
+            android:supportsPictureInPicture="true"
+            android:process=":watch"
+            android:exported="false"
+            android:taskAffinity="dev.idroid.panel.watch"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustNothing|stateHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|keyboard|navigation" />
+        <receiver
+            android:name=".WatchActivity$Crown"
+            android:process=":watch"
+            android:exported="false" />
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title"
@@ -80,13 +95,22 @@
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />
         <provider
+            android:name=".WatchSettings"
+            android:authorities="dev.xlipse.panel.watchsettings"
+            android:exported="false" />
+        <provider
             android:name=".LogProvider"
             android:authorities="dev.xlipse.panel.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
         <provider
+            android:name=".AirDropProvider"
+            android:authorities="dev.xlipse.panel.airdrop"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <provider
             android:name=".PrivilegeBinderProvider"
-            android:authorities="dev.idroid.panel.privilege"
+            android:authorities="dev.xlipse.panel.privilege"
             android:exported="false" />
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
@@ -108,6 +132,14 @@
             android:foregroundServiceType="specialUse|mediaPlayback">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keep the user-started guest OS running while its display is in the background, until shutdown." />
+        </service>
+        <service
+            android:name=".WatchActivity$KeepAlive"
+            android:process=":watch"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keep the companion watch running while the user returns to iPhone." />
         </service>
         <service
             android:name=".DownloadService"
@@ -163,7 +195,7 @@
         </activity>
         <provider
             android:name=".IosFiles"
-            android:authorities="dev.idroid.panel.files"
+            android:authorities="dev.xlipse.panel.files"
             android:exported="true"
             android:grantUriPermissions="true"
             android:permission="android.permission.MANAGE_DOCUMENTS">

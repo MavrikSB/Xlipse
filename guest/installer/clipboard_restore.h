@@ -5,10 +5,6 @@
 #include <stddef.h>
 #include <string.h>
 
-
-
-
-
 enum ClipboardRestoreAction {
   kClipboardRestoreNone = 0,
   kClipboardRestoreHome = 1,
@@ -44,19 +40,15 @@ static inline void clipboard_restore_reset(struct ClipboardRestoreState *state) 
   state->previous[0] = 0;
 }
 
-
 static inline void clipboard_restore_begin(struct ClipboardRestoreState *state,
                                            const char *frontmost,
                                            const char *helper) {
   if (!state || !helper || !helper[0]) return;
-
-
   if (state->active && frontmost && strcmp(frontmost, state->helper) == 0) {
     if (!clipboard_restore_copy(state->helper, sizeof state->helper, helper))
       clipboard_restore_reset(state);
     return;
   }
-
   if (frontmost && strcmp(frontmost, helper) == 0) {
     clipboard_restore_reset(state);
     return;
@@ -76,8 +68,6 @@ static inline void clipboard_restore_begin(struct ClipboardRestoreState *state,
   memcpy(state->previous, next_previous, sizeof state->previous);
   state->active = true;
 }
-
-
 
 static inline enum ClipboardRestoreAction clipboard_restore_finish(
     struct ClipboardRestoreState *state,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "abi.h"
 #include <errno.h>
 #include <stdio.h>
@@ -30,8 +31,6 @@ static void fmt(const char* name) {
   REC(key, "type %u readable %d format %s, name %s", kind & CTLTYPE, !!(kind & CTLFLAG_RD), buf + 4,
       nr ? "error" : !strcmp(back, name) && blen == strlen(name) + 1 ? "the same" : back);
 }
-
-
 
 static void edges(int which, const char* what) {
   int mib[CTL_MAXNAME + 2] = {0, which};

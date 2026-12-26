@@ -32,7 +32,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
 
-
 final class VideoDecoderLink implements Closeable {
     private static final String TAG = "iDroidVideo";
     private static final int EOS = MediaCodec.BUFFER_FLAG_END_OF_STREAM;
@@ -60,9 +59,6 @@ final class VideoDecoderLink implements Closeable {
         }
     }
 
-
-
-
     private static final String ENABLED = "avc.enabled";
 
     static VideoDecoderLink forBoot(File home, java.util.List<String> requested, boolean mac) {
@@ -71,8 +67,6 @@ final class VideoDecoderLink implements Closeable {
         if (requested.isEmpty()) return null;
         VideoDecoderLink link = listen(home, mac);
         if (link != null) {
-
-
             if (mac) requested.removeIf(flag -> !link.supportsFlag(flag));
             if (requested.isEmpty()) {
                 link.close();
@@ -107,7 +101,6 @@ final class VideoDecoderLink implements Closeable {
     synchronized void start() throws IOException {
         if (Build.VERSION.SDK_INT < 29) throw new IOException("Hardware codec identification requires API 29");
         if (closed || bound != null) throw new IllegalStateException("Link already used");
-
         try {
             StructStat old = Os.lstat(path.getPath());
             if (!OsConstants.S_ISSOCK(old.st_mode) || old.st_uid != android.os.Process.myUid() || !path.delete())
@@ -151,9 +144,6 @@ final class VideoDecoderLink implements Closeable {
             while (!closed) {
                 LocalSocket peer = listener.accept();
                 synchronized (this) {
-
-
-
                     if (closed || current.size() >= (mac ? 2 : 1)) {
                         peer.close();
                         continue;
@@ -183,8 +173,6 @@ final class VideoDecoderLink implements Closeable {
                 socket.setSendBufferSize(4 * 1024 * 1024);
                 socket.setReceiveBufferSize(512 * 1024);
             } catch (IOException ignored) {}
-
-
             socket.getOutputStream().write(available);
             if ((available & ~AvcProtocol.SURFACES) == 0x80) return;
             DataInputStream in = new DataInputStream(new LocalSocketInput(socket.getInputStream()));
@@ -199,7 +187,6 @@ final class VideoDecoderLink implements Closeable {
                 if (aerial != null) new Session().run(socket, in, in.readInt(), aerial);
             }
         } catch (EOFException ignored) {
-
         } catch (IOException | ErrnoException | RuntimeException e) {
             if (!closed) Log.w(TAG, "Video session ended: " + e);
         } finally {
@@ -207,9 +194,6 @@ final class VideoDecoderLink implements Closeable {
             try { socket.close(); } catch (IOException ignored) {}
         }
     }
-
-
-
 
     private static int capabilities(boolean mac) {
         boolean avc = supports(MediaFormat.MIMETYPE_VIDEO_AVC, false);
@@ -280,8 +264,6 @@ final class VideoDecoderLink implements Closeable {
 
     static MediaCodec decoder(MediaFormat format, String mime, boolean tenBit) throws IOException {
         String name = select(format, mime, tenBit);
-
-
         if (name == null && MediaFormat.MIMETYPE_VIDEO_AVC.equals(mime)) {
             int height = format.getInteger(MediaFormat.KEY_HEIGHT);
             int codedHeight = (height + 15) & ~15;
@@ -321,8 +303,6 @@ final class VideoDecoderLink implements Closeable {
         }
     }
 
-
-
     private static boolean startWithFormat(MediaCodec codec, MediaFormat format, boolean aerial) {
         if (Build.VERSION.SDK_INT >= 31
                 && (aerial || MediaFormat.MIMETYPE_VIDEO_AVC.equals(format.getString(MediaFormat.KEY_MIME)))) {
@@ -341,7 +321,6 @@ final class VideoDecoderLink implements Closeable {
                 Log.w(TAG, "Could not query decode order", e);
             }
             if (param != null) {
-
                 MediaFormat ordered = new MediaFormat(format);
                 ordered.setInteger(param, value);
                 try {
@@ -399,7 +378,6 @@ final class VideoDecoderLink implements Closeable {
             outputFormat(format, mime, stream.tenBit);
             if (stream.csd0 != null) format.setByteBuffer("csd-0", stream.csd0);
             if (!stream.hevc && stream.pps != null) format.setByteBuffer("csd-1", stream.pps);
-
             if (closed) return;
             codec = stream.aerial ? aerial.codec : decoder(format, mime, stream.tenBit);
             try {
@@ -415,7 +393,6 @@ final class VideoDecoderLink implements Closeable {
                     out.writeInt(frames.height);
                 }
                 while (!closed) {
-
                     if (Os.poll(poll, PAUSE_MS) == 0 || closed) return;
                     int size = stream.readSample();
                     if (closed) return;
@@ -441,8 +418,6 @@ final class VideoDecoderLink implements Closeable {
                 Log.i(TAG, name + " frames=" + delivered + " submitted=" + stream.submitted()
                         + " direct=" + frames.direct);
             }
-
-
             finished(socket);
             if (!closed) out.writeInt(0);
         }
@@ -451,7 +426,6 @@ final class VideoDecoderLink implements Closeable {
             long deadline = SystemClock.elapsedRealtime() + 2000;
             int index;
             while ((index = codec.dequeueInputBuffer(2000)) < 0) {
-
                 receive(out, 0);
                 if (closed || outputEos || SystemClock.elapsedRealtime() >= deadline)
                     throw new IOException("No codec input buffer");
@@ -463,10 +437,6 @@ final class VideoDecoderLink implements Closeable {
                 long pts = stream.putSample(codec.getInputBuffer(index));
                 codec.queueInputBuffer(index, 0, size, pts, 0);
             }
-
-
-
-
             boolean pipeline = mac && stream.hevc && !decodeOrder && !eos;
             long waitMs = decodeOrder ? 1000 : stream.submitted() == 1 ? 250 : 18;
             long start = SystemClock.elapsedRealtime();
@@ -480,7 +450,6 @@ final class VideoDecoderLink implements Closeable {
                     long waitUs = stream.hevcWaitUs(now - start, tryAgain);
                     if (waitUs < 0) break;
                     tryAgain = !receive(out, waitUs);
-
                     if (tryAgain && waitUs > 0 && SystemClock.elapsedRealtime() == now) SystemClock.sleep(1);
                     continue;
                 }
@@ -558,8 +527,6 @@ final class VideoDecoderLink implements Closeable {
             boolean nv12 = semiPlanar && p[0].getPixelStride() == 1
                     && CameraYuv.isInterleavedNv12(u, p[1].getRowStride(), p[1].getPixelStride(),
                             v, p[2].getRowStride(), p[2].getPixelStride(), stream.width, stream.height, DisplayLink.LOADED);
-
-
             int row = stream.width, luma = row * stream.height, chroma = luma / 2;
             if (nv12 && !fullRange && p[0].getRowStride() == row && p[1].getRowStride() == row
                     && p[2].getRowStride() == row && y.remaining() >= luma

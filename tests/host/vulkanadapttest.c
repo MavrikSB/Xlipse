@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <assert.h>
+#include <semaphore.h>
+#include <time.h>
 
 #include "../../gpu/host/vulkan_adapt.c"
 
@@ -36,7 +38,6 @@ static void VKAPI_CALL writes(VkDevice dev, uint32_t nw, const VkWriteDescriptor
     calls++;
 }
 
-
 static void VKAPI_CALL sparse_writes(VkDevice dev, uint32_t nw, const VkWriteDescriptorSet* w,
                                      uint32_t nc, const VkCopyDescriptorSet* copies) {
     assert((nw == 64 || nw == 65) && !nc && !copies && w != original);
@@ -52,8 +53,6 @@ static void VKAPI_CALL sparse_writes(VkDevice dev, uint32_t nw, const VkWriteDes
     }
     calls++;
 }
-
-
 
 static void* retire(void* handle) {
     forget_command((VkCommandBuffer)handle);
@@ -151,6 +150,128 @@ static void repeated_draws(void) {
         v = next;
     }
     pthread_mutex_destroy(&pipe.lock);
+}
+
+typedef struct {
+    Command command;
+    uint32_t view_mask;
+    int end, armed;
+    sem_t entered, go;
+} Recording;
+
+static void in_driver(VkCommandBuffer cb) {
+    Recording* r = (Recording*)cb;
+    if (!r->armed) return;
+    sem_post(&r->entered);
+    sem_wait(&r->go);
+}
+
+static void VKAPI_CALL begin_pass(VkCommandBuffer cb, const VkRenderPassBeginInfo* b,
+                                  const VkSubpassBeginInfo* s) {
+    calls++;
+    in_driver(cb);
+}
+
+static void VKAPI_CALL end_pass(VkCommandBuffer cb, const VkSubpassEndInfo* e) {
+    calls++;
+    in_driver(cb);
+}
+
+static VkResult make_result;
+static VkResult VKAPI_CALL make_pass(VkDevice dev, const VkRenderPassCreateInfo2* info,
+                                     const VkAllocationCallbacks* alloc, VkRenderPass* out) {
+    *out = (VkRenderPass)(uintptr_t)1;
+    return make_result;
+}
+
+static VkResult VKAPI_CALL make_framebuffer(VkDevice dev, const VkFramebufferCreateInfo* info,
+                                            const VkAllocationCallbacks* alloc, VkFramebuffer* out) {
+    *out = (VkFramebuffer)(uintptr_t)1;
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL drop_framebuffer(VkDevice dev, VkFramebuffer f, const VkAllocationCallbacks* a) {}
+
+static void begin_rendering(Recording* r) {
+    VkRenderingInfo info = {.renderArea.extent = {1, 1}, .layerCount = 1, .viewMask = r->view_mask};
+    CmdBeginRendering((VkCommandBuffer)r, &info);
+}
+
+static void* record_armed(void* arg) {
+    Recording* r = arg;
+    if (r->end) {
+        CmdEndRendering((VkCommandBuffer)r);
+    } else {
+        begin_rendering(r);
+    }
+    return NULL;
+}
+
+static int enters(Recording* r, int ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += ms % 1000 * 1000000L;
+    until.tv_sec += ms / 1000 + until.tv_nsec / 1000000000L;
+    until.tv_nsec %= 1000000000L;
+    return !sem_timedwait(&r->entered, &until);
+}
+
+static void renderings_one_at_a_time(void) {
+    Device device = {.lock = PTHREAD_MUTEX_INITIALIZER, .CreateRenderPass2 = make_pass,
+                     .CreateFramebuffer = make_framebuffer, .DestroyFramebuffer = drop_framebuffer,
+                     .CmdBeginRenderPass2 = begin_pass, .CmdEndRenderPass2 = end_pass};
+    for (unsigned form = 0; form < 8; form++) {
+        const int same = !(form & 4);
+        Recording* r[2];
+        for (unsigned i = 0; i < 2; i++) {
+            r[i] = calloc(1, sizeof *r[i]);
+            r[i]->command.device = &device;
+            r[i]->view_mask = same ? 0 : i;
+            r[i]->end = form >> i & 1;
+            sem_init(&r[i]->entered, 0, 0);
+            sem_init(&r[i]->go, 0, 0);
+            map_put(&commands, H(r[i]), &r[i]->command);
+            if (r[i]->end) begin_rendering(r[i]);
+            r[i]->armed = 1;
+        }
+        pthread_t threads[2];
+        assert(!pthread_create(&threads[0], NULL, record_armed, r[0]));
+        assert(enters(r[0], 10000));
+        assert(!pthread_create(&threads[1], NULL, record_armed, r[1]));
+        assert(enters(r[1], same ? 50 : 10000) == !same);
+        sem_post(&r[0]->go);
+        if (same) assert(enters(r[1], 10000));
+        sem_post(&r[1]->go);
+        for (unsigned i = 0; i < 2; i++) {
+            assert(!pthread_join(threads[i], NULL));
+            map_take(&commands, H(r[i]));
+            free(r[i]->command.framebuffers);
+            sem_destroy(&r[i]->entered);
+            sem_destroy(&r[i]->go);
+        }
+        atomic_fetch_add_explicit(&command_epoch, 1, memory_order_release);
+        free(r[0]);
+        free(r[1]);
+    }
+
+    Recording failed = {.command.device = &device, .view_mask = 2};
+    map_put(&commands, H(&failed), &failed.command);
+    make_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    calls = 0;
+    begin_rendering(&failed);
+    CmdEndRendering((VkCommandBuffer)&failed);
+    assert(!calls && !failed.command.rendering);
+    make_result = VK_SUCCESS;
+    map_take(&commands, H(&failed));
+    atomic_fetch_add_explicit(&command_epoch, 1, memory_order_release);
+
+    for (PassEntry* e = device.pass_list; e;) {
+        PassEntry* next = e->next;
+        pthread_mutex_destroy(&e->recording);
+        free(e->key);
+        free(e);
+        e = next;
+    }
 }
 
 static VkResult VKAPI_CALL submit(VkQueue q, uint32_t n, const VkSubmitInfo* s, VkFence fence) {
@@ -280,8 +401,10 @@ int main(void) {
     puts("Vulkan adapter: repeated draws, state reset and submission batches passed");
     handle_reuse();
     concurrent_variants();
-    calls = 0;
     puts("Vulkan adapter: reused handle and concurrent pipeline variants passed");
+    renderings_one_at_a_time();
+    calls = 0;
+    puts("Vulkan adapter: a render pass's begins and ends one at a time passed");
     Device device = {.CmdPipelineBarrier = barriers, .UpdateDescriptorSets = writes};
     Command command = {.device = &device};
     VkCommandBuffer cb = (VkCommandBuffer)&command;
@@ -371,8 +494,6 @@ int main(void) {
     other_m_vendor.vendorID = 0x13B5;
     assert(verified_maleoon_driver(&other_m_vendor) == 0);
 
-
-
     {
         const uint32_t clean_spv[] = {
             0x07230203u, 0x00010500u, 0, 10, 0,
@@ -392,7 +513,6 @@ int main(void) {
             (2u << 16) | 17u, 30u,
             (2u << 16) | 17u, 31u,
             (3u << 16) | 14u, 0u, 1u,
-
             (2u << 16) | 17u, 28u,
         };
         uint32_t* stripped = strip_dyn_index_caps_spirv(dirty_spv, sizeof dirty_spv / 4, &out_n);
@@ -509,7 +629,6 @@ int main(void) {
         fcmd->device = &fdev;
         VkCommandBuffer fcb = (VkCommandBuffer)fcmd;
         map_put(&commands, H(fcb), fcmd);
-
         fail_mode = 1;
         draws_seen = binds_seen = 0;
         reset_state(fcmd);
@@ -517,7 +636,6 @@ int main(void) {
         CmdDraw(fcb, 3, 1, 0, 0);
         assert(draws_seen == 0 && binds_seen == 0);
         assert(EndCommandBuffer(fcb) != VK_SUCCESS);
-
         fail_mode = 2;
         draws_seen = binds_seen = 0;
         reset_state(fcmd);
@@ -537,7 +655,6 @@ int main(void) {
         forget_command(fcb);
         puts("Vulkan adapter: deferred pipeline failure suppression passed");
     }
-
 
     {
         const uint32_t mod[] = {
@@ -594,8 +711,6 @@ int main(void) {
         puts("Vulkan adapter: workgroup zero-initialization rewrite passed");
     }
 
-
-
     {
         setenv("IDROID_VULKAN_ADAPT", "1", 1);
         PFN_vkGetInstanceProcAddr saved_gipa = next_gipa;
@@ -626,7 +741,6 @@ int main(void) {
                (PFN_vkVoidFunction)QueueSubmit2);
         assert(__atomic_load_n(&adapted_in->has_adapted, __ATOMIC_RELAXED) == 1);
 
-
         stub_enum_result = VK_INCOMPLETE;
         Instance* failed_probe = calloc(1, sizeof *failed_probe);
         failed_probe->handle = (VkInstance)(uintptr_t)0x3003;
@@ -639,14 +753,10 @@ int main(void) {
         assert(__atomic_load_n(&failed_probe->has_adapted, __ATOMIC_RELAXED) == -1);
         stub_enum_result = VK_SUCCESS;
 
-
         stub_incomplete_list_once = 1;
         stub_pd_api = VK_API_VERSION_1_3;
         assert(GetInstanceProcAddr(failed_probe->handle, "vkQueueSubmit2") == dummy_next_fn);
         assert(__atomic_load_n(&failed_probe->has_adapted, __ATOMIC_RELAXED) == 0);
-
-
-
 
         stub_pd_api = VK_API_VERSION_1_3;
         stub_pd_vendor = 0x19e5;
@@ -666,9 +776,7 @@ int main(void) {
         assert(__atomic_load_n(&maleoon_in->has_adapted, __ATOMIC_RELAXED) == 0);
         assert(__atomic_load_n(&maleoon_in->has_maleoon_caps, __ATOMIC_RELAXED) == 1);
 
-
         assert(GetInstanceProcAddr(unadapted->handle, "vkCreateShaderModule") == dummy_next_fn);
-
 
         Physical maleoon_phys = {.instance = maleoon_in, .adapted = 0, .strip_dyn_index_caps = 1};
         Device maleoon_dev = {.handle = (VkDevice)(uintptr_t)0x4001, .physical = &maleoon_phys, .gdpa = stub_gdpa};

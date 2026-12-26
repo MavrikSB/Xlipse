@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -145,7 +146,6 @@ int main() {
   const uint64_t src = reinterpret_cast<uint64_t>(src_p);
   const uint64_t dst = reinterpret_cast<uint64_t>(dst_p);
 
-
   auto* b_src = static_cast<volatile uint8_t*>(src_p);
   b_src[0] = 0x5A;
   b_src[16 * vm::kPage + 123] = 0xC3;
@@ -159,7 +159,6 @@ int main() {
 
   if (pm_ok) {
     const size_t after_res = count_resident(src_p, kLen, hpage);
-
     check(after_res <= before_res + 64 && after_res < (kLen / hpage) / 4,
           "untouched holes stay sparse after make_shareable");
   }
@@ -169,7 +168,6 @@ int main() {
             b_dst[8 * vm::kPage] == 0,
         "populated bytes and untouched zero holes match in alias");
 
-
   b_src[16 * vm::kPage + 123] = 0x19;
   b_dst[64 * vm::kPage + 9] = 0x8D;
   check(b_dst[16 * vm::kPage + 123] == 0x19 && b_src[64 * vm::kPage + 9] == 0x8D,
@@ -177,11 +175,6 @@ int main() {
 
   munmap(dst_p, kLen);
   munmap(src_p, kLen);
-
-
-
-
-
 
   {
     constexpr int kThreads = 4;
@@ -236,7 +229,6 @@ int main() {
       if (bad.load() != 0 || rs[0] != 0xA1 || rs[3 * vm::kPage + 17] != 0xB2 || rs[7 * vm::kPage + 99] != 0xC4)
         race_ok = false;
 
-
       rs[5 * vm::kPage + 5] = 0x77;
       for (int t = 0; t < kThreads && race_ok; ++t) {
         auto* ad = static_cast<volatile uint8_t*>(aliases[t]);
@@ -251,7 +243,6 @@ int main() {
     }
     check(race_ok, "concurrent make_shareable preserves bytes and shared backing");
   }
-
 
   {
     uint64_t addr = 0;
@@ -279,7 +270,6 @@ int main() {
     check(hi_hint != 0, "allocate handles hint=UINT64_MAX without wrap");
     if (hi_hint) vm::mark(hi_hint, vm::kPage, false);
 
-
     bool mmap_rollback_ok = false;
     pid_t pid = fork();
     if (pid == 0) {
@@ -304,7 +294,6 @@ int main() {
     }
     check(mmap_rollback_ok, "map_anon mmap failure rolls back ANYWHERE bitmap pages");
 
-
     uint64_t page = 0;
     for (int step = 0; step < 256; ++step) {
       uint64_t cand = vm::kAllocHint + static_cast<uint64_t>(step) * vm::kPage;
@@ -317,8 +306,6 @@ int main() {
       if (mp != MAP_FAILED) munmap(mp, vm::kPage);
     }
     if (page) {
-
-
       uint64_t fixed = page;
       check(vm::map_anon(&fixed, vm::kPage, 1ull << 36, 0, PROT_READ | PROT_WRITE) == 0 && fixed == page,
             "fixed map accepts a sparse high mask independent of allocator alignment");
@@ -343,8 +330,6 @@ int main() {
       check(false, "reserve test guest page for zero-size protect/deallocate");
     }
 
-
-
     check(!vm::is_heap_tag(1) && !vm::is_heap_tag(11) && vm::is_heap_tag(2),
           "VM_MEMORY_MALLOC (1) and VM_MEMORY_MALLOC_NANO (11) stay out of heap range");
     vm::mark(vm::kAllocHint, vm::kDefaultRangeEnd - vm::kAllocHint, true);
@@ -353,10 +338,6 @@ int main() {
           "default-range allocate wraps into [kGuestLo, kAllocHint) before kDefaultRangeEnd+");
     if (wrapped) vm::mark(wrapped, vm::kPage, false);
     vm::mark(vm::kAllocHint, vm::kDefaultRangeEnd - vm::kAllocHint, false);
-
-
-
-
 
     constexpr uint64_t kGiB = 1ull << 30, kCage = 16 * kGiB;
     std::vector<uint64_t> taken;
@@ -391,20 +372,19 @@ int main() {
     }
     if (cage) vm::mark(cage, kCage, false);
 
-
     {
       uint64_t ios_cage = 0;
       check(vm::map_anon(&ios_cage, 16ull << 30, 0, 1 , PROT_NONE) == 3,
             "iOS non-heap map_anon keeps 16 GiB cap (KERN_NO_SPACE)");
+      uint64_t ios_tcmalloc = 0;
+      check(vm::map_anon(&ios_tcmalloc, 64ull << 20, (32ull << 30) - 1,
+                         1 | (53u << 24), PROT_NONE) == 3,
+            "iOS heap-tagged 32 GiB-aligned map_anon stays confined (KERN_NO_SPACE)");
     }
-
-
 
     bool mac_ok = false;
     pid_t mac_pid = fork();
     if (mac_pid == 0) {
-
-
       for (uint64_t addr : {heap_addr, hinted})
         if (addr && munmap(reinterpret_cast<void*>(addr), 0x970000)) _exit(1);
       identity::g_mac = true;
@@ -432,8 +412,6 @@ int main() {
       if (kr2b == 0) vm::deallocate(aligned4g_hi, 4 * kGiB);
       if (kr2 == 0) vm::deallocate(aligned4g, 4 * kGiB);
 
-
-
       vm::mark(vm::kGuestLo, vm::kDefaultRangeEnd - vm::kGuestLo, true);
       uint64_t spill = 0;
       const int kr3 = vm::map_anon(&spill, vm::kPage, 0, 1 , PROT_READ | PROT_WRITE);
@@ -445,12 +423,55 @@ int main() {
       ok = ok && kr4 == 0 && heap_a >= vm::kHeapRangeLo && heap_a + vm::kPage <= vm::kHeapRangeHi;
       if (kr4 == 0) vm::deallocate(heap_a, vm::kPage);
       vm::mark(vm::kGuestLo, vm::kDefaultRangeEnd - vm::kGuestLo, false);
+
+      const uint64_t mask32g = (32 * kGiB) - 1;
+      uint64_t bun_min = 0;
+      const int kr5 = vm::map_anon(&bun_min, 64ull << 20, mask32g,
+                                   1 | (53u << 24), PROT_NONE);
+      ok = ok && kr5 == 0 && (bun_min & mask32g) == 0 && bun_min >= vm::kHeapRangeHi &&
+           bun_min + (64ull << 20) <= vm::kGuestHiMac &&
+           !(bun_min < vm::kNestingEnd && bun_min + (64ull << 20) > vm::kNestingStart);
+      if (kr5 == 0) vm::deallocate(bun_min, 64ull << 20);
+
+      uint64_t bun_full = 0;
+      const int kr6 = vm::map_anon(&bun_full, 32 * kGiB, mask32g,
+                                   1 | (53u << 24), PROT_NONE);
+      ok = ok && kr6 == 0 && (bun_full & mask32g) == 0 && bun_full >= vm::kHeapRangeHi &&
+           bun_full + 32 * kGiB <= vm::kGuestHiMac &&
+           !(bun_full < vm::kNestingEnd && bun_full + 32 * kGiB > vm::kNestingStart);
+      if (kr6 == 0) vm::deallocate(bun_full, 32 * kGiB);
+
+      uint64_t heap_16g = 0;
+      const int kr7 = vm::map_anon(&heap_16g, 16 * kGiB, 0,
+                                   1 | (53u << 24), PROT_NONE);
+      ok = ok && kr7 == 0 && heap_16g >= vm::kHeapRangeHi &&
+           heap_16g + 16 * kGiB <= vm::kGuestHiMac &&
+           !(heap_16g < vm::kNestingEnd && heap_16g + 16 * kGiB > vm::kNestingStart);
+      if (kr7 == 0) vm::deallocate(heap_16g, 16 * kGiB);
+
+      const uint64_t mask8g = (8 * kGiB) - 1;
+      uint64_t heap_8g = 0;
+      const int kr8 = vm::map_anon(&heap_8g, 64ull << 20, mask8g,
+                                   1 | (53u << 24), PROT_NONE);
+      ok = ok && kr8 == 0 && (heap_8g & mask8g) == 0 && heap_8g >= vm::kHeapRangeLo &&
+           heap_8g + (64ull << 20) <= vm::kHeapRangeHi;
+      if (kr8 == 0) vm::deallocate(heap_8g, 64ull << 20);
+
+      vm::mark(vm::kHeapRangeLo, vm::kHeapRangeHi - vm::kHeapRangeLo, true);
+      uint64_t heap_full = 0;
+      const int kr9 = vm::map_anon(&heap_full, vm::kPage, 0,
+                                   1 | (53u << 24), PROT_READ | PROT_WRITE);
+      ok = ok && kr9 == 3;
+      vm::mark(vm::kHeapRangeLo, vm::kHeapRangeHi - vm::kHeapRangeLo, false);
+
       if (!ok) {
         fprintf(stderr,
-                "mac_child: guest_hi=%#llx kr1=%d cage=%#llx kr2=%d aligned4g=%#llx kr3=%d spill=%#llx kr4=%d heap_a=%#llx\n",
+                "mac_child: guest_hi=%#llx kr1=%d cage=%#llx kr2=%d aligned4g=%#llx kr3=%d spill=%#llx kr4=%d heap_a=%#llx kr5=%d bun_min=%#llx kr6=%d bun_full=%#llx kr7=%d heap_16g=%#llx kr8=%d heap_8g=%#llx kr9=%d\n",
                 (unsigned long long)vm::guest_hi(), kr1, (unsigned long long)mac_cage, kr2,
                 (unsigned long long)aligned4g, kr3, (unsigned long long)spill, kr4,
-                (unsigned long long)heap_a);
+                (unsigned long long)heap_a, kr5, (unsigned long long)bun_min, kr6,
+                (unsigned long long)bun_full, kr7, (unsigned long long)heap_16g, kr8,
+                (unsigned long long)heap_8g, kr9);
       }
 
       _exit(ok ? 0 : 1);

@@ -5,12 +5,6 @@
 
 namespace idroid::hostlink {
 
-
-
-
-
-
-
 class PointerPacer {
  public:
   explicit PointerPacer(int hz) : period_(1'000'000 / (hz > 0 ? hz : 60)) {}
@@ -35,9 +29,6 @@ class PointerPacer {
   template <class Emit>
   void submit(Source& source, const Input& in, uint64_t now, Emit emit, uint64_t tick = 0) {
     const bool pointer = in.kind == Input::kPointer;
-
-
-
     const bool contact = in.kind == Input::kTrackpad || in.kind == Input::kTouch;
     if (!source.active && (pointer || contact)) {
       source.active = true;
@@ -69,8 +60,6 @@ class PointerPacer {
       pad_ = pad;
     }
     if (move && tick) align(now, tick);
-
-
     if (now + period_ / 8 < next_) {
       if (hover) count_ = 0;
       Input& saved = samples_[count_++];
@@ -87,9 +76,6 @@ class PointerPacer {
   }
 
  private:
-
-
-
   void align(uint64_t now, uint64_t tick) {
     const uint64_t gap = now - last_;
     if (!next_ || gap > period_ * 3 / 2) {

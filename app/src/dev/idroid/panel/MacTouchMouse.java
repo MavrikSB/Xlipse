@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.graphics.RectF;
 import android.view.MotionEvent;
 
 import java.util.function.Consumer;
-
 
 final class MacTouchMouse {
     private final RectF bounds = new RectF();
@@ -27,8 +27,6 @@ final class MacTouchMouse {
         bounds.set(screen);
         link = target;
         down = MotionEvent.obtain(e);
-
-
         position(e.getX(), e.getY());
         pointer(PanelView.timeOf(e), false);
     }
@@ -48,8 +46,6 @@ final class MacTouchMouse {
             return;
         }
         if (action == MotionEvent.ACTION_POINTER_DOWN && !dragging) {
-
-
             down.setLocation(e.getX(i), e.getY(i));
             trackpad.accept(down);
             cancel(time);

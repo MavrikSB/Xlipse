@@ -36,7 +36,6 @@ void post_signal(int32_t, int) {}
 uint32_t signal_posts(int32_t, int) { return 0; }
 void set_signal_watched(bool) {}
 uint32_t watch_signal(int32_t) { return 0; }
-
 bool watch_proc(int32_t, uint32_t*, uint32_t*, bool*, int32_t*, ExitWatch**) { return false; }
 void unwatch_proc(int32_t) {}
 void event_states(EventState*, int) {}
@@ -101,8 +100,6 @@ bool busy_delete(bool reuse, bool specific) {
 
     Kev event{};
     if (collect(kq, &event, 1, nullptr, 0, false) != 1 || event.udata != old.udata) std::abort();
-
-
     if (apply(kq, next)) std::abort();
   }
   waiter.join();

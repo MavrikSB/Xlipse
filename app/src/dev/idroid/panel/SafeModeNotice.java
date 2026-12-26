@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.Manifest;
@@ -18,11 +19,6 @@ import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
-
-
-
-
-
 final class SafeModeNotice {
     static final String NAME = "safe-mode.txt";
     private static final String CHANNEL = "safemode";
@@ -34,13 +30,11 @@ final class SafeModeNotice {
         return new File(new File(Kernel.home(c), "root/private/var/idroid"), NAME);
     }
 
-
     static synchronized void forget(Context c) {
         file(c).delete();
         NotificationManager nm = c.getApplicationContext().getSystemService(NotificationManager.class);
         if (nm != null) nm.cancel(NOTIFICATION);
     }
-
 
     static synchronized void checkAndShow(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
@@ -61,7 +55,6 @@ final class SafeModeNotice {
             }
         } catch (Exception ignored) {
         }
-
         if (!f.delete() && f.exists()) return;
 
         final Context app = activity.getApplicationContext();

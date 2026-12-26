@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Exercise the Test workflow's path filter on source-only pull requests."""
 
 import os
 from pathlib import Path
@@ -46,7 +45,11 @@ class TestPlan(unittest.TestCase):
 
     def test_changed_sources_select_host_python_alongside_other_checks(self):
         for path, expected in (
+            ('app/jni/display.c', ('android',)),
+            ('app/src/dev/idroid/panel/BluetoothHandoff.java', ('android',)),
+            ('app/src/dev/idroid/panel/BootWait.java', ('android',)),
             ('app/src/dev/idroid/panel/Gpu.java', ('android',)),
+            ('app/src/dev/idroid/panel/LocalSocketInput.java', ('android',)),
             ('app/src/dev/idroid/panel/NetworkLink.java', ('android',)),
             ('app/src/dev/idroid/panel/PanelView.java', ('android',)),
             ('fw/isa_census.py', ()),

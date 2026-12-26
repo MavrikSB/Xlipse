@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
-
 public final class HapticDetectorTest implements HapticDetector.Sink {
     private int taps, updates, ends;
     private float strength, pitch;
@@ -58,7 +57,6 @@ public final class HapticDetectorTest implements HapticDetector.Sink {
             throw new AssertionError("sustained attack");
         }
     }
-
 
     private static void shortBurst() {
         HapticDetectorTest sink = new HapticDetectorTest();

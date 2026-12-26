@@ -11,7 +11,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-
 extern mach_port_name_t audit_session_self(void);
 extern au_asid_t audit_session_join(mach_port_name_t);
 
@@ -26,8 +25,6 @@ static void retained(const auditinfo_addr_t* want) {
 }
 
 static void churn(auditinfo_addr_t* current) {
-
-
   for (int i = 0; i < 256; ++i) {
     auditinfo_addr_t next = *current;
     next.ai_asid = AU_DEFAUDITSID;
@@ -57,7 +54,6 @@ static void* read_identity(void* unused) {
 }
 
 static void concurrent_readers(auditinfo_addr_t* current) {
-
   current->ai_asid = 200000;
   current->ai_auid = current->ai_asid;
   assert(setaudit_addr(current, sizeof *current) == 0);
@@ -106,7 +102,6 @@ int main(void) {
   ro->ai_asid = AU_ASSIGN_ASID;
   assert(mprotect(ro, page, PROT_READ) == 0);
   assert(setaudit_addr(ro, sizeof *ro) == -1 && errno == EFAULT);
-
   assert(getaudit_addr(&current, sizeof current) == 0);
   assert(current.ai_asid != first.ai_asid && current.ai_asid != second.ai_asid);
   assert(current.ai_auid == 501 && ro->ai_asid == AU_ASSIGN_ASID);
@@ -116,8 +111,6 @@ int main(void) {
   auditinfo_addr_t after;
   assert(getaudit_addr(&after, sizeof after) == 0 && after.ai_asid == current.ai_asid);
   assert(munmap(ro, page) == 0);
-
-
   assert(setaudit_addr(&first, sizeof first) == 0);
   int ready[2];
   assert(pipe(ready) == 0);
@@ -149,7 +142,6 @@ int main(void) {
   retained(&pinned);
   assert(audit_session_join(pin) == pinned.ai_asid);
   assert(mach_port_deallocate(mach_task_self(), pin) == KERN_SUCCESS);
-
 
   pin = audit_session_self();
   mach_port_t bridge;

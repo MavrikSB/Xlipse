@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-
-
-
-
-
 #ifdef NDEBUG
 #error "This standalone test needs assertions enabled"
 #endif
@@ -26,7 +21,6 @@
 using namespace idroid::gpulink;
 static const char* endpoint;
 constexpr char prefix[] = "@dev.idroid.panel.gpu-test.";
-
 constexpr uint32_t open_context = 0x100, allocate = 0x101, release = 0x102;
 
 static int link_to_host() {
@@ -85,8 +79,6 @@ static void exercise(unsigned worker) {
     int region = -1;
     const auto owner = ask(fd, rq, &region);
     assert(region >= 0);
-
-
     int other = link_to_host();
     Request attach{};
     attach.op = kAttach;
@@ -123,8 +115,6 @@ static void exercise(unsigned worker) {
         ++checks;
         mapped += size;
       }
-
-
       for (size_t i = blocks.size(); i-- > 0;) {
         Block& b = blocks[i];
         for (size_t j = 0; j < b.bytes; j += page) {
@@ -140,8 +130,6 @@ static void exercise(unsigned worker) {
       }
     }
     close(region);
-
-
     const int first = turn % 2 ? fd : other;
     const int second = turn % 2 ? other : fd;
     assert(shutdown(first, SHUT_WR) == 0);

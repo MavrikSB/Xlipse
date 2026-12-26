@@ -65,7 +65,7 @@ struct Host {
   }
 ''' + methods('  struct BlockReturn {', '  void release_loop()') + r'''
   std::array<BlockReturn, kReturnSlots> returns_{};
-''' + methods('  struct BlockDeadline', '  // Reclaim detached pages') + methods(
+''' + methods('  struct BlockDeadline', '  void zero_block(') + methods(
     '  void reclaim_block(', '  static bool in_blocks(') + r'''
 };
 

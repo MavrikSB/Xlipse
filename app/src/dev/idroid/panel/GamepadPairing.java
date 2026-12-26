@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.view.InputDevice;
@@ -7,12 +8,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 
-
-
 final class GamepadPairing {
     static final int SLOTS = 4;
     private static int generation;
-
 
     static synchronized int nextFeedbackId(int index) { return ++generation << 8 | index; }
 
@@ -68,8 +66,6 @@ final class GamepadPairing {
         right = swap ? a : b;
     }
 
-
-
     static int motors(int levels, boolean right) {
         return levels & (right ? 0xff00ff00 : 0x00ff00ff);
     }
@@ -77,7 +73,6 @@ final class GamepadPairing {
     static int pulse(int pulse, boolean right) {
         return ((pulse & 0x100) != 0) == right ? pulse : 0;
     }
-
 
     static int battery(int left, int right) {
         return left == 0 || (right != 0 && right < left) ? right : left;
@@ -104,8 +99,6 @@ final class GamepadPairing {
         return null;
     }
 
-
-
     static GamepadPairing[] assign(List<Device> pool, GamepadPairing[] previous) {
         GamepadPairing[] next = new GamepadPairing[SLOTS];
         if (previous != null) for (int i = 0; i < SLOTS; i++) {
@@ -125,7 +118,6 @@ final class GamepadPairing {
             GamepadPairing p = next[i];
             if (p == null || p.right != null || p.first.side() == 0) continue;
             Device b = null;
-
             for (int j = i + 1; j < SLOTS; j++) {
                 GamepadPairing q = next[j];
                 if (q != null && q.right == null && q.first.side() != 0 && q.first.side() != p.first.side()) {
@@ -141,7 +133,6 @@ final class GamepadPairing {
             Device a = pool.remove(0);
             next[i] = new GamepadPairing(a, mate(pool, a));
         }
-
         for (GamepadPairing p : next) if (p != null && p.uuid == null) p.uuid = p.identity(next);
         return next;
     }

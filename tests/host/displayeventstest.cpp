@@ -28,8 +28,6 @@ int main() {
   ports.erase(1);
   assert(!display.advance(12, 6) && !display.advance(13, 9));
 
-
-
   std::mt19937 rng(47);
   auto reference = ports;
   uint64_t last = 13;

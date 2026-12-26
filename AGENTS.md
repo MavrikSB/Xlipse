@@ -67,7 +67,7 @@ emulation:
 | `kernel/` | `ikernel` (C++20 static arm64 binary): traps, BSD, Mach/IPC/MIG, VM, IOKit, IOSurface, host links; `kernel/gen/` holds generated tables |
 | `app/` | Android app (`dev.xlipse.panel`, plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
 | `gpu/` | Hardware rendering: `gpu-host`, patches to `reims-vgpu`/`metal2vulkan`, iOS Metal bundle compat stubs, device records, GPU tests & perf scripts |
-| `guest/` | iDroid code running inside iOS (arm64e, iOS SDK): HEVC encoder for screen mirroring (`guest/airplay/`), speaker audio and haptics plugin (`guest/audio/`), Camera2 capture provider (`guest/camera/`), mobile signal in the status bar (`guest/cellular/`), clipboard helper (`guest/clipboard/`), IPv4 DNS bridge (`guest/dns/`), GameController HID feedback plugin (`guest/gamepad/`), IPA installer daemon (`guest/installer/`), location daemon (`guest/location/`), Maps widget snapshot adapter (`guest/maps/`), Core Motion from host sensors (`guest/panel/`), IPA share sheet and Android Files provider (`guest/share/`) |
+| `guest/` | iDroid code running inside iOS (arm64e, iOS SDK): AirDrop to Quick Share (`guest/airdrop/`), HEVC encoder for screen mirroring (`guest/airplay/`), speaker audio and haptics plugin (`guest/audio/`), Camera2 capture provider (`guest/camera/`), mobile signal in the status bar (`guest/cellular/`), clipboard helper (`guest/clipboard/`), IPv4 DNS bridge (`guest/dns/`), GameController HID feedback plugin (`guest/gamepad/`), IPA installer daemon (`guest/installer/`), location daemon (`guest/location/`), Maps widget snapshot adapter (`guest/maps/`), Core Motion from host sensors (`guest/panel/`), IPA share sheet and Android Files provider (`guest/share/`) |
 | `tools/fwprep/` | Firmware preparation tool (Go + cgo LZFSE), built for both Android and host |
 | `tools/` | `panel.py` (panel/audio client), `display-relay.c`, `gen_logo.py`, `gen_*_names.py` |
 | `fw/` | Firmware analysis (`isa_census.py`) |
@@ -328,6 +328,7 @@ Load only the document that matches your current task:
 | --- | --- |
 | Android settings, user-facing text or translations | [docs/settings-and-translations.md](docs/settings-and-translations.md) |
 | `kernel/` internals, file-by-file breakdown, app internals, panel/audio links, `fwprep` pipeline | [docs/architecture.md](docs/architecture.md) |
+| Running on a host other than Android, adding a host backend, substrate, translator or presenter; changing a link's wire format or a kernel facility `ikernel` requires | [docs/layers.md](docs/layers.md) and [docs/contracts/](docs/contracts/) |
 | Toolchains, building components, `demo.sh` staging, host-side `work/` firmware layout, `fwprep` CLI | [docs/building.md](docs/building.md) |
 | `ikernel` CLI flags (`--log`, `--probe`, `--poke`, `--scratch`, etc.), `files/ikernel.args`/`.run`, `IDROID_TARGET`, `panel.py`, `prepare-data.sh`, `fwprep cache -patch-only` | [docs/development.md](docs/development.md) |
 | Hardware rendering (`reims-vgpu`, `metal2vulkan`, `gpu-host`, Metal bundle), GPU build/tests/FPS benchmarks, GPU debugging | [gpu/README.md](gpu/README.md) |
@@ -371,3 +372,21 @@ Load only the document that matches your current task:
 - `metal2vulkan`'s device tests pass without drawing where `llvm-as` is missing: look for `SKIPPED`
   and run each in its own process. `build/chk/rtx.py LIST base,safe,fast` does, through the NDK's
   `llvm-as` with newer keywords translated (`C:\xlipse-tools\as`).
+
+## Merging upstream since 48
+
+- The base is iDroid's `3c04cea3` (December 26), on the branch `xlipse48`. `gpu/patches` and
+  `gpu/sources.lock` stay at 47's until a newer pin has been measured on the S24.
+- Strip the comments from the old and the new upstream trees, bring blank lines in ours in line with
+  the old one, then `git merge-tree --merge-base=OLD OURS NEW`: 185 conflicts became 20. The cgo
+  preamble counts as a comment to a stripper, so upstream's changes there are lost, and a blank line
+  before `import "C"` cuts it off: compare `tools/fwprep/pacga_linux_arm64.go` by hand.
+- After a merge, compare Xlipse's own lines (ours minus the old base) with the result, and look for
+  `dev.idroid.panel.*` in the manifest's `authorities`: new providers arrive under iDroid's name.
+- Tests on a PC: the Java ones with `android.jar` on the class path; the Python ones that compile C++
+  in WSL, with a `c++` that runs `clang++ --driver-mode=g++`. The kernel's own need an arm64 device.
+  `cputopotest` and `commpagetest` do not compile: they want upstream's `cpu_topo::Policy`.
+  `test_link_numbers.py` looks for comments and always fails here.
+- 48 has not been measured on the S24. Compare it with 47 over ten minutes or more with several apps
+  opened: frame gaps, free memory, swap, thermal status and the `jetsam` lines in `ikernel.log`. Watch
+  that widgets and the wallpaper stay (0.5-xclipse6 had shedding take them).

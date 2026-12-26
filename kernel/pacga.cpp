@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "pacga.h"
 
 #include <bit>
@@ -8,24 +9,18 @@
 namespace idroid::pacga {
 namespace {
 
-
 constexpr uint64_t kInit[4] = {0x736f6d6570736575ull, 0x646f72616e646f6dull,
                                0x6c7967656e657261ull, 0x7465646279746573ull};
-
 constexpr uint64_t kLength = uint64_t{16} << 56;
-
 
 constexpr uint32_t kSp = 31, kZr = 31, kLr = 30;
 
 uint32_t add(uint32_t d, uint32_t n, uint32_t m) { return 0x8b000000u | m << 16 | n << 5 | d; }
-
 uint32_t eor_ror(uint32_t d, uint32_t n, uint32_t m, uint32_t r) {
   return 0xca000000u | 3u << 22 | m << 16 | r << 10 | n << 5 | d;
 }
 uint32_t eor(uint32_t d, uint32_t n, uint32_t m) { return 0xca000000u | m << 16 | n << 5 | d; }
-
 uint32_t ror(uint32_t d, uint32_t n, uint32_t r) { return 0x93c00000u | n << 16 | r << 10 | n << 5 | d; }
-
 uint32_t eor_imm(uint32_t d, uint32_t n, uint32_t nrs) { return 0xd2000000u | nrs << 10 | n << 5 | d; }
 uint32_t and_imm(uint32_t d, uint32_t n, uint32_t nrs) { return 0x92000000u | nrs << 10 | n << 5 | d; }
 constexpr uint32_t kImm0xff = 1u << 12 | 0u << 6 | 7u;
@@ -55,7 +50,6 @@ bool encode_branch(uint32_t op, uint64_t from, uint64_t to, uint32_t* out) {
   *out = op | (static_cast<uint32_t>(words) & 0x03ffffffu);
   return true;
 }
-
 
 constexpr uint32_t kFrame = 128 + 80;
 int saved_slot(uint32_t reg) {
@@ -103,7 +97,6 @@ size_t emit_routine(uint8_t* out, const uint64_t* key) {
   uint32_t w[kWords];
   size_t n = 0;
   const auto at = [&] { return static_cast<int64_t>(kRoutineEntry + n * 4); };
-
   w[n] = ldr_literal(6, 0 - at()), ++n;
   w[n++] = ldp(6, 7, 6, 0);
   for (uint32_t i = 0; i < 4; ++i) w[n] = ldr_literal(2 + i, 8 + 8 * i - at()), ++n;
@@ -150,7 +143,6 @@ size_t emit_stub(uint32_t* out, uint64_t at, uint64_t routine, uint64_t site, ui
   out[n++] = stp(4, 5, kSp, 32);
   out[n++] = stp(6, 7, kSp, 48);
   out[n++] = str(kLr, kSp, 64);
-
   if (rn == 31) out[n++] = movz(0, 0, 0);
   else if (saved_slot(rn) >= 0) out[n++] = ldr(0, kSp, static_cast<uint32_t>(saved_slot(rn)));
   else out[n++] = mov(0, rn);
@@ -159,7 +151,6 @@ size_t emit_stub(uint32_t* out, uint64_t at, uint64_t routine, uint64_t site, ui
   else out[n++] = mov(1, rm);
   if (!encode_branch(0x94000000u, at + n * 4, routine, &out[n])) return 0;
   ++n;
-
   if (rd != kZr) {
     if (saved_slot(rd) >= 0) out[n++] = str(0, kSp, static_cast<uint32_t>(saved_slot(rd)));
     else out[n++] = mov(rd, 0);

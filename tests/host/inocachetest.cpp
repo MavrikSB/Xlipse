@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/fs.h>
@@ -82,8 +83,6 @@ static void rm_rf(const std::string& p) {
     unlink(p.c_str());
   }
 }
-
-
 
 static int fail_write, fail_read, kill_write, stop_write;
 extern "C" ssize_t __wrap_getxattr(const char* path, const char* key, void* data, size_t size) {
@@ -188,7 +187,6 @@ static void save_checks(const std::string& dir) {
         "a later move cannot commit an aborted replacement");
   check(!darwin::set_guest_flags(nullptr, src, darwin::UF_TRACKED_), "track both sides of exchange");
   uint32_t other = id(src);
-
   uint32_t old_flags, old_id;
   check(!darwin::read_guest_flags(nullptr, dst, true, &old_flags, &old_id, true) && old_id == original,
         "compact an interrupted destination");
@@ -291,14 +289,12 @@ int main() {
   constexpr int32_t kDevFsid = 0x2000002;
   char out[path::kMax];
 
-
   trap::record_inode_path(kVarFsid, 100, "/private/var/mobile/before-init");
   check(!trap::lookup_inode_path(kVarFsid, 100, out, sizeof out),
         "lookup before init_ino_cache returns false");
 
   shm::init();
   trap::init_ino_cache();
-
 
   const char* child_obj = "/private/var/mobile/Containers/Shared/AppGroup/UUID-1/Downloads/book.epub";
   const char* child_listed = "/private/var/mobile/Containers/Data/Application/UUID-2/Documents/listed.txt";
@@ -324,7 +320,6 @@ int main() {
   check(trap::lookup_inode_path(kVarFsid, kChildListedIno, out, sizeof out) && strcmp(out, child_listed) == 0,
         "parent resolves listed path recorded by child");
 
-
   pid = fork();
   if (pid < 0) {
     perror("fork");
@@ -337,7 +332,6 @@ int main() {
   waitpid(pid, &status, 0);
   check(trap::lookup_inode_path(kVarFsid, kChildObjIno, out, sizeof out) && strcmp(out, child_renamed) == 0,
         "parent sees updated path after child refresh");
-
 
   std::string long_path = "/private/var/mobile/Containers/Shared/AppGroup/11111111-2222-3333-4444-555555555555/"
                           "File Provider Storage/Downloads/";
@@ -354,7 +348,6 @@ int main() {
   check(!trap::lookup_inode_path(kVarFsid, 345679, out, sizeof out),
         "ignores oversized paths without truncation");
 
-
   constexpr uint64_t kSharedIno = 456789;
   trap::record_inode_path(kVarFsid, kSharedIno, "/private/var/mobile/var-file");
   check(!trap::lookup_inode_path(kDevFsid, kSharedIno, out, sizeof out),
@@ -362,7 +355,6 @@ int main() {
   trap::record_inode_path(kDevFsid, kSharedIno, "/dev/dev-file");
   check(trap::lookup_inode_path(kDevFsid, kSharedIno, out, sizeof out) && strcmp(out, "/dev/dev-file") == 0,
         "resolves second fsid accurately");
-
 
   constexpr uint64_t kKeepIno = 500001;
   trap::record_inode_path(kVarFsid, kKeepIno, "/private/var/mobile/keep-object");
@@ -381,8 +373,6 @@ int main() {
   check(trap::lookup_inode_path(kVarFsid, kRenameIno, out, sizeof out) &&
             strcmp(out, "/private/tmp/new-name") == 0,
         "renamed object updates listed slot so evicting object does not expose stale hint");
-
-
 
   constexpr uint64_t kDeepIno = 750001;
   constexpr uint64_t kDeepCollideIno = kDeepIno + 2048;
@@ -418,8 +408,6 @@ int main() {
             strcmp(out, deep_bookmark) == 0,
         "parent local fallback preserves deep bookmark alongside stale shared hint");
 
-
-
   constexpr uint64_t kDeepListedIno = 760001;
   constexpr uint64_t kDeepListedCollideIno = kDeepListedIno + 2048;
   const char* deep_listed = "/private/var/mobile/a/b/c/d/e/f/g/h/i/j/deep-listed.txt";
@@ -442,8 +430,6 @@ int main() {
   check(trap::lookup_inode_path(kVarFsid, kDeepListedIno, out, sizeof out) &&
             strcmp(out, deep_listed) == 0,
         "parent resolves directory-only deep hint via local fallback after shared listed eviction");
-
-
 
   const char* tmp = getenv("TMPDIR");
   if (!tmp || !*tmp) tmp = access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
@@ -500,7 +486,6 @@ int main() {
               strcmp(out, want_doc) == 0,
           "find_inode_path hit populates shared cache for Data/Application file");
 
-
     constexpr uint64_t kPreserveIno = 800001;
     trap::record_inode_path(kVarFsid, kPreserveIno, "/private/var/mobile/preserve-across-miss");
     check(!trap::find_inode_path(kVarFsid, UINT64_MAX, out, sizeof out),
@@ -511,8 +496,6 @@ int main() {
   }
 
   rm_rf(root_s);
-
-
 
   char root2[path::kMax];
   snprintf(root2, sizeof root2, "%s/inocachetest2.XXXXXX", tmp);
@@ -575,8 +558,6 @@ int main() {
   }
   rm_rf(root2_s);
 
-
-
   char root3[path::kMax];
   snprintf(root3, sizeof root3, "%s/inocachetest-hint.XXXXXX", tmp);
   if (!mkdtemp(root3)) {
@@ -627,8 +608,6 @@ int main() {
               !strcmp(out, "/private/var/tmp/fallback.txt"),
           "missing hinted parent preserves the ordinary fallback");
   }
-
-
   path::set_root(root3);
   constexpr int32_t kSystem = 0x1000001, kData = 0x1000002, kPreboot = 0x1000003;
   const char* download = "/Users/darwin/Downloads/Books/note.txt";
@@ -661,8 +640,6 @@ int main() {
     darwin::g_macos_ssv = true;
     save_checks(root3_s + "/Users/darwin/Downloads");
     check(recover(kSystem, download), "cold Mac Downloads bookmark on the device of /");
-
-
     check(recover(kData, download), "cold Mac Downloads bookmark by the Data volume's fsid");
     {
       struct stat dst{};
@@ -677,8 +654,6 @@ int main() {
             "Data's fsid matches firmlinked files only");
     }
     {
-
-
       constexpr uint64_t kLibIno = 860001;
       const char* lib = "/Users/darwin/Library/Containers/a/b/deep-note.txt";
       trap::record_inode_path(kSystem, kLibIno, lib);
@@ -697,8 +672,6 @@ int main() {
       trap::record_inode_path(kSystem, kLibIno + 1, "/System/Library/not-firmlinked");
       check(!trap::lookup_local_inode_path(kData, kLibIno + 1, local, sizeof local),
             "the local fallback keeps Data's fsid to firmlinked paths");
-
-
       constexpr uint64_t kMovedIno = 860101;
       const char* before = "/Users/darwin/Library/Containers/a/before.txt";
       const char* after = "/Users/darwin/Library/Containers/b/after.txt";
@@ -715,10 +688,6 @@ int main() {
       check(trap::lookup_inode_path(kData, kMovedIno, local, sizeof local) && strcmp(local, after) == 0,
             "a lookup by Data's fsid takes the shared moved name over the local older one");
     }
-
-
-
-
     check(trap::volume_dev((root3_s + "/private/var/folders").c_str()) == kSystem &&
               trap::volume_dev((root3_s + "/Users/darwin").c_str()) == kSystem &&
               trap::volume_dev((root3_s + "/Users").c_str()) == trap::volume_dev(root3_s.c_str()),
@@ -731,8 +700,6 @@ int main() {
           "cold references to a Mac utility and its executable");
     check(!recover(kData, std::string(editor) + "/Contents/MacOS/Editor"),
           "a System volume file is not found by the Data volume's fsid");
-
-
     auto limited_child = [&](bool expected) {
       pid_t child = fork();
       if (child == 0) {
@@ -768,7 +735,6 @@ int main() {
     check(!rename((root3_s + deep).c_str(), (root3_s + deep + ".old").c_str()) && touch(root3_s + deep) &&
               !trap::find_inode_path(kPreboot, prior.st_ino, out, sizeof out),
           "the Preboot index never returns a replacement under a stale name");
-
     const std::string parent = "/Users/darwin/Documents", mount = parent + "/Games";
     const std::string folder = root3_s + mount, doc = mount + "/tracked";
     check(mkdir_p(folder), "create casefold fixture");

@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -73,7 +67,6 @@ static void all(const char* where) {
   one(where, "IP_TOS", IPPROTO_IP, ip_tos, &zero, sizeof zero);
   one(where, "IPV6_TCLASS", IPPROTO_IPV6, ipv6_tclass, &zero, sizeof zero);
   one(where, "IPV6_HOPLIMIT", IPPROTO_IPV6, ipv6_hoplimit, &hops, sizeof hops);
-
 
   struct {
     struct cmsghdr a;

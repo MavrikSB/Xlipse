@@ -50,8 +50,6 @@ int main() {
   assert(waiting.completed(2, 100) == 0);
   waiting.removed();
 
-
-
   ready = done = 0;
   bool closing = false, finished = false;
   workers.clear();
@@ -80,8 +78,6 @@ int main() {
   lock.unlock();
   for (auto& t : workers) t.join();
   assert(done == 4);
-
-
 
   idroid::SurfaceWrites::Targets targets;
   for (uint64_t seq = 1; seq <= 8; ++seq) {

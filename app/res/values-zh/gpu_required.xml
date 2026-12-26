@@ -1,4 +1,3 @@
-
 <resources>
     <string name="gpu_required">iOS 需要能为它绘制的 GPU，这台设备的 GPU 不行。已安装的内容会保留。</string>
     <string name="gpu_unsupported">GPU 无法为 iOS 绘制：不支持这台设备。</string>

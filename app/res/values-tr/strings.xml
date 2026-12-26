@@ -3,6 +3,7 @@
     <string name="status_first_boot">iOS ilk kez başlatılıyor</string>
     <string name="status_first_boot_detail">Bu yaklaşık bir dakika sürer. Sonraki başlatmalar daha hızlıdır.</string>
     <string name="status_failed">iOS başlatılamadı</string>
+    <string name="status_stopped">iOS durdu</string>
     <string name="status_failed_detail">Günlüğü files/ikernel.log dosyasında</string>
 
     <string name="setup_step">Adım %1$d / %2$d</string>
@@ -167,7 +168,7 @@
     <string name="share_failed">Xlipse Yardımcısı yüklenemedi</string>
     <string name="ipa_no_picker">Dosya seçici yok.</string>
     <string name="ipa_invalid_selection">Seçim okunamadı. Yerel bir IPA dosyası seçin.</string>
-    <string name="ipa_target">iOS\'a yükle</string>
+    <string name="ipa_target">Xlipse ile IPA yükle</string>
     <string name="ipa_not_ipa">Bir IPA veya TIPA dosyası seçin: %1$s</string>
     <string name="ipa_not_zip">%1$s bir IPA dosyası değil (ZIP arşivi değil).</string>
     <string name="ipa_no_payload">%1$s içinde uygulama yok (Payload klasörü yok).</string>

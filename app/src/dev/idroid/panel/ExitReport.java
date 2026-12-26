@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -32,7 +33,6 @@ final class ExitReport {
             }
         }, "guest-exit").start();
     }
-
 
     static void finish() {
         Context c = owner;
@@ -114,7 +114,6 @@ final class ExitReport {
                     }
                 });
         AlertDialog shown = dialog.show();
-
         Dialogs.tint(shown, android.content.DialogInterface.BUTTON_NEUTRAL, R.color.error);
     }
 }

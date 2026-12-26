@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import java.io.File;
@@ -20,18 +21,14 @@ public class GpuDriverTest {
     private static void checkAttempts() {
         List<Gpu.Driver> system = Arrays.asList(Gpu.Driver.SYSTEM);
         List<Gpu.Driver> bundled = Arrays.asList(Gpu.Driver.TURNIP, Gpu.Driver.SYSTEM, Gpu.Driver.PANVK);
-
         List<Gpu.Attempt> phone = Gpu.attempts(Device.PHONE, bundled, true, false);
         checkAttempt(phone.get(0), Gpu.Driver.TURNIP, false, false, Gpu.Probe.YES);
         checkAttempt(phone.get(1), Gpu.Driver.SYSTEM, false, false, Gpu.Probe.YES);
         checkAttempt(phone.get(2), Gpu.Driver.PANVK, false, false, Gpu.Probe.EXPERIMENTAL);
-
         checkAttempt(phone.get(3), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.YES);
         checkAttempt(phone.get(4), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
         checkAttempt(phone.get(5), Gpu.Driver.TURNIP, true, false, Gpu.Probe.SERVICES);
         checkAttempt(phone.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
-
-
         List<Gpu.Attempt> panvkFirst = Gpu.attempts(Device.PHONE,
                 Arrays.asList(Gpu.Driver.PANVK, Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP), true, false);
         checkAttempt(panvkFirst.get(0), Gpu.Driver.PANVK, false, false, Gpu.Probe.EXPERIMENTAL);
@@ -53,14 +50,12 @@ public class GpuDriverTest {
         if (panvkFirstAppsOnly.size() != 5) throw new AssertionError("unexpected apps-only attempts with PanVK");
         checkAttempt(panvkFirstAppsOnly.get(2), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
         checkAttempt(panvkFirstAppsOnly.get(4), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
-
         List<Gpu.Attempt> bare = Gpu.attempts(Device.PHONE, system, false, false);
         if (bare.size() != 2) throw new AssertionError("unexpected attempt without shim");
         checkAttempt(bare.get(1), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.YES);
         List<Gpu.Attempt> appsOnlyPhone = Gpu.attempts(Device.PHONE, system, true, true);
         checkAttempt(appsOnlyPhone.get(0), Gpu.Driver.SYSTEM, false, false, Gpu.Probe.APPS);
         checkAttempt(appsOnlyPhone.get(1), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.APPS);
-
         List<Gpu.Attempt> gpuOnly = Gpu.attempts(Device.PHONE, bundled, true, false, false);
         if (gpuOnly.size() != 6) throw new AssertionError("attempts without CPU drawing");
         for (Gpu.Attempt a : gpuOnly)
@@ -74,14 +69,12 @@ public class GpuDriverTest {
         if (pad.size() != 2) throw new AssertionError("iPad without adapter");
         checkAttempt(pad.get(0), Gpu.Driver.SYSTEM, false, false, Gpu.Probe.YES);
         checkAttempt(pad.get(1), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.YES);
-
         List<Gpu.Attempt> adapted = Gpu.attempts(Device.PAD, system, true, false);
         if (adapted.size() != 3) throw new AssertionError("iPad with adapter");
         checkAttempt(adapted.get(1), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.YES);
         checkAttempt(adapted.get(2), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
         checkAttempt(Gpu.attempts(Device.MAC, system, true, false).get(1),
                 Gpu.Driver.SYSTEM, true, true, Gpu.Probe.YES);
-
 
         List<Gpu.Attempt> panvkSmall = Gpu.attempts(Device.PHONE,
                 Arrays.asList(Gpu.Driver.PANVK, Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP), true, false);
@@ -97,7 +90,6 @@ public class GpuDriverTest {
         Gpu.promoteRemembered(systemAdapt, Arrays.asList("system", "current", "adapt"), "current");
         checkAttempt(systemAdapt.get(0), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
 
-
         List<Gpu.Attempt> stale = Gpu.attempts(Device.PHONE,
                 Arrays.asList(Gpu.Driver.PANVK, Gpu.Driver.SYSTEM), true, false);
         Gpu.promoteRemembered(stale, Arrays.asList("panvk", "old", "small"), "current");
@@ -107,8 +99,6 @@ public class GpuDriverTest {
                 Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.PANVK), true, false);
         Gpu.promoteRemembered(overridden, Arrays.asList("panvk", "current", "small"), "current");
         checkAttempt(overridden.get(0), Gpu.Driver.SYSTEM, false, false, Gpu.Probe.YES);
-
-
 
         Gpu.Attempt adaptedAttempt = systemAdapt.get(0);
         if (!Gpu.formatRecord(adaptedAttempt, "current", true).equals("system\ncurrent\nadapt\n"))
@@ -192,7 +182,6 @@ public class GpuDriverTest {
     private static void checkDriverOrder() {
         List<Gpu.Driver> bundled = Arrays.asList(
                 Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP, Gpu.Driver.PANVK);
-
         if (!Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, false,
                 java.util.Collections.emptyList(), "current")
                 .equals(Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP, Gpu.Driver.PANVK)))
@@ -201,7 +190,6 @@ public class GpuDriverTest {
                 Arrays.asList("panvk", "old"), "current")
                 .equals(Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP, Gpu.Driver.PANVK)))
             throw new AssertionError("stale PanVK record");
-
         if (!Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, false,
                 Arrays.asList("panvk", "current"), "current")
                 .equals(Arrays.asList(Gpu.Driver.PANVK, Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP)))
@@ -210,14 +198,12 @@ public class GpuDriverTest {
                 Arrays.asList("panvk", "current", "small"), "current")
                 .equals(Arrays.asList(Gpu.Driver.PANVK, Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP)))
             throw new AssertionError("remembered PanVK with a saved mode");
-
         List<Gpu.Attempt> rememberedPanvk = Gpu.attempts(Device.PHONE,
                 Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, false,
                         Arrays.asList("panvk", "current", "small"), "current"),
                 true, false);
         Gpu.promoteRemembered(rememberedPanvk, Arrays.asList("panvk", "current", "small"), "current");
         checkAttempt(rememberedPanvk.get(0), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
-
         List<Gpu.Attempt> stalePanvk = Gpu.attempts(Device.PHONE,
                 Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, false,
                         Arrays.asList("panvk", "old", "small"), "current"),
@@ -232,7 +218,6 @@ public class GpuDriverTest {
                 Arrays.asList("panvk", "current"), "current")
                 .equals(Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP, Gpu.Driver.PANVK)))
             throw new AssertionError("chosen system");
-
         List<Gpu.Attempt> systemChosen = Gpu.attempts(Device.PHONE,
                 Gpu.orderDrivers(bundled, Gpu.DriverMode.SYSTEM, false,
                         Arrays.asList("panvk", "current"), "current"), true, false);
@@ -255,8 +240,6 @@ public class GpuDriverTest {
                 .equals(Arrays.asList(Gpu.Driver.TURNIP, Gpu.Driver.SYSTEM, Gpu.Driver.PANVK)))
             throw new AssertionError("Turnip SoC preference over remembered PanVK");
 
-
-
         if (!Gpu.includePanvk(true, true, Gpu.DriverMode.AUTO)) throw new AssertionError("Mali auto");
         if (Gpu.includePanvk(true, false, Gpu.DriverMode.AUTO)) throw new AssertionError("non-Mali auto");
         if (!Gpu.includePanvk(true, false, Gpu.DriverMode.PANVK)) throw new AssertionError("chosen PanVK");
@@ -276,19 +259,15 @@ public class GpuDriverTest {
         String turnipStamp = Gpu.driverStamp(base, Gpu.DriverMode.TURNIP);
         String systemStamp = Gpu.driverStamp(base, Gpu.DriverMode.SYSTEM);
 
-
         List<Gpu.Driver> mali = Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.PANVK);
         Gpu.Attempt panvkSmall = new Gpu.Attempt(Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         List<String> panvkSaved = Arrays.asList(Gpu.formatRecord(panvkSmall, panvkStamp, true).trim().split("\n"));
-
 
         List<Gpu.Attempt> stillPanvk = Gpu.attempts(Device.PHONE,
                 Gpu.orderDrivers(mali, Gpu.DriverMode.PANVK, false, panvkSaved, panvkStamp),
                 true, false);
         Gpu.promoteRemembered(stillPanvk, panvkSaved, panvkStamp);
         checkAttempt(stillPanvk.get(0), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
-
-
 
         List<Gpu.Driver> backToAutoDrivers = Gpu.orderDrivers(mali, Gpu.DriverMode.AUTO, false, panvkSaved, autoStamp);
         if (!backToAutoDrivers.equals(Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.PANVK)))
@@ -299,7 +278,6 @@ public class GpuDriverTest {
         checkAttempt(backToAuto.get(3), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
         checkAttempt(backToAuto.get(4), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
 
-
         List<String> autoPanvkSaved = Arrays.asList(Gpu.formatRecord(panvkSmall, autoStamp, true).trim().split("\n"));
         List<Gpu.Attempt> autoPanvk = Gpu.attempts(Device.PHONE,
                 Gpu.orderDrivers(mali, Gpu.DriverMode.AUTO, false, autoPanvkSaved, autoStamp),
@@ -307,12 +285,10 @@ public class GpuDriverTest {
         Gpu.promoteRemembered(autoPanvk, autoPanvkSaved, autoStamp);
         checkAttempt(autoPanvk.get(0), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
 
-
         List<String> legacyPanvk = Arrays.asList("panvk", base, "small");
         if (!Gpu.orderDrivers(mali, Gpu.DriverMode.AUTO, false, legacyPanvk, autoStamp)
                 .equals(Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.PANVK)))
             throw new AssertionError("legacy unstamped-mode PanVK record matched Auto");
-
 
         List<Gpu.Driver> adreno = Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP);
         Files.write(driver.toPath(), Arrays.asList("turnip", turnipStamp));
@@ -323,8 +299,6 @@ public class GpuDriverTest {
                 .equals(Arrays.asList(Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP)))
             throw new AssertionError("Auto stayed on explicit Turnip");
 
-
-
         Files.write(driver.toPath(), Arrays.asList("system", systemStamp));
         if (!Gpu.preferTurnip(home, autoStamp, Device.PHONE, true))
             throw new AssertionError("explicit System suppressed SoC Turnip preference after returning to Auto");
@@ -332,15 +306,12 @@ public class GpuDriverTest {
         if (Gpu.preferTurnip(home, autoStamp, Device.PHONE, true))
             throw new AssertionError("Auto system fallback did not suppress SoC Turnip preference");
 
-
-
         Files.write(log.toPath(), Arrays.asList("reims-vgpu: device lost (rt-device-lost)"));
         if (!Gpu.preferTurnip(home, autoStamp, Device.MAC, false))
             throw new AssertionError("Mac rt-device-lost did not prefer Turnip under Auto");
         Files.write(driver.toPath(), Arrays.asList("system", systemStamp));
         if (Gpu.preferTurnip(home, autoStamp, Device.MAC, false))
             throw new AssertionError("Mac System-mode record carried into Auto");
-
 
         List<String> snapshottedTurnip = Arrays.asList("turnip", autoStamp);
         List<String> snapshottedSystem = Arrays.asList("system", autoStamp);
@@ -519,7 +490,6 @@ public class GpuDriverTest {
         checkVibrancy(Device.PHONE, new Gpu.Attempt(Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS), false);
         checkVibrancy(Device.MAC, system, false);
         checkVibrancy(Device.WATCH, system, false);
-
         if (!Gpu.Probe.SERVICES.cpuRendering() || !Gpu.Probe.NO_HOST.cpuRendering()
                 || !Gpu.Probe.REFUSED.cpuRendering() || !Gpu.Probe.FAILED.cpuRendering() || Gpu.Probe.YES.cpuRendering()
                 || Gpu.Probe.EXPERIMENTAL.cpuRendering()

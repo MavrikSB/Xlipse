@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cstdint>
 #include <cstdio>
 
@@ -20,9 +21,6 @@ using idroid::FramePace;
 constexpr uint64_t kMs = 1000000;
 constexpr uint64_t k60 = 1000000000ull / 60, k120 = 1000000000ull / 120;
 constexpr uint64_t kLead = 10 * kMs;
-
-
-
 
 struct Stream {
   FramePace pace;
@@ -131,7 +129,6 @@ int main() {
     Stream s(k120);
     for (int i = 0; i < 12; ++i) s.frame(k120 / 4, k120 / 8, 1);
     check(s.pace.later() == 3, "120 Hz reaches three steps under persistent misses");
-
     s.frame(k120 / 2, k120 / 8);
     for (int i = 0; i < 15; ++i) s.frame(k120 / 2, k120 / 8);
     check(s.pace.later() == 3, "a repeated glass timestamp cannot count toward recovery");
@@ -162,8 +159,6 @@ int main() {
   }
   {
     Stream s(k120);
-
-
     uint64_t targets[6];
     for (auto& t : targets) t = s.issue() + k120 / 4;
     for (unsigned i = 0; i < 6; ++i)
@@ -189,7 +184,6 @@ int main() {
     for (int i = 0; i < 50; ++i) s.frame(kMs, 2 * kMs, 1);
     check(s.pace.later() == 0, "a slow screen never adds delay");
   }
-
 
   for (uint64_t period : {k60, k120}) {
     idroid::FramePhase phase;

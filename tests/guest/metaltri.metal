@@ -118,6 +118,7 @@ vertex Vertex tiles_vertex(uint id [[vertex_id]], constant uint2& tiles [[buffer
 }
 
 // metalxr reads through a second XR10 view while its storage writer is live.
+
 kernel void xr_alpha(texture2d<float, access::read> image [[texture(0)]],
                      device uchar* alpha [[buffer(0)]], uint2 pos [[thread_position_in_grid]]) {
   alpha[pos.y * image.get_width() + pos.x] = uchar(image.read(pos).a * 255.0f);
@@ -131,6 +132,7 @@ kernel void triple_plus_one(const device uint* in [[buffer(0)]], device uint* ou
 // metalroute: an unnormalized byte pair fetched as floats and a read of the
 // previous draw at the same sample. Distinct sample values expose a read of
 // sample zero in every invocation after the resolve.
+
 struct RouteInput {
   float2 values [[attribute(0)]];
 };

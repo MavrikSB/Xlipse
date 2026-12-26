@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.Manifest;
@@ -18,19 +19,31 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
+import android.util.Log;
 
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-
 final class BluetoothInquiry extends BroadcastReceiver {
+    private static final class Sighting {
+        int cod = -1;
+        int rssi;
+
+        void updateClass(BluetoothClass cls) {
+            if (cls == null) return;
+            int value = deviceClass(cls);
+            if (cod < 0 || value != 0) cod = value;
+        }
+    }
+
     private final FileDescriptor fd;
     private final BluetoothDiscovery.AudioPeers<BluetoothDevice> audio;
-    private final Map<BluetoothDevice, Integer> found = new HashMap<>();
+    private final Map<BluetoothDevice, Sighting> found = new HashMap<>();
     private final boolean observeAccessory;
     private volatile boolean started, stopped, finished;
+    private volatile int broadcasts, classic, missingRssi, forwarded;
 
     private BluetoothInquiry(FileDescriptor fd, BluetoothDiscovery.AudioPeers<BluetoothDevice> audio,
                              boolean observeAccessory) {
@@ -38,8 +51,6 @@ final class BluetoothInquiry extends BroadcastReceiver {
         this.audio = audio;
         this.observeAccessory = observeAccessory;
     }
-
-
 
     static boolean idle(Context context, BluetoothAdapter adapter) {
         if (!adapter.isEnabled()
@@ -67,12 +78,6 @@ final class BluetoothInquiry extends BroadcastReceiver {
         BluetoothInquiry receiver = new BluetoothInquiry(fds[0].fd, audio, observeAccessory);
         if (Build.VERSION.SDK_INT >= 37 && adapter.getProfileConnectionState(BluetoothProfile.A2DP)
                 == BluetoothProfile.STATE_CONNECTED) {
-
-
-
-
-
-
             if (Os.poll(fds, 1280) != 0) return;
             BluetoothDevice device = BluetoothOutput.active(context, adapter);
             BluetoothClass cls = device == null ? null : device.getBluetoothClass();
@@ -91,8 +96,6 @@ final class BluetoothInquiry extends BroadcastReceiver {
         filter.addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED);
         filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
         filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
-
-
         context.registerReceiver(receiver, filter, Manifest.permission.BLUETOOTH_PRIVILEGED, null,
                 Build.VERSION.SDK_INT >= 33 ? Context.RECEIVER_EXPORTED : 0);
         try {
@@ -108,10 +111,11 @@ final class BluetoothInquiry extends BroadcastReceiver {
     }
 
     private void cancelRadio(BluetoothAdapter adapter) {
-        if (started && !finished) {
-            started = false;
-            adapter.cancelDiscovery();
-        }
+        if (!started) return;
+        started = false;
+        if (!finished) adapter.cancelDiscovery();
+        Log.i("iDroidBluetooth", "Classic discovery: found=" + broadcasts + " classic=" + classic
+                + " missingRssi=" + missingRssi + " forwarded=" + forwarded);
     }
 
     private static boolean write(StructPollfd[] fds, byte[] record) throws ErrnoException {
@@ -164,35 +168,40 @@ final class BluetoothInquiry extends BroadcastReceiver {
             if (!started) return;
             BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
             if (device == null) return;
+            Sighting seen = found.get(device);
             if (BluetoothDevice.ACTION_FOUND.equals(action)) {
-
-
+                ++broadcasts;
                 int type = intent.getIntExtra(BluetoothDevice.EXTRA_DISCOVERY_RESULT_TYPE,
                         BluetoothDevice.DEVICE_TYPE_UNKNOWN);
                 if (type == BluetoothDevice.DEVICE_TYPE_UNKNOWN) type = device.getType();
                 if (type != BluetoothDevice.DEVICE_TYPE_CLASSIC && type != BluetoothDevice.DEVICE_TYPE_DUAL) return;
-
-                int signal = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE);
+                ++classic;
+                boolean measured = intent.hasExtra(BluetoothDevice.EXTRA_RSSI);
+                int signal = measured ? intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE) : 0;
                 if (signal < -127 || signal > 20) return;
-                if (!found.containsKey(device) && found.size() < 255) found.put(device, signal);
+                if (!measured) ++missingRssi;
+                if (seen == null) {
+                    if (found.containsKey(device) || found.size() >= 255) return;
+                    seen = new Sighting();
+                    found.put(device, seen);
+                }
+                if (measured) seen.rssi = signal;
             }
-
-
-            Integer rssi = found.get(device);
-            if (rssi == null) return;
+            if (seen == null) return;
+            seen.updateClass(intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS));
+            if (seen.cod <= 0) seen.updateClass(device.getBluetoothClass());
+            if (seen.cod < 0) return;
             String name = intent.getStringExtra(BluetoothDevice.EXTRA_NAME);
             if (name == null) name = device.getName();
-            BluetoothClass cls = intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS);
-            if (cls == null) cls = device.getBluetoothClass();
-            if (cls == null || name == null) return;
+            if (name == null) return;
             byte[] packet = BluetoothDiscovery.accessory(MacAddress.fromString(device.getAddress()).toByteArray(),
-                    deviceClass(cls), rssi, name);
+                    seen.cod, seen.rssi, name);
             if (packet != null && !stopped && Os.write(fd, packet, 0, packet.length) == packet.length) {
                 found.put(device, null);
+                ++forwarded;
                 audio.report(packet, device, SystemClock.elapsedRealtime());
             }
         } catch (ErrnoException | IOException | RuntimeException ignored) {
-
         }
     }
 }

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
+
+import java.util.BitSet;
+import java.util.HashMap;
+import java.util.Map;
 
 final class MacKeyMap {
     static final int HID_RETURN = 0x28;
@@ -56,14 +61,74 @@ final class MacKeyMap {
         return usage >= HID_LCTRL && usage <= HID_RGUI;
     }
 
+    static final class HeldKeys {
+        private final Map<Integer, BitSet> devices = new HashMap<>();
 
+        boolean get(int usage) {
+            for (BitSet keys : devices.values()) if (keys.get(usage)) return true;
+            return false;
+        }
+
+        boolean isEmpty() {
+            return devices.isEmpty();
+        }
+
+        boolean hasModifier() {
+            for (BitSet keys : devices.values()) if (keys.nextSetBit(HID_LCTRL) >= 0) return true;
+            return false;
+        }
+
+        boolean pressedBy(int device, int usage) {
+            BitSet keys = devices.get(device);
+            return keys != null && keys.get(usage);
+        }
+
+        boolean press(int device, int usage) {
+            boolean first = !get(usage);
+            devices.computeIfAbsent(device, ignored -> new BitSet()).set(usage);
+            return first;
+        }
+
+        boolean release(int device, int usage) {
+            BitSet keys = devices.get(device);
+            if (keys == null || !keys.get(usage)) return false;
+            keys.clear(usage);
+            if (keys.isEmpty()) devices.remove(device);
+            return !get(usage);
+        }
+
+        BitSet removeDevice(int device) {
+            BitSet released = devices.remove(device);
+            if (released == null) return new BitSet();
+            for (BitSet remaining : devices.values()) released.andNot(remaining);
+            return released;
+        }
+
+        static boolean consumesLatch(BitSet released) {
+            for (int key = released.nextSetBit(0); key >= 0; key = released.nextSetBit(key + 1))
+                if (!isModifier(key)) return true;
+            return false;
+        }
+
+        void clear(int usage) {
+            devices.values().removeIf(keys -> {
+                keys.clear(usage);
+                return keys.isEmpty();
+            });
+        }
+
+        BitSet clear() {
+            BitSet released = new BitSet();
+            for (BitSet keys : devices.values()) released.or(keys);
+            devices.clear();
+            return released;
+        }
+    }
 
     private static boolean canType(int c) {
         return c == '\r' || c == '\n' || c == '\t' ||
                 (Character.isBmpCodePoint(c) && !Character.isSurrogate((char) c) && !Character.isISOControl(c));
     }
-
-
 
     static boolean canTypeShortcut(CharSequence text) {
         return text.length() == 1 && text.charAt(0) < 128 && charKey(text.charAt(0)) != 0;
@@ -74,8 +139,6 @@ final class MacKeyMap {
             if (!canType(text.charAt(i))) return false;
         return true;
     }
-
-
 
     static int[] textKeys(int c) {
         if (!canType(c)) return null;
@@ -195,9 +258,6 @@ final class MacKeyMap {
 
     private static final int SHIFT = 1 << 16;
 
-
-
-
     private static final String CYRILLIC = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
     private static final int[] CYRILLIC_KEY = {
         0x09, 0x36, 0x07, 0x18, 0x0F, 0x17, 0x35, 0x33, 0x13, 0x05,
@@ -206,24 +266,19 @@ final class MacKeyMap {
         0x34, 0x37, 0x1D,
     };
 
+    static int charKey(CharSequence text, int index) {
+        char c = text.charAt(index);
+        if (c == '\n' && index > 0 && text.charAt(index - 1) == '\r') return 0;
+        return charKey(c);
+    }
 
     static int charUsage(int key) {
         return key & 0xFFFF;
     }
 
-
     static boolean charShifted(int key) {
         return (key & SHIFT) != 0;
     }
-
-
-
-
-
-
-
-
-
 
     static int charKey(char c) {
         if (c == '\n' || c == '\r') return HID_RETURN;

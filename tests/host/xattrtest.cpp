@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
-
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -87,7 +80,6 @@ int main() {
     close(rfd);
   }
 
-
   int sfd = socket(AF_UNIX, SOCK_STREAM, 0);
   check(sfd >= 0, "create Unix socket");
   if (sfd >= 0) {
@@ -133,8 +125,6 @@ int main() {
   check(darwin::set_owner(lnk, -1, 0, 1, false) == 0, "set_owner(nofollow) on symlink");
   check(darwin::set_guest_flags(lnk, -1, 0x20, false) == 0, "set_guest_flags(nofollow) on symlink");
 
-
-
   check(darwin::set_guest_mode(reg, -1, 0440) == 0, "set_guest_mode 0440");
   check(stat(reg, &st) == 0 && (st.st_mode & 0600) == 0600,
         "host inode keeps 0600 owner-writable");
@@ -150,13 +140,9 @@ int main() {
   jb = darwin::default_owner("/root/private/var/jb/var/mobile/Library", -1);
   check(jb.uid == 501 && jb.gid == 501, "/private/var/jb/var/mobile defaults to mobile:mobile (501:501)");
 
-
   check(darwin::set_owner(missing, -1, 0, 1, false) == darwin::ENOENT_, "set_owner ENOENT on missing path");
   check(darwin::set_owner(nullptr, 9999, 0, 1) == darwin::EBADF_, "set_owner EBADF on bad fd");
   check(darwin::set_guest_flags(missing, -1, 0x20, false) == darwin::ENOENT_, "set_guest_flags ENOENT on missing path");
-
-
-
 
   darwin::g_macos_ssv = true;
   char apps[512], app[512], sys[512], data[512], datafile[512], sealed[512];
@@ -196,8 +182,6 @@ int main() {
         "Hardware flags survive a round trip and agree with descriptor policy");
   if (hfd >= 0) close(hfd);
   rmdir(hardware);
-
-
   {
     const struct timespec t[2] = {{1600000002, 123456789}, {1600000003, 987654321}};
     struct stat ss{}, ds{};
@@ -251,9 +235,6 @@ int main() {
         "creation time by descriptor alone under /Applications on macOS");
   if (afd >= 0) close(afd);
 
-
-
-
   char users[512], home[512], doc_in_home[512], shared[512];
   snprintf(users, sizeof users, "%s/Users", dir);
   snprintf(home, sizeof home, "%s/Users/darwin", dir);
@@ -298,9 +279,6 @@ int main() {
         "chown darwin:staff of a home is recorded");
   if (hffd >= 0) close(hffd);
 
-
-
-
   char folders[512], tmpdir[512], tlink[512], rootdir[512], rlink[512];
   snprintf(folders, sizeof folders, "%s/private/var/folders", dir);
   snprintf(tmpdir, sizeof tmpdir, "%s/private/var/folders/T", dir);
@@ -327,8 +305,6 @@ int main() {
   check(darwin::set_owner(tlink, -1, 501, 20, false) == 0, "chown of a link to its owner is no error");
   o = owner_of(rlink, -1);
   check(o.uid == 0 && o.gid == 0, "a link in root's directory stays root:wheel");
-
-
 
   auto is = [&](const char* path, uint32_t uid, uint32_t gid) {
     darwin::Owner w = owner_of(path, -1);
@@ -360,9 +336,6 @@ int main() {
             rename(rootinhome, rootout) == 0 && is(rootout, 0, 0),
         "root's new file in the home is recorded and stays root:wheel when moved out");
   unlink(rootout);
-
-
-
 
   char folder[512], moved[512], nested[512];
   snprintf(folder, sizeof folder, "%s/Folder", home);
@@ -431,7 +404,6 @@ int main() {
   check(leaf_ok && leaf_after.st_ctim.tv_sec == leaf_before.st_ctim.tv_sec &&
             leaf_after.st_ctim.tv_nsec == leaf_before.st_ctim.tv_nsec,
         "moving the folder writes nothing in it: the nested file's change time stays");
-
   for (int level = kDepth; deep >= 0 && level >= 0; --level) {
     unlinkat(deep, "leaf", 0);
     unlinkat(deep, "d", AT_REMOVEDIR);
@@ -444,9 +416,6 @@ int main() {
   rmdir(ptmp);
   snprintf(ptmp, sizeof ptmp, "%s/private", dir);
   rmdir(ptmp);
-
-
-
 
   o = owner_of(apps, -1);
   check(o.uid == 0 && o.gid == 80 && !recorded(apps), "/Applications defaults to root:admin on macOS");
@@ -470,7 +439,6 @@ int main() {
 
   darwin::g_macos_ssv = false;
   check(!darwin::get_guest_crtime(app, -1, true, &sec, &nsec), "no creation time lookup under /Applications on iOS");
-
 
   char mobile[512], mobile_file[512];
   snprintf(mobile, sizeof mobile, "%s/private", dir);
@@ -527,9 +495,6 @@ int main() {
   if (cfd >= 0) close(cfd);
   if (pfd >= 0) close(pfd);
 
-
-
-
   char bdir[512];
   snprintf(bdir, sizeof bdir, "%s/born", dir);
   mkdir(bdir, 0755);
@@ -543,8 +508,6 @@ int main() {
         "creation time through a directory's O_SYMLINK descriptor, not followed");
   if (dfd >= 0) close(dfd);
   rmdir(bdir);
-
-
 
   char app2[512];
   snprintf(app2, sizeof app2, "%s/Applications/b", dir);
@@ -561,8 +524,6 @@ int main() {
         "no creation time written under /Applications on iOS through /proc/self/fd");
   if (a2fd >= 0) close(a2fd);
   unlink(app2);
-
-
 
   char early[512];
   snprintf(early, sizeof early, "%s/early", dir);
@@ -608,6 +569,44 @@ int main() {
   rmdir(data);
   rmdir(sys);
   rmdir(apps);
+
+  {
+    char udir[512], usock[512], ufifo[512];
+    snprintf(udir, sizeof udir, "%s/user-owned", dir);
+    snprintf(usock, sizeof usock, "%s/u.sock", udir);
+    snprintf(ufifo, sizeof ufifo, "%s/u.fifo", udir);
+    check(mkdir(udir, 0700) == 0 && darwin::set_owner(udir, -1, 501, 20, false, true) == 0,
+          "create user-owned directory for socket/FIFO owner check");
+    if (mkfifo(ufifo, 0600) == 0) {
+      struct stat st{};
+      check(lstat(ufifo, &st) == 0, "lstat FIFO in user-owned directory");
+      darwin::apply_guest_mode(st, ufifo, -1, false);
+      check(st.st_uid == 501 && st.st_gid == 20, "FIFO inherits owner from user-owned parent directory");
+      unlink(ufifo);
+    }
+    int usfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (usfd >= 0) {
+      struct sockaddr_un uaddr{};
+      uaddr.sun_family = AF_UNIX;
+      snprintf(uaddr.sun_path, sizeof uaddr.sun_path, "%s", usock);
+      if (bind(usfd, reinterpret_cast<struct sockaddr*>(&uaddr), sizeof uaddr) == 0) {
+        struct stat st{};
+        check(lstat(usock, &st) == 0, "lstat Unix socket in user-owned directory");
+        darwin::apply_guest_mode(st, usock, -1, false);
+        check(st.st_uid == 501 && st.st_gid == 20,
+              "Unix socket inherits owner from user-owned parent directory");
+        unlink(usock);
+      }
+      close(usfd);
+    }
+    struct stat root_fifo_st{};
+    if (lstat(fifo, &root_fifo_st) == 0) {
+      darwin::apply_guest_mode(root_fifo_st, fifo, -1, false);
+      check(root_fifo_st.st_uid == 0 && root_fifo_st.st_gid == 0,
+            "FIFO in root-owned directory still reports root:wheel");
+    }
+    rmdir(udir);
+  }
 
   unlink(reg);
   unlink(sock);

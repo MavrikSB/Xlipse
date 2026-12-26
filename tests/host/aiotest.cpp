@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
@@ -130,7 +131,6 @@ static trap::Sys run(int num, uint64_t a0 = 0, uint64_t a1 = 0, uint64_t a2 = 0,
 
 static DarwinAiocb make_cb(int fd, int64_t off, void* buf, size_t n, int op = 0) {
   DarwinAiocb cb;
-
   memset(&cb, 0xa5, sizeof cb);
   cb.fildes = fd;
   cb.offset = off;
@@ -199,7 +199,6 @@ static void test_fsync_waits_for_write(int wfd, int sfd, int sync_op, off_t off,
   }
   pthread_mutex_unlock(&g_write_gate.mu);
 
-
   auto wr = run(B_aio_error, ptr(&wcb));
   snprintf(label, sizeof label, "%s: in-flight write reports EINPROGRESS", tag);
   check(wr.err == 0 && wr.v0 == d::EINPROGRESS_, label);
@@ -210,7 +209,6 @@ static void test_fsync_waits_for_write(int wfd, int sfd, int sync_op, off_t off,
   pthread_t ftid{};
   check(pthread_create(&ftid, nullptr, fsync_thread_fn, &fargs) == 0, "spawn fsync thread");
 
-
   trap::Sys fr{};
   while (true) {
     fr = run(B_aio_error, ptr(&fcb));
@@ -219,7 +217,6 @@ static void test_fsync_waits_for_write(int wfd, int sfd, int sync_op, off_t off,
   }
   snprintf(label, sizeof label, "%s: waits behind earlier write (EINPROGRESS)", tag);
   check(fr.err == 0 && fr.v0 == d::EINPROGRESS_, label);
-
 
   struct timespec delay{0, 20 * 1000 * 1000};
   nanosleep(&delay, nullptr);
@@ -232,7 +229,6 @@ static void test_fsync_waits_for_write(int wfd, int sfd, int sync_op, off_t off,
         label);
   snprintf(label, sizeof label, "%s: aio_cancel on waiting fsync returns AIO_NOTCANCELED", tag);
   check(run(B_aio_cancel, static_cast<uint64_t>(sfd), ptr(&fcb)).v0 == kAioNotCanceled, label);
-
 
   pthread_mutex_lock(&g_write_gate.mu);
   g_write_gate.release = true;
@@ -273,14 +269,11 @@ int main() {
   }
   unlink(path);
 
-
-
   char wbuf[] = "hello-idroid";
   DarwinAiocb wcb = make_cb(fd, 8, wbuf, 12);
   auto r = run(B_aio_write, ptr(&wcb));
   check(r.err == 0 && r.v0 == 0, "aio_write succeeds");
   check(lseek(fd, 0, SEEK_CUR) == 0, "aio_write leaves file offset at 0");
-
 
   r = run(B_aio_write, ptr(&wcb));
   check(r.err == d::EAGAIN_, "duplicate unreturned aiocbp returns EAGAIN");
@@ -288,14 +281,12 @@ int main() {
   r = run(B_aio_error, ptr(&wcb));
   check(r.err == 0 && r.v0 == 0, "aio_error reports 0 after write");
 
-
   uint64_t list1[1] = {ptr(&wcb)};
   d::timespec_ zero{0, 0};
   r = run(B_aio_suspend, ptr(list1), 1, ptr(&zero));
   check(r.err == 0 && r.v0 == 0, "aio_suspend returns 0 for completed request");
   r = run(B_aio_suspend_nocancel, ptr(list1), 1, 0);
   check(r.err == 0 && r.v0 == 0, "aio_suspend_nocancel returns 0 for completed request");
-
 
   r = run(B_aio_cancel, static_cast<uint64_t>(fd), ptr(&wcb));
   check(r.err == 0 && r.v0 == kAioAllDone, "aio_cancel returns AIO_ALLDONE");
@@ -308,7 +299,6 @@ int main() {
   check(r.err == d::EINVAL_, "second aio_return returns EINVAL");
   r = run(B_aio_error, ptr(&wcb));
   check(r.err == d::EINVAL_, "aio_error after aio_return returns EINVAL");
-
 
   char rbuf[32] = {};
   DarwinAiocb rcb = make_cb(fd, 8, rbuf, 12);
@@ -325,7 +315,6 @@ int main() {
   check(r.err == 0, "aio_read at EOF succeeds");
   r = run(B_aio_return, ptr(&eofcb));
   check(r.err == 0 && r.v0 == 0, "aio_read at EOF returns 0 bytes");
-
 
   char apath[256] = {};
   int afd = -1;
@@ -359,7 +348,6 @@ int main() {
     unlink(apath);
   }
 
-
   DarwinAiocb fcb = make_cb(fd, 0, nullptr, 0);
   r = run(B_aio_fsync, kDarwinOSync, ptr(&fcb));
   check(r.err == 0 && run(B_aio_return, ptr(&fcb)).v0 == 0, "aio_fsync(O_SYNC)");
@@ -369,7 +357,6 @@ int main() {
   check(r.err == 0 && run(B_aio_return, ptr(&fcb)).v0 == 0, "aio_fsync(0)");
   r = run(B_aio_fsync, 0x1234, ptr(&fcb));
   check(r.err == d::EINVAL_, "aio_fsync rejects bad op");
-
 
   reset_signals();
   DarwinAiocb scb = make_cb(fd, 0, wbuf, 4);
@@ -387,7 +374,6 @@ int main() {
   scb.sigevent.signo = 17;
   check(run(B_aio_write, ptr(&scb)).err == d::EINVAL_, "SIGEV_SIGNAL(SIGSTOP) rejected");
 
-
   char lbuf1[] = "0123", lbuf2[4] = {};
   DarwinAiocb l1 = make_cb(fd, 32, lbuf1, 4, kLioWrite);
   l1.sigevent.notify = kSigevSignal;
@@ -400,8 +386,6 @@ int main() {
         "lio_listio LIO_WAIT suppresses per-entry signal with write + NULL + NOP");
   check(run(B_aio_return, ptr(&l1)).v0 == 4, "lio_listio write reaped");
   check(run(B_aio_error, ptr(&l2)).err == d::EINVAL_, "LIO_NOP not queued");
-
-
 
   char lbuf3[4] = {};
   l1 = make_cb(fd, 32, lbuf2, 4, kLioRead);
@@ -422,7 +406,6 @@ int main() {
             run(B_aio_return, ptr(&l2)).v0 == 4 && memcmp(lbuf3, "0123", 4) == 0,
         "lio_listio read payloads match");
 
-
   reset_signals();
   l1 = make_cb(fd, 32, lbuf2, 4, kLioRead);
   l1.sigevent.notify = kSigevSignal;
@@ -432,7 +415,6 @@ int main() {
   check(r.err == 0 && g_signal_count == 0,
         "lio_listio LIO_NOWAIT with NULL list event suppresses per-entry signal");
   check(run(B_aio_return, ptr(&l1)).v0 == 4, "lio_listio NULL-event op reaped");
-
 
   g_deny_addr = 0xdeadbeefULL;
   l1 = make_cb(fd, 32, lbuf1, 4, kLioWrite);
@@ -445,8 +427,6 @@ int main() {
   check(run(B_lio_listio, 99, ptr(llist2), 1, 0).err == d::EINVAL_, "lio_listio bad mode");
   check(run(B_lio_listio, kLioWait, ptr(llist2), kAioListioMax + 1, 0).err == d::EINVAL_,
         "lio_listio nent > AIO_LISTIO_MAX");
-
-
 
   check(pwrite(fd, "KEEP", 4, 48) == 4, "seed lio_listio validation region");
   char overbuf[] = "OVER";
@@ -462,14 +442,12 @@ int main() {
             run(B_aio_error, ptr(&lbad)).err == d::EINVAL_,
         "lio_listio validation failure queues no entries");
 
-
   DarwinAiocb lbadop = make_cb(fd, 48, lbuf2, 4, 99);
   uint64_t lbadop_list[2] = {ptr(&lwr), ptr(&lbadop)};
   check(run(B_lio_listio, kLioWait, ptr(lbadop_list), 2, 0).err == d::EINVAL_ &&
             pread(fd, check48, 4, 48) == 4 && memcmp(check48, "KEEP", 4) == 0 &&
             run(B_aio_error, ptr(&lwr)).err == d::EINVAL_,
         "lio_listio bad opcode rejects whole batch with EINVAL");
-
 
   g_deny_addr = 0xfeedfaceULL;
   uint64_t lfault_list[2] = {ptr(&lwr), g_deny_addr};
@@ -478,8 +456,6 @@ int main() {
             run(B_aio_error, ptr(&lwr)).err == d::EINVAL_,
         "lio_listio bad aiocb pointer rejects whole batch with EFAULT");
   g_deny_addr = 0;
-
-
 
   char enqbuf[] = "ENQ!";
   DarwinAiocb held = make_cb(fd, 32, lbuf1, 4, kLioWrite);
@@ -492,7 +468,6 @@ int main() {
             memcmp(check48, "ENQ!", 4) == 0,
         "lio_listio earlier valid entry runs and is reapable on enqueue EAGAIN");
   check(run(B_aio_return, ptr(&held)).v0 == 4, "reap held aiocb after enqueue-failure check");
-
 
   int rofd = open("/dev/null", O_RDONLY);
   int wofd = open("/dev/null", O_WRONLY);
@@ -508,8 +483,6 @@ int main() {
     close(wofd);
   }
 
-
-
   int dirfd = tmp && *tmp ? open(tmp, O_RDONLY | O_DIRECTORY) : -1;
   if (dirfd < 0) dirfd = open("/", O_RDONLY | O_DIRECTORY);
   check(dirfd >= 0, "open directory for aio_read");
@@ -521,7 +494,6 @@ int main() {
     r = run(B_aio_return, ptr(&dcb));
     check(r.err == 0 && static_cast<int64_t>(r.v0) == -1,
           "aio_return on failed I/O returns -1 with err=0");
-
 
     DarwinAiocb lok_rd = make_cb(fd, 48, lbuf2, 4, kLioRead);
     DarwinAiocb ldir_rd = make_cb(dirfd, 0, rbuf, 4, kLioRead);
@@ -536,7 +508,6 @@ int main() {
           "lio_listio LIO_WAIT failed op reports EISDIR and ret -1");
     close(dirfd);
   }
-
 
   long pg = sysconf(_SC_PAGESIZE);
   void* ro_page = mmap(nullptr, static_cast<size_t>(pg), PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1,
@@ -570,13 +541,10 @@ int main() {
   bad = make_cb(fd, 0, nullptr, 4);
   check(run(B_aio_write, ptr(&bad)).err == d::EINVAL_, "null buf returns EINVAL");
 
-
   DarwinAiocb priocb = make_cb(fd, 0, wbuf, 4);
   priocb.reqprio = -42;
   check(run(B_aio_write, ptr(&priocb)).err == 0 && run(B_aio_return, ptr(&priocb)).v0 == 4,
         "negative aio_reqprio ignored like XNU");
-
-
 
   g_deny_addr = ptr(wbuf);
   bad = make_cb(fd, 0, wbuf, 4);
@@ -587,8 +555,6 @@ int main() {
   check(r.err == 0 && static_cast<int64_t>(r.v0) == -1,
         "aio_return on out-of-guest buf returns -1");
   g_deny_addr = 0;
-
-
 
   int dupfd = dup(fd);
   check(dupfd >= 0, "dup fd");
@@ -601,7 +567,6 @@ int main() {
     close(dupfd);
   }
 
-
   check(run(B_aio_suspend, ptr(list1), 1, ptr(&zero)).err == d::EINVAL_,
         "aio_suspend with empty table returns EINVAL");
   DarwinAiocb kcb = make_cb(fd, 0, wbuf, 4);
@@ -611,7 +576,6 @@ int main() {
         "aio_suspend timeout on unmatched aiocbp returns EAGAIN");
   reset();
   check(run(B_aio_error, ptr(&kcb)).err == d::EINVAL_, "reset() clears pending/done requests");
-
 
   static DarwinAiocb slots[257];
   bool filled = true;
@@ -632,7 +596,6 @@ int main() {
             run(B_aio_return, ptr(&slots[256])).v0 == 1 && run(B_aio_return, ptr(&slots[0])).v0 == 1 &&
             run(B_aio_suspend, ptr(last), 1, ptr(&zero)).err == d::EINVAL_,
         "trimming a sparse tail preserves other requests and eventually empties the table");
-
 
   {
     static int guard_enters = 0;

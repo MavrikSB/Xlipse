@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -12,15 +10,7 @@
 
 namespace idroid::trap::event_detail {
 
-
-
-
 inline constexpr size_t kEventMax = 64, kPayloadMax = 96;
-
-
-
-
-
 
 template <typename CopyIn>
 int read_string(uint64_t addr, char* out, size_t cap, CopyIn&& copy_in) {

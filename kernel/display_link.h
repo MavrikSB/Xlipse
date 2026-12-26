@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <stdint.h>
 
 #define IDROID_DISPLAY_LINK_NAME "idroid-display"
+#define IDROID_COMPANION_DISPLAY_NAME "idroid-display-watch"
+#define IDROID_COMPANION_DISPLAY_ENV "IDROID_COMPANION_DISPLAY"
 
 enum {
   kDisplayBuffer = 0x46424449,
@@ -10,9 +13,6 @@ enum {
   kDisplayReleased = 0x4c524449,
   kDisplayShowing = 0x48534449,
   kDisplayRefresh = 0x52524449,
-
-
-
   kDisplaySlack = 0x4c534449,
   kDisplayOnGlass = 0x54504449,
   kDisplayFrameTime = 0x4d544449,
@@ -47,24 +47,16 @@ struct DisplayPacket {
   uint32_t a, b, c, d;
 };
 
-
 static inline int64_t display_refresh_period_ns(float hz) {
   if (!(hz >= (float)kDisplayRefreshMinHz && hz <= (float)kDisplayRefreshMaxHz)) return 0;
   return (int64_t)(1000000000.0 / (double)hz);
 }
-
-
 
 static inline int display_frames_flowing(int64_t oldest_ns, int64_t newest_ns, int64_t now_ns) {
   return oldest_ns > 0 && newest_ns >= oldest_ns && now_ns >= newest_ns &&
          (now_ns - newest_ns) <= (int64_t)kDisplayFlowRecencyNs &&
          (newest_ns - oldest_ns) <= (int64_t)kDisplayFlowSpanMaxNs;
 }
-
-
-
-
-
 
 static inline float display_choose_refresh_hz(float mode_hz, float live_hz, float current_hz,
                                               int capped, int frames_flowing) {
@@ -84,9 +76,6 @@ struct DisplayRefreshState {
   int has_display;
   float rate_hz;
 };
-
-
-
 
 static inline float display_update_refresh_state(struct DisplayRefreshState* st, int32_t display_id,
                                                  float mode_hz, float live_hz, int capped,
@@ -117,7 +106,6 @@ static inline struct DisplayPacket display_make_refresh_packet(int64_t period_ns
   return p;
 }
 
-
 static inline int display_parse_refresh_packet(const struct DisplayPacket* p, int64_t* period_ns) {
   if (!p || p->magic != kDisplayRefresh) return 0;
   const uint64_t v = ((uint64_t)p->b << 32) | p->a;
@@ -125,7 +113,6 @@ static inline int display_parse_refresh_packet(const struct DisplayPacket* p, in
   if (period_ns) *period_ns = (int64_t)v;
   return 1;
 }
-
 
 static inline int64_t display_clamp_period_ns(int64_t guest_period_ns, int64_t display_period_ns) {
   if (guest_period_ns <= 0) return guest_period_ns;

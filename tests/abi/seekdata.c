@@ -14,7 +14,6 @@ int main(void) {
   int fd = mkstemp(name);
   if (fd < 0) return 1;
   unlink(name);
-
   if (write(fd, "data", 4) != 4) return 1;
   seek(fd, "first data", 0, SEEK_DATA);
   seek(fd, "inside data", 2, SEEK_DATA);

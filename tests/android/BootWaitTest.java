@@ -100,7 +100,6 @@ public class BootWaitTest {
         if (BootWait.retryDelayMs(0, 5) != 5) throw new AssertionError("small max");
         if (BootWait.retryDelayMs(0, 0) != 0) throw new AssertionError("zero max");
 
-
         java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean(false);
         Thread normal = new Thread(() -> done.set(true));
         normal.start();
@@ -127,7 +126,6 @@ public class BootWaitTest {
             caller.interrupt();
         });
         interrupter.start();
-
         caller.interrupt();
         BootWait.joinUninterruptibly(slowWorker);
         if (!done.get() || slowWorker.isAlive())

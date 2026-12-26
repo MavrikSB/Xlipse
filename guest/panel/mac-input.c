@@ -29,7 +29,6 @@ static bool selected(TISInputSourceRef source) {
   return same;
 }
 
-
 static bool later(double delay, CFRunLoopTimerCallBack callback) {
   transition = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0, callback, NULL);
   if (!transition) return false;
@@ -61,10 +60,7 @@ static void finish(void) {
     client = NULL;
   }
   if (hex) {
-
     if (original && selected(hex)) TISSelectInputSource(original);
-
-
     if (!enabled_here || !later(0.5, release_layout)) release_layout(NULL, NULL);
   }
   if (original) {
@@ -103,8 +99,6 @@ static void confirm_layout(CFRunLoopTimerRef timer, void *info) {
   cancel_timer();
   if (!selected(hex)) {
     if (!timer && later(0.15, confirm_layout)) return;
-
-
     if (selected(original)) TISSelectInputSource(original);
     finish();
     return;
@@ -141,7 +135,6 @@ static CFFileDescriptorRef watch(int fd, CFFileDescriptorCallBack callback) {
   return ref;
 }
 
-
 enum { kTextLimit = 65534 };
 
 static void clipboard(int fd, bool get) {
@@ -150,8 +143,6 @@ static void clipboard(int fd, bool get) {
       setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))) return;
   uint8_t data[kTextLimit + 2];
   unsigned n = 0;
-
-
   static PasteboardRef board;
   CFDataRef text = NULL;
   CFStringRef type = CFSTR("public.utf8-plain-text");
@@ -170,7 +161,6 @@ static void clipboard(int fd, bool get) {
   } else if (recv(fd, data, 2, MSG_WAITALL) == 2) {
     unsigned len = data[0] * 256u + data[1];
     if (len && len <= kTextLimit && recv(fd, data + 2, len, MSG_WAITALL) == len) {
-
       CFStringRef valid = CFStringCreateWithBytes(NULL, data + 2, len, kCFStringEncodingUTF8, false);
       if (valid) {
         CFRelease(valid);
@@ -191,9 +181,6 @@ static void clipboard(int fd, bool get) {
     sent += (unsigned)written;
   }
 }
-
-
-
 
 static void menu_bar(int fd) {
   CGRect screen = CGDisplayBounds(CGMainDisplayID());
@@ -249,11 +236,8 @@ static void request(CFFileDescriptorRef ref, CFOptionFlags flags, void *info) {
 static void connected(CFFileDescriptorRef ref, CFOptionFlags flags, void *info) {
   int fd = accept(CFFileDescriptorGetNativeDescriptor(ref), NULL, NULL);
   if (fd >= 0) {
-
-
     int pid;
     socklen_t size = sizeof(pid);
-
     if (pending >= kPendingLimit ||
         getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 || errno != ESRCH) {
       close(fd);
@@ -263,7 +247,6 @@ static void connected(CFFileDescriptorRef ref, CFOptionFlags flags, void *info) 
 }
 
 int main(void) {
-
   if (getuid() != 501) return 0;
   signal(SIGPIPE, SIG_IGN);
   umask(077);

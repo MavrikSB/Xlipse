@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
-
 #include <errno.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
@@ -55,7 +48,6 @@ static void start_time(void) {
   memcpy(&usec, bsd + 128, 8);
   REC("pbi_start_tvsec", "%s", when((int64_t)sec, now.tv_sec));
   REC("pbi_start_tvusec", "%s", usec < 1000000 ? "in range" : "out of range");
-
   const int64_t apart = (int64_t)sec - kp_sec;
   REC("pbi_start_tvsec is p_starttime", "%d", apart >= -1 && apart <= 1);
 }

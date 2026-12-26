@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <ifaddrs.h>
@@ -35,8 +36,6 @@ int en0_flags(const NetIfInfo& info) {
   if (!up && wifi::enabled()) up = wifi::powered();
   return up ? 0x8863 : 0x8822;
 }
-
-
 
 uint32_t gateway_to(uint32_t dest, uint32_t src, bool& routed) {
   int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
@@ -78,8 +77,6 @@ uint32_t gateway_to(uint32_t dest, uint32_t src, bool& routed) {
   return 0;
 }
 
-
-
 uint32_t ipv4_source(uint32_t destination) {
   int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return 0;
@@ -99,9 +96,6 @@ NetIfInfo net_if_info() {
   if (!route.addr || route.published) return {route.addr, route.mask, route.gateway, (route.flags & 1) != 0};
   NetIfInfo info{route.addr};
   const uint32_t dest = htonl(0xc0000201);
-
-
-
 
   bool found = false;
   ifaddrs* list = nullptr;
@@ -143,7 +137,6 @@ struct In6Addr {
   uint8_t addr[16], mask[16];
 };
 
-
 std::vector<In6Addr> en0_ipv6() {
   std::vector<In6Addr> found;
   const uint32_t host = net_guest_ifindex_to_host(kEn0Index);
@@ -163,7 +156,6 @@ std::vector<In6Addr> en0_ipv6() {
   return found;
 }
 
-
 void put_sin6(uint8_t* dst, const uint8_t* addr, uint32_t scope) {
   memset(dst, 0, 28);
   dst[0] = 28;
@@ -171,8 +163,6 @@ void put_sin6(uint8_t* dst, const uint8_t* addr, uint32_t scope) {
   memcpy(dst + 8, addr, 16);
   memcpy(dst + 24, &scope, 4);
 }
-
-
 
 void interface_stats(uint8_t* data, bool wide, bool loopback) {
   auto& io = proc::transfers();
@@ -228,7 +218,6 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
                        uint32_t mtu, const uint8_t* mac, uint8_t mac_len, bool has_ipv4,
                        uint32_t ip_be, uint32_t mask_be, bool has_brd) {
     if (idx_filter && idx_filter != index) return;
-
     const bool v2 = (op == 6);
     const size_t hdr_len = v2 ? 160 : 112;
     const size_t sdl_len = 24;
@@ -244,14 +233,12 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
     memcpy(m + 4, &addrs, 4);
     memcpy(m + 8, &flags, 4);
     memcpy(m + 12, &index, 2);
-
     uint8_t* id = m + (v2 ? 32 : 16);
     id[0] = iftype;
     id[3] = mac_len;
     id[4] = mac_len ? 14 : 0;
     memcpy(id + 8, &mtu, 4);
     if (index == 1 || index == 4) interface_stats(id, v2, index == 1);
-
     uint8_t* sdl = m + hdr_len;
     size_t nlen = strlen(ifname);
     sdl[0] = static_cast<uint8_t>(sdl_len);
@@ -267,15 +254,12 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
     if (af == 0 || af == 2) {
       if (index == kEn0Index && link) {
         append_ipv4_addr(index, link.local, link.mask, link.mask != UINT32_MAX);
-        if (has_ipv4 && ip_be != link.local) append_ipv4_addr(index, ip_be, mask_be, has_brd);
+        if (has_ipv4 && ip_be != link.local && !link.mdns_responder)
+          append_ipv4_addr(index, ip_be, mask_be, has_brd);
       } else if (has_ipv4) {
         append_ipv4_addr(index, ip_be, mask_be, has_brd);
       }
     }
-
-
-
-
     if (index == kEn0Index && (af == 0 || af == 30)) {
       for (const auto& v6 : en0_v6) {
         constexpr size_t amsg_len = 20 + 2 * 28;
@@ -302,10 +286,6 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
 
   return read_blob(out.data(), out.size(), oldp, oldlenp);
 }
-
-
-
-
 
 Sys net_rt_dump(int af, int op, int flags_arg, uint64_t oldp, uint64_t oldlenp) {
   if (!oldlenp) return oldp ? Sys::fail(d::EFAULT_) : Sys::ok();
@@ -337,7 +317,6 @@ Sys net_rt_dump(int af, int op, int flags_arg, uint64_t oldp, uint64_t oldlenp) 
     if (info.gateway) {
       put_sin(gw, info.gateway);
     } else {
-
       gw[0] = static_cast<uint8_t>(gwlen);
       gw[1] = 18;
       memcpy(gw + 2, &idx, 2);
@@ -348,19 +327,15 @@ Sys net_rt_dump(int af, int op, int flags_arg, uint64_t oldp, uint64_t oldlenp) 
   return read_blob(out.data(), out.size(), oldp, oldlenp);
 }
 
-
-
 Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
   if (!oldlenp) return oldp ? Sys::fail(d::EFAULT_) : Sys::ok();
   if (n < 5 || name[2] != 0) return Sys::fail(d::ENOENT_);
-
   if (n == 5 && name[3] == 1 && name[4] == 1) {
     int32_t ifcount = 4;
     return read_blob(&ifcount, sizeof ifcount, oldp, oldlenp);
   }
   const NetIfInfo info = net_if_info();
   auto append_mib = [&](std::vector<uint8_t>& dst, int idx) {
-
     constexpr size_t kSize = 180;
     size_t base = dst.size();
     dst.resize(base + kSize, 0);
@@ -406,8 +381,6 @@ Sys net_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
   return Sys::fail(d::ENOENT_);
 }
 
-
-
 Sys net_route_write(int fd, uint64_t buf, size_t len) {
   if (len < 92 || len > UINT16_MAX) return Sys::fail(d::EINVAL_);
   std::vector<uint8_t> packet(len);
@@ -422,7 +395,6 @@ Sys net_route_write(int fd, uint64_t buf, size_t len) {
   ssize_t n = send(fd, packet.data(), len, MSG_DONTWAIT | MSG_NOSIGNAL);
   return n < 0 ? Sys::fail(d::err(errno)) : Sys::ok(n);
 }
-
 
 Sys interface_list(uint64_t arg) {
   struct __attribute__((packed)) IfConf { int32_t size; uint64_t buf; } conf;
@@ -441,7 +413,7 @@ Sys interface_list(uint64_t arg) {
     put_sin(entries[count] + 16, link.local);
     count++;
   }
-  if (en.addr && en.addr != link.local) {
+  if (en.addr && en.addr != link.local && !link.mdns_responder) {
     memcpy(entries[count], "en0", 3);
     put_sin(entries[count] + 16, en.addr);
     count++;
@@ -457,7 +429,6 @@ Sys interface_list(uint64_t arg) {
 bool net_loopback(const sockaddr_storage& addr);
 bool net_multipath(int fd);
 
-
 static void unmap_ipv4(sockaddr_storage& sa, socklen_t& len) {
   if (sa.ss_family != AF_INET6) return;
   sockaddr_in6 in6 = reinterpret_cast<const sockaddr_in6&>(sa);
@@ -470,9 +441,6 @@ static void unmap_ipv4(sockaddr_storage& sa, socklen_t& len) {
   memcpy(&sa, &in, sizeof in);
   len = sizeof in;
 }
-
-
-
 
 Sys connection_info(int fd, uint64_t arg) {
   struct Request {
@@ -540,7 +508,6 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
     *out = interface_list(arg);
     return true;
   }
-
   char name[17] = {};
   if (!copy_in(name, arg, 16)) { *out = Sys::fail(d::EFAULT_); return true; }
   bool lo = !strcmp(name, "lo0");
@@ -569,11 +536,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
       uint32_t link = static_cast<uint32_t>(mtu);
       return answer(NdInfo{link, link, 30000, 30000, 1000, 1, 0, 64, 0, 0, 0});
     }
-
-
     case 0xc1206949u: return answer(int32_t{0});
-
-
     case 0xc0206950u:
     case 0xc0206926u:
     case 0xc0206928u:
@@ -630,7 +593,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
       }
       const auto route = network_route();
       const auto link = wifi::carplay_link();
-      const int32_t media = link ? 0x80 : route.media(wifi::enabled());
+      const int32_t media = (link || wifi::control_plane()) ? 0x80 : route.media(wifi::enabled());
       if (count > 0 && list && !copy_out(list, &media, sizeof media)) {
         *out = Sys::fail(d::EFAULT_);
         return true;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.bluetooth.BluetoothAdapter;
@@ -24,7 +25,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-
 final class BluetoothOutput implements BluetoothSink.Output, Runnable {
     private static final AudioAttributes MEDIA = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -37,6 +37,7 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
     private final int generation;
     private final BluetoothCarPlay.Session car;
     private volatile boolean stopped;
+    private volatile boolean blurred;
     private AudioTrack track;
 
     BluetoothOutput(Context context, BluetoothDevice device, LocalSocket socket, BluetoothCarPlay.Session car) {
@@ -52,9 +53,6 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
         return port != null && port.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                 && device.getAddress().equalsIgnoreCase(port.getAddress());
     }
-
-
-
 
     private static AudioDeviceInfo port(Context context) {
         AudioManager manager = context.getSystemService(AudioManager.class);
@@ -77,8 +75,6 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
         return keySize(context, device) != 0 ? device : null;
     }
 
-
-
     static int keySize(Context context, BluetoothDevice device) {
         BluetoothAdapter adapter = BluetoothLink.adapter(context);
         if (adapter == null || adapter.getProfileConnectionState(BluetoothProfile.A2DP)
@@ -89,8 +85,18 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
         return bytes >= 7 && bytes <= 16 ? bytes : 0;
     }
 
+    private boolean allowed() {
+        return !blurred || (car != null && car.joining());
+    }
+
+    boolean focus(boolean foreground) {
+        if (!foreground) blurred = true;
+        return allowed();
+    }
+
     @Override public void run() {
         BluetoothSink sink = car == null ? new BluetoothSink(this) : new BluetoothSink(this, car, false);
+        if (car != null) car.attachOwner();
         try (LocalSocket owned = socket) {
             StructPollfd p = new StructPollfd();
             p.fd = fd;
@@ -103,6 +109,7 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
             while (!stopped && generation == Kernel.generation()) {
                 long now = SystemClock.elapsedRealtime();
                 if (now >= checkAt) {
+                    if (!allowed()) break;
                     if (car != null) {
                         if (!Kernel.carPlayBluetooth() || !BluetoothLink.permitted(context) || car.keySize() < 0) break;
                     } else if (keySize(context, device) == 0) break;
@@ -112,15 +119,22 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
                     discoverAt = Long.MAX_VALUE;
                     sink.startCarPlayClient();
                 }
-                if (car != null) car.pump();
-                if (Os.poll(fds, car != null ? 10 : 250) == 0) continue;
+                boolean rfcommLive = false;
+                if (car != null) {
+                    car.pump();
+                    if (car.consumeReattachNeeded()) {
+                        discoverAt = Long.MAX_VALUE;
+                        sink.restartCarPlayClient();
+                    }
+                    rfcommLive = car.hasAttachedSocket();
+                }
+                if (Os.poll(fds, rfcommLive ? 10 : 250) == 0) continue;
                 if (p.revents != OsConstants.POLLIN) break;
                 int n = Os.read(fd, data, 0, data.length);
                 if (n <= 0 || n == data.length || stopped) break;
                 sink.receive(Arrays.copyOf(data, n));
             }
         } catch (ErrnoException | IOException | RuntimeException ignored) {
-
         } finally {
             sink.close();
             stop();
@@ -155,8 +169,6 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
             }
             player = track;
         }
-
-
         List<AudioDeviceInfo> routes = player.getRoutedDevices();
         if (routes.size() != 1 || !matches(routes.get(0), device) || stopped
                 || player.write(samples, 0, count) != count) throw new IOException();

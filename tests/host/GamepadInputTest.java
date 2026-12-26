@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-
 
 public final class GamepadInputTest {
     private static void check(boolean condition, String message) {

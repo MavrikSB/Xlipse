@@ -337,7 +337,6 @@
     <string name="logs_failed">Tidak dapat mengumpul log: %1$s</string>
     <string name="settings_licenses">Lesen</string>
     <string name="about_body">Xlipse menjalankan sistem sebuah iPhone, iOS, di dalam aplikasi Android, terus pada pemproses peranti ini.</string>
-    <string name="about_site">Laman web</string>
     <string name="about_source">Kod sumber</string>
     <string name="about_releases">Semua keluaran</string>
     <string name="about_firmware">Perisian tegar iOS ialah perisian Apple, dimuat turun dari pelayan Apple dan digunakan di bawah lesen Apple; Xlipse tidak mengandungi apa-apa daripadanya. Xlipse tidak bersekutu dengan Apple atau Google.</string>

@@ -337,7 +337,6 @@
     <string name="logs_failed">Kan de logboeken niet verzamelen: %1$s</string>
     <string name="settings_licenses">Licenties</string>
     <string name="about_body">Xlipse draait het systeem van een iPhone, iOS, binnen een Android-app, rechtstreeks op de processor van dit apparaat.</string>
-    <string name="about_site">Website</string>
     <string name="about_source">Broncode</string>
     <string name="about_releases">Alle releases</string>
     <string name="about_firmware">De iOS-firmware is software van Apple, gedownload van de servers van Apple en gebruikt onder de licentie van Apple; Xlipse bevat niets daarvan. Xlipse is niet gelieerd aan Apple of Google.</string>

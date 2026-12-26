@@ -283,7 +283,6 @@
     <string name="logs_failed">收集日誌失敗：%1$s</string>
     <string name="settings_licenses">開源許可</string>
     <string name="about_body">Xlipse 在一個 Android App 裡執行 iPhone 的系統 iOS，直接跑在這臺裝置的處理器上。</string>
-    <string name="about_site">網站</string>
     <string name="about_source">原始碼</string>
     <string name="about_releases">所有版本</string>
     <string name="about_firmware">iOS 韌體是 Apple 的軟體，從 Apple 的伺服器下載，按 Apple 的許可協議使用；Xlipse 本身不含任何韌體。Xlipse 與 Apple、Google 均無關聯。</string>

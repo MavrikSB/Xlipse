@@ -317,7 +317,6 @@
     <string name="logs_failed">ログを収集できませんでした：%1$s</string>
     <string name="settings_licenses">ライセンス</string>
     <string name="about_body">Xlipse は、iPhone のシステムである iOS を Android アプリ内で、このデバイスのプロセッサ上で直接実行します。</string>
-    <string name="about_site">ウェブサイト</string>
     <string name="about_source">ソースコード</string>
     <string name="about_releases">すべてのリリース</string>
     <string name="about_firmware">iOS ファームウェアは Apple のソフトウェアであり、Apple のサーバーからダウンロードされ Apple のライセンスのもとで使用されます。Xlipse 自体には一切含まれていません。Xlipse は Apple および Google とは無関係です。</string>

@@ -1,11 +1,11 @@
-# iDroid 虚拟 Wi-Fi 开发版
+# Xlipse 虚拟 Wi-Fi 开发版
 
 ## 当前手机
 
-本包依赖已部署的 iDroid 主应用、开发目录以及该手机上配对的服务密钥。包中不含固件及密钥。不要卸载主应用或覆盖其签名。
+本包依赖已部署的 Xlipse 主应用、开发目录以及该手机上配对的服务密钥。包中不含固件及密钥。不要卸载主应用或覆盖其签名。
 
-1. 在 Android 打开「iDroid 车机 Wi-Fi」→「iOS Wi-Fi 扫描权限」，按需允许使用期间的精确位置并开启系统定位。附近设备权限单独管理。没有授权时仍可读取电源状态，网络名称可能为空。
-2. 在已配置的电脑上运行 `./Start-BluetoothDev.ps1 -Serial <设备号> -Wifi`。指定已有虚拟屏可追加 `-DisplayId <编号>`。脚本会重启 iDroid。普通主应用冷启动使用其随包内核。
+1. 在 Android 打开「Xlipse 车机 Wi-Fi」→「iOS Wi-Fi 扫描权限」，按需允许使用期间的精确位置并开启系统定位。附近设备权限单独管理。没有授权时仍可读取电源状态，网络名称可能为空。
+2. 在已配置的电脑上运行 `./Start-BluetoothDev.ps1 -Serial <设备号> -Wifi`。指定已有虚拟屏可追加 `-DisplayId <编号>`。脚本会重启 Xlipse。普通主应用冷启动使用其随包内核。
 3. 查看 iOS 设置 → Wi-Fi，再到通用 → CarPlay 车载。若首次提示 Wi-Fi 已关闭，可在该页选择「打开 Wi-Fi」。搜索页仅证明入口可用。车机验证见 [carplay.md](carplay.md)。
 4. 省略 `-Wifi` 可切回开发版以太网。加 `-RestoreOriginal` 恢复原应用启动方式。
 

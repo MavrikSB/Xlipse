@@ -335,7 +335,6 @@
     <string name="logs_failed">Nie udało się zebrać dzienników: %1$s</string>
     <string name="settings_licenses">Licencje</string>
     <string name="about_body">Xlipse uruchamia system iPhone\'a, iOS, wewnątrz aplikacji Android, bezpośrednio na procesorze tego urządzenia.</string>
-    <string name="about_site">Strona internetowa</string>
     <string name="about_source">Kod źródłowy</string>
     <string name="about_releases">Wszystkie wydania</string>
     <string name="about_firmware">Oprogramowanie układowe iOS jest oprogramowaniem Apple, pobieranym z serwerów Apple i używanym na licencji Apple; Xlipse nie zawiera żadnej jego części. Xlipse nie jest powiązany z Apple ani Google.</string>

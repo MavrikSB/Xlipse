@@ -93,7 +93,7 @@ operations (G2) do not change; its framing and memory do (G12).
   is generic over one trait whose methods mirror Metal's
   (`crates/reims-vgpu-vulkan/src/core/platform.rs`, with `ApiPlatform` in
   `crates/reims-vgpu/src/platform.rs` for guest memory, the display's images and block
-  sources). A translator is an implementation of it. iDroid does not define an interface of
+  sources). A translator is an implementation of it. Xlipse does not define an interface of
   its own here. What is planned is that the patch series can carry more than one platform
   and the build selects one.
 

@@ -1,6 +1,6 @@
 # 无线 CarPlay 的连接路径与验收
 
-目标是让 iDroid 作为手机端，连接支持无线 CarPlay 的车机。已在 Windows 的 WinPlay 现有局域网模式下验证无线投屏和触控。实体车机、音频和持续 60 fps 仍需单独验证。AirPods 的连接结果不能证明车机能够配对或投屏。
+目标是让 Xlipse 作为手机端，连接支持无线 CarPlay 的车机。已在 Windows 的 WinPlay 现有局域网模式下验证无线投屏和触控。实体车机、音频和持续 60 fps 仍需单独验证。AirPods 的连接结果不能证明车机能够配对或投屏。
 
 按 Apple [开发无线 CarPlay 系统](https://developer.apple.com/videos/play/wwdc2017/717/) 描述的首次蓝牙配对流程，车机先通过蓝牙发现和 iAP2 完成协商。用户确认后，手机获得车机提供的热点信息并加入 Wi-Fi。Bonjour 发现完成后，由车机发起 CarPlay 会话。音视频及后续 iAP2 通信走 Wi-Fi。车机还需要提供定位信息。
 
@@ -8,7 +8,7 @@
 
 2026-12-13 手机虚拟屏验证。使用开发内核的 `-Wifi` 参数后，原生 wifid 绑定 en0。授权后原生设置显示当前连接和附近热点，通用 → CarPlay 车载进入搜索页。冷启动时如果网络状态还未到达，仍可能提示 Wi-Fi 已关闭。尚未验证车机连接。详见 [虚拟网卡](wifi.md)。
 
-手机彻底关闭开发版后，在项目目录运行以下命令。脚本会重启 iDroid，使用已配置的主应用、配套服务和开发内核。已有虚拟屏时可追加 -DisplayId 和屏幕编号。恢复原版可追加 -RestoreOriginal。
+手机彻底关闭开发版后，在项目目录运行以下命令。脚本会重启 Xlipse，使用已配置的主应用、配套服务和开发内核。已有虚拟屏时可追加 -DisplayId 和屏幕编号。恢复原版可追加 -RestoreOriginal。
 
 ~~~powershell
 ./scripts/Start-BluetoothDev.ps1 -Serial <ADB设备号> -Wifi -IncomingIap
@@ -22,7 +22,7 @@
 
 ### WinPlay 1.3.2
 
-应用内启动使用手机模式。首次在 Android 中允许 iDroid 访问“附近的设备”，并为 iOS Wi-Fi 扫描开启仅使用期间的精确位置权限。Android 隐藏当前 Wi-Fi 名称时，蓝牙认证可能通过但网络交接会超时。在 iDroid 设置的“无线 CarPlay”中填写与 Windows 配对的这台手机的本机蓝牙地址，保存后重启 iDroid。地址保存在应用私有目录，不随安装包分发。清除地址并重启可关闭无线 iAP 来连。Android 和 Windows 需处于同一可互通的局域网，在 WinPlay 中选用现有局域网模式。请勿同时运行旧开发版蓝牙代理。
+应用内启动使用手机模式。首次在 Android 中允许 Xlipse 访问“附近的设备”，并为 iOS Wi-Fi 扫描开启仅使用期间的精确位置权限。Android 隐藏当前 Wi-Fi 名称时，蓝牙认证可能通过但网络交接会超时。在 Xlipse 设置的“无线 CarPlay”中填写与 Windows 配对的这台手机的本机蓝牙地址，保存后重启 Xlipse。地址保存在应用私有目录，不随安装包分发。清除地址并重启可关闭无线 iAP 来连。Android 和 Windows 需处于同一可互通的局域网，在 WinPlay 中选用现有局域网模式。请勿同时运行旧开发版蓝牙代理。
 
 主应用通过 BluetoothLink 连接同 UID 的控制器，WlanLink 在内核启动前写入 Wi-Fi 快照并定时更新。GuestFiles 在旧系统第一次启动时调用内置 fwprep 更新屏幕编码支持。应用启动流程不调用下方的开发脚本。
 
@@ -38,7 +38,7 @@ WinPlay 主动连接手机。开发内核把连接请求交给 bluetoothd，收�
 
 开发内核实机已通过 iAP2、MFi、pair-setup、pair-verify、SETUP 和 RECORD。在 iOS 设置中启用 Siri 后，合成器能输出原生 CarPlay 桌面。WinPlay 1.3.2 在现有局域网、1280×720、60 fps 配置下已验证原生视频、点击进入设置、上滑滚动列表和返回应用网格。60 fps 是协商值，静态桌面只在画面变化时发帧。音频、双指操作及真实车机未验收。
 
-24B156 的 ftvc 处理依赖硬件编码器的参考帧统计。软件编码缺少这些统计时，视频处理会丢掉已经编码的参考帧。fwprep 为屏幕编码选择标准 AVC，要求共享 IOSurface 缓冲，并在送帧后完成到当前时间戳的编码。手工更新开发版时需先保留原缓存，在停止 iDroid 后用本版 `fwprep cache -patch-only DIR` 更新已准备好的手机共享缓存。DIR 是包含 `dyld_shared_cache_arm64e` 的目录。补丁检查目标指令摘要，版本不匹配时不要强行写入。正常运行不需要调试探针或 ADB 视频转发。
+24B156 的 ftvc 处理依赖硬件编码器的参考帧统计。软件编码缺少这些统计时，视频处理会丢掉已经编码的参考帧。fwprep 为屏幕编码选择标准 AVC，要求共享 IOSurface 缓冲，并在送帧后完成到当前时间戳的编码。手工更新开发版时需先保留原缓存，在停止 Xlipse 后用本版 `fwprep cache -patch-only DIR` 更新已准备好的手机共享缓存。DIR 是包含 `dyld_shared_cache_arm64e` 的目录。补丁检查目标指令摘要，版本不匹配时不要强行写入。正常运行不需要调试探针或 ADB 视频转发。
 
 `-WinPlay` 仅为匹配的主显示器注册独立的 HID 触屏。WinPlay 主显示器标识变更时应同步核对启动配置。触控通过原生会话回传，未匹配的设备不会回退为手机主屏输入。
 
@@ -55,7 +55,7 @@ python tools/carplay_preview.py
 
 电脑与手机在同一网络时选「现有局域网」，在 WinPlay 本机输入当前 Wi-Fi 名称和共享密码。热点模式要求 Windows 移动热点实际开启。不可把蓝牙握手当作视频接收成功。
 
-1. 车辆停稳后，使用获准的车机网络。打开 Android 的「iDroid 车机 Wi-Fi」，选择已连接的 Wi-Fi。只有 Android 支持本地双 STA 时才提供「另连车机热点」，需要手动输入 WPA2 信息并经过 Android 授权。本机仅显示已连接网络。没有自动从 iAP2 获取热点信息。
+1. 车辆停稳后，使用获准的车机网络。打开 Android 的「Xlipse 车机 Wi-Fi」，选择已连接的 Wi-Fi。只有 Android 支持本地双 STA 时才提供「另连车机热点」，需要手动输入 WPA2 信息并经过 Android 授权。本机仅显示已连接网络。没有自动从 iAP2 获取热点信息。
 2. 检查 AirPlay 候选的名称、地址与端口，仅选择自己的车机。普通电脑和音箱也可能出现。选择只向开发内核登记一个目标 TCP 端点，不会主动发起 CarPlay 会话。点击断开撤销目标。不会删除手机原有 Wi-Fi 配置。
 3. 主应用直接集成时使用同 UID 的文件描述符传递和 Network.bindSocket。已安装的原版主应用签名不同，当前手机使用独立开发配套应用。其 AccessoryRelay 通过认证的本机 TCP 与开发内核交换指定端点的流量。开发脚本启动的 accessory-route 只处理登记与撤销。配套应用在指定 Android Network 上建连，网络丢失时关闭转发。跨应用模式下 getpeername 可能反映回环端点。仅支持一个确认的 TCP 目标，不支持通用 UDP、车机反向连接或多端口媒体传输。
 4. 原版 APK 内置的 fwprep 会在自行启动时恢复旧清单。开发启动脚本在 launchd 启动前使用配套 fwprep 恢复按需服务。在手机上实测 carkitd、caraccessoryd、accessoryd 的 15、7、19 个 Mach 服务声明均保留。服务声明不代表已建立会话。

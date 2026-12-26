@@ -327,7 +327,6 @@
     <string name="logs_failed">Không thể thu thập nhật ký: %1$s</string>
     <string name="settings_licenses">Giấy phép</string>
     <string name="about_body">Xlipse chạy hệ điều hành của iPhone (iOS) bên trong một ứng dụng Android, trực tiếp trên bộ xử lý của thiết bị.</string>
-    <string name="about_site">Trang chủ</string>
     <string name="about_source">Mã nguồn</string>
     <string name="about_releases">Tất cả bản phát hành</string>
     <string name="about_firmware">Firmware iOS là phần mềm của Apple, được tải từ máy chủ Apple và dùng theo giấy phép của Apple; Xlipse không chứa firmware này. Xlipse không liên kết với Apple hay Google.</string>

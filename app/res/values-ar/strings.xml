@@ -318,7 +318,6 @@
     <string name="logs_failed">تعذّر جمع السجلات: %1$s</string>
     <string name="settings_licenses">التراخيص</string>
     <string name="about_body">يشغّل Xlipse نظام iPhone، أي iOS، داخل تطبيق Android، مباشرة على معالج هذا الجهاز.</string>
-    <string name="about_site">الموقع الإلكتروني</string>
     <string name="about_source">الشيفرة المصدرية</string>
     <string name="about_releases">جميع الإصدارات</string>
     <string name="about_firmware">البرامج الثابتة لنظام iOS هي برمجيات Apple، تُنزَّل من خوادم Apple وتُستخدم وفق ترخيص Apple؛ ولا يحتوي Xlipse على أي جزء منها. لا يرتبط Xlipse بشركة Apple أو Google.</string>

@@ -319,7 +319,6 @@
     <string name="logs_failed">No se pudieron recopilar los registros: %1$s</string>
     <string name="settings_licenses">Licencias</string>
     <string name="about_body">Xlipse ejecuta el sistema de un iPhone, iOS, dentro de una app de Android, directamente en el procesador de este dispositivo.</string>
-    <string name="about_site">Sitio web</string>
     <string name="about_source">Código fuente</string>
     <string name="about_releases">Todas las versiones</string>
     <string name="about_firmware">El firmware de iOS es software de Apple, se descarga de los servidores de Apple y se usa conforme a la licencia de Apple; Xlipse no contiene nada de él. Xlipse no está afiliado a Apple ni a Google.</string>

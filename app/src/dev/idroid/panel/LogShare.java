@@ -286,7 +286,7 @@ final class LogShare {
         } catch (RuntimeException ignored) {
             range = "unavailable";
         }
-        text(out, "logcat-coverage.txt", "Bytes omitted by iDroid: " + (total - size)
+        text(out, "logcat-coverage.txt", "Bytes omitted by Xlipse: " + (total - size)
                 + "\nRead completed: " + complete + "\nFirst and last threadtime (device local): " + range
                 + "\nAndroid may already have discarded earlier entries.\n");
     }

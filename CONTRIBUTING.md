@@ -19,7 +19,7 @@ To see what's missing in a language, add e.g. `--missing values-es`.
 
 ## License
 
-iDroid is under the GNU GPL, version 3 or later ([LICENSE](LICENSE)). What you contribute
+Xlipse is under the GNU GPL, version 3 or later ([LICENSE](LICENSE)). What you contribute
 is under the license of the file it goes into, the GPL unless the file says otherwise:
 you keep your copyright, and the project and everyone else receive your work under that
 license. Each source file says its license on its first line (or the line after `#!`):
@@ -93,7 +93,7 @@ By making a contribution to this project, I certify that:
 
 ## Nothing of Apple's
 
-iDroid contains no Apple software, and it stays that way. Do not commit:
+Xlipse contains no Apple software, and it stays that way. Do not commit:
 
 - any part of a firmware: binaries, libraries, the shared cache, frameworks' resources,
   plists, images, the device tree, or anything extracted, decrypted or disassembled from

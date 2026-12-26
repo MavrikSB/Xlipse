@@ -343,7 +343,6 @@
     <string name="logs_failed">Tidak dapat mengumpulkan log: %1$s</string>
     <string name="settings_licenses">Lisensi</string>
     <string name="about_body">Xlipse menjalankan sistem iPhone, yaitu iOS, di dalam aplikasi Android, langsung di prosesor perangkat ini.</string>
-    <string name="about_site">Situs web</string>
     <string name="about_source">Kode sumber</string>
     <string name="about_releases">Semua rilis</string>
     <string name="about_firmware">Firmware iOS adalah perangkat lunak milik Apple yang diunduh dari server Apple dan digunakan sesuai lisensi Apple; Xlipse tidak menyertakan bagian apa pun darinya. Xlipse tidak berafiliasi dengan Apple maupun Google.</string>

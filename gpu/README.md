@@ -138,7 +138,7 @@ A successful check lets the user retry the boot. If every driver attempt reports
 missing capabilities the guide reports an unsupported GPU. A timeout, socket error
 or other inconclusive check offers a retry. Missing GPU binaries have their own message.
 Without a working GPU, the guide stops at this step unless CPU rendering is chosen. Drawn on the
-CPU iOS is slow, and where a device got that without asking, it read as a bug of iDroid's.
+CPU iOS is slow, and where a device got that without asking, it read as a bug of Xlipse's.
 The GPU step offers CPU rendering to who asks for it, behind a dialog that says what to
 expect and can be confirmed only after a few seconds; Settings turns it off again. With it
 the app boots iOS on the CPU as before and keeps the host that serves the wallpapers and the
@@ -642,7 +642,7 @@ the copy-form reference from about 73,662 differing pixels to zero.
 - Clear `DontCare` colour loads to zero.
 - Without the feedback loop, [upstream](https://github.com/steelbrain/metal2vulkan/pull/62)
   enables `VK_EXT_rasterization_order_attachment_access` where available. With this
-  feature, iDroid skips per-draw barriers after the first load-to-read barrier.
+  feature, Xlipse skips per-draw barriers after the first load-to-read barrier.
 - Always order the load before the first in-place read with a `BY_REGION` barrier.
   On ARM's proprietary Mali driver every pipeline of an ordered own-inputs subpass takes the
   rasterization-order flag, so no later read needs a barrier after a draw that reads nothing
@@ -731,7 +731,7 @@ nonzero coherence calls may therefore come from a cached non-coherent Shared
 pool even when direct non-coherent imports are unavailable. Check the selected
 memory properties and per-point counters before attributing that cost to imports.
 
-`logicOp` and `dualSrcBlend` are optional too in iDroid's metal2vulkan profile. A driver
+`logicOp` and `dualSrcBlend` are optional too in Xlipse's metal2vulkan profile. A driver
 without them (Mali-G720 and Immortalis-G925 report neither) is above the floor where it meets
 the rest of it: the translator still takes `Copy` and `NoOp` without a logic operation, and
 refuses only a pipeline that asks for another logic operation, or whose fragment function
@@ -800,7 +800,7 @@ but the runtime refuses a render pass into it.
 For a WebKit mask that multiplies an `RGB10A8_2P_XR10` destination, the
 [fixed-function blend](https://github.com/steelbrain/metal2vulkan/pull/58)
 clips the mask to `[0, 1]`. Where the device orders colour attachment reads,
-iDroid multiplies in the fragment shader to preserve the wider range.
+Xlipse multiplies in the fragment shader to preserve the wider range.
 With destination codes `(512, 256, 984, 191)` and a mask of
 `(1.25, 0.25, -0.25, 0.5)`, that path on Adreno 840 and native Metal on M4 Pro
 both produced `(544, 352, 234, 96)`. The alpha plane blends separately.

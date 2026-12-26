@@ -138,7 +138,6 @@
     <string name="logs_failed">로그를 모을 수 없습니다: %1$s</string>
     <string name="settings_licenses">라이선스</string>
     <string name="about_body">Xlipse는 Android 앱 안에서, 이 기기의 프로세서로 직접, iPhone의 시스템인 iOS를 실행합니다.</string>
-    <string name="about_site">웹사이트</string>
     <string name="about_source">소스 코드</string>
     <string name="about_releases">모든 릴리스</string>
     <string name="about_firmware">iOS 펌웨어는 Apple의 소프트웨어이며, Apple 서버에서 내려받아 Apple의 라이선스에 따라 사용합니다. Xlipse에는 펌웨어가 들어 있지 않습니다. Xlipse는 Apple이나 Google과 관련이 없습니다.</string>

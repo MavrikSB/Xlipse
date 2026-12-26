@@ -337,7 +337,6 @@
     <string name="logs_failed">ไม่สามารถรวบรวมบันทึกได้: %1$s</string>
     <string name="settings_licenses">ใบอนุญาต</string>
     <string name="about_body">Xlipse รันระบบของ iPhone ซึ่งก็คือ iOS ภายในแอป Android โดยตรงบนโปรเซสเซอร์ของอุปกรณ์นี้</string>
-    <string name="about_site">เว็บไซต์</string>
     <string name="about_source">ซอร์สโค้ด</string>
     <string name="about_releases">รีลีสทั้งหมด</string>
     <string name="about_firmware">เฟิร์มแวร์ iOS เป็นซอฟต์แวร์ของ Apple ที่ดาวน์โหลดจากเซิร์ฟเวอร์ของ Apple และใช้งานภายใต้ใบอนุญาตของ Apple; Xlipse ไม่มีส่วนใดของเฟิร์มแวร์อยู่ภายใน Xlipse ไม่มีส่วนเกี่ยวข้องกับ Apple หรือ Google</string>

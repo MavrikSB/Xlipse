@@ -1,13 +1,13 @@
 # Guest AVC round trip
 
 Can a hardware decoder on this Android device return usable video frames to an
-iDroid guest? This standalone probe sends a synthetic H.264 clip from an iOS
+Xlipse guest? This standalone probe sends a synthetic H.264 clip from an iOS
 process to Android and checks the decoded pixels back in a guest IOSurface.
 It runs on demand and adds nothing to the APK or kernel.
 
 ## Run
 
-Use an arm64 Android device (API 29 or later) with a debuggable iDroid APK
+Use an arm64 Android device (API 29 or later) with a debuggable Xlipse APK
 and an iPhone guest already prepared at `files/root`. The probe needs
 `run-as`, the APK's extracted `libikernel.so` and a hardware AVC decoder
 with readable flexible YUV420 output. Select the device with `ANDROID_SERIAL`

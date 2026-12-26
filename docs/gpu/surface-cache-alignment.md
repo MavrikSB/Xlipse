@@ -7,7 +7,7 @@ the latter in `placeInPlace`. It falls back to a copy. Since `gpu-host` does not
 the three-input shared-copy request, WebKit and the compositor can end up with separate
 copies. The compositor can keep an empty tile even after WebKit has drawn it.
 
-The library ties `SURFACE_CACHE_EVERY` to its Shared pool. iDroid manages its own surface
+The library ties `SURFACE_CACHE_EVERY` to its Shared pool. Xlipse manages its own surface
 RAM and holder tables. When that RAM and the device's surface pages and cache are
 available, `surface_block` accepts only cached blocks. Reporting this to the bundle lets
 it use the copy alignment for those rows. Ordinary linear textures keep their alignment.
@@ -23,8 +23,8 @@ queues and preserve the order in which a process commits work on different queue
 1. Run `python3 -m http.server 8080 --bind 127.0.0.1 --directory gpu/tests/fixtures`
    and `adb reverse tcp:8080 tcp:8080`. Open `http://127.0.0.1:8080/surface-cache.html`
    in Safari with hardware rendering. Check the host log for `in place, cached`.
-2. Restart iDroid and reopen the restored tab without reloading it. Check that the
+2. Restart Xlipse and reopen the restored tab without reloading it. Check that the
    numbered rows are visible, with alternating blue and yellow backgrounds.
-3. Scroll down and back up, then background and resume iDroid. The row counters should
+3. Scroll down and back up, then background and resume Xlipse. The row counters should
    keep advancing and the colours should swap each second, with no stale or black tiles.
 4. Stop the server and remove the forwarding with `adb reverse --remove tcp:8080`.

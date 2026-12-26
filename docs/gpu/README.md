@@ -1,6 +1,6 @@
 # GPU Documentation
 
-Engineering notes, root-cause investigations, and driver workaround references for iDroid's
+Engineering notes, root-cause investigations, and driver workaround references for Xlipse's
 hardware rendering stack (`reims-vgpu`, `metal2vulkan`, `gpu-host`, and Android Vulkan
 drivers). For build instructions, architecture overview, and test commands, see
 [gpu/README.md](../../gpu/README.md).

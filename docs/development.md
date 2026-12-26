@@ -237,7 +237,7 @@ host scripts. To add a new patch to the shared cache:
   front, because every frame of the progress bar crosses the panel link.
 - **`launchd` job cache:** this firmware's `launchd` loads jobs **only** from
   `/System/Library/xpc/launchd.plist`. A plist dropped into `LaunchDaemons` is ignored. To
-  add a permanent iDroid daemon, use `fwprep job`; to inject a temporary job for one test
+  add a permanent Xlipse daemon, use `fwprep job`; to inject a temporary job for one test
   boot, see `scripts/test-audio.sh`.
 - **Wireless CarPlay.** On a regular iPhone boot, unless `ikernel.args` has `--no-carplay`, the app
   installs the display encoder and supplies `-carplay` to `fwprep job`.
@@ -275,7 +275,7 @@ host scripts. To add a new patch to the shared cache:
   injector into SpringBoard and the apps, and into the daemons a tweak's filter names
   under `Executables`. The same `fwprep job -packages` lists those names in
   `/System/Library/Caches/idroid/tweak-daemons`, which `ikernel` reads when it starts, so
-  a tweak installed later reaches a daemon at the next boot. Never `launchd` or iDroid's own
+  a tweak installed later reaches a daemon at the next boot. Never `launchd` or Xlipse's own
   daemons. A daemon that crashes three times with tweaks starts without them until the next
   boot (`ikernel.log` says so).
 - **Unsigned guest binaries:** `dyld` refuses unsigned code in the root; an ad hoc signature

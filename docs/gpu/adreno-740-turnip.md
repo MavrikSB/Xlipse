@@ -80,7 +80,7 @@ compile ended (9,802 and 12,161 of them), the longest in 0.45 s.
 ## TP_UBWC_FLAG_HINT: diamond-shaped black dots
 
 With Turnip as Mesa builds it, scrolling showed diamond-shaped black dots all over the screen,
-worse with another app's window (a floating video) over iDroid's, where SurfaceFlinger composites
+worse with another app's window (a floating video) over Xlipse's, where SurfaceFlinger composites
 on the GPU with the system's driver. Three runs on the test phone, each a new boot:
 
 | Run | Change | Dots | Frames a second while scrolling |

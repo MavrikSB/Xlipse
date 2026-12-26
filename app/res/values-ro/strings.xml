@@ -343,7 +343,6 @@
     <string name="logs_failed">Nu s-au putut colecta jurnalele: %1$s</string>
     <string name="settings_licenses">Licențe</string>
     <string name="about_body">Xlipse rulează sistemul unui iPhone, iOS, într-o aplicație Android, direct pe procesorul acestui dispozitiv.</string>
-    <string name="about_site">Site web</string>
     <string name="about_source">Cod sursă</string>
     <string name="about_releases">Toate versiunile</string>
     <string name="about_firmware">Firmware-ul iOS este software Apple, descărcat de pe serverele Apple și utilizat sub licența Apple; Xlipse nu conține nicio parte din el. Xlipse nu este afiliat cu Apple sau Google.</string>

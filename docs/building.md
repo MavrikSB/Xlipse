@@ -1,6 +1,6 @@
 # Building & Staging
 
-How to build iDroid from source, package the Android APK, deploy from a computer with
+How to build Xlipse from source, package the Android APK, deploy from a computer with
 `scripts/demo.sh`, and organize host-side firmware files under `work/`.
 
 ## Build requirements

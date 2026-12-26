@@ -337,7 +337,6 @@
     <string name="logs_failed">लॉग एकत्र नहीं किए जा सके: %1$s</string>
     <string name="settings_licenses">लाइसेंस</string>
     <string name="about_body">Xlipse एक Android ऐप के अंदर, सीधे इस डिवाइस के प्रोसेसर पर एक iPhone के सिस्टम, iOS को चलाता है।</string>
-    <string name="about_site">वेबसाइट</string>
     <string name="about_source">स्रोत कोड</string>
     <string name="about_releases">सभी रिलीज़</string>
     <string name="about_firmware">iOS फ़र्मवेयर Apple का सॉफ़्टवेयर है, जिसे Apple के सर्वर से डाउनलोड किया जाता है और Apple के लाइसेंस के तहत उपयोग किया जाता है; Xlipse में इसका कुछ भी शामिल नहीं है। Xlipse Apple या Google से संबद्ध नहीं है।</string>

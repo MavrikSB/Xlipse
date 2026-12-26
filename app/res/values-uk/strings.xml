@@ -337,7 +337,6 @@
     <string name="logs_failed">Не вдалося зібрати журнали: %1$s</string>
     <string name="settings_licenses">Ліцензії</string>
     <string name="about_body">Xlipse запускає систему iPhone — iOS — усередині застосунку Android, безпосередньо на процесорі цього пристрою.</string>
-    <string name="about_site">Вебсайт</string>
     <string name="about_source">Вихідний код</string>
     <string name="about_releases">Усі випуски</string>
     <string name="about_firmware">Прошивка iOS є програмним забезпеченням Apple, завантажується із серверів Apple і використовується за ліцензією Apple; Xlipse не містить її. Xlipse не пов’язаний з Apple чи Google.</string>

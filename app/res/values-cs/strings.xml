@@ -337,7 +337,6 @@
     <string name="logs_failed">Protokoly se nepodařilo shromáždit: %1$s</string>
     <string name="settings_licenses">Licence</string>
     <string name="about_body">Xlipse spouští systém iPhonu, iOS, uvnitř aplikace pro Android přímo na procesoru tohoto zařízení.</string>
-    <string name="about_site">Webové stránky</string>
     <string name="about_source">Zdrojový kód</string>
     <string name="about_releases">Všechna vydání</string>
     <string name="about_firmware">Firmware iOS je software společnosti Apple stažený ze serverů Apple a používaný pod licencí Apple; Xlipse žádný neobsahuje. Xlipse není spojen se společností Apple ani Google.</string>

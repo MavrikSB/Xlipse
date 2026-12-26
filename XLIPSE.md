@@ -1213,6 +1213,11 @@ comments, and `test_network_transport.py`, which stops on Windows. The kernel's 
 for two that 47 could not compile either; the other 110 (without the Vulkan adapter's) pass on the
 S24. The stress recording (1,156 frames) has no noise.
 
+The README, the known issues, the docs and the bug report form are Xlipse's own and name Xlipse. In
+the app the About page no longer links to iDroid's website, and shared logs name Xlipse. Internal
+names (`dev.idroid.panel`, `IDROID_*`, guest paths, log tags) stay: guest data and iDroid's prebuilt
+parts depend on them.
+
 Tried and left out: 60 Hz from thermal status "moderate" up (the S24 is there within a minute, and
 the owner wants 120), and `--rcv-spin` 0 and 40 in place of 200. A profile of backboardd in a swipe
 has 36% of its samples in `spin_for_change`, but without it frames were no faster and the whole

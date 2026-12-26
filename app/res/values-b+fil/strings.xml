@@ -336,7 +336,6 @@
     <string name="logs_failed">Hindi makolekta ang mga log: %1$s</string>
     <string name="settings_licenses">Mga Lisensya</string>
     <string name="about_body">Pinapatakbo ng Xlipse ang system ng isang iPhone, ang iOS, sa loob ng isang Android app, nang direkta sa processor ng device na ito.</string>
-    <string name="about_site">Website</string>
     <string name="about_source">Source code</string>
     <string name="about_releases">Lahat ng release</string>
     <string name="about_firmware">Ang firmware ng iOS ay software ng Apple, na dina-download mula sa mga server ng Apple at ginagamit sa ilalim ng lisensya ng Apple; walang laman nito ang Xlipse. Hindi kaakibat ang Xlipse sa Apple o Google.</string>

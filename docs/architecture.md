@@ -1,6 +1,6 @@
 # Architecture & Layout
 
-Technical overview of how iDroid runs unmodified iOS user space on Android, how the Android
+Technical overview of how Xlipse runs unmodified iOS user space on Android, how the Android
 app and links are structured, and where everything lives in the repository.
 
 ## Core design
@@ -38,7 +38,7 @@ app and links are structured, and where everything lives in the repository.
   the ring/silent switch, the phone's accelerometer, gyroscope, magnetometer and light sensor, and the
   device motion and device orientation its motion coprocessor would report are HID event
   services. With GPU acceleration, Metal runs over Vulkan on the phone's GPU
-  ([gpu/README.md](../gpu/README.md)). Speaker output is handled by iDroid's own driver
+  ([gpu/README.md](../gpu/README.md)). Speaker output is handled by Xlipse's own driver
   inside iOS (`guest/audio`), loaded by iOS's audio server as a third-party plugin.
 - **The Android app is the phone.** The app packages `ikernel` (and `fwprep` / `gpu-host`
   where built) as native libraries under `lib/arm64/`, stores the firmware in its private
@@ -98,7 +98,7 @@ preparation step, compiled both as `libfwprep.so` for the Android app and as a h
    sparse APFS disk image formatted by
    the firmware's own `newfs_apfs` (what `/dev/disk0s1` reads as for boot-time `fsck`; the
    files themselves live in the root directory).
-6. **Launchd jobs (`fwprep job`).** Registers iDroid's own guest daemons into the firmware's
+6. **Launchd jobs (`fwprep job`).** Registers Xlipse's own guest daemons into the firmware's
    `launchd` job cache (`/System/Library/xpc/launchd.plist`).
 
 `fwprep install` reports each completed step's elapsed time on stderr. These timings appear
@@ -207,7 +207,7 @@ and the phone's code patches (chosen by the cache's UUID; the functions are the 
   of IDPW carries its 16.16 position plus one (zero means unavailable). Guest IOKit
   `set_properties` runs in forked children, so the published value lives in shm; the
   process that serves the panel link copies it for IDPW. An opt-in setting applies it to
-  the iDroid window only, leaving Android system brightness alone.
+  the Xlipse window only, leaving Android system brightness alone.
 
 From the shell, boot an iPad's root with `ikernel` itself, as the app does:
 
@@ -402,7 +402,7 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   for an installed Mac. Open or save files there to work with the same files as Finder's
   **Downloads** folder, even when the Mac is off. Refresh or reopen a folder after changes
   on the other side. Nothing is copied automatically to Android's public Downloads folder.
-- **Location (`LocationLink.java`).** While iDroid is in front on an iPhone or iPad, Android's
+- **Location (`LocationLink.java`).** While Xlipse is in front on an iPhone or iPad, Android's
   fused (or GPS and network) provider's fixes go over the battery link, each with the time
   Android made it. `ikernel` keeps the latest in the shared arena and serves it as
   `net.idroid.location` only to a program signed with `dev.idroid.location.read`:
@@ -414,7 +414,7 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   which answers as the user allowed each of them.
 - **Mobile signal (`CellularLink.java`).** iOS has no baseband here. Where the user turns this on,
   the phone's SIM cards (signal bars, carrier, network type) go over the battery link while
-  iDroid is in front, and `idroid-cellular` (`guest/cellular`) waits for each report in
+  Xlipse is in front, and `idroid-cellular` (`guest/cellular`) waits for each report in
   `net.idroid.cellular` and publishes it as an override of iOS's status bar data
   (SystemStatus's `STStatusBarOverridesStatusDomainPublisher`). Only the status bar and Control
   Center's header change: CoreTelephony still reports no SIM card. SpringBoard keeps the
@@ -436,7 +436,7 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   when the app configures the socket. IOKit reads one report per request and notifies clients
   with active registrations when the gauge changes.
 - **Boot screen & icon (`BootAnimation.java`, `tools/gen_logo.py`).** While iOS has no frame
-  yet, displays the iDroid logo (an Android robot with an apple on its belly).
+  yet, displays the Xlipse logo (an Android robot with an eclipse on its belly).
   `BootAnimation.java` animates the robot tipping its head open and the apple hopping in,
   currently disabled (`PanelView.ANIMATE`) so 60 FPS redraws do not compete for CPU during
   iOS boot. `tools/gen_logo.py` generates the launcher icon vectors and
@@ -447,9 +447,9 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   other end nobody asked for is a failure, whenever it comes. The background service stops, the
   processes launchd left behind end, and the panel says that iOS did not start or, where it had
   come up, that it stopped, with the log's last word on it. A companion watch goes on. Coming
-  back to iDroid boots iOS.
+  back to Xlipse boots iOS.
 - **IPA installer (`InstallActivity.java`, `Installer.java`, `guest/installer/`).** Sharing
-  or opening an `.ipa` with iDroid ("Install in iOS") unpacks the `.app` into an inbox in
+  or opening an `.ipa` with Xlipse ("Install in iOS") unpacks the `.app` into an inbox in
   the root; the guest daemon `dev.idroid.installd` (`guest/installer/idroid-installd.m`)
   creates its containers, moves it in, and triggers an app database rebuild so it appears on
   the last Home Screen page. Only unencrypted apps run (App Store downloads are encrypted).

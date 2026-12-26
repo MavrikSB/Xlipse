@@ -20,7 +20,7 @@ guest command or extra kernel options skip loading the adapter.
 ## Implementation and limits
 
 The experiment targets iOS 27.2.1 (24B156) and watchOS 27.2 (24S118).
-The guest model interfaces are firmware specific. iDroid's per-program
+The guest model interfaces are firmware specific. Xlipse's per-program
 guest environment loads an adapter into each clock. Each one accesses only
 its own native model on the main queue. A link lives in the Android watch
 process while the companion is running. Each socket has its own reader, so a
@@ -107,7 +107,7 @@ a stopped guest. Do not rely on the guest as a wake-up alarm.
 
 ## Optional one-shot alarm sync
 
-Use a disposable pair. Long-press iDroid → Settings → Navigation and input
+Use a disposable pair. Long-press Xlipse → Settings → Navigation and input
 → Sync new Apple Watch alarms (off by default). Restart both guests. Open
 Clock → Alarms and watch Alarms. Wait for both lists to load, then:
 

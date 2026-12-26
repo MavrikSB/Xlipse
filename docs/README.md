@@ -1,12 +1,12 @@
-# iDroid Documentation
+# Xlipse Documentation
 
-Developer and technical documentation for iDroid.
+Developer and technical documentation for Xlipse.
 
 ## Documents
 
 - [Architecture & layout](architecture.md) — how `ikernel`, the Android app, firmware
   preparation (`fwprep`), and the panel/audio links work, plus the full repository layout.
-- [Layered architecture](layers.md) — the layers that let iDroid run on hosts other than
+- [Layered architecture](layers.md) — the layers that let Xlipse run on hosts other than
   Android (substrate, `ikernel` core, device model, host links, host backend), what is
   replaceable in each, and the contracts between them:
   [substrate](contracts/substrate.md) (what `ikernel` requires of Linux),

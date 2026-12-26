@@ -50,7 +50,7 @@ same phones do not work; use [iDroid](https://github.com/tiann/iDroid) there.
 Version 0.12-xlipse48 on a Galaxy S24, after 6 to 10 minutes of nonstop use with the phone at
 45 °C:
 
-| | 0.12-xlipse47 | 0.12-xlipse48 |
+| | 0.7-xlipse39 | 0.12-xlipse48 |
 | --- | --- | --- |
 | Swiping pages | 36 fps | **66 fps** |
 | Scrolling | 42 fps | **74 fps** |

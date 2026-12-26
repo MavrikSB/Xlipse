@@ -16,11 +16,13 @@ const identityFile = "identity"
 const phoneModel = "iPhone14,7"
 
 var panels = map[string][3]int{
-	"Watch7,1": {352, 430, 326}, "Watch7,3": {352, 430, 326},
+	"HomeAccessory17,1": {1088, 1088, 220},
+	"AppleTV14,1":       {3840, 2160, 160},
+	"Watch7,1":          {352, 430, 326}, "Watch7,3": {352, 430, 326},
 	"Watch7,2": {396, 484, 326}, "Watch7,4": {396, 484, 326},
 	"Watch7,5":       {410, 502, 338},
 	"MacBookAir10,1": {2560, 1600, 227},
-	"iPad14,1":       {1488, 2266, 326}, "iPad14,2": {1488, 2266, 326},
+	"iPad14,1": {1488, 2266, 326}, "iPad14,2": {1488, 2266, 326},
 }
 
 func writeIdentity(dir string, dt *dtNode) error {
@@ -38,6 +40,10 @@ func writeIdentity(dir string, dt *dtNode) error {
 	lines := []string{"machine=" + model, "board=" + cstr(c), "target_type=" + cstr(t)}
 	if strings.HasPrefix(model, "Watch") {
 		lines = append(lines, "hostname=Apple-Watch")
+	} else if model == "HomeAccessory17,1" {
+		lines = append(lines, "hostname=HomeView")
+	} else if strings.HasPrefix(model, "AppleTV") {
+		lines = append(lines, "hostname=Apple-TV")
 	} else if strings.HasPrefix(model, "Mac") {
 		lines = append(lines, "hostname=Mac")
 	}

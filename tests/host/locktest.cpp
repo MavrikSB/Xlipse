@@ -1,11 +1,14 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +20,7 @@
 #include "../../kernel/bsd_lock.h"
 #include "../../kernel/commpage.h"
 #include "../../kernel/darwin.h"
+#include "../../kernel/lock.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/vm.h"
@@ -39,6 +43,18 @@ void logf(const char* fmt, ...) {
   va_end(ap);
   fputc('\n', stderr);
   abort();
+}
+namespace trap {
+bool copy_in(void* dst, uint64_t src, size_t n) {
+  if (!vm::range_in_guest(src, n)) return false;
+  iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
+  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
+bool copy_out(uint64_t dst, const void* src, size_t n) {
+  if (!vm::range_in_guest(dst, n)) return false;
+  iovec local{const_cast<void*>(src), n}, remote{reinterpret_cast<void*>(dst), n};
+  return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
 }
 }
 
@@ -74,8 +90,6 @@ static trap::Sys guest_lock(int fd, int cmd, DFlock& df) {
   return r;
 }
 
-
-
 static void check_timeout(int fd, int cmd, int& failures) {
   const timespec timeout{0, 750000};
   memcpy(g_lock_buf + 1, &timeout, sizeof timeout);
@@ -83,13 +97,10 @@ static void check_timeout(int fd, int cmd, int& failures) {
   const double start = now();
   const auto r = guest_lock(fd, cmd, df);
   const double elapsed = now() - start;
-
   const bool ok = r.err == darwin::ETIMEDOUT_ && elapsed >= timeout.tv_nsec / 1e9;
   printf("timed lock %d: %s (err %d, %.1f us)\n", cmd, ok ? "ok" : "FAILED", r.err, elapsed * 1e6);
   if (!ok) failures++;
 }
-
-
 
 struct Found {
   int16_t type;
@@ -115,6 +126,208 @@ static void check_query(const char* what, const char* path, int fd, int cmd, DFl
   int st = 0;
   waitpid(c, &st, 0);
   if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) failures++;
+}
+
+static std::atomic<int> g_lock_sigusr1_seen{0};
+static_assert(std::atomic<int>::is_always_lock_free);
+
+static void on_lock_sigusr1(int) {
+  g_lock_sigusr1_seen.fetch_add(1, std::memory_order_release);
+}
+
+static bool thread_is_sleeping(int tid) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return false;
+  char buf[512];
+  ssize_t n = read(fd, buf, sizeof(buf) - 1);
+  close(fd);
+  if (n <= 0) return false;
+  buf[n] = '\0';
+  const char* rparen = strrchr(buf, ')');
+  return rparen && rparen[1] == ' ' && rparen[2] == 'S';
+}
+
+static bool wait_thread_sleeping(int tid, double timeout_s) {
+  const double deadline = now() + timeout_s;
+  while (now() < deadline) {
+    if (thread_is_sleeping(tid)) return true;
+    struct timespec ts{0, 200 * 1000};
+    nanosleep(&ts, nullptr);
+  }
+  return false;
+}
+
+static int wait_atomic_nonzero(const std::atomic<int>& v, double timeout_s) {
+  const double deadline = now() + timeout_s;
+  for (;;) {
+    int cur = v.load(std::memory_order_acquire);
+    if (cur != 0) return cur;
+    if (now() >= deadline) return 0;
+    struct timespec ts{0, 100 * 1000};
+    nanosleep(&ts, nullptr);
+  }
+}
+
+struct LockErrnoState {
+  idroid::Lock lock;
+  std::atomic<int> w1_tid{0};
+  std::atomic<int> w1_acquired{0};
+  std::atomic<int> w1_release_go{0};
+  std::atomic<int> w2_tid{0};
+  int w1_errno_after_lock = 0;
+  int w1_errno_after_unlock = 0;
+  int w2_errno_after_lock = 0;
+  int w2_errno_after_unlock = 0;
+};
+
+static constexpr int kErrnoUncontendedLock = ENOENT;
+static constexpr int kErrnoUncontendedHold = EAGAIN;
+static constexpr int kErrnoMainUnlock = EPIPE;
+static constexpr int kErrnoW1Acquire = ENOENT;
+static constexpr int kErrnoW1Unlock = EACCES;
+static constexpr int kErrnoW2 = ESRCH;
+
+static void* lock_errno_worker1(void* arg) {
+  auto* st = static_cast<LockErrnoState*>(arg);
+  const int tid = static_cast<int>(gettid());
+  errno = kErrnoW1Acquire;
+  st->w1_tid.store(tid, std::memory_order_release);
+  st->lock.lock();
+  st->w1_errno_after_lock = errno;
+  st->w1_acquired.store(1, std::memory_order_release);
+  while (st->w1_release_go.load(std::memory_order_acquire) == 0) {
+    futex_call(&st->w1_release_go, FUTEX_WAIT_PRIVATE, 0);
+  }
+  errno = kErrnoW1Unlock;
+  st->lock.unlock();
+  st->w1_errno_after_unlock = errno;
+  return nullptr;
+}
+
+static void* lock_errno_worker2(void* arg) {
+  auto* st = static_cast<LockErrnoState*>(arg);
+  const int tid = static_cast<int>(gettid());
+  errno = kErrnoW2;
+  st->w2_tid.store(tid, std::memory_order_release);
+  st->lock.lock();
+  st->w2_errno_after_lock = errno;
+  st->lock.unlock();
+  st->w2_errno_after_unlock = errno;
+  return nullptr;
+}
+
+static void test_kernel_lock_errno(int& failures) {
+  bool ok = true;
+
+  {
+    idroid::Lock lock;
+    errno = kErrnoUncontendedLock;
+    lock.lock();
+    if (errno != kErrnoUncontendedLock) ok = false;
+    lock.unlock();
+    if (errno != kErrnoUncontendedLock) ok = false;
+
+    errno = kErrnoUncontendedHold;
+    {
+      idroid::Hold h(lock);
+      if (errno != kErrnoUncontendedHold) ok = false;
+    }
+    if (errno != kErrnoUncontendedHold) ok = false;
+  }
+
+  g_lock_sigusr1_seen.store(0, std::memory_order_relaxed);
+  struct sigaction sa {};
+  struct sigaction old_sa {};
+  sa.sa_handler = on_lock_sigusr1;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0;
+  sigset_t sigusr1_set;
+  sigset_t old_mask;
+  sigemptyset(&sigusr1_set);
+  sigaddset(&sigusr1_set, SIGUSR1);
+  const bool mask_changed = pthread_sigmask(SIG_UNBLOCK, &sigusr1_set, &old_mask) == 0;
+  const bool sa_installed = sigaction(SIGUSR1, &sa, &old_sa) == 0;
+  if (!mask_changed || !sa_installed) ok = false;
+
+  LockErrnoState st;
+  st.lock.lock();
+
+  pthread_t th1{};
+  pthread_t th2{};
+  bool th1_started = false;
+  bool th2_started = false;
+
+  if (ok) {
+    th1_started = pthread_create(&th1, nullptr, lock_errno_worker1, &st) == 0;
+    if (!th1_started) ok = false;
+  }
+
+  if (th1_started) {
+    const int tid1 = wait_atomic_nonzero(st.w1_tid, 2.0);
+    if (tid1 == 0 || !wait_thread_sleeping(tid1, 2.0)) {
+      ok = false;
+    } else if (pthread_kill(th1, SIGUSR1) != 0) {
+      ok = false;
+    } else if (wait_atomic_nonzero(g_lock_sigusr1_seen, 2.0) == 0) {
+      ok = false;
+    } else if (!wait_thread_sleeping(tid1, 2.0)) {
+      ok = false;
+    } else if (st.w1_acquired.load(std::memory_order_acquire) != 0) {
+      ok = false;
+    }
+  }
+
+  errno = kErrnoMainUnlock;
+  st.lock.unlock();
+  const int main_errno_after_unlock = errno;
+  if (main_errno_after_unlock != kErrnoMainUnlock) ok = false;
+
+  if (th1_started) {
+    if (wait_atomic_nonzero(st.w1_acquired, 2.0) == 0) {
+      ok = false;
+    } else {
+      th2_started = pthread_create(&th2, nullptr, lock_errno_worker2, &st) == 0;
+      if (!th2_started) {
+        ok = false;
+      } else {
+        const int tid2 = wait_atomic_nonzero(st.w2_tid, 2.0);
+        if (tid2 == 0 || !wait_thread_sleeping(tid2, 2.0)) ok = false;
+      }
+    }
+    st.w1_release_go.store(1, std::memory_order_release);
+    futex_call(&st.w1_release_go, FUTEX_WAKE_PRIVATE, 1);
+    pthread_join(th1, nullptr);
+  }
+  if (th2_started) pthread_join(th2, nullptr);
+
+  if (sa_installed) sigaction(SIGUSR1, &old_sa, nullptr);
+  if (mask_changed) pthread_sigmask(SIG_SETMASK, &old_mask, nullptr);
+
+  if (th1_started) {
+    if (st.w1_errno_after_lock != kErrnoW1Acquire || st.w1_errno_after_unlock != kErrnoW1Unlock) {
+      ok = false;
+    }
+  }
+  if (th2_started) {
+    if (st.w2_errno_after_lock != kErrnoW2 || st.w2_errno_after_unlock != kErrnoW2) {
+      ok = false;
+    }
+  }
+
+  {
+    errno = kErrnoUncontendedLock;
+    idroid::Hold h(st.lock);
+    if (errno != kErrnoUncontendedLock) ok = false;
+  }
+  if (errno != kErrnoUncontendedLock) ok = false;
+
+  printf("kernel lock errno: %s (sigusr1=%d, main=%d, w1=%d/%d, w2=%d/%d)\n", ok ? "ok" : "FAILED",
+         g_lock_sigusr1_seen.load(std::memory_order_relaxed), main_errno_after_unlock,
+         st.w1_errno_after_lock, st.w1_errno_after_unlock, st.w2_errno_after_lock,
+         st.w2_errno_after_unlock);
+  if (!ok) failures++;
 }
 
 int main() {
@@ -216,6 +429,25 @@ int main() {
       }
       check_query("F_GETLK: no lock when nothing holds one", nullptr, fd, kGetlk,
                   DFlock{0, 0, 0, kRead, SEEK_SET}, {kUnlock, 0, 0, 0}, failures);
+      void* bad_page = mmap(reinterpret_cast<void*>(vm::kGuestLo + vm::kPage), vm::kPage, PROT_NONE,
+                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      void* ro_page = mmap(reinterpret_cast<void*>(vm::kGuestLo + 2 * vm::kPage), vm::kPage,
+                           PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      bool efault_ok = bad_page != MAP_FAILED && ro_page != MAP_FAILED &&
+                       vm::range_in_guest(reinterpret_cast<uint64_t>(bad_page), sizeof(DFlock)) &&
+                       vm::range_in_guest(reinterpret_cast<uint64_t>(ro_page), sizeof(DFlock));
+      if (efault_ok) {
+        DFlock valid_q{0, 0, 0, kRead, SEEK_SET};
+        memcpy(ro_page, &valid_q, sizeof valid_q);
+        efault_ok = mprotect(ro_page, vm::kPage, PROT_READ) == 0 &&
+                    trap::do_fcntl_lock(fd, kSetlk, reinterpret_cast<uint64_t>(bad_page)).err == darwin::EFAULT_ &&
+                    trap::do_fcntl_lock(fd, kGetlk, reinterpret_cast<uint64_t>(bad_page)).err == darwin::EFAULT_ &&
+                    trap::do_fcntl_lock(fd, kGetlk, reinterpret_cast<uint64_t>(ro_page)).err == darwin::EFAULT_;
+      }
+      if (bad_page != MAP_FAILED) munmap(bad_page, vm::kPage);
+      if (ro_page != MAP_FAILED) munmap(ro_page, vm::kPage);
+      printf("F_GETLK/F_SETLK EFAULT on bad/ro guest pages: %s\n", efault_ok ? "ok" : "FAILED");
+      if (!efault_ok) failures++;
       close(ofd);
     }
     if (fd >= 0) {
@@ -266,6 +498,17 @@ int main() {
   s->lock.lock();
   s->lock.unlock();
 
+  const proc::MemoryPressure prior{80, false};
+  if (!prior.sample(0, 0).incomplete || !prior.sample(100, -1).incomplete ||
+      !prior.sample(100, 101).incomplete || prior.sample(10000, 0).level != 0 ||
+      prior.sample(10000, 599).level != 5 || prior.sample(10000, 600).level != 6 ||
+      prior.sample(10000, 1199).level != 11 || prior.sample(10000, 1200).level != 12 ||
+      prior.sample(10000, 2500).level != 25 || prior.sample(10000, 3499).level != 34 ||
+      prior.sample(10000, 10000).level != 100) {
+    printf("host memory samples: FAILED\n");
+    failures++;
+  }
+
   const char* must_protect[] = {
       "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer",
       "/usr/libexec/hidd",
@@ -301,7 +544,6 @@ int main() {
       failures++;
     }
   }
-
   if (!proc::is_early_shed_appex("/Applications/Weather.app/PlugIns/WeatherWidget.appex/WeatherWidget") ||
       !proc::is_early_shed_appex("/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex/CollectionsPoster") ||
       !proc::is_early_shed_appex("/System/Library/PrivateFrameworks/Wallpaper.framework/PlugIns/WallpaperExtension.appex/WallpaperExtension") ||
@@ -311,6 +553,8 @@ int main() {
   }
   if (proc::is_early_shed_appex(nullptr) ||
       proc::is_early_shed_appex("") ||
+      proc::is_early_shed_appex("/System/Library/ExtensionKit/Extensions/Wallpaper.appex/Contents/MacOS/Wallpaper") ||
+      proc::is_early_shed_appex("/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex/PhotosPosterProvider") ||
       proc::is_early_shed_appex("/Applications/iDroidAssistant.app/PlugIns/Share.appex/Share") ||
       proc::is_early_shed_appex("/Applications/iDroidAssistant.app/PlugIns/Folder.appex/Folder") ||
       proc::is_early_shed_appex("/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent") ||
@@ -318,29 +562,29 @@ int main() {
     printf("is_early_shed_appex(interactive/webkit/app): FAILED (expected false)\n");
     failures++;
   }
-
-  if (proc::should_shed_tier0(0, 0, 0, 0, 100)) {
-    printf("should_shed_tier0(total_kb=0): FAILED (expected false)\n");
-    failures++;
-  }
-  if (!proc::should_shed_tier0(16000000, 1600000, 0, 0, 0)) {
-    printf("should_shed_tier0(pct=10%%): FAILED (expected true)\n");
-    failures++;
-  }
-
-  if (proc::should_shed_tier0(16000000, 3520000, 16000000, 12000001, 17)) {
-    printf("should_shed_tier0(swap_used=3999999 < 25%% + 17 appex at 22%% avail): FAILED (expected false)\n");
-    failures++;
-  }
-  if (!proc::should_shed_tier0(16000000, 3520000, 16000000, 12000000, 17)) {
-    printf("should_shed_tier0(swap_used=4000000 == 25%% + 17 appex at 22%% avail): FAILED (expected true)\n");
-    failures++;
-  }
-  if (proc::should_shed_tier0(15447572, 3423420, 16777212, 4600000, 16)) {
-    printf("should_shed_tier0(ZRAM 78%% but <=16 appex): FAILED (expected false)\n");
-    failures++;
-  }
-
+  auto check_budget = [&](long total, long available, long swap, long free_swap, int live, int want) {
+    const int got = proc::shed_budget(total, available, swap, free_swap, live);
+    if (got != want) {
+      printf("shed_budget(%ld, %ld, %ld, %ld, %d): FAILED (got %d, expected %d)\n",
+             total, available, swap, free_swap, live, got, want);
+      failures++;
+    }
+  };
+  check_budget(0, 0, 0, 0, 100, 0);
+  check_budget(16000000, 1600000, 0, 0, 0, 8);
+  check_budget(16000000, 960000, 0, 0, 0, 8);
+  check_budget(16000000, 959999, 0, 0, 0, 16);
+  check_budget(7594836, 1139225, 0, 0, 0, 8);
+  check_budget(15447572, 2317135, 0, 0, 0, 0);
+  check_budget(16000000, 3520000, 16000000, 12000001, 17, 0);
+  check_budget(16000000, 3520000, 16000000, 12000000, 17, 1);
+  check_budget(15447572, 3423420, 16777212, 4600000, 16, 0);
+  check_budget(16000000, 3520000, 16000000, 12000000, 20, 4);
+  check_budget(16000000, 3520000, 16000000, 12000000, 33, 8);
+  check_budget(16000000, 3520000, 0, 0, 32, 0);
+  check_budget(16000000, 3520000, 0, 0, 33, 1);
+  check_budget(16000000, 3520000, 0, 0, 48, 8);
+  check_budget(16000000, 5600000, 16000000, 8000000, 48, 0);
   {
     const proc::ShedLevels big = proc::shed_levels(15447572);
     const proc::ShedLevels mid = proc::shed_levels(11300000);
@@ -361,14 +605,15 @@ int main() {
              tiny.ondemand_pct, tiny.severe_pct);
       failures++;
     }
-
-
-
     const char* widget = "/private/var/containers/Bundle/Application/X/Weather.app/PlugIns/WeatherWidget.appex/WeatherWidget";
     const char* share = "/private/var/containers/Bundle/Application/X/iDroid.app/PlugIns/Share.appex/Share";
     const char* folder = "/Applications/Files.app/PlugIns/Folder.appex/Folder";
     const char* webkit = "/System/Library/ExtensionKit/Extensions/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent";
     const char* daemon = "/usr/libexec/duetexpertd";
+    const char* settings = "/System/Library/ExtensionKit/Extensions/Wallpaper.appex/Contents/MacOS/Wallpaper";
+    const char* image = "/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension";
+    const char* aerial = "/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension";
+    const char* photosPoster = "/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex/PhotosPosterProvider";
     const char* app = "/Applications/MobileSafari.app/MobileSafari";
     struct {
       const char* path;
@@ -376,6 +621,9 @@ int main() {
       int want;
     } cases[] = {
         {widget, 15, 0}, {share, 15, -1}, {folder, 15, -1}, {webkit, 15, -1}, {daemon, 15, -1},
+        {settings, 33, -1}, {settings, 14, -1}, {settings, 11, 0},
+        {image, 33, -1}, {aerial, 33, -1}, {image, 11, 0}, {aerial, 11, 0},
+        {photosPoster, 33, -1}, {photosPoster, 14, -1}, {photosPoster, 11, 0},
         {share, 11, 0},  {folder, 11, 0}, {webkit, 11, -1}, {daemon, 11, -1},
         {webkit, 8, 1},  {daemon, 8, 1},  {app, 8, -1},     {widget, 8, 0},
     };
@@ -386,37 +634,646 @@ int main() {
         failures++;
       }
     }
-
+    const int order[] = {
+        proc::oom_score_adj("/sbin/launchd", false),
+        proc::oom_score_adj(app, false),
+        proc::oom_score_adj(daemon, false),
+        proc::oom_score_adj(widget, false),
+        proc::oom_score_adj(app, true),
+    };
+    bool ordered = order[0] == 0 && order[4] <= 1000 && proc::oom_score_adj("", false) == 0 &&
+                   proc::oom_score_adj("/usr/libexec/backboardd", false) == 0 &&
+                   proc::oom_score_adj(webkit, false) == order[1];
+    for (size_t i = 1; i < sizeof order / sizeof *order; ++i) ordered &= order[i - 1] < order[i];
+    if (!ordered) {
+      printf("oom_score_adj: FAILED\n");
+      failures++;
+    }
     if (proc::shed_tier(webkit, 8, big) != -1 || proc::shed_tier(webkit, 5, big) != 1) {
       printf("shed_tier(16 GB, WebKit at 8%% and 5%%): FAILED\n");
       failures++;
     }
+    {
+      constexpr int64_t kSec = 1000000000LL;
+      const auto calm = proc::swap_pressure_policy(11274928, 3400000, 12582908, 10900000, 0, false);
+      if (calm.keep_suspended_apps != -1 || calm.shed_idle_daemons || calm.swap_budget != 0 ||
+          calm.elevated_pressure) {
+        printf("swap_pressure_policy(calm): FAILED\n");
+        failures++;
+      }
+      const auto fg_swap = proc::swap_pressure_policy(11274928, 2136556, 12582908, 5754272, 0, false, 235);
+      if (fg_swap.keep_suspended_apps != 3 || fg_swap.min_suspended_ns != 60 * kSec ||
+          !fg_swap.shed_idle_daemons || fg_swap.early_appex_limit != 8 ||
+          fg_swap.swap_budget != 4 || !fg_swap.elevated_pressure) {
+        printf("swap_pressure_policy(pudding fg high swap): FAILED\n");
+        failures++;
+      }
+      const auto small_fg = proc::swap_pressure_policy(7401780, 1406156, 8388604, 3806756, 0, false, 190);
+      if (small_fg.shed_idle_daemons || small_fg.elevated_pressure || small_fg.keep_suspended_apps != 3) {
+        printf("swap_pressure_policy(8 GB, iOS shown): FAILED\n");
+        failures++;
+      }
+      const auto boot_fg = proc::swap_pressure_policy(11274928, 2900000, 12582908, 5754272, 0, false, 105);
+      if (boot_fg.shed_idle_daemons || boot_fg.elevated_pressure) {
+        printf("swap_pressure_policy(clean boot): FAILED\n");
+        failures++;
+      }
+      const auto bg = proc::swap_pressure_policy(11274928, 3156980, 12582908, 9200000, 35 * kSec, false, 150);
+      if (bg.keep_suspended_apps != 2 || bg.min_suspended_ns != 30 * kSec ||
+          !bg.shed_idle_daemons || bg.early_appex_limit != 8 || bg.swap_budget != 4 ||
+          !bg.elevated_pressure) {
+        printf("swap_pressure_policy(background 35s): FAILED\n");
+        failures++;
+      }
+      if (!proc::is_protected_daemon("/usr/libexec/idroid-location") ||
+          !proc::is_protected_daemon("/usr/libexec/idroid-cellular") ||
+          !proc::is_protected_daemon("/usr/libexec/idroid-anisette") ||
+          !proc::is_protected_daemon("/usr/libexec/idroid-nacd")) {
+        printf("is_protected_daemon(idroid bridges): FAILED\n");
+        failures++;
+      }
+      if (!proc::is_resume_warm_shell("/System/Library/CoreServices/SpringBoard.app/SpringBoard") ||
+          !proc::is_resume_warm_shell("/System/Library/CoreServices/Carousel.app/Carousel") ||
+          !proc::is_resume_warm_shell("/Applications/PineBoard.app/PineBoard") ||
+          !proc::is_resume_warm_shell("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer") ||
+          proc::is_resume_warm_shell("/usr/libexec/backboardd") ||
+          proc::is_resume_warm_shell("/Applications/MobileSafari.app/MobileSafari") ||
+          proc::is_resume_warm_shell(nullptr)) {
+        printf("is_resume_warm_shell: FAILED\n");
+        failures++;
+      }
+      if (proc::should_run_shell_resume_warm(5, 5, false, 100, 200) ||
+          proc::should_run_shell_resume_warm(5, 6, true, 100, 200) ||
+          proc::should_run_shell_resume_warm(5, 6, false, 200, 200) ||
+          !proc::should_run_shell_resume_warm(5, 6, false, 100, 200)) {
+        printf("should_run_shell_resume_warm: FAILED\n");
+        failures++;
+      }
+      {
+        using D = proc::DirtyState;
+        const int64_t now = 200 * kSec;
+        D untracked{};
+        D launching{};
+        launching.track(D::kTracked | D::kIdleExit | D::kLaunching, 10 * kSec);
+        D recent{};
+        recent.track(D::kTracked | D::kIdleExit, now - 5 * kSec);
+        D dirty_d{};
+        dirty_d.track(D::kTracked | D::kIdleExit, 10 * kSec);
+        dirty_d.set(true, true, 10 * kSec);
+        D idle_d{};
+        idle_d.track(D::kTracked | D::kIdleExit | D::kLaunching, 10 * kSec);
+        idle_d.clear(D::kLaunching);
+        if (proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", untracked, now) ||
+            proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", launching, now) ||
+            proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", recent, now) ||
+            proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", dirty_d, now) ||
+            proc::is_early_shed_idle_daemon("/usr/libexec/idroid-location", idle_d, now) ||
+            proc::is_early_shed_idle_daemon("/Applications/Photos.app/Photos", idle_d, now) ||
+            !proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", idle_d, now)) {
+          printf("is_early_shed_idle_daemon: FAILED\n");
+          failures++;
+        }
+      }
+      {
+        using D = proc::DirtyState;
+        using M = proc::MemoryStatus;
+        const int64_t now = 500 * kSec;
+        const auto mac_iep = proc::idle_exit_policy(200 * kSec, 30 * kSec, 150, true);
+        const auto boot_iep = proc::idle_exit_policy(60 * kSec, 30 * kSec, 150, false);
+        const auto lean_iep = proc::idle_exit_policy(120 * kSec, 30 * kSec, 65, false);
+        const auto fg_iep = proc::idle_exit_policy(120 * kSec, 0, 120, false);
+        const auto bg_iep = proc::idle_exit_policy(120 * kSec, 20 * kSec, 90, false);
+        if (mac_iep.budget != 0 || boot_iep.budget != 0 || lean_iep.budget != 0 ||
+            fg_iep.budget != 2 || fg_iep.min_idle_ns != 120 * kSec ||
+            bg_iep.budget != 3 || bg_iep.min_idle_ns != 30 * kSec) {
+          printf("idle_exit_policy: FAILED\n");
+          failures++;
+        }
+        D ready_ie{};
+        ready_ie.track(D::kTracked | D::kIdleExit | D::kLaunching, now - 130 * kSec);
+        ready_ie.clear(D::kLaunching);
+        D empty_dirty{};
+        M ms_default{};
+        M ms_low{};
+        ms_low.apply_spawn(M::kSpawnJetsamSet | M::kSpawnRelaunchLow, 40, 0, empty_dirty, 10 * kSec);
+        const bool low_spawn_not_idle = !ms_low.in_idle_band();
+        ms_low.on_dirty_transition(ready_ie, ready_ie.clean_at_ns);
+        M ms_med{};
+        ms_med.apply_spawn(M::kSpawnJetsamSet | M::kSpawnRelaunchMed, 90, 0, empty_dirty, 10 * kSec);
+        ms_med.on_dirty_transition(ready_ie, ready_ie.clean_at_ns);
+        M ms_high{};
+        ms_high.apply_spawn(M::kSpawnJetsamSet | M::kSpawnRelaunchHigh, -1, 0, empty_dirty, 10 * kSec);
+        ms_high.on_dirty_transition(ready_ie, ready_ie.clean_at_ns);
+        M ms_promoted{};
+        ms_promoted.on_dirty_transition(ready_ie, ready_ie.clean_at_ns);
+        ms_promoted.set_priority(90, 0, false, ready_ie, now - 50 * kSec);
+        M ms_assert{};
+        ms_assert.set_managed(true);
+        ms_assert.on_dirty_transition(ready_ie, ready_ie.clean_at_ns);
+        ms_assert.set_priority(100, 0x42, true, ready_ie, now - 100 * kSec);
+        M ms_assert_relinquished = ms_assert;
+        ms_assert_relinquished.set_priority(M::kPrioIdle, 0, true, ready_ie,
+                                            now - 50 * kSec);
+        M ms_elev_deferred{};
+        ms_elev_deferred.on_dirty_transition(ready_ie, ready_ie.clean_at_ns);
+        ms_elev_deferred.set_elevated_inactive(true, false, ready_ie, now - 50 * kSec);
+        const bool deferred_elev_still_idle = ms_elev_deferred.in_idle_band();
+        ms_elev_deferred.on_dirty_transition(ready_ie, now - 40 * kSec);
+        M ms_elev_now{};
+        ms_elev_now.on_dirty_transition(ready_ie, ready_ie.clean_at_ns);
+        ms_elev_now.set_elevated_inactive(true, true, ready_ie, now - 50 * kSec);
+        M ms_elev_dis_deferred = ms_elev_now;
+        ms_elev_dis_deferred.set_elevated_inactive(false, false, ready_ie,
+                                                   now - 20 * kSec);
+        M ms_elev_dis_now = ms_elev_now;
+        ms_elev_dis_now.set_elevated_inactive(false, true, ready_ie,
+                                              now - 20 * kSec);
+        M ms_driver{};
+        ms_driver.apply_spawn(M::kSpawnJetsamSet, 30, 0x0700, empty_dirty, 10 * kSec);
+        if (ms_default.effective_requested_priority() != M::kPrioDefault || !low_spawn_not_idle ||
+            ms_low.effective_requested_priority() != 40 || !ms_low.in_idle_band() ||
+            !ms_low.relaunch_reapable() || ms_med.relaunch_reapable() ||
+            ms_high.relaunch_reapable() ||
+            ms_high.effective_requested_priority() != M::kPrioDefault ||
+            ms_promoted.in_idle_band() || ms_promoted.current_effective_priority() != 90 ||
+            !ms_assert.has_assertion() || ms_assert.assertion_priority != 100 ||
+            ms_assert_relinquished.has_assertion() || !ms_assert_relinquished.in_idle_band() ||
+            ms_assert_relinquished.idle_since_ns != now - 50 * kSec ||
+            !deferred_elev_still_idle || ms_elev_deferred.in_idle_band() ||
+            !ms_elev_now.elevated_inactive() || ms_elev_now.in_idle_band() ||
+            ms_elev_dis_deferred.in_idle_band() || !ms_elev_dis_now.in_idle_band() ||
+            ms_elev_dis_now.idle_since_ns != now - 20 * kSec ||
+            ms_driver.effective_requested_priority() != M::kPrioDriverApple) {
+          printf("MemoryStatus: FAILED\n");
+          failures++;
+        }
+        D no_idle_exit{};
+        no_idle_exit.track(D::kTracked, 10 * kSec);
+        D deferred{};
+        deferred.track(D::kTracked | D::kIdleExit | D::kDefer, now - 150 * kSec);
+        D deferred_old{};
+        deferred_old.track(D::kTracked | D::kIdleExit | D::kDefer, now - 250 * kSec);
+        D launching_ie{};
+        launching_ie.track(D::kTracked | D::kIdleExit | D::kLaunching, 10 * kSec);
+        if (proc::is_reapable_idle_exit("/usr/libexec/passd", no_idle_exit, ms_default, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/passd", deferred, ms_default, now, 120 * kSec) ||
+            !proc::is_reapable_idle_exit("/usr/libexec/passd", deferred_old, ms_default, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/passd", launching_ie, ms_default, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/idroid-dns", ready_ie, ms_default, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/chronod", ready_ie, ms_promoted, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/chronod", ready_ie, ms_assert, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/chronod", ready_ie, ms_elev_now, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/chronod", ready_ie, ms_elev_dis_deferred, now,
+                                        120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/chronod", ready_ie, ms_med, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/chronod", ready_ie, ms_high, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/passd", ready_ie, ms_assert_relinquished, now,
+                                        120 * kSec) ||
+            !proc::is_reapable_idle_exit("/usr/libexec/passd", ready_ie, ms_assert_relinquished,
+                                         now + 80 * kSec, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/usr/libexec/passd", ready_ie, ms_elev_dis_now, now,
+                                        120 * kSec) ||
+            !proc::is_reapable_idle_exit("/usr/libexec/passd", ready_ie, ms_elev_dis_now,
+                                         now + 110 * kSec, 120 * kSec) ||
+            !proc::is_reapable_idle_exit("/usr/libexec/passd", ready_ie, ms_low, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit("/Applications/Photos.app/Photos", ready_ie, ms_default, now,
+                                        120 * kSec) ||
+            proc::is_reapable_idle_exit("/Applications/iDroidAssistant.app/PlugIns/Share.appex/Share",
+                                        ready_ie, ms_default, now, 120 * kSec) ||
+            proc::is_reapable_idle_exit(
+                "/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex/CollectionsPoster",
+                ready_ie, ms_default, now, 120 * kSec, false) ||
+            !proc::is_reapable_idle_exit(
+                "/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex/CollectionsPoster",
+                ready_ie, ms_default, now, 120 * kSec, true) ||
+            !proc::is_reapable_idle_exit("/usr/libexec/passd", ready_ie, ms_default, now, 120 * kSec) ||
+            proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", ready_ie, now, ms_assert) ||
+            proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", ready_ie, now, ms_promoted) ||
+            proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", ready_ie, now, ms_elev_now)) {
+          printf("is_reapable_idle_exit: FAILED\n");
+          failures++;
+        }
+        M ms_appex_idle{};
+        ms_appex_idle.set_managed(true);
+        ms_appex_idle.set_priority(M::kPrioIdle, 0, true, empty_dirty,
+                                   now - 130 * kSec);
+        M ms_appex_recent = ms_appex_idle;
+        ms_appex_recent.set_priority(100, 0, true, empty_dirty, now - 60 * kSec);
+        ms_appex_recent.set_priority(M::kPrioIdle, 0, true, empty_dirty,
+                                     now - 50 * kSec);
+        M ms_appex_uninit{};
+        ms_appex_uninit.set_managed(true);
+        M ms_appex_high = ms_appex_idle;
+        ms_appex_high.relaunch_flags = M::kRelaunchHigh;
+        const char* kPoster =
+            "/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex/CollectionsPoster";
+        const char* kPhotosPoster =
+            "/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex/PhotosPosterProvider";
+        const char* kWebContent =
+            "/System/Library/Frameworks/WebKit.framework/XPCServices/"
+            "com.apple.WebKit.WebContent.xpc/com.apple.WebKit.WebContent";
+        const int64_t held_old = now - 140 * kSec;
+        const int64_t held_recent = now - 40 * kSec;
+        if (proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_idle, false,
+                                                 held_old, now, 120 * kSec) ||
+            proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_idle, true,
+                                                 held_recent, now, 120 * kSec) ||
+            proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_default, true, held_old,
+                                                 now, 120 * kSec) ||
+            proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_uninit, true,
+                                                 held_old, now, 120 * kSec) ||
+            proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_assert, true, held_old,
+                                                 now, 120 * kSec) ||
+            proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_recent, true,
+                                                 held_old, now, 120 * kSec) ||
+            proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_high, true,
+                                                 held_old, now, 120 * kSec) ||
+            proc::is_reapable_idle_managed_appex("/Applications/Photos.app/Photos", empty_dirty,
+                                                 ms_appex_idle, true, held_old, now, 120 * kSec) ||
+            proc::is_reapable_idle_managed_appex(kWebContent, empty_dirty, ms_appex_idle, true,
+                                                 held_old, now, 120 * kSec) ||
+            !proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_idle, true,
+                                                  held_old, now, 120 * kSec) ||
+            !proc::is_reapable_idle_managed_appex(kPhotosPoster, empty_dirty, ms_appex_idle, true,
+                                                  held_old, now, 120 * kSec)) {
+          printf("is_reapable_idle_managed_appex: FAILED\n");
+          failures++;
+        }
+        proc::IdleExitHistory ih;
+        const int64_t t1 = 1000 * kSec;
+        if (!ih.may_reap("/usr/libexec/passd", t1 - 70 * kSec)) {
+          printf("IdleExitHistory(initial): FAILED\n");
+          failures++;
+        }
+        ih.reaped("/usr/libexec/passd", t1);
+        if (ih.may_reap("/usr/libexec/passd", t1 + 12 * kSec) ||
+            ih.may_reap("/usr/libexec/passd", t1 + 900 * kSec)) {
+          printf("IdleExitHistory(fast respawn pin): FAILED\n");
+          failures++;
+        }
+        if (!ih.may_reap("/usr/libexec/AudioConverterService", t1 - 80 * kSec)) {
+          printf("IdleExitHistory(sibling initial): FAILED\n");
+          failures++;
+        }
+        ih.reaped("/usr/libexec/AudioConverterService", t1);
+        if (!ih.may_reap("/usr/libexec/AudioConverterService", t1 - 75 * kSec)) {
+          printf("IdleExitHistory(pre-existing sibling): FAILED\n");
+          failures++;
+        }
+        if (!ih.may_reap("/usr/libexec/assetsd", t1 - 70 * kSec)) {
+          printf("IdleExitHistory(one-shot initial): FAILED\n");
+          failures++;
+        }
+        ih.reaped("/usr/libexec/assetsd", t1);
+        if (!ih.may_reap("/usr/libexec/assetsd", t1 + 600 * kSec)) {
+          printf("IdleExitHistory(one-shot later reap): FAILED\n");
+          failures++;
+        }
+      }
+      const auto mac_p = proc::swap_pressure_policy(11274928, 2136556, 12582908, 5754272, 60 * kSec, true);
+      if (mac_p.keep_suspended_apps != -1) {
+        printf("swap_pressure_policy(mac): FAILED\n");
+        failures++;
+      }
+      const int64_t t0 = 1000 * kSec;
+      const char* news = "/Applications/News.app/News";
+      const char* sileo = "/private/var/containers/Bundle/Application/UUID/Sileo.app/Sileo";
+      if (!proc::is_sheddable_suspended_app(news, true, t0 - 65 * kSec, t0, 60 * kSec) ||
+          !proc::is_sheddable_suspended_app(sileo, true, t0 - 60 * kSec, t0, 60 * kSec)) {
+        printf("is_sheddable_suspended_app(eligible): FAILED\n");
+        failures++;
+      }
+      if (proc::is_sheddable_suspended_app(news, false, t0 - 120 * kSec, t0, 60 * kSec) ||
+          proc::is_sheddable_suspended_app(news, true, t0 - 59 * kSec, t0, 60 * kSec) ||
+          proc::is_sheddable_suspended_app(news, true, 0, t0, 60 * kSec) ||
+          proc::is_sheddable_suspended_app("/System/Library/CoreServices/SpringBoard.app/SpringBoard", true, t0 - 120 * kSec, t0, 60 * kSec) ||
+          proc::is_sheddable_suspended_app("/Applications/PosterBoard.app/PosterBoard", true, t0 - 120 * kSec, t0, 60 * kSec) ||
+          proc::is_sheddable_suspended_app("/Applications/InputUI.app/InputUI", true, t0 - 120 * kSec, t0, 60 * kSec) ||
+          proc::is_sheddable_suspended_app("/Applications/Spotlight.app/Spotlight", true, t0 - 120 * kSec, t0, 60 * kSec) ||
+          proc::is_sheddable_suspended_app(widget, true, t0 - 120 * kSec, t0, 60 * kSec) ||
+          proc::is_sheddable_suspended_app(daemon, true, t0 - 120 * kSec, t0, 60 * kSec)) {
+        printf("is_sheddable_suspended_app(protected/ineligible): FAILED\n");
+        failures++;
+      }
+    }
+    const char* akd = "/System/Library/PrivateFrameworks/AuthKit.framework/akd";
+    struct {
+      const char* path;
+      long pct;
+      const proc::ShedLevels& levels;
+      int want;
+    } busy_cases[] = {
+        {akd, 8, small, -1}, {akd, 4, small, -1}, {akd, 3, small, 2},
+        {akd, 5, big, -1},   {akd, 3, big, -1},   {akd, 2, big, 2},
+        {akd, 5, tiny, -1},  {akd, 4, tiny, 2},   {daemon, 4, small, -1},
+        {webkit, 8, small, 1}, {widget, 8, small, 0}, {share, 11, small, 0}, {app, 1, small, -1},
+        {"/usr/libexec/securityd", 1, small, -1},
+    };
+    for (const auto& c : busy_cases) {
+      int got = proc::shed_tier(c.path, c.pct, c.levels, true);
+      if (got != c.want) {
+        printf("shed_tier(busy, %ld%%, %s): FAILED (got %d, expected %d)\n", c.pct, c.path, got, c.want);
+        failures++;
+      }
+    }
   }
 
-  if (!proc::should_shed_tier0(7594836, 1139225, 0, 0, 0)) {
-    printf("should_shed_tier0(8 GB, 15%%): FAILED (expected true)\n");
-    failures++;
+  {
+    using S = proc::DirtyState;
+    constexpr int64_t kSec = 1000000000LL;
+    constexpr int kInval = darwin::EINVAL_, kAlready = darwin::EALREADY_;
+    auto check = [&](const char* what, int64_t got, int64_t want) {
+      if (got == want) return;
+      printf("DirtyState(%s): FAILED (got %lld, expected %lld)\n", what, static_cast<long long>(got),
+             static_cast<long long>(want));
+      failures++;
+    };
+    S s{};
+    check("untracked is never busy", s.busy(0), 0);
+    check("untracked set", s.set(true, true, 0), kInval);
+    check("untracked clear", s.clear(S::kDefer), kInval);
+    check("untracked get", s.get(), 0);
+    check("idle exit without track", s.track(S::kIdleExit, 0), kInval);
+    check("launching without track", s.track(S::kLaunching, 0), kInval);
+    check("defer without idle exit", s.track(S::kTracked | S::kDefer, 0), kInval);
+    check("both defers", s.track(S::kTracked | S::kIdleExit | S::kDefer | S::kDeferAlways, 0), kInval);
+    check("a refused track keeps nothing", s.flags, 0);
+    check("track", s.track(S::kTracked | S::kIdleExit | S::kDefer, 100 * kSec), 0);
+    check("get, tracked", s.get(), S::kTracked | S::kIdleExit);
+    check("just launched", s.busy(109 * kSec), 1);
+    check("idle since its launch", s.busy(110 * kSec), 0);
+    check("clean already", s.set(true, false, 110 * kSec), kAlready);
+    check("dirty", s.set(true, true, 200 * kSec), 0);
+    check("dirty already", s.set(true, true, 201 * kSec), kAlready);
+    check("get, dirty", s.get(), S::kTracked | S::kIdleExit | S::kIsDirty);
+    check("busy however long", s.busy(100000 * kSec), 1);
+    check("clean", s.set(true, false, 300 * kSec), 0);
+    check("busy between requests", s.busy(309 * kSec), 1);
+    check("idle", s.busy(310 * kSec), 0);
+    check("track again", s.track(S::kTracked | S::kIdleExit | S::kLaunching, 400 * kSec), 0);
+    check("still idle", s.busy(400 * kSec), 0);
+    check("get, launching", s.get(), S::kTracked | S::kIdleExit | S::kIsLaunching);
+    check("clear nothing", s.clear(0), kInval);
+    check("clear track", s.clear(S::kTracked), kInval);
+    check("clear launching", s.clear(S::kLaunching), 0);
+    check("get, launched", s.get(), S::kTracked | S::kIdleExit);
+    check("dirty for another", s.set(false, true, 500 * kSec), 0);
+    check("get, dirty for another", s.get(), S::kTracked | S::kIdleExit);
+    check("own mark too", s.set(true, true, 501 * kSec), 0);
+    check("own mark gone", s.set(true, false, 502 * kSec), 0);
+    check("busy for another", s.busy(600 * kSec), 1);
+    check("clean for another", s.set(false, false, 600 * kSec), 0);
+    check("idle again", s.busy(610 * kSec), 0);
   }
 
-  if (proc::should_shed_tier0(15447572, 2317135, 0, 0, 0)) {
-    printf("should_shed_tier0(16 GB, 15%%): FAILED (expected false)\n");
-    failures++;
-  }
-  if (!proc::should_shed_tier0(16000000, 3520000, 0, 0, 33)) {
-    printf("should_shed_tier0(no swap + 33 appex at 22%% avail): FAILED (expected true)\n");
-    failures++;
-  }
-  if (proc::should_shed_tier0(16000000, 3520000, 0, 0, 32)) {
-    printf("should_shed_tier0(no swap + 32 appex at 22%% avail): FAILED (expected false)\n");
-    failures++;
-  }
-  if (proc::should_shed_tier0(16000000, 5600000, 16000000, 8000000, 48)) {
-    printf("should_shed_tier0(35%% avail): FAILED (expected false)\n");
-    failures++;
-  }
+  {
+    constexpr int64_t kSec = 1000000000LL;
+    proc::ShedHistory hist;
+    int shed_failures = 0;
 
+    auto check_boundary = [&](const char* label, const char* path, int64_t since, int64_t wait,
+                              bool severe) {
+      if (hist.may_shed(path, since, severe) && wait > 0) {
+        printf("ShedHistory(%s): FAILED (may_shed at t0)\n", label);
+        shed_failures++;
+      }
+      if (hist.may_shed(path, since + wait - 1, severe)) {
+        printf("ShedHistory(%s): FAILED (allowed 1 ns before %lld s)\n", label,
+               static_cast<long long>(wait / kSec));
+        shed_failures++;
+      }
+      if (!hist.may_shed(path, since + wait, severe)) {
+        printf("ShedHistory(%s): FAILED (blocked at exact %lld s)\n", label,
+               static_cast<long long>(wait / kSec));
+        shed_failures++;
+      }
+    };
 
+    const char* wallpaper =
+        "/System/Library/ExtensionKit/Extensions/Wallpaper.appex/Wallpaper";
+    if (!hist.may_shed(wallpaper, 0, false) || !hist.may_shed(wallpaper, 0, true)) {
+      printf("ShedHistory(initial): FAILED (fresh path blocked)\n");
+      shed_failures++;
+    }
+    const int64_t ladder_s[] = {20, 40, 80, 160, 320, 640, 640, 640};
+    int64_t t = 0;
+    for (int step = 0; step < 8; ++step) {
+      const int64_t wait = ladder_s[step] * kSec;
+      hist.shed(wallpaper, t);
+      char lbl[32];
+      snprintf(lbl, sizeof lbl, "ladder_%d_%llds", step, static_cast<long long>(ladder_s[step]));
+      check_boundary(lbl, wallpaper, t, wait, false);
+      check_boundary("ladder_severe", wallpaper, t, 20 * kSec, true);
+      t += wait;
+    }
 
+    hist = proc::ShedHistory{};
+    const char* poster =
+        "/System/Library/ExtensionKit/Extensions/Poster.appex/Poster";
+    t = 100 * kSec;
+    hist.shed(poster, t);
+    t += 2 * 20 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("doubling_before_2w_40s", poster, t, 40 * kSec, false);
+    t += 2 * 40 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("doubling_before_2w_80s", poster, t, 80 * kSec, false);
+    t += 2 * 80 * kSec;
+    hist.shed(poster, t);
+    check_boundary("reset_at_exact_2w", poster, t, 20 * kSec, false);
+    t += 20 * kSec;
+    hist.shed(poster, t);
+    check_boundary("redouble_after_reset", poster, t, 40 * kSec, false);
+    hist = proc::ShedHistory{};
+    t = 400 * kSec;
+    hist.shed(poster, t);
+    t += 25 * kSec;
+    hist.shed(poster, t);
+    check_boundary("doubling_mid_window_40s", poster, t, 40 * kSec, false);
+    hist = proc::ShedHistory{};
+    t = 500 * kSec;
+    hist.shed(poster, t);
+    t += 2 * 20 * kSec;
+    hist.shed(poster, t);
+    check_boundary("base_reset_at_2w", poster, t, 20 * kSec, false);
+    hist = proc::ShedHistory{};
+    t = 1000 * kSec;
+    for (int i = 0; i < 6; ++i) {
+      hist.shed(poster, t);
+      t += ladder_s[i] * kSec;
+    }
+    hist.shed(poster, t);
+    t += 2 * 640 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("cap_before_2w_640s", poster, t, 640 * kSec, false);
+    t += 2 * 640 * kSec;
+    hist.shed(poster, t);
+    check_boundary("cap_reset_at_exact_2w", poster, t, 20 * kSec, false);
+
+    hist = proc::ShedHistory{};
+    t = 2000 * kSec;
+    for (int i = 0; i < 5; ++i) {
+      hist.shed(wallpaper, t);
+      t += ladder_s[i] * kSec;
+    }
+    hist.shed(wallpaper, t);
+    check_boundary("normal_to_severe_query", wallpaper, t, 20 * kSec, true);
+    if (hist.may_shed(wallpaper, t + 20 * kSec, false)) {
+      printf("ShedHistory(severe_to_normal_query): FAILED (normal wait lost)\n");
+      shed_failures++;
+    }
+    check_boundary("severe_to_normal_preserved", wallpaper, t, 640 * kSec, false);
+    const int64_t t_sev = t + 20 * kSec;
+    hist.shed(wallpaper, t_sev);
+    check_boundary("shed_during_severe_20s", wallpaper, t_sev, 20 * kSec, true);
+    check_boundary("after_severe_shed_normal_640s", wallpaper, t_sev, 640 * kSec, false);
+    hist = proc::ShedHistory{};
+    t = 3000 * kSec;
+    int64_t t_last_sev = t;
+    for (int i = 0; i < 12; ++i) {
+      if (!hist.may_shed(poster, t, true)) {
+        printf("ShedHistory(sustained_severe_%d): FAILED (blocked at 20 s)\n", i);
+        shed_failures++;
+      }
+      hist.shed(poster, t);
+      check_boundary("sustained_severe", poster, t, 20 * kSec, true);
+      t_last_sev = t;
+      t += 20 * kSec;
+    }
+    check_boundary("sustained_severe_back_to_normal_40s", poster, t_last_sev, 40 * kSec, false);
+
+    hist = proc::ShedHistory{};
+    t = 3500 * kSec;
+    hist.shed(poster, t);
+    t += 20 * kSec;
+    hist.shed(poster, t);
+    t += 40 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("early_shed_at_40s_minus_1ns", poster, t, 40 * kSec, false);
+    t += 40 * kSec;
+    hist.shed(poster, t);
+    check_boundary("ontime_shed_at_40s_doubles_80s", poster, t, 80 * kSec, false);
+    t += 20 * kSec;
+    hist.shed(poster, t);
+    check_boundary("early_severe_keeps_80s", poster, t, 80 * kSec, false);
+    t += 80 * kSec - 1;
+    hist.shed(poster, t);
+    check_boundary("early_shed_at_80s_minus_1ns", poster, t, 80 * kSec, false);
+    t += 80 * kSec;
+    hist.shed(poster, t);
+    check_boundary("ontime_shed_at_80s_doubles_160s", poster, t, 160 * kSec, false);
+
+    hist = proc::ShedHistory{};
+    const char* p_a = "/Applications/Weather.app/PlugIns/WidgetA.appex/WidgetA";
+    const char* p_b = "/Applications/Weather.app/PlugIns/WidgetB.appex/WidgetB";
+    t = 4000 * kSec;
+    for (int i = 0; i < 6; ++i) {
+      hist.shed(p_a, t);
+      t += ladder_s[i] * kSec;
+    }
+    if (!hist.may_shed(p_b, t, false)) {
+      printf("ShedHistory(independent_fresh): FAILED\n");
+      shed_failures++;
+    }
+    hist.shed(p_b, t);
+    check_boundary("independent_b_20s", p_b, t, 20 * kSec, false);
+    hist.shed(p_a, t);
+    hist.shed(p_b, t + 20 * kSec);
+    if (hist.may_shed(p_a, t + 640 * kSec - 1, false) ||
+        !hist.may_shed(p_a, t + 640 * kSec, false)) {
+      printf("ShedHistory(independent_a_640s): FAILED\n");
+      shed_failures++;
+    }
+    hist.shed("", t);
+    if (hist.may_shed("", t + 20 * kSec - 1, false) || !hist.may_shed("", t + 20 * kSec, false) ||
+        !hist.may_shed("/", t, false)) {
+      printf("ShedHistory(empty_vs_slash): FAILED\n");
+      shed_failures++;
+    }
+
+    char paths[513][48];
+    for (int i = 0; i < 513; ++i) snprintf(paths[i], sizeof paths[i], "/tmp/shed/appex_%d", i);
+    hist = proc::ShedHistory{};
+    t = 5000 * kSec;
+    for (int i = 0; i < 512; ++i) hist.shed(paths[i], t + i * 1000LL);
+    for (int i = 0; i < 512; ++i) {
+      if (hist.may_shed(paths[i], t + 512000LL, false)) {
+        printf("ShedHistory(capacity_512_%d): FAILED (evicted early)\n", i);
+        shed_failures++;
+        break;
+      }
+    }
+    hist.shed(paths[512], t + 512000LL);
+    if (!hist.may_shed(paths[0], t + 512000LL, false)) {
+      printf("ShedHistory(overflow_evict_oldest): FAILED (paths[0] still blocked)\n");
+      shed_failures++;
+    }
+    for (int i = 1; i <= 512; ++i) {
+      if (hist.may_shed(paths[i], t + 512000LL, false)) {
+        printf("ShedHistory(overflow_keep_%d): FAILED (wrong entry evicted)\n", i);
+        shed_failures++;
+        break;
+      }
+    }
+
+    hist = proc::ShedHistory{};
+    const int64_t t_base = 6000 * kSec;
+    hist.shed(paths[0], t_base);
+    const int64_t t_fill = t_base + 20 * kSec;
+    for (int i = 1; i < 512; ++i) hist.shed(paths[i], t_fill + i);
+    hist.shed(paths[0], t_fill + 1000);
+    if (hist.may_shed(paths[1], t_fill + 1000, false)) {
+      printf("ShedHistory(refresh_no_evict): FAILED (paths[1] evicted on update)\n");
+      shed_failures++;
+    }
+    hist.shed(paths[512], t_fill + 2000);
+    if (!hist.may_shed(paths[1], t_fill + 2000, false)) {
+      printf("ShedHistory(refresh_evict_next): FAILED (paths[1] not evicted)\n");
+      shed_failures++;
+    }
+    if (hist.may_shed(paths[0], t_fill + 1000 + 40 * kSec - 1, false) ||
+        !hist.may_shed(paths[0], t_fill + 1000 + 40 * kSec, false)) {
+      printf("ShedHistory(refresh_keep_40s): FAILED\n");
+      shed_failures++;
+    }
+    for (int i = 2; i <= 512; ++i) {
+      if (hist.may_shed(paths[i], t_fill + 2000, false)) {
+        printf("ShedHistory(refresh_keep_%d): FAILED\n", i);
+        shed_failures++;
+        break;
+      }
+    }
+    hist.shed(paths[1], t_fill + 3000);
+    if (!hist.may_shed(paths[2], t_fill + 3000, false)) {
+      printf("ShedHistory(evict_chain): FAILED (paths[2] not evicted)\n");
+      shed_failures++;
+    }
+    hist = proc::ShedHistory{};
+    t = 7000 * kSec;
+    for (int i = 0; i < 512; ++i) {
+      const int64_t ts = (i == 256) ? (t - 1) : (t + i);
+      hist.shed(paths[i], ts);
+    }
+    hist.shed(paths[512], t + 1000);
+    if (!hist.may_shed(paths[256], t + 1000, false) || hist.may_shed(paths[0], t + 1000, false)) {
+      printf("ShedHistory(oldest_in_middle): FAILED\n");
+      shed_failures++;
+    }
+    hist = proc::ShedHistory{};
+    t = 8000 * kSec;
+    hist.shed(paths[0], t);
+    hist.shed(paths[0], t + 20 * kSec);
+    for (int i = 1; i <= 512; ++i) hist.shed(paths[i], t + 20 * kSec + i);
+    if (!hist.may_shed(paths[0], t + 20 * kSec + 1000, false)) {
+      printf("ShedHistory(evicted_escalated_query): FAILED\n");
+      shed_failures++;
+    }
+    hist.shed(paths[0], t + 20 * kSec + 1000);
+    check_boundary("evicted_restarts_at_20s", paths[0], t + 20 * kSec + 1000, 20 * kSec, false);
+
+    printf("ShedHistory: %s\n", shed_failures ? "FAILED" : "ok");
+    failures += shed_failures;
+  }
 
   struct QuiesceShared {
     shm::Lock outer;
@@ -502,8 +1359,6 @@ int main() {
          quiesce_recoveries, now() - qt0);
   if (quiesce_ok != kExitRounds || torn_state || quiesce_recoveries != 0) failures++;
 
-
-
   qs->ready.store(0, std::memory_order_relaxed);
   qs->wake_word.store(0, std::memory_order_relaxed);
   fflush(stdout);
@@ -544,8 +1399,6 @@ int main() {
                            qs->wake_word.load(std::memory_order_acquire) == 1;
   printf("quiesce_guard deferred wake: %s\n", deferred_ok ? "ok" : "FAILED");
   if (!deferred_ok) failures++;
-
-
 
   const int relay_recoveries_before = g_recoveries.load(std::memory_order_relaxed);
   constexpr int kRelayRounds = 12;
@@ -605,7 +1458,6 @@ int main() {
          relay_ok, kRelayRounds, relay_recoveries);
   if (relay_ok != kRelayRounds || relay_recoveries != 0 || qs->a != qs->b) failures++;
 
-
   const uint64_t before_reset = qs->a;
   bool reset_ok = false;
   fflush(stdout);
@@ -637,6 +1489,8 @@ int main() {
              g_recoveries.load(std::memory_order_relaxed) == reset_rec_before;
   printf("reset_after_fork: %s\n", reset_ok ? "ok" : "FAILED");
   if (!reset_ok) failures++;
+
+  test_kernel_lock_errno(failures);
 
   printf(failures ? "FAILED\n" : "done\n");
   return failures != 0;

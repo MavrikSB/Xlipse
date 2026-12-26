@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+"""Run the carried control-wait regression through normal host Python CI discovery."""
 import os
 from pathlib import Path
 import subprocess

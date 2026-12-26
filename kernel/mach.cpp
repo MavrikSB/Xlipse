@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <sched.h>
 #include <sys/mman.h>
@@ -28,7 +28,9 @@ using namespace idroid::gen;
 constexpr uint64_t KERN_SUCCESS = 0;
 constexpr uint64_t KERN_INVALID_ARGUMENT = 4;
 constexpr uint64_t KERN_FAILURE = 5;
+constexpr uint64_t KERN_MEMORY_ERROR = 10;
 constexpr uint64_t KERN_NOT_SUPPORTED = 46;
+constexpr uint64_t MACH_RCV_INVALID_ARGUMENTS = 0x10004013;
 
 }
 }
@@ -39,16 +41,22 @@ namespace idroid::trap {
 namespace {
 
 template <typename T>
-void put(uint64_t addr, T v) { memcpy(reinterpret_cast<void*>(addr), &v, sizeof v); }
+bool put(uint64_t addr, T v) {
+  return copy_out(addr, &v, sizeof v);
+}
 template <typename T>
-T get(uint64_t addr) { T v; memcpy(&v, reinterpret_cast<void*>(addr), sizeof v); return v; }
+bool get(uint64_t addr, T* v) { return copy_in(v, addr, sizeof *v); }
 
 int host_prot(uint64_t p) { return static_cast<int>(p & 7); }
 
 uint64_t vm_allocate(uint64_t addr_ptr, uint64_t size, uint64_t flags, uint64_t mask, int prot) {
-  uint64_t addr = get<uint64_t>(addr_ptr);
+  uint64_t addr = 0;
+  if (!get(addr_ptr, &addr)) return KERN_MEMORY_ERROR;
   int kr = vm::map_anon(&addr, size, mask, static_cast<uint32_t>(flags), prot);
-  if (kr == 0) put<uint64_t>(addr_ptr, addr);
+  if (kr == 0 && !put<uint64_t>(addr_ptr, addr)) {
+    vm::deallocate(addr, size);
+    return KERN_MEMORY_ERROR;
+  }
   return static_cast<uint64_t>(kr);
 }
 
@@ -59,14 +67,17 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
   if (options & 0x100000000ull) {
     uint32_t nsend = static_cast<uint32_t>(a[2] >> 32), nrcv = static_cast<uint32_t>(a[6]);
     uint32_t n = nsend > nrcv ? nsend : nrcv;
+    const uint64_t bad_vector = !(options & 1) ? MACH_RCV_INVALID_ARGUMENTS
+                                : n            ? ipc::MACH_SEND_INVALID_DATA
+                                               : ipc::MACH_SEND_MSG_TOO_SMALL;
     uint64_t v0[3];
-    memcpy(v0, reinterpret_cast<void*>(a[0]), 24);
+    if (!copy_in(v0, a[0], 24)) return bad_vector;
     m.buf = v0[0];
     m.send_size = static_cast<uint32_t>(v0[2]);
     m.rcv_size = static_cast<uint32_t>(v0[2] >> 32);
     if (n > 1) {
       uint64_t v1[3];
-      memcpy(v1, reinterpret_cast<void*>(a[0] + 24), 24);
+      if (!copy_in(v1, a[0] + 24, 24)) return bad_vector;
       aux_rcv = v1[1] ? v1[1] : v1[0];
       if (static_cast<uint32_t>(v1[2] >> 32) < 8) aux_rcv = 0;
     }
@@ -82,11 +93,12 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
         uint64_t r = ipc::mach_msg(c, m);
         if (r) return r;
       }
+      if (!(options & 2)) return 0;
       m.options = options & ~1ull;
       m.buf = v0[1];
       m.rcv_name = static_cast<uint32_t>(a[5] >> 32);
-      if (aux_rcv) memset(reinterpret_cast<void*>(aux_rcv), 0, 8);
-      return (options & 2) ? ipc::mach_msg(c, m) : 0;
+      m.aux = aux_rcv;
+      return ipc::mach_msg(c, m);
     }
   } else {
     m.buf = a[0];
@@ -101,8 +113,14 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
   m.id = static_cast<uint32_t>(a[4] >> 32);
   m.rcv_name = static_cast<uint32_t>(a[5] >> 32);
   m.timeout_ms = a[7];
-  if (aux_rcv) memset(reinterpret_cast<void*>(aux_rcv), 0, 8);
+  m.aux = aux_rcv;
   return ipc::mach_msg(c, m);
+}
+
+uint64_t own_space_only(uint64_t task) {
+  int t = ipc::task_target(static_cast<uint32_t>(task));
+  if (t < 0) return static_cast<uint64_t>(ipc::task_target_error(t));
+  return t == ipc::current_task() ? 0 : 4;
 }
 
 }
@@ -114,16 +132,14 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     case M_thread_self_trap: {
       ThreadHost* th = c.th;
       if (!th) return 0;
-
-
-      uint64_t key = __atomic_load_n(&th->thread_port_key, __ATOMIC_ACQUIRE);
-      uint32_t cur = ipc::kobject_copyout_send(key, mig::Kobj::kThread);
+      if (!th->thread_port_key && th->thread_port)
+        th->thread_port_key = ipc::kobject_key(th->thread_port, mig::Kobj::kThread);
+      uint32_t cur = ipc::kobject_copyout_send(th->thread_port_key, mig::Kobj::kThread);
       if (!cur) {
         cur = ipc::kobject_port(mig::Kobj::kThread, 0);
-        key = ipc::kobject_key(cur, mig::Kobj::kThread);
+        th->thread_port_key = ipc::kobject_key(cur, mig::Kobj::kThread);
       }
-      __atomic_store_n(&th->thread_port, cur, __ATOMIC_RELEASE);
-      __atomic_store_n(&th->thread_port_key, key, __ATOMIC_RELEASE);
+      if (th->thread_port != cur) __atomic_store_n(&th->thread_port, cur, __ATOMIC_RELEASE);
       return cur;
     }
     case M_mach_reply_port: return ipc::port_allocate(1);
@@ -133,47 +149,71 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       return n;
     }
     case M__kernelrpc_mach_port_allocate_trap: {
-      uint32_t n = ipc::port_allocate(static_cast<uint32_t>(a[1]));
-      if (!n) return KERN_INVALID_ARGUMENT;
-      put<uint32_t>(a[2], n);
+      uint32_t n = 0;
+      if (int kr = ipc::port_allocate_task(static_cast<uint32_t>(a[0]), static_cast<uint32_t>(a[1]), &n))
+        return static_cast<uint64_t>(kr);
+      if (!put<uint32_t>(a[2], n)) {
+        ipc::port_mod_refs_task(static_cast<uint32_t>(a[0]), n, static_cast<uint32_t>(a[1]), -1);
+        return KERN_MEMORY_ERROR;
+      }
       return KERN_SUCCESS;
     }
-    case M__kernelrpc_mach_port_construct_trap:
-      put<uint32_t>(a[3], ipc::port_construct(a[1], a[2]));
+    case M__kernelrpc_mach_port_construct_trap: {
+      if (uint64_t kr = own_space_only(a[0])) return kr;
+      int kr = 0;
+      uint32_t n = ipc::port_construct(a[1], a[2], &kr);
+      if (kr) return static_cast<uint64_t>(kr);
+      if (!put<uint32_t>(a[3], n)) {
+        ipc::port_destruct(n, -1, 0);
+        return KERN_MEMORY_ERROR;
+      }
       return KERN_SUCCESS;
+    }
     case M__kernelrpc_mach_port_destruct_trap:
+      if (uint64_t kr = own_space_only(a[0])) return kr;
       return static_cast<uint64_t>(ipc::port_destruct(static_cast<uint32_t>(a[1]), static_cast<int32_t>(a[2]), a[3]));
     case M__kernelrpc_mach_port_deallocate_trap:
-      return static_cast<uint64_t>(ipc::port_deallocate(static_cast<uint32_t>(a[1])));
+      return static_cast<uint64_t>(ipc::port_deallocate_task(static_cast<uint32_t>(a[0]), static_cast<uint32_t>(a[1])));
     case M__kernelrpc_mach_port_mod_refs_trap:
-      return static_cast<uint64_t>(ipc::port_mod_refs(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2]), static_cast<int32_t>(a[3])));
+      return static_cast<uint64_t>(ipc::port_mod_refs_task(static_cast<uint32_t>(a[0]), static_cast<uint32_t>(a[1]),
+                                                           static_cast<uint32_t>(a[2]), static_cast<int32_t>(a[3])));
     case M__kernelrpc_mach_port_insert_right_trap:
-      return static_cast<uint64_t>(ipc::port_insert_right(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2]), static_cast<uint32_t>(a[3])));
+      return static_cast<uint64_t>(ipc::port_insert_right_task(static_cast<uint32_t>(a[0]), static_cast<uint32_t>(a[1]),
+                                                               static_cast<uint32_t>(a[2]), static_cast<uint32_t>(a[3])));
     case M__kernelrpc_mach_port_move_member_trap:
+      if (uint64_t kr = own_space_only(a[0])) return kr;
       return static_cast<uint64_t>(ipc::port_move_member(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2])));
     case M__kernelrpc_mach_port_insert_member_trap:
+      if (uint64_t kr = own_space_only(a[0])) return kr;
       return static_cast<uint64_t>(ipc::port_insert_member(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2])));
     case M__kernelrpc_mach_port_extract_member_trap:
+      if (uint64_t kr = own_space_only(a[0])) return kr;
       return static_cast<uint64_t>(ipc::port_extract_member(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2])));
     case M__kernelrpc_mach_port_guard_trap:
+      if (uint64_t kr = own_space_only(a[0])) return kr;
       return static_cast<uint64_t>(ipc::port_set_context(static_cast<uint32_t>(a[1]), a[2]));
     case M__kernelrpc_mach_port_unguard_trap:
+      if (uint64_t kr = own_space_only(a[0])) return kr;
       return static_cast<uint64_t>(ipc::port_set_context(static_cast<uint32_t>(a[1]), 0));
     case M__kernelrpc_mach_port_request_notification_trap: {
       uint32_t prev = 0;
-      uint64_t kr = static_cast<uint64_t>(ipc::port_request_notification(
-          static_cast<uint32_t>(a[1]), static_cast<int32_t>(a[2]), static_cast<uint32_t>(a[3]),
-          static_cast<uint32_t>(a[4]), static_cast<uint32_t>(a[5]), &prev));
-      if (a[6]) put<uint32_t>(a[6], prev);
+      uint64_t kr = static_cast<uint64_t>(ipc::port_request_notification_task(
+          static_cast<uint32_t>(a[0]), static_cast<uint32_t>(a[1]), static_cast<int32_t>(a[2]),
+          static_cast<uint32_t>(a[3]), static_cast<uint32_t>(a[4]), static_cast<uint32_t>(a[5]), &prev));
+      if (!kr && a[6] && !put<uint32_t>(a[6], prev)) {
+        if (prev) ipc::port_deallocate(prev);
+        return KERN_MEMORY_ERROR;
+      }
       return kr;
     }
     case M__kernelrpc_mach_port_type_trap: {
       uint32_t t = 0;
-      uint64_t kr = static_cast<uint64_t>(ipc::port_type(static_cast<uint32_t>(a[1]), &t));
-      if (!kr) put<uint32_t>(a[2], t);
+      uint64_t kr = static_cast<uint64_t>(ipc::port_type_task(static_cast<uint32_t>(a[0]), static_cast<uint32_t>(a[1]), &t));
+      if (!kr && !put<uint32_t>(a[2], t)) return KERN_MEMORY_ERROR;
       return kr;
     }
     case M__kernelrpc_mach_port_get_attributes_trap:
+      if (uint64_t kr = own_space_only(a[0])) return kr;
       return static_cast<uint64_t>(ipc::port_get_attributes(static_cast<uint32_t>(a[1]), static_cast<int32_t>(a[2]), a[3], a[4]));
     case M_mk_timer_create_trap: return ipc::mk_timer_create();
     case M_mk_timer_destroy_trap: return static_cast<uint64_t>(ipc::mk_timer_destroy(static_cast<uint32_t>(a[0])));
@@ -183,7 +223,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     case M_mk_timer_cancel_trap: {
       uint64_t t = 0;
       uint64_t kr = static_cast<uint64_t>(ipc::mk_timer_cancel(static_cast<uint32_t>(a[0]), &t));
-      if (a[1]) put<uint64_t>(a[1], t);
+      if (!kr && a[1] && !put<uint64_t>(a[1], t)) return KERN_FAILURE;
       return kr;
     }
 
@@ -197,10 +237,9 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       if (a[3]) return KERN_SUCCESS;
       return static_cast<uint64_t>(vm::protect(a[1], a[2], host_prot(a[4])));
     case M__kernelrpc_mach_vm_purgable_control_trap:
-      if (a[3]) put<int32_t>(a[3], 0);
+      if (a[3] && !put<int32_t>(a[3], 0)) return KERN_MEMORY_ERROR;
       return KERN_SUCCESS;
     case M_mach_vm_reclaim_update_kernel_accounting_trap: {
-
       uint64_t data = 0;
       if (ipc::kobject_of(static_cast<uint32_t>(a[0]), &data) != mig::Kobj::kTask ||
           static_cast<int>(data) != ipc::current_task())
@@ -216,12 +255,19 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     case M_mach_msg_trap: case M_mach_msg_overwrite_trap: {
       ipc::MsgArgs m{};
       m.options = static_cast<uint32_t>(a[1]);
-      m.bits = get<uint32_t>(a[0]);
       m.send_size = static_cast<uint32_t>(a[2]);
-      m.remote = get<uint32_t>(a[0] + 8);
-      m.local = get<uint32_t>(a[0] + 12);
-      m.voucher = get<uint32_t>(a[0] + 16);
-      m.id = get<uint32_t>(a[0] + 20);
+      uint32_t hdr[7];
+      if (copy_in(hdr, a[0], (m.options & 1) && m.send_size >= 28 ? 28 : 24)) {
+        m.bits = hdr[0];
+        m.remote = hdr[2];
+        m.local = hdr[3];
+        m.voucher = hdr[4];
+        m.id = hdr[5];
+      } else if (m.options & 1) {
+        if (m.send_size < 24 || (m.send_size & 3)) return ipc::MACH_SEND_MSG_TOO_SMALL;
+        if (m.send_size > ipc::kMaxSendSize) return ipc::MACH_SEND_TOO_LARGE;
+        return ipc::MACH_SEND_INVALID_DATA;
+      }
       m.buf = a[0];
       m.rcv_size = static_cast<uint32_t>(a[3]);
       m.rcv_name = static_cast<uint32_t>(a[4]);
@@ -231,18 +277,10 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
 
     case M_mach_timebase_info_trap: {
       uint32_t tb[2] = {commpage::kTimebaseNumer, commpage::kTimebaseDenom};
-      memcpy(reinterpret_cast<void*>(a[0]), tb, 8);
+      copy_out(a[0], tb, 8);
       return KERN_SUCCESS;
     }
-    case M_mach_wait_until_trap: {
-      const uint64_t now = commpage::absolute_time();
-      if (a[0] > now) {
-        uint64_t ns = commpage::ticks_to_ns_saturating(a[0] - now);
-        struct timespec ts = {static_cast<time_t>(ns / 1000000000), static_cast<long>(ns % 1000000000)};
-        nanosleep(&ts, nullptr);
-      }
-      return KERN_SUCCESS;
-    }
+    case M_mach_wait_until_trap: return commpage::wait_until(a[0]);
     case M_semaphore_signal_trap: return ipc::semaphore_signal(static_cast<uint32_t>(a[0]), false);
     case M_semaphore_signal_all_trap: return ipc::semaphore_signal(static_cast<uint32_t>(a[0]), true);
     case M_semaphore_wait_trap: return ipc::semaphore_wait(static_cast<uint32_t>(a[0]), -1);
@@ -285,7 +323,6 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       return KERN_SUCCESS;
     }
     case M_task_for_pid: {
-
       int32_t pid = static_cast<int32_t>(a[1]);
       int t = proc::task_of_pid(pid);
       uint32_t name = t >= 0 ? ipc::task_port_name(t, pid) : 0;
@@ -301,7 +338,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     }
     case M_mach_generate_activity_id: {
       static std::atomic<uint64_t> next{1};
-      put<uint64_t>(a[2], next.fetch_add(a[1] ? a[1] : 1));
+      if (!put<uint64_t>(a[2], next.fetch_add(a[1] ? a[1] : 1))) return 14;
       return KERN_SUCCESS;
     }
     case M_host_create_mach_voucher_trap: {
@@ -310,9 +347,11 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       uint32_t persona = 0;
       bool have = false;
       if (a[2] > 5120) return KERN_INVALID_ARGUMENT;
+      uint8_t recipes[5120];
+      if (a[2] && !copy_in(recipes, a[1], a[2])) return KERN_MEMORY_ERROR;
       for (uint64_t off = 0; off + 16 <= a[2];) {
         uint32_t r[4];
-        memcpy(r, reinterpret_cast<void*>(a[1] + off), 16);
+        memcpy(r, recipes + off, 16);
         if (r[3] > a[2] - off - 16) return KERN_INVALID_ARGUMENT;
         bool bank = r[0] == kKeyBank;
         if ((r[0] == kKeyAll && r[1] == kCopy) || (bank && (r[1] == kCopy || r[1] == kRedeem))) {
@@ -328,7 +367,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
           have = true;
         } else if (bank && r[1] == kSendPreprocess) {
         } else if (bank && r[1] == kModifyPersona && r[3] >= 4) {
-          memcpy(&persona, reinterpret_cast<void*>(a[1] + off + 16), 4);
+          memcpy(&persona, recipes + off + 16, 4);
           have = true;
         } else if ((bank || r[0] == kKeyAll) && r[1] == kRemove) {
           have = false;
@@ -337,11 +376,15 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
         }
         off += 16 + r[3];
       }
-      put<uint32_t>(a[3], have ? ipc::kobject_port(mig::Kobj::kVoucher, persona) : 0);
+      const uint32_t voucher = have ? ipc::kobject_port(mig::Kobj::kVoucher, persona) : 0;
+      if (!put<uint32_t>(a[3], voucher)) {
+        if (voucher) ipc::port_deallocate(voucher);
+        return KERN_MEMORY_ERROR;
+      }
       return KERN_SUCCESS;
     }
     case M_task_dyld_process_info_notify_get_trap:
-      if (a[1]) put<uint32_t>(a[1], 0);
+      if (a[1] && !put<uint32_t>(a[1], 0)) return KERN_MEMORY_ERROR;
       return KERN_SUCCESS;
     case M_macx_triggers: return KERN_SUCCESS;
     case M_iokit_user_client_trap: return iokit::user_client_trap(a);

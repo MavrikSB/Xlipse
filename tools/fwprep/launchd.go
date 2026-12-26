@@ -1,35 +1,34 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 
 	"github.com/blacktop/go-plist"
 )
 
+const launchdPruneVersion = "p1-2-v42\n"
 
-
-const launchdPruneVersion = "p1-2-v24\n"
-
-
-
-
-
-
-
-
-
-
+const (
+	appCryptexPrefix   = "/System/Cryptexes/App/"
+	appCryptexSentinel = "private/preboot/Cryptexes/App/usr/libexec/AuthenticationServicesAgent"
+)
 
 var launchdDisabledLabels = []string{
 	"com.apple.fairplayd.H2",
+	"com.apple.fairplayd.T2",
 	"com.apple.fairplayd.A2",
+	"com.apple.lskdd",
 	"com.apple.watchdogd",
 	"com.apple.DumpPanic",
 	"com.apple.dt.remotepairingdeviced",
@@ -46,6 +45,7 @@ var launchdDisabledLabels = []string{
 	"com.apple.nanotimekitcompaniond",
 	"com.apple.watchpresenced",
 	"com.apple.visioncompaniond",
+	"com.apple.companionappd",
 
 	"com.apple.accessibility.heard",
 
@@ -72,10 +72,12 @@ var launchdDisabledLabels = []string{
 	"com.apple.facemetricsd",
 	"com.apple.nearbyd",
 	"com.apple.wirelessinsightsd",
+	"com.apple.caraccessoryd",
 	"com.apple.dockaccessoryd",
 	"com.apple.nfcd",
 
 	"com.apple.OTACrashCopier",
+	"com.apple.OTATaskingAgent",
 	"com.apple.mobile.softwareupdated",
 	"com.apple.DumpBasebandCrash",
 	"com.apple.terminusd",
@@ -102,7 +104,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.Maps.geocorrectiond",
 	"com.apple.ap.adprivacyd",
 
-
 	"com.apple.contextstored",
 	"com.apple.coreduetd",
 	"com.apple.suggestd",
@@ -110,19 +111,23 @@ var launchdDisabledLabels = []string{
 	"com.apple.modelcatalogd",
 	"com.apple.modelmanagerd",
 	"com.apple.visualintelligenced",
+	"com.apple.intelligenceflowd",
+	"com.apple.intelligencecontextd",
+	"com.apple.intelligenceplatformd",
+	"com.apple.intelligencetasksd",
+	"com.apple.callintelligenced",
+	"com.apple.fitnessintelligenced",
+	"com.apple.servicesintelligenced",
 	"com.apple.spotlightknowledged",
 	"com.apple.spotlightknowledged.updater",
 	"com.apple.parsecd",
 	"com.apple.triald",
-	"com.apple.fitcore",
 	"com.apple.fitcore.session",
 	"com.apple.activityawardsd",
 	"com.apple.activitysharingd",
 
-
 	"com.apple.ThreadCommissionerService",
 
-	"com.apple.sirittsd",
 	"com.apple.ospredictiond",
 	"com.apple.milod",
 
@@ -131,12 +136,13 @@ var launchdDisabledLabels = []string{
 	"com.apple.telephonyutilities.callservicesd",
 	"com.apple.callverificationd",
 	"com.apple.voicemail.vmd",
-	"com.apple.imagent",
+	"com.apple.safetyalertsd",
+	"com.apple.sosd",
+	"com.apple.communicationtrustd",
 	"com.apple.transparencyd",
 	"com.apple.StatusKitAgent",
 	"com.apple.sociallayerd",
 	"com.apple.cmfsyncagent",
-
 
 	"com.apple.backupd",
 	"com.apple.ind",
@@ -144,17 +150,21 @@ var launchdDisabledLabels = []string{
 	"com.apple.devicecheckd",
 	"com.apple.amsengagementd",
 	"com.apple.watchlistd",
+	"com.apple.sportsd",
+	"com.apple.itunescloudd",
+	"com.apple.icloudmailagent",
+	"com.apple.atc",
+	"com.apple.biomesyncd",
 	"com.apple.videosubscriptionsd",
 	"com.apple.gamed",
-	"com.apple.gamepolicyd",
-	"com.apple.passd",
 	"com.apple.seserviced",
 	"com.apple.frauddefensed",
 
 	"com.apple.routined",
 	"com.apple.Maps.mapspushd",
-	"com.apple.healthd",
-
+	"com.apple.findmy.findmybeaconingd",
+	"com.apple.icloud.fmflocatord",
+	"com.apple.pipelined",
 
 	"com.apple.ScreenTimeSettingsAgent",
 	"com.apple.UsageTrackingAgent",
@@ -162,13 +172,11 @@ var launchdDisabledLabels = []string{
 	"com.apple.ManagedSettingsAgent",
 	"com.apple.familycircled",
 	"com.apple.askpermissiond",
-	"com.apple.deviceconfigurationd",
-	"com.apple.DeviceConfigurationAgent",
 	"com.apple.appmanagedfeaturesd",
 
 	"com.apple.cloudpaird",
 	"com.apple.coreservices.useractivityd",
-	"com.apple.deviceaccessd",
+	"com.apple.carkitd",
 	"com.apple.bluetoothuserd",
 	"com.apple.wifip2pd",
 	"com.apple.MobileInternetSharing",
@@ -180,20 +188,22 @@ var launchdDisabledLabels = []string{
 	"com.apple.centaurid",
 	"com.apple.networkserviceproxy",
 	"com.apple.symptomsd",
+	"com.apple.symptomsd-diag",
+	"com.apple.symptomsd-darwin",
+	"com.apple.symptomsd.distributed",
+	"com.apple.symptomsd.helper",
 	"com.apple.pfd",
-	"com.apple.mediaanalysisd",
 
-	"com.apple.searchd",
 	"com.apple.AccessibilityUIServer",
 	"com.apple.accessibility.axassetsd",
 	"com.apple.corespotlightservice",
+	"com.apple.fileindexerd",
 	"com.apple.siriappintentsd",
 	"com.apple.remoteappintentsd",
 	"com.apple.contacts.postersyncd",
 	"com.apple.contacts.donation-agent",
 	"com.apple.assetsd.nebulad",
 }
-
 
 var accountServiceLabels = []string{
 	"com.apple.cloudd",
@@ -206,97 +216,25 @@ var accountServiceLabels = []string{
 	"com.apple.adid",
 	"com.apple.ctkd",
 	"com.apple.identityservicesd",
+	"com.apple.imagent",
 	"com.apple.syncdefaultsd",
 	"com.apple.findmy.findmylocated",
 	"com.apple.icloud.findmydeviced",
 	"com.apple.icloud.searchpartyd",
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 var launchdReenabledLabels = append([]string{
+	"com.apple.fitcore",
+	"com.apple.passd",
+	"com.apple.gamepolicyd",
+	"com.apple.deviceaccessd",
+	"com.apple.healthd",
+	"com.apple.accessoryd",
 	"com.apple.biomed",
+	"com.apple.searchd",
 	"com.apple.spotlight.IndexAgent",
 	"com.apple.homed",
 	"com.apple.rapportd",
-	"com.apple.accessoryd",
-	"com.apple.caraccessoryd",
-	"com.apple.carkitd",
 	"com.apple.videocodecd",
 	"com.apple.nanoregistryd",
 	"com.apple.nanoregistrylaunchd",
@@ -309,6 +247,8 @@ var launchdReenabledLabels = append([]string{
 	"com.apple.donotdisturbd",
 	"com.apple.liveactivitiesd",
 	"com.apple.corespeechd",
+	"com.apple.sirittsd",
+	"com.apple.mediaanalysisd",
 	"com.apple.photoanalysisd",
 	"com.apple.siriactionsd",
 	"com.apple.linkd",
@@ -324,23 +264,19 @@ var launchdReenabledLabels = append([]string{
 	"com.apple.financed",
 	"com.apple.ScreenTimeAgent",
 	"com.apple.dmd",
+	"com.apple.deviceconfigurationd",
+	"com.apple.DeviceConfigurationAgent",
 }, accountServiceLabels...)
 
-var launchdDisabledAppExtensions = []string{
-	"/System/Library/ExtensionKit/Extensions/AmbientPhotoFramePosterProvider.appex",
-	"/System/Library/ExtensionKit/Extensions/AvatarPosterExtension.appex",
-	"/System/Library/ExtensionKit/Extensions/ClockPosterExtension.appex",
-	"/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex",
-	"/System/Library/ExtensionKit/Extensions/DynamicBackgroundPosterExtension.appex",
-	"/System/Library/ExtensionKit/Extensions/GradientBackgroundPosterExtension.appex",
-	"/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex",
-	"/System/Library/Frameworks/ContactsUI.framework/PlugIns/MonogramPosterExtension.appex",
-	"/System/Library/PrivateFrameworks/AmbientUI.framework/PlugIns/InfographPoster.appex",
-	"/System/Library/PrivateFrameworks/ClockPoster.framework/PlugIns/ClockPosterExtension.appex",
-}
+var launchdDisabledAppExtensions = []string{}
 
 var launchdEagerLabels = map[string]bool{
 	"com.apple.chronod": true,
+}
+
+var launchdStartupLabels = map[string]bool{
+	"com.apple.remindd":      true,
+	"com.apple.mobiletimerd": true,
 }
 
 var launchdCoreKeepLabels = map[string]bool{
@@ -386,14 +322,102 @@ var launchdCoreKeepLabels = map[string]bool{
 	"dev.idroid.installd":                      true,
 }
 
+const launchdCacheSumFile = ".launchd.sha256"
+
+func launchdChecksum(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]) + "\n"
+}
+
+func writeLaunchdCache(cachePath string, out []byte) error {
+	if err := writeFileAtomic(cachePath, out); err != nil {
+		return fmt.Errorf("write launchd.plist: %w", err)
+	}
+	_ = writeFileAtomic(filepath.Join(filepath.Dir(cachePath), launchdCacheSumFile), []byte(launchdChecksum(out)))
+	return nil
+}
+
 func validBinaryPlist(path string) bool {
 	raw, err := os.ReadFile(path)
 	if err != nil || len(raw) < 8 || string(raw[:8]) != "bplist00" {
 		return false
 	}
+	useSum := filepath.Base(path) == "launchd.plist"
+	var sumPath, got string
+	if useSum {
+		sumPath = filepath.Join(filepath.Dir(path), launchdCacheSumFile)
+		got = launchdChecksum(raw)
+		if want, err := os.ReadFile(sumPath); err == nil && string(want) == got {
+			return true
+		}
+	}
 	var doc map[string]any
-	_, err = plist.Unmarshal(raw, &doc)
+	if _, err := plist.Unmarshal(raw, &doc); err != nil {
+		return false
+	}
+	if useSum {
+		_ = writeFileAtomic(sumPath, []byte(got))
+	}
+	return true
+}
+
+func hasNativeJobs(jobs map[string]any) bool {
+	for key, raw := range jobs {
+		if _, ok := raw.(map[string]any); ok && !strings.HasPrefix(key, "/System/Library/LaunchDaemons/dev.idroid.") {
+			return true
+		}
+	}
+	return false
+}
+
+func binaryLaunchdJobs(path string) (map[string]any, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) < 8 || string(raw[:8]) != "bplist00" {
+		return nil, false
+	}
+	var doc map[string]any
+	if _, err := plist.Unmarshal(raw, &doc); err != nil {
+		return nil, false
+	}
+	jobs, ok := doc["LaunchDaemons"].(map[string]any)
+	return jobs, ok
+}
+
+func hasAppCryptex(root string) bool {
+	_, err := os.Stat(filepath.Join(root, appCryptexSentinel))
 	return err == nil
+}
+
+func launchdPruneStamp(root string) string {
+	if isTV(root) {
+		return strings.TrimSpace(launchdPruneVersion) + "-tv1\n"
+	}
+	if isWatch(root) {
+		return strings.TrimSpace(launchdPruneVersion) + "-watch1\n"
+	}
+	if !hasAppCryptex(root) {
+		return strings.TrimSuffix(launchdPruneVersion, "\n") + "-noapp\n"
+	}
+	return launchdPruneVersion
+}
+
+func jobProgram(job map[string]any) string {
+	if p, ok := job["Program"].(string); ok && p != "" {
+		return p
+	}
+	switch args := job["ProgramArguments"].(type) {
+	case []any:
+		if len(args) > 0 {
+			if p, ok := args[0].(string); ok {
+				return p
+			}
+		}
+	case []string:
+		if len(args) > 0 {
+			return args[0]
+		}
+	}
+	return ""
 }
 
 func pruneLaunchdCache(root string) error {
@@ -409,30 +433,31 @@ func pruneLaunchdCache(root string) error {
 	}
 	var raw []byte
 	var doc map[string]any
+	stamp, stampErr := os.ReadFile(stampPath)
+	if stampErr != nil && !os.IsNotExist(stampErr) {
+		return fmt.Errorf("read .launchd.pruned: %w", stampErr)
+	}
+	watch := isWatch(root)
+	appCryptex := watch || hasAppCryptex(root)
+	wantStamp := launchdPruneStamp(root)
+	current := stampErr == nil && string(stamp) == wantStamp
 	if origErr == nil {
+		if current {
+			if jobs, ok := binaryLaunchdJobs(cachePath); ok && (watch || hasNativeJobs(jobs)) {
+				return nil
+			}
+		}
 		var err error
 		raw, err = os.ReadFile(origPath)
 		if err != nil {
 			return fmt.Errorf("read launchd.plist.orig: %w", err)
 		}
 		if _, err := plist.Unmarshal(raw, &doc); err != nil {
-
-
-
-
-			if cacheErr != nil {
-				return fmt.Errorf("unmarshal launchd.plist.orig: %w", err)
-			}
-			doc = nil
-			if raw, err = os.ReadFile(cachePath); err != nil {
-				return fmt.Errorf("read launchd.plist: %w", err)
-			}
-			if _, err := plist.Unmarshal(raw, &doc); err != nil {
-				return fmt.Errorf("unmarshal launchd.plist: %w", err)
-			}
-			if err := writeFileAtomic(origPath, raw); err != nil {
-				return fmt.Errorf("backup launchd.plist: %w", err)
-			}
+			return fmt.Errorf("unmarshal launchd.plist.orig: %w", err)
+		}
+		jobs, ok := doc["LaunchDaemons"].(map[string]any)
+		if !ok || (!watch && !hasNativeJobs(jobs)) {
+			return fmt.Errorf("launchd.plist.orig has no usable LaunchDaemons; restore the matching firmware's original and retry")
 		}
 	} else if os.IsNotExist(origErr) {
 		if cacheErr != nil {
@@ -446,6 +471,13 @@ func pruneLaunchdCache(root string) error {
 		if _, err := plist.Unmarshal(raw, &doc); err != nil {
 			return fmt.Errorf("unmarshal launchd.plist: %w", err)
 		}
+		_, ok := doc["LaunchDaemons"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("launchd.plist has no LaunchDaemons dictionary")
+		}
+		if stampErr == nil {
+			return fmt.Errorf("launchd.plist.orig is missing; restore the matching firmware's original and retry")
+		}
 		if err := writeFileAtomic(origPath, raw); err != nil {
 			return fmt.Errorf("backup launchd.plist: %w", err)
 		}
@@ -453,13 +485,11 @@ func pruneLaunchdCache(root string) error {
 		return origErr
 	}
 
-	watch := isWatch(root)
-	keep := chosenPosterKeeps(root, doc)
-	if b, err := os.ReadFile(stampPath); err == nil && string(b) == launchdPruneVersion &&
-		posterCacheConsistent(cachePath, keep) {
-		return nil
+	tv := isTV(root)
+	pruneLaunchdDocWith(doc, watch, appCryptex, tv)
+	if jobs, ok := doc["LaunchDaemons"].(map[string]any); origErr == nil && !watch && (!ok || !hasNativeJobs(jobs)) {
+		return fmt.Errorf("launchd.plist.orig has no usable LaunchDaemons after pruning; restore the matching firmware's original and retry")
 	}
-	pruneLaunchdDocFor(doc, watch, keep)
 	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok && !watch {
 		ownJobs(root, lds)
 	}
@@ -468,10 +498,15 @@ func pruneLaunchdCache(root string) error {
 	if err != nil {
 		return fmt.Errorf("marshal launchd.plist: %w", err)
 	}
-	if err := writeFileAtomic(cachePath, out); err != nil {
-		return fmt.Errorf("write launchd.plist: %w", err)
+	if err := writeLaunchdCache(cachePath, out); err != nil {
+		return err
 	}
-	return writeFileAtomic(stampPath, []byte(launchdPruneVersion))
+	if !watch {
+		if st, err := os.Stat(cachePath); err == nil {
+			_ = writeFileAtomic(filepath.Join(xpcDir, ".launchd.own"), []byte(ownJobsStamp(root, st)))
+		}
+	}
+	return writeFileAtomic(stampPath, []byte(wantStamp))
 }
 
 var watchKeepLabels = map[string]bool{
@@ -489,15 +524,17 @@ var watchOwnLabels = map[string]bool{
 }
 
 var watchDisabledLabels = []string{
+	"com.apple.deviceconfigurationd",
+	"com.apple.DeviceConfigurationAgent",
+	"com.apple.accessoryd",
 	"com.apple.biomed",
+	"com.apple.searchd",
 	"com.apple.spotlight.IndexAgent",
 	"com.apple.homed",
 	"com.apple.rapportd",
-	"com.apple.accessoryd",
-	"com.apple.caraccessoryd",
-	"com.apple.carkitd",
-	"com.apple.healthlited",
 	"com.apple.locationd",
+	"com.apple.passd",
+	"com.apple.fitcore",
 }
 
 func productName(root string) string {
@@ -513,6 +550,8 @@ func productName(root string) string {
 }
 
 func isWatch(root string) bool { return productName(root) == "Watch OS" }
+
+func isTV(root string) bool { return productName(root) == "Apple TVOS" }
 
 func isMac(root string) bool { return productName(root) == "macOS" }
 
@@ -530,94 +569,11 @@ func disabledLabels(watch bool) []string {
 	return append(out, accountServiceLabels...)
 }
 
-func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocFor(doc, false, nil) }
+func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocWith(doc, false, true, false) }
 
-func chosenPosterKeeps(root string, doc map[string]any) map[string]bool {
-	keepAll := map[string]bool{}
-	for _, key := range launchdDisabledAppExtensions {
-		keepAll[key] = true
-	}
-	appex, ok := doc["AppExtensions"].(map[string]any)
-	if !ok {
-		return keepAll
-	}
-	var prefs []string
-	anyFile, anyParsed := false, false
-	for _, name := range []string{"com.apple.PosterBoard.plist", "com.apple.PosterBoard.unprotectedUserDefaults.plist"} {
-		raw, err := os.ReadFile(filepath.Join(root, "private/var/mobile/Library/Preferences", name))
-		if err != nil {
-			continue
-		}
-		anyFile = true
-		var v any
-		if _, err := plist.Unmarshal(raw, &v); err == nil {
-			anyParsed = true
-			collectStrings(v, &prefs)
-		}
-	}
-	if !anyFile {
-		return nil
-	}
-	if !anyParsed || len(prefs) == 0 {
-		return keepAll
-	}
-	keep := map[string]bool{}
-	for _, key := range launchdDisabledAppExtensions {
-		entry, _ := appex[key].(map[string]any)
-		info, _ := entry["_infoPlist"].(map[string]any)
-		bundleID, _ := info["CFBundleIdentifier"].(string)
-		exe, _ := entry["_executablePath"].(string)
-		for _, s := range prefs {
-			if (bundleID != "" && strings.Contains(s, bundleID)) || (exe != "" && strings.Contains(s, exe)) {
-				keep[key] = true
-				break
-			}
-		}
-	}
-	if len(keep) == 0 {
-		return keepAll
-	}
-	return keep
-}
+func pruneLaunchdDocFor(doc map[string]any, watch bool) { pruneLaunchdDocWith(doc, watch, true, false) }
 
-func posterCacheConsistent(cachePath string, keep map[string]bool) bool {
-	raw, err := os.ReadFile(cachePath)
-	if err != nil {
-		return false
-	}
-	var doc map[string]any
-	if _, err := plist.Unmarshal(raw, &doc); err != nil {
-		return false
-	}
-	appex, ok := doc["AppExtensions"].(map[string]any)
-	if !ok {
-		return false
-	}
-	for _, key := range launchdDisabledAppExtensions {
-		_, present := appex[key]
-		if present != keep[key] {
-			return false
-		}
-	}
-	return true
-}
-
-func collectStrings(v any, out *[]string) {
-	switch t := v.(type) {
-	case string:
-		*out = append(*out, t)
-	case []any:
-		for _, e := range t {
-			collectStrings(e, out)
-		}
-	case map[string]any:
-		for _, e := range t {
-			collectStrings(e, out)
-		}
-	}
-}
-
-func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]bool) {
+func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok {
 		disabled := map[string]bool{}
 		for _, l := range disabledLabels(watch) {
@@ -629,27 +585,31 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]boo
 				continue
 			}
 			label, _ := job["Label"].(string)
-			if launchdCoreKeepLabels[label] || launchdEagerLabels[label] || (watch && watchKeepLabels[label]) {
+			if launchdCoreKeepLabels[label] || launchdEagerLabels[label] || (watch && watchKeepLabels[label]) || (tv && (label == "com.apple.PineBoard" || label == "com.apple.BreadBoard")) {
 				continue
 			}
-			if disabled[label] {
+			if disabled[label] || (!watch && !appCryptex && strings.HasPrefix(jobProgram(job), appCryptexPrefix)) {
 				delete(lds, key)
 				continue
 			}
-			delete(job, "RunAtLoad")
+			if watch || !launchdStartupLabels[label] {
+				delete(job, "RunAtLoad")
+			}
 			delete(job, "KeepAlive")
-
-
 			if watch || label != "com.apple.weatherd" {
 				delete(job, "LaunchEvents")
+			}
+			if label == "com.apple.spaceattributiond" {
+				delete(job, "_LimitLoadToDeviceTree")
+			}
+			if services, ok := job["MachServices"].(map[string]any); ok && label == "com.apple.fitcore" {
+				delete(services, "com.apple.aps.seymour")
 			}
 		}
 	}
 	if appex, ok := doc["AppExtensions"].(map[string]any); ok {
 		for _, key := range launchdDisabledAppExtensions {
-			if !keepAppex[key] {
-				delete(appex, key)
-			}
+			delete(appex, key)
 		}
 	}
 }
@@ -657,6 +617,7 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool, keepAppex map[string]boo
 const installerJobKey = "/System/Library/LaunchDaemons/dev.idroid.installd.plist"
 const dnsJobKey = "/System/Library/LaunchDaemons/dev.idroid.dns.plist"
 const locationJobKey = "/System/Library/LaunchDaemons/dev.idroid.location.plist"
+const cellularJobKey = "/System/Library/LaunchDaemons/dev.idroid.cellular.plist"
 const mdnsJobKey = "/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist"
 
 func installerJob() map[string]any {
@@ -681,15 +642,51 @@ func locationJob() map[string]any {
 	}
 }
 
+func cellularJob() map[string]any {
+	return map[string]any{
+		"Label":            "dev.idroid.cellular",
+		"ProgramArguments": []any{"/usr/libexec/idroid-cellular"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        map[string]any{"SuccessfulExit": false},
+		"ProcessType":      "Background",
+	}
+}
+
+const ownJobsStampVersion = "own-v3"
+
+func ownJobsStamp(root string, st os.FileInfo) string {
+	_, instErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-installd"))
+	_, dnsErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-dns"))
+	_, locErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-location"))
+	_, cellErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-cellular"))
+	var ino uint64
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+		ino = sys.Ino
+	}
+	return fmt.Sprintf("%s inst=%t dns=%t loc=%t cell=%t size=%d mtime=%d ino=%d\n",
+		ownJobsStampVersion, instErr == nil, dnsErr == nil, locErr == nil, cellErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
+}
+
 func ensureOwnJobs(root string) error {
 	if isWatch(root) {
 		return nil
 	}
-	cachePath := filepath.Join(root, "System/Library/xpc/launchd.plist")
-	raw, err := os.ReadFile(cachePath)
+	xpcDir := filepath.Join(root, "System/Library/xpc")
+	cachePath := filepath.Join(xpcDir, "launchd.plist")
+	st, err := os.Stat(cachePath)
 	if os.IsNotExist(err) {
 		return nil
 	}
+	if err != nil {
+		return fmt.Errorf("read launchd.plist: %w", err)
+	}
+	ownStampPath := filepath.Join(xpcDir, ".launchd.own")
+	wantStamp := ownJobsStamp(root, st)
+	if b, err := os.ReadFile(ownStampPath); err == nil && string(b) == wantStamp && validBinaryPlist(cachePath) {
+		return nil
+	}
+	raw, err := os.ReadFile(cachePath)
 	if err != nil {
 		return fmt.Errorf("read launchd.plist: %w", err)
 	}
@@ -701,23 +698,35 @@ func ensureOwnJobs(root string) error {
 	if !ok {
 		return fmt.Errorf("launchd.plist has no LaunchDaemons")
 	}
-	if !ownJobs(root, lds) {
-		return nil
+	if ownJobs(root, lds) {
+		out, err := plist.Marshal(doc, plist.BinaryFormat)
+		if err != nil {
+			return fmt.Errorf("marshal launchd.plist: %w", err)
+		}
+		if err := writeLaunchdCache(cachePath, out); err != nil {
+			return err
+		}
+		if st, err = os.Stat(cachePath); err == nil {
+			wantStamp = ownJobsStamp(root, st)
+		}
 	}
-	out, err := plist.Marshal(doc, plist.BinaryFormat)
-	if err != nil {
-		return fmt.Errorf("marshal launchd.plist: %w", err)
-	}
-	if err := writeFileAtomic(cachePath, out); err != nil {
-		return fmt.Errorf("write launchd.plist: %w", err)
-	}
+	_ = writeFileAtomic(ownStampPath, []byte(wantStamp))
 	return nil
 }
 
 func ownJobs(root string, lds map[string]any) bool {
-	want := installerJob()
-	changed := !reflect.DeepEqual(lds[installerJobKey], want)
-	lds[installerJobKey] = want
+	changed := false
+	_, instErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-installd"))
+	if instErr == nil || !isTV(root) {
+		want := installerJob()
+		if !reflect.DeepEqual(lds[installerJobKey], want) {
+			changed = true
+		}
+		lds[installerJobKey] = want
+	} else if os.IsNotExist(instErr) && lds[installerJobKey] != nil {
+		delete(lds, installerJobKey)
+		changed = true
+	}
 	mdns, _ := lds[mdnsJobKey].(map[string]any)
 	services, _ := mdns["MachServices"].(map[string]any)
 	const service = "com.apple.dnssd.service"
@@ -748,32 +757,104 @@ func ownJobs(root string, lds map[string]any) bool {
 		delete(lds, locationJobKey)
 		changed = true
 	}
+	_, err = os.Stat(filepath.Join(root, "usr/libexec/idroid-cellular"))
+	if err == nil {
+		job := cellularJob()
+		changed = changed || !reflect.DeepEqual(lds[cellularJobKey], job)
+		lds[cellularJobKey] = job
+	} else if os.IsNotExist(err) && lds[cellularJobKey] != nil {
+		delete(lds, cellularJobKey)
+		changed = true
+	}
 	return changed
 }
 
-func jobCmd(args []string) error {
+func phoneRoot(root string) bool {
+	switch productName(root) {
+	case "", "iPhone OS", "iOS":
+	default:
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(root, "System/Library/Caches/idroid", identityFile))
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if model, ok := strings.CutPrefix(line, "machine="); ok {
+			return strings.HasPrefix(model, "iPhone")
+		}
+	}
+	return false
+}
+
+func jobCmd(args []string) (result error) {
 	fl := flag.NewFlagSet("job", flag.ExitOnError)
 	root := fl.String("root", "", "the root")
+	companion := fl.Bool("watch-companion", false, "restore WatchConnectivity on demand on iPhone")
+	carPlay := fl.Bool("carplay", false, "restore the iPhone's CarPlay services on demand")
+	packages := fl.Bool("packages", false, "register the launch daemons of the rootless bootstrap's packages")
+	islandFill := fl.String("island-fill", "", "yes or no: draw the idle Dynamic Island pill in SpringBoard; empty: leave it")
+	lockscreen := fl.String("lockscreen", "", "yes or no: keep the phone's lock screen; empty: leave it")
 	fl.Parse(args)
 	if *root == "" || fl.NArg() != 0 {
 		usage()
 	}
+	if *islandFill != "" && *islandFill != "yes" && *islandFill != "no" {
+		usage()
+	}
+	if *lockscreen != "" && *lockscreen != "yes" && *lockscreen != "no" {
+		usage()
+	}
+	if isTV(*root) {
+		clearSetAside(*root)
+		if err := disableDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), false); err != nil {
+			return err
+		}
+		if err := pruneLaunchdCache(*root); err != nil {
+			return err
+		}
+		if err := ensureOwnJobs(*root); err != nil {
+			return err
+		}
+		if err := disableTVEnhanceDialogue(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot disable TV EnhanceDialogue DSP: %v\n", err)
+		}
+		if err := quarantineZeroedContainerDBs(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot check container databases: %v\n", err)
+		}
+		return refreshSoftPacga(*root, pacgaProbe)
+	}
 	if isMac(*root) {
+		clearSetAside(*root)
 		if err := refreshMacLaunchd(*root); err != nil {
 			return err
 		}
 		if err := refreshMacCachePatches(*root); err != nil {
 			return err
 		}
-		if err := ensureMacDNSJob(*root); err != nil {
+		if err := refreshSoftPacga(*root, pacgaProbe); err != nil {
+			return err
+		}
+		if err := ensureMacGuestJobs(*root); err != nil {
 			return err
 		}
 		if err := ensureMacDisplayOverride(*root); err != nil {
 			return err
 		}
-
+		if err := ensureMacHomeDirectories(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot prepare macOS home directories: %v\n", err)
+		}
+		if err := enableMacApps(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot enable macOS Apps: %v\n", err)
+		}
 		if err := syncMacEthernet(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set macOS's Ethernet address: %v\n", err)
+		}
+		if err := refreshMacClickToShowDesktop(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot turn off click to show the desktop: %v\n", err)
+		}
+		if err := ensureMacLinearWindowServerSurfaces(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot set the WindowServer surface default: %v\n", err)
 		}
 		if err := preferMacLoginJPEG(*root); err != nil {
 			return err
@@ -786,20 +867,65 @@ func jobCmd(args []string) error {
 		}
 		return refreshMacDefaultWallpaper(*root)
 	}
-	if err := stageSystemApps(*root); err != nil {
-		return err
+	var packagesErr error
+	if !*packages {
+		if packagesErr = syncPackageJobs(*root, false); packagesErr != nil {
+			packagesErr = fmt.Errorf("the packages' launch daemons are still registered: %w", packagesErr)
+		}
 	}
-	if err := disableDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root)); err != nil {
-		return err
+	if err := syncTweakDaemons(*root, *packages && !isWatch(*root)); err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: cannot list the daemons tweaks ask for: %v\n", err)
 	}
-	if err := pruneLaunchdCache(*root); err != nil {
-		return err
+	if err := seedWatchRestore(*root); err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: cannot initialize watch restore status: %v\n", err)
+	}
+	if !isWatch(*root) && !isTV(*root) {
+		var fill *bool
+		if *islandFill != "" {
+			fill = boolPtr(*islandFill == "yes")
+		}
+		if err := syncSpringBoardManagedPrefs(*root, *lockscreen != "", *lockscreen == "yes", fill, true); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot set SpringBoard preferences: %v\n", err)
+		}
+	}
+	restored, err := syncPackageServices(*root, *packages && !isWatch(*root))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: cannot list the packages' IOKit services: %v\n", err)
+		if !*packages {
+			packagesErr = errors.Join(packagesErr, fmt.Errorf("the packages' IOKit services are still listed: %w", err))
+		}
+	}
+	phone := (*carPlay || *companion) && phoneRoot(*root)
+	if phone && *companion {
+		restored["com.apple.wcd"] = true
+	}
+	if phone && *carPlay {
+		restored["com.apple.carkitd"] = true
+		restored["com.apple.caraccessoryd"] = true
+	}
+	if len(restored) == 0 {
+		if err := syncRestoredJobs(*root, nil); err != nil {
+			packagesErr = errors.Join(packagesErr, fmt.Errorf("optional firmware jobs are still registered: %w", err))
+		}
+	}
+	stageErr := stageSystemApps(*root)
+	jobErr := disableDaemonsBut(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root), restored)
+	if jobErr == nil {
+		jobErr = pruneLaunchdCache(*root)
+	}
+	if errors.Is(stageErr, errLaunchIndex) {
+		indexErr := stageErr
+		defer func() { result = errors.Join(indexErr, result) }()
+		stageErr = nil
+	}
+	if stageErr != nil || jobErr != nil || packagesErr != nil {
+		return errors.Join(packagesErr, stageErr, jobErr)
 	}
 	if err := refreshCachePatches(*root); err != nil {
-		return err
+		return errors.Join(err, ensureOwnJobs(*root))
 	}
 	if err := refreshSoftPacga(*root, pacgaByCore); err != nil {
-		return err
+		return errors.Join(err, ensureOwnJobs(*root))
 	}
 	if !isWatch(*root) {
 		if err := syncWifiService(*root, true); err != nil {
@@ -808,14 +934,36 @@ func jobCmd(args []string) error {
 		if err := seedAirPlayClock(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set AirPlay's network clock: %v\n", err)
 		}
+		seedScreenRecording(*root)
+		if err := seedManagedGlobalPrefs(*root, false); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot set managed global preferences: %v\n", err)
+		}
 	}
 	if err := ensureOwnJobs(*root); err != nil {
 		return err
+	}
+	if len(restored) > 0 {
+		if err := syncRestoredJobs(*root, restored); err != nil {
+			if phone {
+				restoreErr := fmt.Errorf("restore optional firmware jobs: %w", err)
+				defer func() { result = errors.Join(restoreErr, result) }()
+			} else {
+				fmt.Fprintf(os.Stderr, "fwprep: cannot bring back the jobs of the packages' IOKit services: %v\n", err)
+			}
+		}
+	}
+	if err := syncPackageJobs(*root, *packages && !isWatch(*root)); err != nil {
+		if !*packages {
+			return fmt.Errorf("the packages' launch daemons are still registered: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "fwprep: cannot register the packages' launch daemons: %v\n", err)
 	}
 	if err := saveCPUOverlay(filepath.Join(*root, "private/preboot/Cryptexes/OS", iosCacheDir)); err != nil {
 		return err
 	}
 	clearSetAside(*root)
-
+	if err := quarantineZeroedContainerDBs(*root); err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: cannot check container databases: %v\n", err)
+	}
 	return quarantineBrokenPosters(*root)
 }

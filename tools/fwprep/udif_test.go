@@ -19,16 +19,14 @@ import (
 	"github.com/ulikunitz/xz"
 )
 
-
-
 func TestUDIFFormats(t *testing.T) {
 	if _, err := exec.LookPath("hdiutil"); err != nil {
 		t.Skip("no hdiutil")
 	}
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
-	big := make([]byte, 3<<20) 
-	rand.Read(big[:1<<20])     
+	big := make([]byte, 3<<20)
+	rand.Read(big[:1<<20])
 	files := map[string][]byte{
 		"hello.txt":       []byte("hello, disk image\n"),
 		"App.app/big.bin": big,
@@ -74,8 +72,6 @@ func TestUDIFFormats(t *testing.T) {
 }
 
 func TestADC(t *testing.T) {
-	
-	
 	in := []byte{0x81, 'a', 'b', 0x04, 0x01, 0x40, 0x00, 0x05}
 	out := make([]byte, 10)
 	if err := adcDecode(in, out); err != nil {
@@ -85,20 +81,17 @@ func TestADC(t *testing.T) {
 		t.Fatalf("got %q", out)
 	}
 
-	
 	if err := adcDecode([]byte{0x81, 'a', 'b'}, make([]byte, 4)); err == nil {
 		t.Fatal("accepted incomplete ADC stream")
 	}
-	
 	if err := adcDecode([]byte{0x81, 'a', 'b', 0x80, 'c'}, make([]byte, 2)); err == nil {
 		t.Fatal("accepted ADC stream with trailing input")
 	}
-	
 	for _, bad := range [][]byte{
-		{0x82, 'a', 'b'},       
-		{0x40, 0x00},           
-		{0x04},                 
-		{0x80, 'a', 0x04, 0x05}, 
+		{0x82, 'a', 'b'},
+		{0x40, 0x00},
+		{0x04},
+		{0x80, 'a', 0x04, 0x05},
 	} {
 		if err := adcDecode(bad, make([]byte, 4)); err == nil {
 			t.Errorf("accepted malformed ADC %x", bad)
@@ -111,11 +104,9 @@ type synthChunk struct {
 	sector  uint64
 	sectors uint64
 	payload []byte
-	length  *uint64 
-	offset  *uint64 
+	length  *uint64
+	offset  *uint64
 }
-
-
 
 func buildSyntheticUDIF(t *testing.T, chunks []synthChunk) []byte {
 	t.Helper()
@@ -125,6 +116,7 @@ func buildSyntheticUDIF(t *testing.T, chunks []synthChunk) []byte {
 	copy(mish[:4], "mish")
 	be.PutUint32(mish[200:], uint32(len(chunks)+1))
 	for i, ch := range chunks {
+		be.PutUint64(mish[16:], max(be.Uint64(mish[16:]), ch.sector+ch.sectors))
 		off := uint64(data.Len())
 		if ch.offset != nil {
 			off = *ch.offset
@@ -194,7 +186,6 @@ func compressXZ(t *testing.T, in []byte) []byte {
 	return buf.Bytes()
 }
 
-
 func encodeADCLiterals(in []byte) []byte {
 	var out []byte
 	for len(in) > 0 {
@@ -207,29 +198,19 @@ func encodeADCLiterals(in []byte) []byte {
 }
 
 func TestUDIFSynthetic(t *testing.T) {
-	
-	
-	
-	
-	
-	
-	
-	
-	
-	
 	sec := func(fill byte) []byte { return bytes.Repeat([]byte{fill}, udifSector) }
 
 	s0 := sec(0x11)
 	s1 := make([]byte, udifSector)
 	copy(s1[:8], "EFI PART")
-	binary.LittleEndian.PutUint64(s1[72:], 2)   
-	binary.LittleEndian.PutUint32(s1[80:], 4)   
-	binary.LittleEndian.PutUint32(s1[84:], 128) 
+	binary.LittleEndian.PutUint64(s1[72:], 2)
+	binary.LittleEndian.PutUint32(s1[80:], 4)
+	binary.LittleEndian.PutUint32(s1[84:], 128)
 
 	s2 := make([]byte, udifSector)
 	copy(s2[:16], apfsGUID)
-	binary.LittleEndian.PutUint64(s2[32:], 4) 
-	binary.LittleEndian.PutUint64(s2[40:], 9) 
+	binary.LittleEndian.PutUint64(s2[32:], 4)
+	binary.LittleEndian.PutUint64(s2[40:], 9)
 
 	s4 := sec(0x44)
 	copy(s4[32:36], "NXSB")
@@ -264,14 +245,13 @@ func TestUDIFSynthetic(t *testing.T) {
 	want.Write(s0)
 	want.Write(s1)
 	want.Write(s2)
-	want.Write(make([]byte, udifSector)) 
+	want.Write(make([]byte, udifSector))
 	want.Write(s4)
-	want.Write(make([]byte, udifSector)) 
-	want.Write(make([]byte, udifSector)) 
+	want.Write(make([]byte, udifSector))
+	want.Write(make([]byte, udifSector))
 	want.Write(s7)
 	want.Write(s89)
 
-	
 	got := make([]byte, want.Len())
 	if _, err := d.ReadAt(got[:1300], 0); err != nil {
 		t.Fatal(err)
@@ -286,7 +266,6 @@ func TestUDIFSynthetic(t *testing.T) {
 		t.Fatal("accepted negative ReadAt offset")
 	}
 
-	
 	part, size, err := apfsPartition(d, d.Size())
 	if err != nil {
 		t.Fatal(err)
@@ -300,11 +279,9 @@ func TestUDIFSynthetic(t *testing.T) {
 	}
 }
 
-
-
 type virtualRawUDIF struct {
 	rawLen  int64
-	trailer []byte 
+	trailer []byte
 }
 
 func (v *virtualRawUDIF) ReadAt(p []byte, off int64) (int, error) {
@@ -330,27 +307,24 @@ func (v *virtualRawUDIF) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func TestUDIFLargeRawAndZeroRunsDoNotMaterialize(t *testing.T) {
-	const rawSectors = 4 << 20  
-	const zeroSectors = 4 << 20 
+	const rawSectors = 4 << 20
+	const zeroSectors = 4 << 20
 	const rawBytes = rawSectors * udifSector
 
 	mish := make([]byte, udifMishHead+3*udifChunkLen)
 	be := binary.BigEndian
 	copy(mish[:4], "mish")
 	be.PutUint32(mish[200:], 3)
-	
 	c0 := mish[udifMishHead:]
 	be.PutUint32(c0[0:], udifRaw)
 	be.PutUint64(c0[8:], 0)
 	be.PutUint64(c0[16:], rawSectors)
 	be.PutUint64(c0[24:], 0)
 	be.PutUint64(c0[32:], rawBytes)
-	
 	c1 := mish[udifMishHead+udifChunkLen:]
 	be.PutUint32(c1[0:], udifZero)
 	be.PutUint64(c1[8:], rawSectors)
 	be.PutUint64(c1[16:], zeroSectors)
-	
 	be.PutUint32(mish[udifMishHead+2*udifChunkLen:], udifEnd)
 
 	doc := map[string]any{
@@ -376,7 +350,6 @@ func TestUDIFLargeRawAndZeroRunsDoNotMaterialize(t *testing.T) {
 		t.Fatalf("size = %d", d.Size())
 	}
 
-	
 	for _, off := range []int64{0, 1 << 30, rawBytes - 16} {
 		buf := make([]byte, 32)
 		for i := range buf {
@@ -408,7 +381,7 @@ func TestUDIFCacheBudget(t *testing.T) {
 	if c.bytes != 1000 {
 		t.Fatalf("bytes = %d, want 1000", c.bytes)
 	}
-	if _, ok := c.get(1); !ok { 
+	if _, ok := c.get(1); !ok {
 		t.Fatal("missing key 1")
 	}
 	c.add(3, make([]byte, 400))
@@ -421,7 +394,6 @@ func TestUDIFCacheBudget(t *testing.T) {
 	if _, ok := c.get(1); !ok {
 		t.Fatal("key 1 was evicted despite recent use")
 	}
-	
 	c.add(4, make([]byte, 2048))
 	if _, ok := c.get(4); ok {
 		t.Fatal("oversized entry was cached")
@@ -429,7 +401,6 @@ func TestUDIFCacheBudget(t *testing.T) {
 }
 
 func TestUDIFRejectsTruncatedAndCorruptChunks(t *testing.T) {
-	
 	if err := udifDecode(udifRaw, make([]byte, 100), make([]byte, udifSector)); err == nil {
 		t.Fatal("udifDecode accepted short raw chunk")
 	}
@@ -441,7 +412,6 @@ func TestUDIFRejectsTruncatedAndCorruptChunks(t *testing.T) {
 		t.Fatal("openUDIF accepted short raw chunk")
 	}
 
-	
 	plain := bytes.Repeat([]byte("A"), udifSector)
 	badZlib := compressZlib(t, plain)
 	badZlib[len(badZlib)-1] ^= 0xFF
@@ -462,19 +432,16 @@ func TestUDIFRejectsTruncatedAndCorruptChunks(t *testing.T) {
 		t.Fatalf("corrupt chunk was cached (%d bytes)", d.cache.bytes)
 	}
 
-	
 	overlongZlib := compressZlib(t, make([]byte, udifSector+1))
 	if err := udifDecode(udifZlib, overlongZlib, make([]byte, udifSector)); err == nil {
 		t.Fatal("udifDecode accepted overlong zlib chunk")
 	}
 
-	
 	overlongLZFSE := lzfse.EncodeBuffer(bytes.Repeat([]byte{0x5A}, udifSector+16))
 	if err := udifDecode(udifLZFSE, overlongLZFSE, make([]byte, udifSector)); err == nil {
 		t.Fatal("udifDecode accepted overlong LZFSE chunk")
 	}
 
-	
 	hugeCompressedDMG := buildSyntheticUDIF(t, []synthChunk{
 		{kind: udifZlib, sector: 0, sectors: (udifMaxCompressedChunk / udifSector) + 1, payload: compressZlib(t, plain)},
 	})
@@ -482,7 +449,6 @@ func TestUDIFRejectsTruncatedAndCorruptChunks(t *testing.T) {
 		t.Fatal("openUDIF accepted oversized compressed chunk")
 	}
 
-	
 	badOff := uint64(1 << 40)
 	oobDMG := buildSyntheticUDIF(t, []synthChunk{
 		{kind: udifZlib, sector: 0, sectors: 1, payload: compressZlib(t, plain), offset: &badOff},
@@ -493,7 +459,6 @@ func TestUDIFRejectsTruncatedAndCorruptChunks(t *testing.T) {
 }
 
 func TestAPFSPartitionMalformedGPT(t *testing.T) {
-	
 	disk := make([]byte, 8*udifSector)
 	copy(disk[udifSector:], "EFI PART")
 	binary.LittleEndian.PutUint64(disk[udifSector+72:], 2)
@@ -503,14 +468,12 @@ func TestAPFSPartitionMalformedGPT(t *testing.T) {
 		t.Fatal("accepted GPT with oversized entry size")
 	}
 
-	
 	binary.LittleEndian.PutUint64(disk[udifSector+72:], math.MaxUint64)
 	binary.LittleEndian.PutUint32(disk[udifSector+84:], 128)
 	if _, _, err := apfsPartition(bytes.NewReader(disk), int64(len(disk))); err == nil {
 		t.Fatal("accepted GPT with overflowing table LBA")
 	}
 
-	
 	disk = make([]byte, 8*udifSector)
 	copy(disk[udifSector:], "EFI PART")
 	binary.LittleEndian.PutUint64(disk[udifSector+72:], 2)

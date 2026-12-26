@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="update_rate_limited">Batas pemeriksaan GitHub per jam dari jaringan ini telah tercapai (alamat ini dipakai bersama banyak pengguna, misalnya di VPN). Coba lagi nanti.</string>
+</resources>

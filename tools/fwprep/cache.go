@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
@@ -7,11 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -34,6 +37,7 @@ type codePatch struct {
 	padCPU      bool
 	cpuSubcache string
 	cpuApp      bool
+	always      bool
 	phone       bool
 	alsoPad     bool
 	addr        uint64
@@ -48,49 +52,13 @@ func cbz64(from uint64, n uint32, to uint64) uint32 {
 	return 0xB4000000 | uint32(((to-from)>>2)&0x7FFFF)<<5 | n&0x1F
 }
 
-var screenPatchDigests = map[uint64][]string{
-	0x19746F2F4: {"33db5cbb09656988e94e956aa7677cd178c424e4f66dbeb2a53a9a4178711273"},
-	0x19746F450: {"f22963d27f3e5e24710c0ae930d390993707501b391e6a83fa4a9d31ee9ede98"},
-	0x197471A64: {"1a6e5ebe682449e2071f7baf5ac72959294721cc1bea3d92ad799a25bcf6e7d8"},
-	0x197471A70: {
-		"54f8929917a71f4cd88a335dfb8239a0c69b2cd639640c37e6a65875d7f0dd18",
-		"3a3107c79b5a315a449376f25c0081f774c45cbb28e6c66ea8b1bb63d7e0993a",
-	},
-	screenAdapterAddress: {
-		"ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7",
-		"2a269742ab5b16c7506ed147cdcbffc688b2b79531097d93beee4f619ed158a9",
-		"0b15a7d47caf6371b6aa88dec2d0cecdd4bf01bbd24cf653b4f642a123932c74",
-	},
-}
-
-const screenAdapterAddress = 0x1980F5000
-
-func screenAdapterWords() []uint32 {
-	words := make([]uint32, 4096/4)
-	if len(screenAdapter) == 0 || len(screenAdapter) > len(words) {
-		panic("invalid screen adapter length")
-	}
-	copy(words, screenAdapter)
-	return words
+func adrpAdd(pc uint64, r uint32, addr uint64) (uint32, uint32) {
+	d := uint32((addr >> 12) - (pc >> 12))
+	return 0x90000000 | (d&3)<<29 | ((d>>2)&0x7ffff)<<5 | r,
+		0x91000000 | uint32(addr&4095)<<10 | r<<5 | r
 }
 
 var codePatches = []codePatch{
-	{addr: 0x19746F2F4, words: []uint32{
-		0x528ECC68, 0x72ACCE88, 0x6B08007F,
-		0x528C6628, 0x72AC2EC8, 0x1A830103, 0xB9013A63,
-	}},
-	{addr: 0x19746F450, words: []uint32{
-		0xF024AD28, 0xF944C501,
-		0xB0246928, 0xF9406502,
-		0x80000000 | branch(0x19746F460, 0x19810E210),
-	}},
-	{addr: screenAdapterAddress, words: screenAdapterWords()},
-	{addr: 0x197471A64, words: []uint32{
-		0xAA1303E6, 0x80000000 | branch(0x197471A68, screenAdapterAddress),
-	}},
-	{addr: 0x197471A70, words: []uint32{
-		0x35000440, branch(0x197471A74, 0x197471AFC), insnNop, insnNop, insnNop,
-	}},
 	{addr: 0x184301BB4, expect: []uint32{0xD503237F}, words: []uint32{branch(0x184301BB4, 0x1846713D8)}},
 	{addr: 0x1843D6800, sum: "8b3b581f56412ca9ec38b6012a149fedef4e60d9e607670a29d4c888a4babdca", words: []uint32{0x8B000E75}},
 	{addr: 0x1846BA540, words: []uint32{0xD2800000, 0xD65F03C0}},
@@ -105,76 +73,76 @@ var codePatches = []codePatch{
 		words: []uint32{0xD503201F}},
 	{addr: 0x1843DA054, sum: "8714623e3f17da9f3d6fa1091a8f07e2f3e8afef6ea551aee478ea6ac0fe2ecb",
 		words: []uint32{0xF9415909, 0xB27D0129, 0xF9114E89, 0xD503201F}},
-
-
-
-
-
 	{addr: 0x1A0687AC4, cpuSubcache: ".09", padCPU: true, sum: "3d086ff82ea1aca123d2ffba7a39a3b1fc80e502cc87552cc678999a2c44e7ec",
 		words: []uint32{0x52800020}},
-
-
+	{addr: 0x1843BA9B8, cpuSubcache: ".01", sum: "2c8870d72f1e0a0cf3d194f6fa218f26f0f9a0ae77a8a335efc7aa752e52c153",
+		words: []uint32{0x52800005}},
+	{addr: 0x1843BA9D4, cpuSubcache: ".01", sum: "147a04645f5a40bf4d5a84eebf022aa160ae1c5b325c7a1ef69493c6a130983a",
+		words: []uint32{0x52800005}},
+	{addr: 0x1846BCAD0, cpuSubcache: ".01", sum: "13aceca952f6f4e04032aff97fae374cadec753577c92bdbefabfd9faf545c24",
+		words: []uint32{0x52800014}},
+	{addr: 0x1846BCAEC, cpuSubcache: ".01", sum: "5a7693a0a597a8865b91806a3d6315e532018f70d18673d358bd13284013856f",
+		words: []uint32{0x52800014}},
+	{addr: 0x1843BB1F0, cpuSubcache: ".01", sum: "9aced62970cf0b22c407ffc3d7d3d7cae3dc9a7f33e212cb786b86f782c2fc29",
+		words: []uint32{0x52800028, 0x52800029}},
+	{addr: 0x1843BB2DC, cpuSubcache: ".01", sum: "48b2df7daa105fb300e957e3fc7ad60dd28e690cc64f62c7eac85f95f36a4ab5",
+		words: []uint32{0x52800029}},
+	{addr: 0x1843BB2F0, cpuSubcache: ".01", sum: "c310696d87da492876d669b9837d4c6e29cdea31cd83fae21050e7500549db2c",
+		words: []uint32{0x52800028, 0x52800069}},
+	{addr: 0x1843B5CA4, cpuSubcache: ".01", sum: "df7b8a9d1e3939df8e4d3d042a6c0b55b2066f213c11dff5a87192d24b538a10",
+		words: []uint32{0xD293E5E8, 0xF2AFFFA8}},
+	{addr: 0x18446CD48, cpuSubcache: ".01", sum: "9c0bf977d029fcc97581d7f19e0fcce16ec55d24d4bb4905dacc55224adcb7cd",
+		words: []uint32{0x1A88C120}},
+	{addr: 0x184407E84, cpuSubcache: ".01", sum: "c77d194655edf3b9173ac47e74a520696b69bb54a0dc9f54d435d1a3eefa5983",
+		words: []uint32{0x14000014}},
+	{addr: 0x222CE8D14, phone: true, sum: "ba7ef13376bccb3cffc875ad6f3ca93a1961eb9d58191c47644edea30b60e4fd",
+		words: []uint32{0xA90403FF}},
+	{addr: 0x222CE8D5C, phone: true, sum: "6cb1199c087fd67b398df7d1a01dc09e044374d3fac276f288a05f135982fc0e",
+		words: []uint32{0xA90303FF, branch(0x222CE8D60, 0x228017650) | 0x80000000, 0xAA0003F4}},
+	{addr: 0x222CE8D74, phone: true, sum: "4016c19e20f56c5571faea667b17d63589fd470b059861d2f56b9a815c1b288f",
+		words: posterInstanceURL()},
 	{addr: posterPC, cpuSubcache: ".36", sum: "b0231dcf2ed0a506533eed70b809c2644cbfa6f3719e1a3270c6dd7bf5f69915",
 		words: posterSnapshot()},
-
-
-
-
-
 	{addr: 0x1A88B49DC, phone: true, alsoPad: true, sum: "1e30ca8f9b771c2ac76d416391fe1abe6face628dbea9e76339411707d7e1252",
 		words: []uint32{0x52800002}},
 	{addr: 0x1B409055C, cpuSubcache: ".13", sum: "bcd421e838a0c4da10dfe6fbc5722e0402ce81a3eac35dee0ded37210d008096",
 		words: []uint32{branch(0x1B409055C, 0x1B40E8F5C)}},
-	{addr: 0x1C60B3DC0, cpuSubcache: ".17", sum: "4eef8fc7e52ca4aff89ea1862559cc88a4908aee046a2c448b11deb7391ecec6",
+	{addr: 0x1C60B3DC0, cpuSubcache: ".17", always: true, padCPU: true, sum: "4eef8fc7e52ca4aff89ea1862559cc88a4908aee046a2c448b11deb7391ecec6",
 		words: []uint32{0xB00D5948, 0x91338108}},
-
-
-
-
+	{addr: 0x1B41A920C, cpuSubcache: ".13", always: true, padCPU: true, sum: "39e9f2c633039210f1a9ed75fe9b8232433a482b26be3fbf11b42dedd3c7b2a8",
+		words: []uint32{0xF0165188, 0x91338108}},
+	{addr: 0x1B41B2820, cpuSubcache: ".13", always: true, padCPU: true, sum: "1239d82441fbff8dac609ced4f401f6f5aba694f4442a062fb46c0ca8a689db0",
+		words: []uint32{0x911E8108}},
+	{addr: 0x1B41B2640, cpuSubcache: ".13", always: true, padCPU: true, sum: "1239d82441fbff8dac609ced4f401f6f5aba694f4442a062fb46c0ca8a689db0",
+		words: []uint32{0x911E8108}},
+	{addr: 0x19692D6E4, phone: true, sum: "25bf99d71a3670d53ce414cec458f5dca0d00305cfa6694de97b6d7f359001e5",
+		words: []uint32{0x52800000, 0xD65F03C0}},
+	{addr: 0x2460E7C48, cpuSubcache: ".44", always: true, sum: "9b8402508b5fcaa482a2300aacc7bbe77762bd698de8c86b7de0ea0d67b7511c",
+		words: []uint32{0x34000068}},
 	{addr: 0x204EF2CE0, cpuSubcache: ".28", cpuApp: true, sum: "c693e1a59039b59acf290d351674b8d49d6a2a0bd8383f90ef41b2c1e19295e6",
 		words: []uint32{branch(0x204EF2CE0, 0x204EF2CF8)}},
 	{addr: 0x204EB8A9C, cpuSubcache: ".28", cpuApp: true, sum: "6d2dac4a3f443bf3f00716095fc9b3f727c4d05a7c23a3dc9fb19eed7c73f78e",
 		words: []uint32{branch(0x204EB8A9C, 0x204EB9110)}},
-
-
-
-
-
-
 	{addr: 0x2051E8F9C, cpuSubcache: ".28", cpuApp: true, sum: "b5b2271f7ac63bb3e8bda7bd86321f8f47e1f11565615786cc0eff39933d40fb",
 		words: []uint32{branch(0x2051E8F9C, 0x2051EC290)}},
 	{addr: 0x2051E9018, cpuSubcache: ".28", cpuApp: true, sum: "a20231b72d9e2596f8afb88225d3536fefd9c5d03073462ebd9d91c488213c55",
 		words: []uint32{cbz64(0x2051E9018, 21, 0x2051E9050), 0xAA1303F4, 0xD63F02A0, branch(0x2051E9024, 0x2051E9050)}},
-
-
-
 	{addr: 0x18BFF7CAC, phone: true, sum: "149d00acb1a8ab810e3dc36ee798d2d806179a6107fb48c3524cada2f352decd",
 		words: []uint32{branch(0x18BFF7CAC, 0x18BFF7D00)}},
 	{addr: 0x18C07A738, phone: true, sum: "081d2d7226185a2c2cae462a82d5197c19ab6977f7db695a0c81d46897c05a09",
 		words: []uint32{branch(0x18C07A738, 0x18C07A774)}},
-
-
-
-
-
-
-
-
-
 	{addr: 0x227045778, phone: true, sum: "10c5a6548d1cbed0baaabd082601433c29beefa4e181d83cc31d2b08ef050d87",
 		words: []uint32{0xA925ABA8, 0xA928DBA9, 0xF02087EB, 0xF945E16C,
 			0xF946156D, 0xF940018C, 0xF94001AD, 0xA926B7AC}},
-
-
 	{addr: 0x2270457B8, phone: true, sum: "e26ea49c68fc940479701a30b6461dce4be53b016e1445afb0df5e47c2106f55",
 		words: []uint32{0xB5000099, branch(0x2270457BC, 0x22813F3C0) | 0x80000000,
 			0xAA1F03F7, branch(0x2270457C4, 0x227045888)}},
-
-
-
-
 	{addr: 0x1C5B15168, phone: true, sum: "b0c79a243ffeb5d6ee97e482931b92dfe3b5e0f526decef9d8d7066d70e32da5",
 		words: []uint32{0xD00DE828, 0xF9468500}},
+	{addr: layeredIconPC, phone: true, sum: "cbd3a71db7e0779fa7444a14bd29b2471c807d579adf0220b5f9013ff69ca85d",
+		words: layeredIconCache()},
+	{addr: 0x1B0929CE8, phone: true, sum: "0c5825e6a2d28ff5a0950f788d54e955d6352bf5541c68fdc7a337a6100639c0",
+		words: []uint32{0xD503201F}},
 	{addr: 0x229366CC8, phone: true, sum: "317b8e10c436d1fbeeac46a1cafd61454a2065094bf7358c18f8dcdd6e0f1fcc",
 		words: []uint32{branch(0x229366CC8, 0x2300DDD40) | 0x80000000, branch(0x229366CCC, 0x2300DD6D0) | 0x80000000,
 			0xF9000A80, 0x52800000, 0xD503201F, 0xD503201F}},
@@ -184,6 +152,37 @@ var codePatches = []codePatch{
 		words: []uint32{branch(0x229366B38, 0x2300DE040) | 0x80000000, 0x910103E0}},
 	{addr: 0x229366B5C, phone: true, sum: "27b44ae046e4fe6856c456d0d2b573ccbbb3e71ba58c0e4327f5a2fbd26ac7d3",
 		words: []uint32{branch(0x229366B5C, 0x2300DE040) | 0x80000000}},
+	{addr: 0x22C7A5298, phone: true, sum: "5a376905b758f6550042c329a2377c53b247fdc62698ea494096e2a706df4359",
+		words: []uint32{branch(0x22C7A5298, 0x22C7A5314)}},
+	{addr: fullScreenPC, phone: true, sum: "7dd1a1ecdefa542f95b57739ec0c4ff80484e6ac6420cb9f3661f1f22c81fe0f", words: fullScreenApps()},
+	{addr: 0x1A5F10D10, phone: true, sum: "d03414dba7970e7ba2c1f5520768ee55f916496a57c2b2baeaf3aa2f2b51cbe6",
+		words: []uint32{branch(0x1A5F10D10, 0x1A5EA3D14) | 0x80000000}},
+}
+
+const fullScreenPC = 0x226A19290
+
+func fullScreenApps() []uint32 {
+	const (
+		ownChoice           = 0x226A192E8
+		usesSplashBoard     = 0x2281192D0
+		typeOfThisScreen    = 0x2280C7630
+		supportsTypeInX2    = 0x2280C7640
+		allScreenIPhoneType = 0x40
+	)
+	at := func(i uint64) uint64 { return fullScreenPC + 4*i }
+	call := func(i, to uint64) uint32 { return branch(at(i), to) | 0x80000000 }
+	return []uint32{
+		0xF9405800,
+		call(1, usesSplashBoard),
+		cbz64(at(2), 0, ownChoice) &^ 0x80000000,
+		0xAA1303E0,
+		call(4, typeOfThisScreen),
+		cbz64(at(5), 0, ownChoice) | 0x01000000,
+		0xAA1303E0,
+		0x52800002 | allScreenIPhoneType<<5,
+		call(8, supportsTypeInX2),
+		cbz64(at(9), 0, ownChoice) &^ 0x80000000,
+	}
 }
 
 const posterPC = 0x222D56470
@@ -192,10 +191,7 @@ func posterSnapshot() []uint32 {
 	var w []uint32
 	pc := func() uint64 { return posterPC + 4*uint64(len(w)) }
 	emit := func(words ...uint32) { w = append(w, words...) }
-	addr := func(r uint32, a uint64) {
-		d := uint32((a >> 12) - (pc() >> 12))
-		emit(0x90000000|(d&3)<<29|((d>>2)&0x7ffff)<<5|r, 0x91000000|uint32(a&4095)<<10|r<<5|r)
-	}
+	addr := func(r uint32, a uint64) { emit(adrpAdd(pc(), r, a)) }
 	call := func(a uint64) {
 		if delta := int64(a - pc()); delta >= -1<<27 && delta < 1<<27 {
 			emit(branch(pc(), a) | 0x80000000)
@@ -218,6 +214,48 @@ func posterSnapshot() []uint32 {
 	call(0x1849505FC)
 	call(0x22813F3D0)
 	emit(branch(pc(), 0x222D566B4))
+	return w
+}
+
+func posterInstanceURL() []uint32 {
+	const classRef = 0x268127068
+	page, _ := adrpAdd(0x222CE8D84, 8, classRef)
+	return []uint32{
+		cbz64(0x222CE8D74, 0, 0x222CE903C),
+		0xAA0003F3,
+		0xAA0003E2,
+		0xAA1403E3,
+		page, 0xF9400100 | ((classRef & 4095) / 8 << 10),
+	}
+}
+
+const layeredIconPC = 0x1C2059ED8
+
+func layeredIconCache() []uint32 {
+	var w []uint32
+	pc := func() uint64 { return layeredIconPC + 4*uint64(len(w)) }
+	emit := func(words ...uint32) { w = append(w, words...) }
+	call := func(a uint64) { emit(branch(pc(), a) | 0x80000000) }
+
+	emit(0xAA1303E0)
+	call(0x1C81195B0)
+	emit(adrpAdd(pc(), 8, 0x1EE7F8470))
+	emit(0xEB08001F)
+	emit(0x54000001 | uint32((0x1C2059F38-pc())/4)<<5)
+	emit(0xAA1303E0)
+	emit(adrpAdd(pc(), 1, 0x1F62AE070))
+	call(0x1C8000800)
+	call(0x1C81194C0)
+	emit(0xAA0003F4)
+	emit(cbz64(pc(), 20, 0x1C2059F40))
+	emit(adrpAdd(pc(), 2, 0x1E6F8A180))
+	call(0x1C80023B0)
+	emit(cbz64(pc(), 0, 0x1C2059F2C))
+	emit(0xAA1403E0)
+	emit(adrpAdd(pc(), 2, 0x1E8640E68))
+	call(0x1C80023B0)
+	emit(0xF100001F, 0x1A9F07F5)
+	emit(branch(pc(), 0x1C2059F44))
 	return w
 }
 
@@ -294,6 +332,9 @@ func applySlideV5(b []byte, m mapping) (int, error) {
 	if uint64(count)*2+24 > uint64(len(s)) {
 		return 0, fmt.Errorf("slide info page table out of range (mapping at %#x)", m.addr)
 	}
+	if pageSize == 0 {
+		return 0, fmt.Errorf("slide info page size is zero (mapping at %#x)", m.addr)
+	}
 	valueAdd := le.Uint64(s[16:])
 	fixed := 0
 	for page := uint32(0); page < count; page++ {
@@ -301,26 +342,37 @@ func applySlideV5(b []byte, m mapping) (int, error) {
 		if start == pageAttrNoRebase {
 			continue
 		}
-		loc := m.foff + uint64(page)*uint64(pageSize) + uint64(start)
+		if uint64(page) > m.size/uint64(pageSize) {
+			return fixed, fmt.Errorf("rebase page out of range (mapping at %#x)", m.addr)
+		}
+		offset := uint64(page)*uint64(pageSize) + uint64(start)
+		if offset > m.size || m.size-offset < 8 {
+			return fixed, fmt.Errorf("rebase chain out of range (mapping at %#x)", m.addr)
+		}
+		loc := m.foff + offset
+		if loc > uint64(len(b)) || uint64(len(b))-loc < 8 {
+			return fixed, fmt.Errorf("rebase chain out of range (mapping at %#x)", m.addr)
+		}
 		for {
-			if loc > uint64(len(b)) || uint64(len(b))-loc < 8 {
-				return fixed, fmt.Errorf("rebase chain out of range (mapping at %#x)", m.addr)
-			}
 			raw := le.Uint64(b[loc:])
-			offset := raw & (1<<34 - 1)
+			target := raw & (1<<34 - 1)
 			next := (raw >> 52) & 0x7FF
 			var value uint64
 			if raw>>63 != 0 {
-				value = valueAdd + offset
+				value = valueAdd + target
 			} else {
-				value = (valueAdd + offset) | ((raw>>34)&0xFF)<<56
+				value = (valueAdd + target) | ((raw>>34)&0xFF)<<56
 			}
 			le.PutUint64(b[loc:], value)
 			fixed++
 			if next == 0 {
 				break
 			}
-			loc += next * 8
+			if next > (m.size-offset-8)/8 {
+				return fixed, fmt.Errorf("rebase chain out of range (mapping at %#x)", m.addr)
+			}
+			offset += next * 8
+			loc = m.foff + offset
 		}
 	}
 	return fixed, nil
@@ -456,13 +508,13 @@ func rewriteStubs(b []byte, m mapping) int {
 	return n
 }
 
-func rewriteCode(b []byte, m mapping, o Options) int {
+func rewriteCode(b []byte, m mapping, o Options, tsd *[]uint64) int {
 	n, images := 0, 0
 	end := m.foff + m.size
 	for h := m.foff; h+32 <= end; h += 0x1000 {
 		if le.Uint32(b[h:]) == machMagic64 && le.Uint32(b[h+4:]) == cpuTypeArm64 {
 			images++
-			n += rewriteImage(b, m, h, o)
+			n += rewriteImage(b, m, h, o, tsd)
 		}
 	}
 	if images == 0 && o.NoPauth {
@@ -471,7 +523,7 @@ func rewriteCode(b []byte, m mapping, o Options) int {
 	return n
 }
 
-func rewriteImage(b []byte, m mapping, h uint64, o Options) int {
+func rewriteImage(b []byte, m mapping, h uint64, o Options, tsd *[]uint64) int {
 	n, end := 0, m.foff+m.size
 	ncmds, cmdsEnd := le.Uint32(b[h+16:]), h+32+uint64(le.Uint32(b[h+20:]))
 	if cmdsEnd > end {
@@ -494,15 +546,22 @@ func rewriteImage(b []byte, m mapping, h uint64, o Options) int {
 		if c[1] != lcSegment64 || size < 72 {
 			continue
 		}
+		seg, sizeVM := le.Uint64(b[lc+24:]), le.Uint64(b[lc+32:])
+		executable := le.Uint32(b[lc+60:])&4 != 0
 		nsects := uint64(le.Uint32(b[lc+64:]))
 		for s := lc + 72; s+80 <= lc+size && nsects > 0; s, nsects = s+80, nsects-1 {
 			addr, ssize, flags := le.Uint64(b[s+32:]), le.Uint64(b[s+40:]), le.Uint32(b[s+64:])
-			if flags&(sectInstrPure|sectInstrSome) == 0 || addr < m.addr || addr+ssize > m.addr+m.size {
+			if flags&(sectInstrPure|sectInstrSome) == 0 || addr < m.addr || ssize > m.size || addr-m.addr > m.size-ssize {
 				continue
 			}
+			record := tsd != nil && executable && flags&sectInstrPure != 0 && addr&3 == 0 &&
+				addr >= seg && ssize <= sizeVM && addr-seg <= sizeVM-ssize
 			from := m.foff + addr - m.addr
 			for off := from; off+4 <= from+ssize; off += 4 {
 				w := le.Uint32(b[off:])
+				if record && w&mrsTpidrroMask == mrsTpidrro && w&31 != 31 {
+					*tsd = append(*tsd, (addr+off-from)<<5|uint64(w&31))
+				}
 				p := plainPauth(w)
 				if p == 0 && o.NoPauth && w&xpacdMask == xpaci {
 					p = insnNop
@@ -551,11 +610,19 @@ var watchCodePatches = []codePatch{
 	{addr: 0x1C3C03CFC, expect: []uint32{0xD503237F}, words: []uint32{0xD65F03C0}},
 }
 
+const macNativeGlyphAddr = 0x18F2F57EC
+
 var macCodePatches = []codePatch{
 	{addr: 0x181E8C00C, expect: []uint32{0x39556108}, words: []uint32{0x52800008}},
+
+	{addr: macNativeGlyphAddr, sum: "e10ae31aa3d6786c60df39869a99d9d07b89b7a79a6041fd6940598a83edd1a0", words: []uint32{0x5280001A}},
+
+	{addr: 0x18DEB6E6C, sum: "8827bb009e0a8b6285424166efa0775023ce98505b067fdfddf8131cb9ad65ca", words: []uint32{0xF9416E68, 0xFD401101}},
 }
 
 var patchesByCache = map[string][]codePatch{
+	"547d8c2fd4093c43925b559e06c4c148": nil,
+	"ea61f97a47773ae1b13f1679d66c1aba": nil,
 	"5d2c3c24243038ad87c8de1e45cab89c": watchCodePatches,
 	"c208f2eb29b03d9eba5645fd90e37b16": macCodePatches,
 }
@@ -702,6 +769,8 @@ const padCacheUUID = "a9b5c49dec3a39079f126fb734da05a1"
 const cpuFile = "idroid-cpu"
 const cpuAppsFile = "idroid-cpu-apps"
 
+const alwaysFile = "idroid-always"
+
 func saveCPUOverlay(dir string) error {
 	main := filepath.Join(dir, "dyld_shared_cache_arm64e")
 	f, err := os.Open(main)
@@ -719,9 +788,20 @@ func saveCPUOverlay(dir string) error {
 		return nil
 	}
 	if id == phoneCacheUUID {
-		return errors.Join(saveCPUFile(main, dir, id, cpuFile), saveCPUFile(main, dir, id, cpuAppsFile))
+		return errors.Join(saveCPUFile(main, dir, id, cpuFile), saveCPUFile(main, dir, id, cpuAppsFile),
+			saveCPUFile(main, dir, id, alwaysFile))
 	}
-	return saveCPUFile(main, dir, id, cpuFile)
+	return errors.Join(saveCPUFile(main, dir, id, cpuFile), saveCPUFile(main, dir, id, alwaysFile))
+}
+
+func overlayFile(p codePatch) string {
+	switch {
+	case p.always:
+		return alwaysFile
+	case p.cpuApp:
+		return cpuAppsFile
+	}
+	return cpuFile
 }
 
 func saveCPUFile(main, dir, id, name string) error {
@@ -729,11 +809,10 @@ func saveCPUFile(main, dir, id, name string) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "uuid %s\n", id)
 	for _, p := range codePatches {
-		if p.cpuSubcache == "" || (id == padCacheUUID && !p.padCPU) || p.cpuApp != (name == cpuAppsFile) {
+		if p.cpuSubcache == "" || (id == padCacheUUID && !p.padCPU) || overlayFile(p) != name {
 			continue
 		}
 		if err := checkCPUCode(main+p.cpuSubcache, p); err != nil {
-
 			if e := os.Remove(path); e != nil && !os.IsNotExist(e) {
 				return e
 			}
@@ -805,7 +884,7 @@ func applyCodePatches(b []byte) (int, error) {
 				continue
 			}
 			off := m.foff + p.addr - m.addr
-			if off > uint64(len(b)) || uint64(len(b))-off < uint64(max(len(p.words), len(p.expect)))*4 {
+			if uint64(len(b))-off < uint64(max(len(p.words), len(p.expect)))*4 {
 				return 0, fmt.Errorf("patch at %#x is out of range", p.addr)
 			}
 			same := true
@@ -813,20 +892,13 @@ func applyCodePatches(b []byte) (int, error) {
 				same = same && le.Uint32(b[off+uint64(i)*4:]) == w
 			}
 			if !same {
-				if want, screen := screenPatchDigests[p.addr]; screen || p.sum != "" {
-					have := sha256.Sum256(b[off : off+uint64(len(p.words))*4])
-					digest := hex.EncodeToString(have[:])
-					if screen && !slices.Contains(want, digest) {
-						return 0, fmt.Errorf("screen encoder at %#x does not match 24B156", p.addr)
-					}
-					if p.sum != "" && digest != p.sum {
-						return 0, fmt.Errorf("patch at %#x: not the code it was made for", p.addr)
-					}
-				}
 				for i, w := range p.expect {
 					if have := le.Uint32(b[off+uint64(i)*4:]); have != w {
 						return 0, fmt.Errorf("patch at %#x: found %#x, not %#x", p.addr, have, w)
 					}
+				}
+				if have := sha256.Sum256(b[off : off+uint64(len(p.words))*4]); p.sum != "" && hex.EncodeToString(have[:]) != p.sum {
+					return 0, fmt.Errorf("patch at %#x: not the code it was made for", p.addr)
 				}
 				todo = append(todo, located{p, off})
 			}
@@ -952,6 +1024,20 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	return saveRestoreFiles(dir)
 }
 
+func writeTSDIndex(dir string, uuid []byte, addr uint64, sites []uint64) error {
+	slices.Sort(sites)
+	sites = slices.Compact(sites)
+	buf := make([]byte, 32, 32+8*len(sites))
+	copy(buf, "TSD1")
+	le.PutUint32(buf[4:], uint32(len(sites)))
+	copy(buf[8:24], uuid)
+	le.PutUint64(buf[24:], addr)
+	for _, site := range sites {
+		buf = le.AppendUint64(buf, site)
+	}
+	return writeFileAtomic(filepath.Join(dir, fmt.Sprintf("idroid-tsd-%x", addr)), buf)
+}
+
 func prepareCacheFile(path string, o Options, patch bool) error {
 	return mapFile(path, func(b []byte) error {
 		if !strings.HasPrefix(string(b[:7]), "dyld_v1") {
@@ -975,8 +1061,12 @@ func prepareCacheFile(path string, o Options, patch bool) error {
 		}
 		for _, m := range plain {
 			if m.initp&4 != 0 {
+				var sites []uint64
+				rewriteCode(b, m, o, &sites)
+				if err := writeTSDIndex(filepath.Dir(path), b[0x58:0x68], m.addr, sites); err != nil {
+					return err
+				}
 				rewriteTpidrro(b, m)
-				rewriteCode(b, m, o)
 			}
 		}
 		if patch {
@@ -989,13 +1079,13 @@ func prepareCacheFile(path string, o Options, patch bool) error {
 func mapFile(path string, fn func(b []byte) error) error {
 	var restoreMode os.FileMode
 	restore := false
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if err != nil && os.IsPermission(err) {
 		if st, serr := os.Stat(path); serr == nil && st.Mode().Perm()&0o200 == 0 {
 			if os.Chmod(path, st.Mode().Perm()|0o200) == nil {
 				restoreMode = st.Mode().Perm()
 				restore = true
-				f, err = os.OpenFile(path, os.O_RDWR, 0)
+				f, err = os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 			}
 		}
 	}
@@ -1043,7 +1133,7 @@ func patchCache(dir string) error {
 
 const (
 	watchCachePatchVersion = "2\n"
-	phoneCachePatchVersion = "phone-10\n"
+	phoneCachePatchVersion = "phone-15\n"
 )
 
 func refreshCachePatches(root string) error {
@@ -1083,20 +1173,26 @@ var pacgaImages = []string{
 	"/usr/lib/libobjc.A.dylib",
 	"/usr/lib/system/libsystem_trace.dylib",
 	"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+	"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
 	"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+	"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
 	"/System/Library/Frameworks/Foundation.framework/Foundation",
+	"/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
 	"/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore",
+	"/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore",
 }
+
+var pacgaProbe = pacgaByCore
 
 const softPacgaVersion = "1\n"
 
 func refreshSoftPacga(root string, cores func() []coreCode) error {
-	if isMac(root) {
-		return nil
-	}
 	dir := ""
-	for _, rel := range []string{"private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
-		"System/Library/Caches/com.apple.dyld"} {
+	for _, rel := range []string{
+		"System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld",
+		"private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
+		"System/Library/Caches/com.apple.dyld",
+	} {
 		d := filepath.Join(root, rel)
 		if _, err := os.Stat(filepath.Join(d, "dyld_shared_cache_arm64e")); err == nil {
 			dir = d
@@ -1139,7 +1235,7 @@ func refreshSoftPacga(root string, cores func() []coreCode) error {
 			for _, m := range plain {
 				for _, a := range at {
 					if m.initp&4 != 0 && a >= m.addr && a+32 <= m.addr+m.size {
-						rewriteImage(b, m, m.foff+a-m.addr, Options{SoftPacga: true})
+						rewriteImage(b, m, m.foff+a-m.addr, Options{SoftPacga: true}, nil)
 					}
 				}
 			}
@@ -1181,7 +1277,157 @@ func imageAddresses(main string, names []string) ([]uint64, error) {
 	return at, err
 }
 
-const macCachePatchVersion = "mac-4\n"
+const macCachePatchVersion = "mac-6\n"
+
+const macIconIndexRetryFile = "System/Library/Caches/idroid/mac-icon-index-retry.json"
+
+type macIconIndexIdentity struct {
+	Path  string `json:"path"`
+	Dev   uint64 `json:"dev"`
+	Ino   uint64 `json:"ino"`
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"`
+}
+
+func iconIndexIdentity(p string, info os.FileInfo) (macIconIndexIdentity, error) {
+	if !info.Mode().IsRegular() {
+		return macIconIndexIdentity{}, fmt.Errorf("not a regular icon index: %s", p)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return macIconIndexIdentity{}, fmt.Errorf("cannot identify icon index: %s", p)
+	}
+	return macIconIndexIdentity{Path: p, Dev: uint64(st.Dev), Ino: st.Ino,
+		Size: info.Size(), Mtime: info.ModTime().UnixNano()}, nil
+}
+
+func sameMacIconIndex(a, b macIconIndexIdentity) bool {
+	return a.Path == b.Path && a.Dev == b.Dev && a.Ino == b.Ino && a.Size == b.Size && a.Mtime == b.Mtime
+}
+
+func readMacIconIndexRetries(root *os.Root) ([]macIconIndexIdentity, error) {
+	f, err := root.Open(macIconIndexRetryFile)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var pending []macIconIndexIdentity
+	if err := json.NewDecoder(f).Decode(&pending); err != nil {
+		return nil, err
+	}
+	return pending, nil
+}
+
+func writeMacIconIndexRetries(root string, pending []macIconIndexIdentity) error {
+	path := filepath.Join(root, macIconIndexRetryFile)
+	if len(pending) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(pending)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
+func retryMacIconIndexes(root string, pending []macIconIndexIdentity) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	var remaining []macIconIndexIdentity
+	var failures []error
+	for _, expected := range pending {
+		valid, err := path.Match("private/var/folders/??/*/C/com.apple.iconservices/store.index", expected.Path)
+		if err != nil || !valid || !fs.ValidPath(expected.Path) {
+			failures = append(failures, fmt.Errorf("invalid icon index path in retry state"))
+			continue
+		}
+		info, err := r.Lstat(expected.Path)
+		if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+			continue
+		}
+		if err != nil {
+			failures = append(failures, err)
+			remaining = append(remaining, expected)
+			continue
+		}
+		actual, err := iconIndexIdentity(expected.Path, info)
+		if err != nil {
+			failures = append(failures, err)
+			remaining = append(remaining, expected)
+			continue
+		}
+		if !sameMacIconIndex(actual, expected) {
+			continue
+		}
+		if err := r.Remove(expected.Path); err != nil && !os.IsNotExist(err) {
+			failures = append(failures, err)
+			remaining = append(remaining, expected)
+		}
+	}
+	if err := writeMacIconIndexRetries(root, remaining); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
+}
+
+func refreshMacIconIndexes(root string, discover bool) (bool, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	pending, stateErr := readMacIconIndexRetries(r)
+	byPath := make(map[string]macIconIndexIdentity, len(pending))
+	for _, item := range pending {
+		byPath[item.Path] = item
+	}
+	if discover {
+		indexes, err := fs.Glob(r.FS(), "private/var/folders/??/*/C/com.apple.iconservices/store.index")
+		if err != nil {
+			return false, err
+		}
+		for _, p := range indexes {
+			if _, exists := byPath[p]; exists {
+				continue
+			}
+			info, err := r.Lstat(p)
+			if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			item, err := iconIndexIdentity(p, info)
+			if err != nil {
+				return false, err
+			}
+			byPath[p] = item
+		}
+	}
+	paths := make([]string, 0, len(byPath))
+	for p := range byPath {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	pending = pending[:0]
+	for _, p := range paths {
+		pending = append(pending, byPath[p])
+	}
+	snapshotErr := writeMacIconIndexRetries(root, pending)
+	return true, errors.Join(stateErr, snapshotErr, retryMacIconIndexes(root, pending))
+}
 
 func refreshMacCachePatches(root string) error {
 	if !isMac(root) {
@@ -1202,14 +1448,36 @@ func refreshMacCachePatches(root string) error {
 		return nil
 	}
 	stamp := filepath.Join(root, "System/Library/Caches/idroid/cache-patches.version")
-	if b, err := os.ReadFile(stamp); err == nil && string(b) == macCachePatchVersion {
+	previous, err := os.ReadFile(stamp)
+	if err == nil && string(previous) == macCachePatchVersion {
+		if _, err := refreshMacIconIndexes(root, false); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot retry macOS icon indexes: %v\n", err)
+		}
 		return nil
 	}
 	if err := patchCache(dir); err != nil {
 		return err
 	}
-	if err := repairMacOSData(root); err != nil {
-		return err
+	if string(previous) != "mac-4\n" && string(previous) != "mac-5\n" {
+		if err := repairMacOSData(root); err != nil {
+			return err
+		}
+	}
+	switch string(previous) {
+	case "", "mac-1\n", "mac-2\n", "mac-3\n", "mac-4\n":
+		if slices.ContainsFunc(activePatches, func(p codePatch) bool { return p.addr == macNativeGlyphAddr }) {
+			ready, err := refreshMacIconIndexes(root, true)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "fwprep: cannot refresh macOS icon indexes: %v\n", err)
+			}
+			if !ready {
+				return nil
+			}
+		}
+	case "mac-5\n":
+		if _, err := refreshMacIconIndexes(root, false); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot retry macOS icon indexes: %v\n", err)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
 		return err
@@ -1220,7 +1488,11 @@ func refreshMacCachePatches(root string) error {
 var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e(\.[0-9]+(\.dyld[a-z]+)?)?$`)
 
 func cloneCache(src, dir string) error {
-	all, err := filepath.Glob(filepath.Join(src, "dyld_shared_cache_arm64e*"))
+	if dir == "" {
+		return errors.New("missing cache destination directory")
+	}
+	src, dir = filepath.Clean(src), filepath.Clean(dir)
+	all, err := fs.Glob(os.DirFS(src), "dyld_shared_cache_arm64e*")
 	if err != nil {
 		return err
 	}
@@ -1230,12 +1502,25 @@ func cloneCache(src, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	for _, p := range all {
-		if !cacheFileName.MatchString(filepath.Base(p)) {
+	from, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	dest, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(from, dest) {
+		return errors.New("cache -from requires a separate destination directory")
+	}
+	for _, name := range all {
+		if !cacheFileName.MatchString(name) {
 			continue
 		}
-		to := filepath.Join(dir, filepath.Base(p))
-		os.Remove(to)
+		p, to := filepath.Join(src, name), filepath.Join(dir, name)
+		if err := os.Remove(to); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		if runtime.GOOS == "darwin" && exec.Command("cp", "-c", p, to).Run() == nil {
 			continue
 		}

@@ -1,8 +1,9 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
 import android.os.Process;
+import android.os.SystemClock;
 
 import java.io.DataInputStream;
 import java.io.File;
@@ -13,69 +14,90 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 final class PanelLink {
-    static final int PORT = 27042;
-    private static final int FRAME = 0x42464449;
+    static final int FRAME = 0x42464449;
     static final int POWER = 0x57504449;
     private static final int TOUCH = 0x43544449;
     private static final int TRACKPAD = 0x50544449;
     private static final int POINTER = 0x54504449;
-    private static final int KEY = 0x594B4449;
+    static final int KEY = 0x594B4449;
+    private static final int KEYBOARD = 0x424B4449;
+    private static final int KEYBOARD_KEY = 0x4b4b4449;
+    private static final int KEYBOARD_LEDS = 0x4C4B4449;
     private static final int WHEEL = 0x52434449;
-    private static final int TIME = 0x4D544449;
-    private static final int NO_PICTURES = 0x504E4449;
-    private static final int SENSOR_RATE = 0x52534449;
-    private static final int SENSOR = 0x4E534449;
+    static final int NO_PICTURES = 0x504E4449;
+    static final int SENSOR_RATE = 0x52534449;
+    private static final int LOCATION_SENSOR = 8;
     private static final int DEVICE_MOTION = 0x4D444449;
+    private static final int COMPASS_MOTION = 0x4D434449;
     private static final int CURSOR_OPT_IN = 0x55434449;
     private static final int CURSOR_IMAGE = 0x42434449;
     private static final int CURSOR_POS = 0x50434449;
+    private static final int COLOR_OPT_IN = 0x4F434449;
+    private static final int COLOR_MATRIX = 0x58434449;
     private static final int STYLUS_ATTR = 0x41504449;
     private static final int STYLUS = 0x4E504449;
+    private static final int GAMEPAD_DEVICE = 0x44474449;
+    private static final int GAMEPAD = 0x50474449;
+    private static final int MOUSE_DEVICE = 0x444D4449;
+    private static final int MOUSE_REPORT = 0x524D4449;
+    private static final int GAMEPAD_LIGHTS = 0x4c474449;
+    private static final int GAMEPAD_MOTOR = 0x56474449;
+    private static final int GAMEPAD_SENSOR = 0x53474449;
+    private static final int GAMEPAD_TOUCH = 0x54474449;
+    private static final int GAMEPAD_COLOR = 0x43474449;
+    private static final int GAMEPAD_ENABLE = 0x45474449;
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
     static final int STYLUS_HOVER_ENTER = 0, STYLUS_HOVER_MOVE = 1, STYLUS_HOVER_EXIT = 2,
-            STYLUS_DOWN = 3, STYLUS_MOVE = 4, STYLUS_UP = 5, STYLUS_CANCEL = 6;
+            STYLUS_DOWN = 3, STYLUS_MOVE = 4, STYLUS_UP = 5, STYLUS_CANCEL = 6,
+            STYLUS_PENCIL_TAP = 7;
     static final int STYLUS_FLAG_IN_RANGE = 1, STYLUS_FLAG_TOUCH = 2,
             STYLUS_FLAG_ERASER = 4, STYLUS_FLAG_BARREL = 8;
     static final int POINTER_ABSOLUTE = 1;
     static final int PAGE_KEYBOARD = 0x07, PAGE_CONSUMER = 0x0C;
     static final int USAGE_RETURN = 0x28;
-    static final int USAGE_POWER = 0x30, USAGE_VOLUME_UP = 0xE9, USAGE_VOLUME_DOWN = 0xEA;
+    static final int USAGE_POWER = VolumeKeys.POWER;
     static final int USAGE_HOME = 0x40;
     static final int USAGE_PLAY = 0xB0, USAGE_PAUSE = 0xB1, USAGE_NEXT = 0xB5, USAGE_PREVIOUS = 0xB6,
             USAGE_PLAY_PAUSE = 0xCD, USAGE_MUTE = 0xE2;
 
     interface Listener {
-
         boolean onFrame(int width, int height, ByteBuffer pixels);
-
         void onPower(PanelLink source, boolean on, int hz);
         void onBrightness(PanelLink source, int percent);
-        void onConnection(PanelLink source, boolean connected);
+        void onConnection(PanelLink source, int connection);
         default void onCursorImage(int width, int height, ByteBuffer pixels) {}
         default void onCursorPos(int x, int y, int w, int h, int panelW, int panelH, boolean visible) {}
+        default void onColorMatrix(PanelLink source, float[] matrix) {}
     }
 
     private final Listener listener;
+    final Gamepad gamepad;
     private final android.content.Context context;
     private MotionSensors sensors;
     private volatile int displayQuarterTurns;
-    private final Object queueLock = new Object();
     private final PanelOutbox outbox = new PanelOutbox();
+    private final PanelOutput outgoing = outbox.input;
+    private long macTextUntil;
+    private int connection;
+    private boolean inputReady;
     private volatile boolean running = true;
     private boolean started;
     private File path;
     private volatile HostSocket socket;
+    private OutputStream output;
     private boolean firstTouch;
     private volatile boolean ringer = true;
     private volatile boolean ringerSet;
+    final Keyboard keyboard = new Keyboard(this);
     private Thread reader, writer;
 
-    PanelLink(Listener listener, android.content.Context context) {
+    PanelLink(Listener listener, android.content.Context context, Gamepad gamepad) {
         this.listener = listener;
         this.context = context;
+        this.gamepad = gamepad;
+        gamepad.bind(this);
     }
-
 
     static File socketPath(android.content.Context c) {
         return new File(Kernel.home(c), "panel.sock");
@@ -99,7 +121,6 @@ final class PanelLink {
         if (ms != null) ms.refreshDisplayRotation();
     }
 
-
     boolean stopped() {
         return !running;
     }
@@ -110,15 +131,14 @@ final class PanelLink {
         MotionSensors ms;
         synchronized (this) {
             running = false;
+            inputReady = false;
             s = socket;
             r = reader;
             w = writer;
             ms = sensors;
         }
-        synchronized (queueLock) {
-            queueLock.notifyAll();
-        }
         if (s != null && w != null && w.isAlive() && w != Thread.currentThread()) {
+            synchronized (this) { notifyAll(); }
             try { w.join(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
         if (s != null) {
@@ -126,36 +146,29 @@ final class PanelLink {
         }
         if (r != null) r.interrupt();
         if (w != null) w.interrupt();
-        synchronized (queueLock) {
-            queueLock.notifyAll();
-        }
         if (ms != null) ms.quit();
     }
 
-    void touch(long nanos, int finger, int phase, float x, float y, boolean trackpad) {
-        boolean refresh = false;
-        if (!trackpad && phase == DOWN) {
-            synchronized (queueLock) {
-                if (firstTouch) {
-                    firstTouch = false;
-                    refresh = true;
-                }
-            }
-        }
-        if (refresh) sensors.refreshOrientation();
-        synchronized (queueLock) {
-            if (!running || socket == null) return;
-            outbox.enqueueTouch(nanos, trackpad ? TRACKPAD : TOUCH, finger, phase, x, y);
-            queueLock.notify();
-        }
+    synchronized boolean beginInput(int generation) {
+        if (!running || socket == null || generation != connection) return false;
+        inputReady = true;
+        return true;
     }
 
-    void stylus(long nanos, int phase, int flags, float x, float y,
+    synchronized void touch(long nanos, int finger, int phase, float x, float y, boolean trackpad) {
+        if (!inputReady) return;
+        if (!trackpad && firstTouch && phase == DOWN) {
+            firstTouch = false;
+            sensors.refreshOrientation();
+        }
+        sample(nanos, trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y);
+    }
+
+    synchronized void stylus(long nanos, int phase, int flags, float x, float y,
                 float pressure, float tiltRad, float azimuthRad) {
-        ByteBuffer b = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(STYLUS_ATTR).putFloat(pressure).putFloat(tiltRad).putFloat(azimuthRad).putInt(flags)
+        if (!inputReady) return;
+        sample(nanos, STYLUS_ATTR).putFloat(pressure).putFloat(tiltRad).putFloat(azimuthRad).putInt(flags)
                 .putInt(STYLUS).putInt(phase).putInt(flags).putFloat(x).putFloat(y);
-        sendInput(true, nanos, b);
     }
 
     void setDisplayQuarterTurns(int quarterTurns) {
@@ -166,42 +179,113 @@ final class PanelLink {
     }
 
     void resyncOrientation() {
-        MotionSensors ms;
-        synchronized (this) { ms = sensors; }
-        if (ms != null) ms.resyncOrientation();
-    }
-    void pointer(long nanos, int buttons, int flags, float x, float y) {
-        sendInput(true, nanos, packet(POINTER).putInt(buttons).putInt(flags).putFloat(x).putFloat(y));
+        resyncOrientation(null);
     }
 
-    void sensor(long nanos, int sensor, float x, float y, float z) {
-        ByteBuffer b = packet(SENSOR).putInt(sensor).putFloat(x).putFloat(y).putFloat(z);
-        if (sensor == MotionSensors.ORIENTATION) sendInput(true, nanos, b);
-        else sendSensor(nanos, b);
+    void resyncOrientation(Runnable afterDispatch) {
+        MotionSensors ms = sensors;
+        if (ms != null) {
+            ms.resyncOrientation(afterDispatch);
+        } else if (afterDispatch != null) {
+            afterDispatch.run();
+        }
+    }
+    synchronized void pointer(long nanos, int buttons, int flags, float x, float y) {
+        if (!inputReady) return;
+        sample(nanos, POINTER).putInt(buttons).putInt(flags).putFloat(x).putFloat(y);
     }
 
-    void deviceMotion(long nanos, float[] m) {
-        ByteBuffer b = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN).putInt(DEVICE_MOTION);
+    synchronized void sensor(long nanos, int sensor, float x, float y, float z) {
+        if (!running || socket == null) return;
+        if (outbox.isEmpty()) notifyAll();
+        outbox.reading(nanos, sensor, x, y, z);
+    }
+
+    synchronized void compassMotion(long nanos, float[] m, int calFlags) {
+        if (!running || socket == null || outbox.full()) return;
+        ByteBuffer b = motionSample(nanos, COMPASS_MOTION);
+        for (int i = 0; i < 18; ++i) b.putFloat(m[i]);
+        b.putInt(calFlags);
+    }
+
+    synchronized void deviceMotion(long nanos, float[] m) {
+        if (!running || socket == null || outbox.full()) return;
+        ByteBuffer b = motionSample(nanos, DEVICE_MOTION);
         for (float v : m) b.putFloat(v);
-        sendSensor(nanos, b.putInt(0));
+        b.putInt(0);
+    }
+
+    private ByteBuffer motionSample(long nanos, int magic) {
+        if (outbox.isEmpty()) notifyAll();
+        return outbox.sensor(nanos, magic);
+    }
+
+    private ByteBuffer sample(long nanos, int magic) {
+        if (outgoing.size() == 0) notifyAll();
+        return outgoing.sample(nanos, magic);
     }
 
     void key(int usage, boolean down) {
         hidKey(PAGE_CONSUMER, usage, down);
     }
 
-    void hidKey(int page, int usage, boolean down) {
-        send(packet(KEY).putInt(page).putInt(usage).putInt(down ? 1 : 0).putInt(0));
+    synchronized void hidKey(int page, int usage, boolean down) {
+        if (!running || socket == null) return;
+        packet(KEY).putInt(page).putInt(usage).putInt(down ? 1 : 0).putInt(0);
     }
 
+    void consumerChord(int... changes) {
+        send(chord(PAGE_CONSUMER, changes));
+    }
+
+    private static ByteBuffer chord(int page, int[] changes) {
+        ByteBuffer packet = ByteBuffer.allocate(changes.length * 20).order(ByteOrder.LITTLE_ENDIAN);
+        for (int k : changes)
+            packet.putInt(KEY).putInt(page).putInt(Math.abs(k)).putInt(k > 0 ? 1 : 0).putInt(0);
+        return packet;
+    }
+
+    void keyPair(int page, int first, boolean firstDown, int second, boolean secondDown) {
+        send(keys(page, first, firstDown, second, secondDown));
+    }
+
+    private static ByteBuffer keys(int page, int first, boolean firstDown, int second, boolean secondDown) {
+        ByteBuffer pair = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
+        pair.putInt(KEY).putInt(page).putInt(first).putInt(firstDown ? 1 : 0).putInt(0);
+        pair.putInt(KEY).putInt(page).putInt(second).putInt(secondDown ? 1 : 0).putInt(0);
+        return pair;
+    }
+
+    static void tap(File path, int usage) throws IOException {
+        try (HostSocket s = HostSocket.connect(path)) {
+            s.getOutputStream().write(keys(PAGE_CONSUMER, usage, true, usage, false).array());
+        }
+    }
 
     void tapReturn() {
-        ByteBuffer pair = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
-        pair.putInt(KEY).putInt(PAGE_KEYBOARD).putInt(USAGE_RETURN).putInt(1).putInt(0);
-        pair.putInt(KEY).putInt(PAGE_KEYBOARD).putInt(USAGE_RETURN).putInt(0).putInt(0);
-        send(pair);
+        keyPair(PAGE_KEYBOARD, USAGE_RETURN, true, USAGE_RETURN, false);
     }
 
+    synchronized boolean macText(String text) {
+        if (text.length() > 512 || !MacKeyMap.canTypeText(text)) return false;
+        text = text.replace("\r\n", "\n");
+        if (!running || socket == null) return false;
+        if (text.length() > 256 - outgoing.textPending()) return false;
+        if (outgoing.size() == 0) notifyAll();
+        for (int i = 0; i < text.length(); i++) {
+            int[] keys = MacKeyMap.textKeys(text.charAt(i));
+            outgoing.text(chord(PAGE_KEYBOARD, keys).array(), keys[0] == MacKeyMap.HID_LALT);
+        }
+        return true;
+    }
+
+    synchronized boolean macTextBusy() {
+        return outgoing.textPending() != 0 || SystemClock.uptimeMillis() < macTextUntil;
+    }
+
+    synchronized void cancelMacText() {
+        outgoing.cancelText();
+    }
 
     void ringer(boolean ring) {
         if (ringerSet && ringer == ring) return;
@@ -211,43 +295,92 @@ final class PanelLink {
     }
 
     private void sendRinger() {
-        send(packet(KEY).putInt(0x0B).putInt(0x2E).putInt(ringer ? 1 : 0).putInt(0));
+        hidKey(0x0B, 0x2E, ringer);
+    }
+
+    synchronized void keyboardKey(long nanos, int slot, int page, int usage, boolean down) {
+        if (!running || socket == null) return;
+        sample(nanos, KEYBOARD_KEY).putInt(slot).putInt(page).putInt(usage).putInt(down ? 1 : 0);
+    }
+
+    synchronized void gamepadDevice(int slot, int vendor, int product, String name, String uuid, int flags) {
+        if (socket != null) send(devicePacket(GAMEPAD_DEVICE, slot, vendor, product, flags, uuid, name));
+    }
+
+    synchronized void keyboardDevice(int slot, android.view.InputDevice device, String uuid, int flags) {
+        if (socket == null) return;
+        send(devicePacket(KEYBOARD, slot, device == null ? 0 : device.getVendorId(),
+                device == null ? 0 : device.getProductId(), flags, uuid, device == null ? null : device.getName()));
+    }
+
+    synchronized void mouseDevice(int slot, MouseState.Device device) {
+        if (!inputReady) return;
+        send(device == null ? devicePacket(MOUSE_DEVICE, slot, 0, 0, 0, null, null)
+                : devicePacket(MOUSE_DEVICE, slot, device.vendor, device.product, device.flags(), device.uuid, device.name));
+    }
+
+    static boolean linkMagic(int magic) {
+        if ((magic & 0xFF) != 'I') return false;
+        for (int shift = 8; shift < 32; shift += 8) {
+            int c = (magic >>> shift) & 0xFF;
+            if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return false;
+        }
+        return true;
+    }
+
+    private static ByteBuffer devicePacket(int magic, int slot, int vendor, int product, int flags, String uuid, String name) {
+        ByteBuffer b = ByteBuffer.allocate(188).order(ByteOrder.LITTLE_ENDIAN).putInt(magic).putInt(slot);
+        if (name != null) {
+            b.putInt(vendor).putInt(product).putInt(flags);
+            b.put(uuid.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            b.position(60);
+            b.limit(187);
+            java.nio.charset.StandardCharsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(name), b, true);
+        }
+        return b;
+    }
+
+    synchronized void gamepad(long nanos, int slot, int buttons, float lx, float ly, float rx, float ry, float lt, float rt) {
+        if (!running || socket == null) return;
+        sample(nanos, GAMEPAD).putInt(slot << 24 | buttons)
+                .putFloat(lx).putFloat(ly).putFloat(rx).putFloat(ry).putFloat(lt).putFloat(rt);
+    }
+
+    synchronized void gamepadSensor(long nanos, int slot, int sensor, float x, float y, float z) {
+        if (!running || socket == null || outgoing.size() > 8) return;
+        sample(nanos, GAMEPAD_SENSOR).putInt(slot << 24 | sensor).putFloat(x).putFloat(y).putFloat(z);
+    }
+
+    synchronized void gamepadTouch(long nanos, int slot, int contacts, float x, float y, float x2, float y2) {
+        if (!running || socket == null) return;
+        sample(nanos, GAMEPAD_TOUCH).putInt(slot << 24 | contacts).putFloat(x).putFloat(y).putFloat(x2).putFloat(y2);
     }
 
     void wheel(float turn) {
         wheel(turn, 0f);
     }
 
-    void wheel(float dy, float dx) {
-        send(packet(WHEEL).putFloat(dy).putFloat(dx).putInt(0).putInt(0));
+    synchronized void wheel(float dy, float dx) {
+        if (!running || socket == null) return;
+        packet(WHEEL).putFloat(dy).putFloat(dx).putInt(0).putInt(0);
     }
 
-    private static ByteBuffer packet(int magic) {
-        return ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN).putInt(magic);
+    synchronized void mouseReport(long nanos, int slot, int buttons, float dx, float dy, float sx, float sy) {
+        if (!inputReady) return;
+        if (outgoing.size() == 0) notifyAll();
+        outgoing.mouse(nanos, MOUSE_REPORT, slot, buttons, dx, dy, sx, sy);
     }
 
-    private void send(ByteBuffer packet) {
-        sendInput(false, 0, packet);
+    private ByteBuffer packet(int magic) {
+        if (outgoing.size() == 0) notifyAll();
+        return outgoing.packet(magic);
     }
 
-    private void sendInput(boolean hasTime, long nanos, ByteBuffer packet) {
-        synchronized (queueLock) {
-            if (!running || socket == null) return;
-            outbox.enqueueInput(hasTime, nanos, packet.array());
-            queueLock.notify();
-        }
+    private synchronized void send(ByteBuffer packet) {
+        if (socket == null || !running) return;
+        if (outgoing.size() == 0) notifyAll();
+        outgoing.add(packet.array());
     }
-
-    private void sendSensor(long nanos, ByteBuffer packet) {
-        synchronized (queueLock) {
-            if (!running || socket == null) return;
-            if (outbox.enqueueSensor(nanos, packet.array())) {
-                queueLock.notify();
-            }
-        }
-    }
-
-
 
     private volatile ByteBuffer frameBuffer;
     private WeakReference<ByteBuffer> spare = new WeakReference<>(null);
@@ -264,8 +397,6 @@ final class PanelLink {
             pixels = ByteBuffer.allocate(size);
             spare = new WeakReference<>(pixels);
         }
-
-
         frameBuffer = pixels;
         in.readFully(pixels.array(), 0, size);
         if (!running) return;
@@ -276,29 +407,33 @@ final class PanelLink {
     private void readLoop() {
         ByteBuffer cursorPixels = null;
         byte[] header = new byte[16];
+        int attempt = 0;
         while (running) {
             boolean notified = false;
             try (HostSocket s = HostSocket.connect(path)) {
+                OutputStream out = s.getOutputStream();
+                attempt = 0;
                 synchronized (this) {
                     if (!running) break;
-                    synchronized (queueLock) {
-                        outbox.reset();
-                        firstTouch = true;
-                        socket = s;
-                    }
+                    connection++;
+                    firstTouch = true;
+                    socket = s;
+                    output = out;
+                    if (DisplayLink.LOADED) packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0);
+                    packet(CURSOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
+                    packet(COLOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
                 }
-                if (DisplayLink.LOADED) send(packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0));
-                send(packet(CURSOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0));
                 sendRinger();
                 sensors.seedHostOrientation();
-                listener.onConnection(this, true);
+                keyboard.connected();
+                gamepad.connected(this);
+                LocationLink.attach(context, this);
+                listener.onConnection(this, connection);
                 notified = true;
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 int power = -1, rate = -1, percent = -1;
                 while (running) {
                     in.readFully(header);
-
-
                     if (!running) return;
                     ByteBuffer h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
                     int magic = h.getInt(), a = h.getInt(), b = h.getInt(), c = h.getInt();
@@ -313,8 +448,19 @@ final class PanelLink {
                             percent = level;
                             listener.onBrightness(this, level);
                         }
+                    } else if (magic == KEYBOARD_LEDS) {
+                        keyboard.leds(a, b);
+                    } else if (magic == GAMEPAD_LIGHTS) {
+                        gamepad.playerLights(this, c, a);
+                    } else if (magic == GAMEPAD_COLOR) {
+                        gamepad.color(this, c, a);
+                    } else if (magic == GAMEPAD_ENABLE) {
+                        gamepad.motionEnabled(this, c, a != 0);
+                    } else if (magic == GAMEPAD_MOTOR) {
+                        gamepad.vibrate(this, c, a, b);
                     } else if (magic == SENSOR_RATE) {
-                        sensors.rate(a, b);
+                        if (a == LOCATION_SENSOR) LocationLink.setDemanded(context, this, b != 0);
+                        else sensors.rate(a, b);
                     } else if (magic == FRAME && a > 0 && b > 0 && a <= 8192 && b <= 8192) {
                         readFrame(in, a, b);
                     } else if (magic == CURSOR_IMAGE && a > 0 && b > 0 && a <= 1024 && b <= 1024) {
@@ -326,6 +472,14 @@ final class PanelLink {
                         if (!running) return;
                         cursorPixels.rewind();
                         listener.onCursorImage(a, b, cursorPixels);
+                    } else if (magic == COLOR_MATRIX) {
+                        byte[] body = new byte[36];
+                        in.readFully(body);
+                        if (!running) return;
+                        ByteBuffer mb = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);
+                        float[] m = new float[9];
+                        for (int i = 0; i < 9; i++) m[i] = mb.getFloat();
+                        listener.onColorMatrix(this, m);
                     } else if (magic == CURSOR_POS) {
                         int x = (short) (a & 0xFFFF);
                         int y = (short) ((a >>> 16) & 0xFFFF);
@@ -335,7 +489,7 @@ final class PanelLink {
                         int panelH = (c >>> 16) & 0x7FFF;
                         boolean visible = (c & 0x80000000) != 0;
                         listener.onCursorPos(x, y, w, hPx, panelW, panelH, visible);
-                    } else {
+                    } else if (magic == FRAME || magic == CURSOR_IMAGE || !linkMagic(magic)) {
                         throw new IOException("unexpected message " + Integer.toHexString(magic));
                     }
                 }
@@ -343,16 +497,19 @@ final class PanelLink {
             } finally {
                 releaseFrameBuffer();
                 sensors.off();
+                LocationLink.setDemanded(context, this, false);
                 synchronized (this) {
-                    synchronized (queueLock) {
-                        socket = null;
-                        outbox.reset();
-                    }
+                    socket = null;
+                    output = null;
+                    outbox.reset();
+                    inputReady = false;
                 }
-                if (notified) listener.onConnection(this, false);
+                keyboard.disconnected();
+                gamepad.disconnected(this);
+                if (notified) listener.onConnection(this, 0);
             }
             try {
-                Thread.sleep(500);
+                Thread.sleep(BootWait.retryDelayMs(attempt++, 500));
             } catch (InterruptedException e) {
                 return;
             }
@@ -364,32 +521,51 @@ final class PanelLink {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
         } catch (SecurityException | IllegalArgumentException ignored) {
         }
-        byte[] batch = new byte[1024];
+        PanelOutput.Batch batch = null;
+        PanelOutput source = null;
+        long lastInput = 0;
+        PanelOutbox.Text previous = PanelOutbox.Text.NONE;
         while (true) {
-            int len;
-            HostSocket s;
-            synchronized (queueLock) {
-                while (running && (socket == null || outbox.isEmpty())) {
-                    try {
-                        queueLock.wait();
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                }
-                s = socket;
-                if (s == null || outbox.isEmpty()) {
-                    if (!running) return;
-                    continue;
-                }
-                len = outbox.drainBatch(batch);
-            }
-            if (len == 0) continue;
+            boolean input = false;
+            PanelOutbox.Text text = PanelOutbox.Text.NONE;
             try {
-                OutputStream out = s.getOutputStream();
-                out.write(batch, 0, len);
-                out.flush();
+                OutputStream out;
+                synchronized (this) {
+                    if (batch != null) {
+                        source.recycle(batch);
+                        batch = null;
+                    }
+                    while (running && outbox.isEmpty()) wait();
+                    if (outbox.isEmpty()) return;
+                    PanelOutbox.Text next = outgoing.nextText();
+                    int gap = next.delayFrom(previous);
+                    if (outgoing.size() != 0 && gap != 0) {
+                        long delay = lastInput + gap - SystemClock.uptimeMillis();
+                        if (delay > 0) {
+                            wait(delay);
+                            continue;
+                        }
+                    }
+                    source = outbox.next();
+                    input = source == outgoing;
+                    text = next;
+                    batch = source.removeFirst();
+                    out = output;
+                    if (text != PanelOutbox.Text.NONE) macTextUntil = Long.MAX_VALUE;
+                }
+                batch.writeTo(out);
+                if (input) {
+                    previous = text;
+                    lastInput = SystemClock.uptimeMillis();
+                }
+            } catch (InterruptedException e) {
+                return;
             } catch (IOException e) {
                 if (!running) return;
+            } finally {
+                if (text != PanelOutbox.Text.NONE) {
+                    synchronized (this) { macTextUntil = SystemClock.uptimeMillis() + 240; }
+                }
             }
         }
     }

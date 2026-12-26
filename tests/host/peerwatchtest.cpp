@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -38,7 +36,7 @@ uint64_t read_tid_vcs(int tid) {
   return v;
 }
 
-}  
+}
 
 int main() {
   std::mutex lock;
@@ -56,7 +54,6 @@ int main() {
     cv.notify_all();
   }), "PeerWatcher starts");
 
-  
   int sv[2] = {-1, -1};
   check(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) == 0, "socketpair succeeds");
   auto w = watcher.add(sv[0]);
@@ -70,7 +67,6 @@ int main() {
   check(!w->gone.load(std::memory_order_acquire) && gone_count.load() == 0,
         "normal traffic does not trigger peer-gone");
 
-  
   std::atomic<int> waiter_tid{0};
   std::atomic<bool> waiter_asleep{false};
   std::atomic<bool> woke_on_gone{false};
@@ -117,7 +113,6 @@ int main() {
   watcher.remove(w->id, sv[0]);
   close(sv[0]);
 
-  
   int sv2[2] = {-1, -1};
   check(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv2) == 0, "second socketpair succeeds");
   close(sv2[1]);

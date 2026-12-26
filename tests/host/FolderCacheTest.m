@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-
 #import "../../guest/share/FolderCache.h"
 #include <assert.h>
 #include <sys/time.h>

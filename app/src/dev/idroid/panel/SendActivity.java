@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -17,11 +17,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 
-
-
-
-
-
 public final class SendActivity extends Activity {
     @Override
     protected void attachBaseContext(android.content.Context base) {
@@ -31,8 +26,6 @@ public final class SendActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-
         if (savedInstanceState != null) {
             finish();
             return;
@@ -43,14 +36,7 @@ public final class SendActivity extends Activity {
             return;
         }
         Intent intent = getIntent();
-        ArrayList<Uri> files = new ArrayList<>();
-        if (Intent.ACTION_SEND.equals(intent.getAction())) {
-            Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (u != null) files.add(u);
-        } else if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
-            ArrayList<Uri> us = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-            if (us != null) files.addAll(us);
-        }
+        ArrayList<Uri> files = SharedFiles.files(intent);
         if (files.isEmpty()) {
             finish();
             return;
@@ -61,7 +47,6 @@ public final class SendActivity extends Activity {
             finish();
             return;
         }
-
         Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
             File dir = new File(storage, getString(R.string.send_folder));

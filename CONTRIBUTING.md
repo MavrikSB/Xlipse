@@ -1,5 +1,15 @@
 # Contributing
 
+## Issues, discussions and pull requests
+
+Every issue, discussion and pull request is read; an automated review reads each pull
+request first. A mention of the maintainer does not move anything ahead, and replies come
+in batches, not as notifications arrive; asking again, in the same thread or another, does
+not either. Mention the maintainer when it is needed: a disagreement, a decision that is
+theirs to make, or work in several issues or pull requests to coordinate. Say what is
+needed in that comment. Otherwise, what helps is what the forms ask for: the logs for a
+bug, and for a pull request what you ran and what you saw.
+
 ## Android settings and translations
 
 For a new setting, a change to user-facing text or a translation-only pull request,
@@ -25,6 +35,7 @@ projects' work, under those projects' licenses:
 | --- | --- |
 | `gpu/patches/`, `gpu/bundle/compat/` | changes to reims-vgpu and metal2vulkan, and what their build uses: `GPL-2.0-or-later OR LGPL-3.0-or-later`, as theirs |
 | `tools/fwprep/aea/` | MIT, its authors' ([its LICENSE](tools/fwprep/aea/LICENSE)) |
+| `tools/fwprep/lzraven/` | a Go port of [liblzraven-rs](https://github.com/GravityLinux/liblzraven-rs)'s decoder, under its license: `GPL-2.0-or-later` |
 
 ## Sign-off (Developer Certificate of Origin)
 

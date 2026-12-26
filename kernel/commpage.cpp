@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <sys/auxv.h>
 #include <sys/mman.h>
@@ -7,13 +7,16 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <cstring>
 #include <ctime>
 #include <initializer_list>
 
 #include "commpage.h"
+#include "cpu_topo.h"
 #include "log.h"
 #include "signals.h"
+#include "threads.h"
 #include "quiescent.h"
 #include "vm.h"
 
@@ -51,8 +54,8 @@ Shared* g_shared = nullptr;
 
 uint64_t capabilities(int ncpu) {
   unsigned long hw = getauxval(AT_HWCAP), hw2 = getauxval(AT_HWCAP2);
-  uint64_t c = 0x100 | 0x400 | 0x1000 | 0x2000 |
-               0x20 | 0x80 | 0x800 ;
+  uint64_t c = 0x100  | 0x400  | 0x1000  | 0x2000  |
+               0x20  | 0x80  | 0x800 ;
   c |= static_cast<uint64_t>(ncpu & 0xFF) << 16;
   if (ncpu == 1) c |= 0x8000;
   if (hw & HWCAP_FPHP) c |= 0x8;
@@ -89,6 +92,16 @@ const Scale host_scale = make_scale(host_rate);
 
 uint64_t absolute_time() {
   return kFrequency + scale_ticks(cntvct() - boot_counter, host_scale);
+}
+
+uint64_t wait_until(uint64_t deadline) {
+  const uint64_t now = absolute_time();
+  if (deadline <= now) return 0;
+  const uint64_t ns = ticks_to_ns_saturating(deadline - now);
+  const timespec ts = {static_cast<time_t>(ns / 1000000000), static_cast<long>(ns % 1000000000)};
+  threads::BlockingGuard bg;
+  if (nanosleep(&ts, nullptr) < 0 && errno == EINTR) return 14;
+  return 0;
 }
 
 void update_fast_time(bool allow) {
@@ -133,6 +146,7 @@ void install() {
   struct sysinfo si;
   sysinfo(&si);
   uint64_t mem = static_cast<uint64_t>(si.totalram) * si.mem_unit;
+  const cpu_topo::Info& topo = cpu_topo::info();
 
   for (uint8_t* p : {rw, ro}) {
     memcpy(p + 0x000, "commpage 64-bit\0", 16);
@@ -143,7 +157,7 @@ void install() {
     put<uint8_t>(p, 0x024, 14);
     put<uint8_t>(p, 0x025, 14);
     put<uint16_t>(p, 0x026, 64);
-    put<uint8_t>(p, 0x02F, 1);
+    put<uint8_t>(p, 0x02F, cpu_topo::cluster_count(topo));
     put<uint8_t>(p, 0x034, static_cast<uint8_t>(ncpu));
     put<uint8_t>(p, 0x035, static_cast<uint8_t>(ncpu));
     put<uint8_t>(p, 0x036, static_cast<uint8_t>(ncpu));
@@ -151,6 +165,7 @@ void install() {
     put<uint64_t>(p, 0x038, mem);
     put<uint32_t>(p, 0x080, 0xda33d83d);
     put<uint32_t>(p, 0x084, 0);
+    cpu_topo::fill_cpu_to_cluster(topo, p + 0x200, 256);
   }
   const bool direct = host_rate == kFrequency;
   put<uint64_t>(rw, 0x088, direct ? kFrequency - boot_counter : 0);

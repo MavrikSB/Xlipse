@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
-
-
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -39,7 +31,7 @@ void logf(const char* fmt, ...) {
   fputc(10, stderr);
   abort();
 }
-}  
+}
 
 using namespace idroid;
 
@@ -53,7 +45,6 @@ static void check(bool ok, const char* what) {
     printf("ok %s\n", what);
   }
 }
-
 
 struct Entry {
   uint64_t ino, seekoff;
@@ -73,13 +64,11 @@ static Entry entry(const uint8_t* p) {
   return e;
 }
 
-
 static int64_t getdents(int fd, uint8_t* buf, size_t cap, int64_t* base, int* err) {
   *base = -1;
   *err = 0;
   return bsd_fd::getdirentries64(fd, buf, cap, base, err);
 }
-
 
 static void download_snapshot(const char* root) {
   const char* web = "/com.apple.WebKit.Networking";
@@ -120,6 +109,46 @@ static void download_snapshot(const char* root) {
   close(in);
 }
 
+static bool reserves(int fd, int64_t length) {
+  struct stat before{}, after{};
+  int64_t got = -1;
+  return !fstat(fd, &before) && !bsd_fd::reserve(fd, length, &got) && !fstat(fd, &after) && got >= length &&
+         got % 512 == 0 && after.st_size == before.st_size;
+}
+
+static void reserved_room(const char* root) {
+  char file[600];
+  snprintf(file, sizeof file, "%s/reserved", root);
+  constexpr int64_t kRoom = 1024 * 1024;
+  int fd = open(file, O_CREAT | O_RDWR | O_TRUNC, 0600);
+  auto bytes = [&] {
+    struct stat st{};
+    return fstat(fd, &st) ? int64_t{-1} : static_cast<int64_t>(st.st_blocks) * 512;
+  };
+  check(fd >= 0 && pwrite(fd, "hello", 5, 0) == 5 && reserves(fd, kRoom) && bytes() > kRoom, "reserve: behind a few bytes");
+  const int64_t once = bytes();
+  check(reserves(fd, kRoom) && bytes() == once, "reserve: the same room once more");
+  char back[5];
+  check(pwrite(fd, "world", 5, kRoom) == 5 && pread(fd, back, 5, 0) == 5 && !memcmp(back, "hello", 5) &&
+            pread(fd, back, 5, kRoom) == 5 && !memcmp(back, "world", 5) && bytes() == once,
+        "reserve: the file grows into its room");
+  check(reserves(fd, kRoom) && bytes() >= 2 * kRoom, "reserve: new room for the file as it is now");
+  check(ftruncate(fd, 0) == 0 && reserves(fd, 4096) && bytes() < kRoom, "reserve: a file cut since");
+  check(ftruncate(fd, 64 * kRoom) == 0 && reserves(fd, kRoom) && bytes() >= kRoom && bytes() < 2 * kRoom, "reserve: behind a hole");
+  const int64_t had = bytes();
+  int64_t got = -1;
+  check(bsd_fd::reserve(fd, int64_t{1} << 60, &got) == darwin::ENOSPC_ && got == 0 && bytes() == had,
+        "reserve: more than the volume has is refused, and nothing taken");
+  check(bsd_fd::reserve(fd, INT64_MAX, &got) == darwin::ENOSPC_ && got == 0, "reserve: as much as can be said");
+  check(bsd_fd::reserve(fd, 0, &got) == 0 && got == 0, "reserve: nothing");
+  check(bsd_fd::reserve(fd, -1, &got) == darwin::EINVAL_ && got == 0, "reserve: less than nothing");
+  close(fd);
+  fd = open(file, O_RDONLY);
+  check(bsd_fd::reserve(fd, 4096, &got) != 0 && got == 0, "reserve: nothing is told of what the host refuses");
+  close(fd);
+  unlink(file);
+}
+
 int main() {
   const char* tmp = getenv("TMPDIR");
   if (!tmp || !*tmp) tmp = access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
@@ -146,7 +175,6 @@ int main() {
     return 2;
   }
 
-  
   uint8_t buf[4096] = {}, buf2[4096] = {};
   int64_t base = -1;
   int e = 0;
@@ -155,8 +183,6 @@ int main() {
   check(e == 0, "the first block has no error");
   check(base == 0, "basep of the first block is 0");
 
-  
-  
   bool names_seen[3] = {};
   bool records_ok = true;
   for (int64_t i = 0; i < n;) {
@@ -180,8 +206,6 @@ int main() {
   check(records_ok, "the records are Darwin's dirent");
   check(names_seen[0] && names_seen[1] && names_seen[2], "the files are in the block");
 
-  
-  
   check(lseek(fd, base, SEEK_SET) == base, "seek to basep");
   int64_t base2 = -1;
   int64_t n2 = getdents(fd, buf2, sizeof buf2, &base2, &e);
@@ -190,11 +214,6 @@ int main() {
         "the block from basep is the same");
   check(base2 == base, "the block from basep starts at basep");
 
-  
-  
-  
-  
-  
   {
     size_t at = 0;
     bsd_fd::Listed e;
@@ -204,10 +223,8 @@ int main() {
     bool bounded = true;
     while (bsd_fd::listed_at(buf2, static_cast<size_t>(n2), &at, &e)) {
       ++seen;
-      
       if (e.namlen == 0 || e.namlen >= 255) bounded = false;
       if (bsd_fd::listed_is_dot(e)) {
-        
         if (e.namlen == 1) dot = true;
         else if (e.namlen == 2) dotdot = true;
         continue;
@@ -225,8 +242,6 @@ int main() {
           "a record past the block's end is not read");
   }
 
-  
-  
   check(lseek(fd, 0, SEEK_SET) == 0, "rewind");
   uint8_t small[64] = {};
   int64_t sbase = -1;
@@ -245,15 +260,11 @@ int main() {
   check(rn == nn && rn > 0 && memcmp(buf, buf2, static_cast<size_t>(rn)) == 0,
         "the next block is at its basep");
 
-  
   int64_t badbase = -1;
   int64_t bad = getdents(-1, buf, sizeof buf, &badbase, &e);
   check(bad == -1 && e == darwin::EBADF_, "a bad descriptor is EBADF");
   check(badbase == -1, "basep is not written on error");
 
-  
-  
-  
   {
     char short_dir[512];
     snprintf(short_dir, sizeof short_dir, "%s/shortbuf.XXXXXX", tmp);
@@ -303,7 +314,6 @@ int main() {
     }
     check(saw_dddd, "entry skipped by short buffer is still read afterwards");
 
-    
     check(lseek(dfd, 0, SEEK_SET) == 0, "rewind short_dir");
     memset(buf, 0xaa, sizeof buf);
     int64_t pb = -1;
@@ -324,7 +334,6 @@ int main() {
     rmdir(short_dir);
   }
 
-  
   close(fd);
   for (const char* name : names) {
     char p[600];
@@ -332,6 +341,7 @@ int main() {
     unlink(p);
   }
   download_snapshot(root);
+  reserved_room(root);
   rmdir(root);
 
   if (failures) {

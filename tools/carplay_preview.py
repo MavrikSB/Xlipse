@@ -16,7 +16,7 @@ closed = threading.Event()
 
 def read_frames():
     with subprocess.Popen(
-        [adb, "exec-out", "run-as", "dev.idroid.panel", "cat", pipe],
+        [adb, "exec-out", "run-as", "dev.xlipse.panel", "cat", pipe],
         stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     ) as proc:
         try:

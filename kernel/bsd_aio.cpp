@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "bsd_aio.h"
 
@@ -51,8 +51,6 @@ struct FdMeta {
 
 shm::Lock g_lock;
 Entry g_entries[kMaxEntries];
-
-
 size_t g_entry_end;
 std::span<Entry> entries() { return {g_entries, g_entry_end}; }
 uint64_t g_next_gen = 1;

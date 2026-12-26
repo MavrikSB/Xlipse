@@ -1,10 +1,4 @@
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cstdint>
 #include <cstdio>
@@ -70,7 +64,6 @@ int main() {
   check(read_string(kBase + 16, out, kEventMax, copy_in) == 0 && strcmp(out, "boot task") == 0,
         "an event of a few bytes reads whole");
 
-
   {
     char exact[kEventMax];
     memset(exact, 'x', kEventMax - 1);
@@ -96,13 +89,10 @@ int main() {
   check(read_string(kBase + 2 * kHostPage - 4, out, kEventMax, copy_in) == 0 && strcmp(out, "abc") == 0,
         "an event ending within its page reads whole");
 
-
   clear();
   put(kBase + 2 * kHostPage - 1, "a");
   check(read_string(kBase + 2 * kHostPage - 1, out, kEventMax, copy_in) == 0 && strcmp(out, "a") == 0,
         "an event whose NUL is in the next page reads whole");
-
-
 
   clear();
   fill(kBase + kPages * kHostPage - 1, 'a', 1);

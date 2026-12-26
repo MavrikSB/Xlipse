@@ -1,7 +1,8 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 
@@ -15,7 +16,6 @@ inline constexpr uint32_t kCommandMagic = 0x43574449;
 
 inline constexpr size_t kMaxScanResults = 64;
 inline constexpr size_t kMaxScanIeBytes = 512;
-
 
 enum Security : uint8_t {
   kSecUnknown = 0,
@@ -40,10 +40,23 @@ struct Report {
   uint8_t bssid[6];
   uint8_t security;
   uint8_t reserved0;
-  uint32_t reserved[2];
+  uint32_t carplay_peer;
+  uint32_t carplay_session;
 };
-static_assert(sizeof(Report) == 84);
+static_assert(sizeof(Report) == 84 && offsetof(Report, carplay_peer) == 76);
 
+struct CarPlayLink {
+  uint32_t local = 0, mask = 0, peer = 0, session = 0, epoch = 0;
+  bool mdns_responder = false;
+  explicit operator bool() const { return session != 0; }
+  bool operator==(const CarPlayLink&) const = default;
+};
+
+CarPlayLink carplay_link();
+void set_bind_socket_path(const char* wifi_path);
+enum class BindResult { kNotSent, kUnconfirmed, kConfirmed };
+BindResult bind_carplay_socket(int fd, const CarPlayLink& link);
+bool watch_carplay_socket(int fd, const CarPlayLink& link, int pinned = -1);
 
 struct ScanEntry {
   int32_t rssi;
@@ -61,8 +74,9 @@ static_assert(sizeof(ScanEntry) == 564);
 enum CommandOp : uint32_t {
   kCmdNone = 0,
   kCmdScan = 1,
+  kCmdLeaveCarPlay = 2,
+  kCmdApproveCarPlay = 3,
 };
-
 
 struct Command {
   uint32_t magic;
@@ -72,34 +86,29 @@ struct Command {
 };
 static_assert(sizeof(Command) == 16);
 
-inline constexpr uint8_t kEn0Mac[6] = {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01};
-
 void init();
 
 void enable();
 bool enabled();
 
-
 void set_client_connected(bool connected);
 
-
 bool wait_for_report();
+bool wait_for_report_until(std::chrono::steady_clock::time_point deadline);
 
 void report(const Report& r);
 
-
 void report_scans(uint32_t scan_seq, const ScanEntry* entries, size_t count);
-
 
 std::atomic<uint32_t>* cmd_generation();
 uint32_t latest_command_seq();
 void wake_cmd_watchers();
 bool next_command(uint32_t after_seq, Command* out, uint32_t* new_cursor);
 
-
 void current(Report* out);
 bool powered();
 bool associated();
+bool control_plane();
 
 void before_fork();
 void after_fork(bool child);

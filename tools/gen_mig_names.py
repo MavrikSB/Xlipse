@@ -1,8 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-
-# /// script
-# requires-python = ">=3.11"
-# ///
 import re
 import sys
 from pathlib import Path
@@ -98,4 +94,6 @@ def main(xnu_dir: str) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
     main(sys.argv[1])

@@ -32,6 +32,9 @@ int main(int argc, char** argv) {
     const int tiles = read0 && argc > 16 ? atoi(argv[16]) : 0;
     const int draws_each = three && argc > 17 ? atoi(argv[17]) : 0;
     const BOOL rounded = argc > 18 && atoi(argv[18]);
+    const BOOL small = argc > 19 && atoi(argv[19]);
+    if (small && (!noseed || !read0 || cells <= 0 || width / cells < 8 || height / cells < 8))
+      return fail("SMALL requires NOSEED, READ0 and cells at least 8x8", nil);
     if (rounded && (three || overlap || blended)) return fail("ROUNDED takes one attachment, no overlap or blend", nil);
     const BOOL half = format == MTLPixelFormatRGBA16Float;
     if (!half && format != MTLPixelFormatBGRA8Unorm) return fail("formats 115 and 80 only", nil);
@@ -141,6 +144,7 @@ int main(int argc, char** argv) {
            plain ? ", private scratch" : "", mixed ? ", mixed with colour-0 draws" : "",
            noseed ? ", nothing written first" : "", blended ? ", the reading draws blend" : "",
            read0 ? (tiles ? ", colour 0 read and loaded, in small tiles" : ", colour 0 read and loaded") : "");
+    if (small) puts("metalfetch: small scissor");
     int bad_total = 0;
     for (int round = 0; round < rounds; ++round) {
       id<MTLCommandBuffer> cb = [queue commandBuffer];
@@ -161,8 +165,9 @@ int main(int argc, char** argv) {
         [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
       }
       const NSUInteger cw = width / cells, ch = height / cells;
+      const NSUInteger sw = small ? cw / 8 : cw - cw / 4, sh = small ? ch / 8 : ch - ch / 4;
       for (int i = 0; i < cells * cells; ++i) {
-        MTLScissorRect r = {(i % cells) * cw + cw / 8, (i / cells) * ch + ch / 8, cw - cw / 4, ch - ch / 4};
+        MTLScissorRect r = {(i % cells) * cw + cw / 8, (i / cells) * ch + ch / 8, sw, sh};
         [re setScissorRect:r];
         if (three) {
           for (int d = 0; d < (draws_each ? draws_each : 1 + i % 3); ++d) {
@@ -208,7 +213,7 @@ int main(int argc, char** argv) {
           const NSUInteger cx = x / cw, cy = y / ch;
           if (cx >= (NSUInteger)cells || cy >= (NSUInteger)cells) continue;
           const NSUInteger ix = x - cx * cw, iy = y - cy * ch;
-          const BOOL inside = ix >= cw / 8 && ix < cw / 8 + cw - cw / 4 && iy >= ch / 8 && iy < ch / 8 + ch - ch / 4;
+          const BOOL inside = ix >= cw / 8 && ix < cw / 8 + sw && iy >= ch / 8 && iy < ch / 8 + sh;
           const int i = (int)(cy * cells + cx);
           const int draws = draws_each ? draws_each : 1 + i % 3;
           const float red = overlap ? 0.75f : 0.5f;

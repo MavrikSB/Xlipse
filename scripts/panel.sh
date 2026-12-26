@@ -1,20 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
-
 HERE=$(cd "$(dirname "$0")" && pwd)
 PORT=${PANEL_PORT:-27142}
-adb forward tcp:$PORT tcp:27042 > /dev/null
-exec python3 -c '
-import runpy, socket, sys
-port, script = int(sys.argv[1]), sys.argv[2]
-connect = socket.create_connection
-socket.create_connection = lambda a, *k, **kw: connect((a[0], port), *k, **kw)
-sys.argv = [script] + sys.argv[3:]
-runpy.run_path(script, run_name="__main__")
-' "$PORT" "$HERE/../tools/panel.py" "$@"
+offset=0
+if [[ ${1:-} == listen && $# -ge 2 ]]; then offset=1; fi
+if [[ ! $PORT =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT + offset > 65535 )); then
+    echo "Invalid PANEL_PORT for this command: $PORT" >&2
+    exit 1
+fi
+adb forward "tcp:$((10#$PORT + offset))" "tcp:$((27042 + offset))" >/dev/null || exit
+IDROID_PANEL_PORT=$PORT exec python3 "$HERE/../tools/panel.py" "$@"

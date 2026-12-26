@@ -1,93 +1,119 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <mach/mach.h>
-#include <stdint.h>
-#include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "abi.h"
 
-static void peek(const char* key, mach_port_t port, mach_port_seqno_t seq, unsigned elements) {
-  mach_msg_max_trailer_t trailer = {0};
-  mach_msg_type_number_t count = sizeof trailer;
-  mach_msg_size_t size = 0;
-  mach_msg_id_t id = 0;
-  kern_return_t kr = mach_port_peek(mach_task_self(), port, MACH_RCV_TRAILER_ELEMENTS(elements),
-                                   &seq, &size, &id, (mach_msg_trailer_info_t)&trailer, &count);
-  if (kr != KERN_SUCCESS) {
+static mach_port_t self;
+
+static kern_return_t send(mach_port_t port, mach_msg_id_t id, mach_msg_size_t body, int with_port) {
+  struct {
+    mach_msg_header_t h;
+    mach_msg_body_t b;
+    mach_msg_port_descriptor_t p;
+    char pad[16];
+  } m = {{0}};
+  m.h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
+  m.h.msgh_remote_port = port;
+  m.h.msgh_id = id;
+  if (with_port) {
+    m.h.msgh_bits |= MACH_MSGH_BITS_COMPLEX;
+    m.b.msgh_descriptor_count = 1;
+    m.p.name = port;
+    m.p.disposition = MACH_MSG_TYPE_MAKE_SEND;
+    m.p.type = MACH_MSG_PORT_DESCRIPTOR;
+    m.h.msgh_size = sizeof m.h + sizeof m.b + sizeof m.p;
+  } else {
+    m.h.msgh_size = sizeof m.h + body;
+  }
+  return mach_msg(&m.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, m.h.msgh_size, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
+}
+
+static void peek(const char* key, mach_port_t port, mach_msg_trailer_type_t type, mach_port_seqno_t seqno,
+                 mach_msg_type_number_t cnt) {
+  mach_msg_max_trailer_t t;
+  memset(&t, 0xa5, sizeof t);
+  mach_msg_size_t size = 0xdeadbeef;
+  mach_msg_id_t id = -1;
+  kern_return_t kr = mach_port_peek(self, port, type, &seqno, &size, &id, (mach_msg_trailer_info_t)&t, &cnt);
+  if (kr) {
     REC(key, "kr=%d", kr);
     return;
   }
-  REC(key, "kr=%d seq=%u size=%u id=%d count=%u type=%u trailer_size=%u seq_matches=%d uid_matches=%d pid_matches=%d",
-      kr, seq, size, id, count, trailer.msgh_trailer_type, trailer.msgh_trailer_size,
-      count >= sizeof(mach_msg_seqno_trailer_t) && trailer.msgh_seqno == seq,
-      count >= sizeof(mach_msg_security_trailer_t) && trailer.msgh_sender.val[0] == geteuid(),
-      count >= sizeof(mach_msg_audit_trailer_t) && trailer.msgh_audit.val[5] == (uint32_t)getpid());
+  char more[96] = "";
+  if (cnt >= sizeof(mach_msg_security_trailer_t))
+    snprintf(more, sizeof more, ", sender ours %d", t.msgh_sender.val[0] == geteuid() && t.msgh_sender.val[1] == getegid());
+  if (cnt >= sizeof(mach_msg_audit_trailer_t))
+    snprintf(more + strlen(more), sizeof more - strlen(more), ", audit pid ours %d euid ours %d",
+             (pid_t)t.msgh_audit.val[5] == getpid(), t.msgh_audit.val[1] == geteuid());
+  REC(key, "kr=0 seqno=%u size=%u id=%d cnt=%u, trailer type=%u size=%u seqno=%u%s", seqno, size, id, cnt,
+      t.msgh_trailer_type, t.msgh_trailer_size, cnt >= 12 ? t.msgh_seqno : 0, more);
 }
 
-static void send(mach_port_t port, mach_msg_id_t id, mach_msg_size_t size) {
-  struct {
-    mach_msg_header_t head;
-    uint32_t word;
-  } message = {0};
-  message.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
-  message.head.msgh_size = size;
-  message.head.msgh_remote_port = port;
-  message.head.msgh_id = id;
-  if (mach_msg(&message.head, MACH_SEND_MSG, size, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL) != KERN_SUCCESS)
-    _exit(1);
-}
+#define AUDIT MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT)
+#define MAX_TRAILER ((mach_msg_type_number_t)sizeof(mach_msg_max_trailer_t))
 
-static void receive(const char* key, mach_port_t port) {
-  struct {
-    mach_msg_header_t head;
-    uint32_t words[20];
-  } message = {0};
-  kern_return_t kr = mach_msg(&message.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof message,
-                             port, 0, MACH_PORT_NULL);
-  REC(key, "kr=%d id=%d size=%u", kr, message.head.msgh_id, message.head.msgh_size);
-  if (kr == KERN_SUCCESS) mach_msg_destroy(&message.head);
+static void no_receive_right(void) {
+  self = mach_task_self();
+  mach_port_t dead, pset;
+  mach_port_allocate(self, MACH_PORT_RIGHT_RECEIVE, &dead);
+  mach_port_insert_right(self, dead, dead, MACH_MSG_TYPE_MAKE_SEND);
+  mach_port_mod_refs(self, dead, MACH_PORT_RIGHT_RECEIVE, -1);
+  mach_port_allocate(self, MACH_PORT_RIGHT_PORT_SET, &pset);
+  peek("MACH_PORT_NULL", MACH_PORT_NULL, AUDIT, 0, MAX_TRAILER);
+  peek("MACH_PORT_DEAD", MACH_PORT_DEAD, AUDIT, 0, MAX_TRAILER);
+  peek("a dead name", dead, AUDIT, 0, MAX_TRAILER);
+  peek("a port set", pset, AUDIT, 0, MAX_TRAILER);
+  mach_port_mod_refs(self, pset, MACH_PORT_RIGHT_PORT_SET, -1);
+  peek("a name no longer in the space", pset, AUDIT, 0, MAX_TRAILER);
 }
 
 int main(void) {
-  mach_port_t self = mach_task_self(), port = MACH_PORT_NULL;
-  if (mach_port_allocate(self, MACH_PORT_RIGHT_RECEIVE, &port) != KERN_SUCCESS ||
-      mach_port_insert_right(self, port, port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
-    return 1;
+  self = mach_task_self();
+  mach_port_t port;
+  mach_port_allocate(self, MACH_PORT_RIGHT_RECEIVE, &port);
 
-  peek("empty", port, 0, MACH_RCV_TRAILER_NULL);
-  send(port, 41, sizeof(mach_msg_header_t));
-  send(port, 42, sizeof(mach_msg_header_t) + 4);
-  peek("head", port, 0, MACH_RCV_TRAILER_NULL);
-  peek("next", port, 1, MACH_RCV_TRAILER_AUDIT);
-  peek("beyond queue", port, 2, MACH_RCV_TRAILER_NULL);
-  peek("head again", port, 0, MACH_RCV_TRAILER_SEQNO);
-  receive("receive first", port);
-  peek("advanced head", port, 0, MACH_RCV_TRAILER_SENDER);
-  receive("receive second", port);
-  peek("drained", port, 0, MACH_RCV_TRAILER_NULL);
+  peek("empty", port, AUDIT, 0, MAX_TRAILER);
+  peek("empty, seqno 1", port, AUDIT, 1, MAX_TRAILER);
+
+  REC("send 8 bytes", "kr=%#x", send(port, 1000, 8, 0));
+  REC("send a port", "kr=%#x", send(port, 1001, 0, 1));
+  REC("send a header", "kr=%#x", send(port, 1002, 0, 0));
+
+  peek("head", port, AUDIT, 0, MAX_TRAILER);
+  peek("head again", port, AUDIT, 0, MAX_TRAILER);
+  peek("seqno 1", port, AUDIT, 1, MAX_TRAILER);
+  peek("seqno 2", port, AUDIT, 2, MAX_TRAILER);
+  peek("seqno 3", port, AUDIT, 3, MAX_TRAILER);
+
+  peek("null trailer", port, MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_NULL), 0, MAX_TRAILER);
+  peek("seqno trailer", port, MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_SEQNO), 0, MAX_TRAILER);
+  peek("sender trailer", port, MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_SENDER), 0, MAX_TRAILER);
+  peek("context trailer", port, MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_CTX), 0, MAX_TRAILER);
+  peek("audit trailer in its size", port, AUDIT, 0, sizeof(mach_msg_audit_trailer_t));
+  peek("audit trailer in less", port, AUDIT, 0, sizeof(mach_msg_audit_trailer_t) - 1);
+  peek("null trailer in nothing", port, MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_NULL), 0, 0);
 
   struct {
-    mach_msg_header_t head;
-    mach_msg_body_t body;
-    mach_msg_port_descriptor_t desc;
-  } complex = {0};
-  complex.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) | MACH_MSGH_BITS_COMPLEX;
-  complex.head.msgh_size = sizeof complex;
-  complex.head.msgh_remote_port = port;
-  complex.head.msgh_id = 43;
-  complex.body.msgh_descriptor_count = 1;
-  complex.desc.name = port;
-  complex.desc.disposition = MACH_MSG_TYPE_COPY_SEND;
-  complex.desc.type = MACH_MSG_PORT_DESCRIPTOR;
-  if (mach_msg(&complex.head, MACH_SEND_MSG, sizeof complex, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL)
-      != KERN_SUCCESS)
-    return 1;
-  peek("port descriptor", port, 0, MACH_RCV_TRAILER_NULL);
-  receive("receive port descriptor", port);
+    mach_msg_header_t h;
+    char body[64];
+    mach_msg_max_trailer_t t;
+  } r;
+  memset(&r, 0, sizeof r);
+  kern_return_t kr = mach_msg(&r.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
+                              0, sizeof r, port, 0, MACH_PORT_NULL);
+  mach_msg_audit_trailer_t* rt = (mach_msg_audit_trailer_t*)((char*)&r.h + r.h.msgh_size);
+  if (kr || r.h.msgh_size > sizeof r.h + sizeof r.body) REC("receive", "kr=%#x", kr);
+  else REC("receive", "kr=%#x id=%d size=%u, trailer size=%u seqno=%u sender ours %d", kr, r.h.msgh_id, r.h.msgh_size,
+      rt->msgh_trailer_size, rt->msgh_seqno, rt->msgh_sender.val[0] == geteuid() && rt->msgh_sender.val[1] == getegid());
+  peek("head after a receive", port, AUDIT, 0, MAX_TRAILER);
+  peek("seqno 1 after a receive", port, AUDIT, 1, MAX_TRAILER);
+  peek("seqno 2 after a receive", port, AUDIT, 2, MAX_TRAILER);
+  peek("seqno 3 after a receive", port, AUDIT, 3, MAX_TRAILER);
 
-  mach_port_mod_refs(self, port, MACH_PORT_RIGHT_RECEIVE, -1);
-  mach_port_deallocate(self, port);
+  abi_child("names without a receive right", no_receive_right);
   ABI_END();
   return 0;
 }

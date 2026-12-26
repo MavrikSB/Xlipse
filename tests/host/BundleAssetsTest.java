@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import java.io.File;
@@ -6,8 +6,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.security.MessageDigest;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.Set;
@@ -106,8 +108,6 @@ public final class BundleAssetsTest {
             check(BundleAssets.install(apk, "assets/does-not-exist/", missing, false) == 0);
             check(!missing.exists());
 
-
-
             File cleanApk = tmp.resolve("clean.apk").toFile();
             try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(cleanApk))) {
                 addEntry(zos, "assets/reims-graphics.bundle/Info.plist", plist);
@@ -130,8 +130,6 @@ public final class BundleAssetsTest {
             check(BundleAssets.install(fakeApk, "assets/reims-graphics.bundle/", stampedFakeBundle, false,
                     BundleAssetsTest::setPosix, fakeStamp) == 2);
 
-
-
             byte[] garbage = new byte[realApkBytes.length];
             Files.write(fakeApk.toPath(), garbage);
             check(fakeApk.setLastModified(apkMtime));
@@ -146,7 +144,6 @@ public final class BundleAssetsTest {
             check(perms(fakePlist).contains(PosixFilePermission.OTHERS_READ));
             check(perms(fakeBin).contains(PosixFilePermission.OTHERS_EXECUTE));
 
-
             File stampedPlist = new File(stampedBundle, "Info.plist");
             check(stampedPlist.delete());
             check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", stampedBundle, false,
@@ -157,7 +154,6 @@ public final class BundleAssetsTest {
                     BundleAssetsTest::setPosix, stamp) == 2);
             check(java.util.Arrays.equals(plist, Files.readAllBytes(stampedPlist.toPath())));
 
-
             java.util.List<String> stampLines = Files.readAllLines(stamp.toPath(), StandardCharsets.UTF_8);
             check(stampLines.size() == 4);
             Files.write(stamp.toPath(), (stampLines.get(0) + "\n" + stampLines.get(1) + "\n")
@@ -167,8 +163,6 @@ public final class BundleAssetsTest {
             check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", stampedBundle, false,
                     BundleAssetsTest::setPosix, stamp) == 2);
             check(stampedBin.isFile());
-
-
 
             File partialBundle = tmp.resolve("partial/reims-graphics.bundle").toFile();
             check(partialBundle.mkdirs());
@@ -186,6 +180,30 @@ public final class BundleAssetsTest {
             check(new File(partialBundle, "reims-graphics").isFile());
             check(partialStamp.isFile());
 
+            Path danglingBundle = Files.createDirectory(tmp.resolve("dangling-leaf"));
+            Path missingTarget = danglingBundle.resolve("missing");
+            Path danglingPlist = Files.createSymbolicLink(danglingBundle.resolve("Info.plist"), missingTarget);
+            check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", danglingBundle.toFile(),
+                    false) == 2);
+            check(!Files.isSymbolicLink(danglingPlist));
+            check(!Files.exists(missingTarget));
+            check(java.util.Arrays.equals(plist, Files.readAllBytes(danglingPlist)));
+            check(java.util.Arrays.equals(MACHO_64, Files.readAllBytes(danglingBundle.resolve("reims-graphics"))));
+
+            File nestedApk = tmp.resolve("nested.apk").toFile();
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(nestedApk))) {
+                addEntry(zos, "assets/test/Contents/Info.plist", plist);
+                addEntry(zos, "assets/test/reims-graphics", MACHO_64);
+            }
+            Path partialNested = Files.createDirectory(tmp.resolve("dangling-parent"));
+            Path danglingParent = Files.createSymbolicLink(partialNested.resolve("Contents"),
+                    partialNested.resolve("missing"));
+            File nestedStamp = BundleAssets.stampFile(stampDir, "assets/test/", partialNested.toFile());
+            check(BundleAssets.install(nestedApk, "assets/test/", partialNested.toFile(), false,
+                    BundleAssetsTest::setPosix, nestedStamp) == 1);
+            check(Files.isSymbolicLink(danglingParent));
+            check(java.util.Arrays.equals(MACHO_64, Files.readAllBytes(partialNested.resolve("reims-graphics"))));
+            check(!nestedStamp.exists());
 
             byte[] plistV2 = "<plist version=\"2\"/>".getBytes(StandardCharsets.UTF_8);
             try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(cleanApk))) {
@@ -195,7 +213,6 @@ public final class BundleAssetsTest {
             check(BundleAssets.install(cleanApk, "assets/reims-graphics.bundle/", stampedBundle, false,
                     BundleAssetsTest::setPosix, stamp) == 2);
             check(java.util.Arrays.equals(plistV2, Files.readAllBytes(stampedPlist.toPath())));
-
 
             byte[] payload = new byte[65537];
             new java.util.Random(75).nextBytes(payload);
@@ -219,7 +236,6 @@ public final class BundleAssetsTest {
             check(BundleAssets.install(cleanApk, "assets/test/", blocks, false) == 2);
             check(java.util.Arrays.equals(payload, Files.readAllBytes(data)));
 
-
             Files.write(data, changed);
             Path sibling = Files.write(blocks.toPath().resolve("data.new"), plist);
             IOException failure = new IOException("chmod");
@@ -238,6 +254,87 @@ public final class BundleAssetsTest {
             check(java.util.Arrays.equals(payload, Files.readAllBytes(data)));
             check(java.util.Arrays.equals(plist, Files.readAllBytes(sibling)));
             check(blocks.list().length == 3);
+
+            File symlinkApk = tmp.resolve("symlink-test.apk").toFile();
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(symlinkApk))) {
+                addEntry(zos, "assets/sym/Info.plist", plist);
+            }
+            Path symBundle = Files.createDirectory(tmp.resolve("in-root-symlink"));
+            File symStamp = BundleAssets.stampFile(stampDir, "assets/sym/", symBundle.toFile());
+            check(BundleAssets.install(symlinkApk, "assets/sym/", symBundle.toFile(), false,
+                    BundleAssetsTest::setPosix, symStamp) == 1);
+            Path symPlist = symBundle.resolve("Info.plist");
+            long origMtime = symPlist.toFile().lastModified();
+            Path sharedTarget = symBundle.resolve("shared.plist");
+            Files.write(sharedTarget, plist);
+            check(sharedTarget.toFile().setLastModified(origMtime));
+            chmod(sharedTarget.toFile(), file0600);
+            Files.delete(symPlist);
+            Files.createSymbolicLink(symPlist, sharedTarget.getFileName());
+            check(BundleAssets.install(symlinkApk, "assets/sym/", symBundle.toFile(), false,
+                    BundleAssetsTest::setPosix, symStamp) == 1);
+            check(!Files.isSymbolicLink(symPlist));
+            check(Files.isRegularFile(symPlist, LinkOption.NOFOLLOW_LINKS));
+            check(perms(symPlist.toFile()).contains(PosixFilePermission.OTHERS_READ));
+            check(!perms(sharedTarget.toFile()).contains(PosixFilePermission.OTHERS_READ));
+            Files.delete(symPlist);
+            Files.createSymbolicLink(symPlist, sharedTarget.getFileName());
+            check(BundleAssets.install(symlinkApk, "assets/sym/", symBundle.toFile(), false,
+                    BundleAssetsTest::setPosix, null) == 1);
+            check(!Files.isSymbolicLink(symPlist));
+            check(Files.isRegularFile(symPlist, LinkOption.NOFOLLOW_LINKS));
+            check(!perms(sharedTarget.toFile()).contains(PosixFilePermission.OTHERS_READ));
+
+            File nestedSymApk = tmp.resolve("nested-sym.apk").toFile();
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(nestedSymApk))) {
+                addEntry(zos, "assets/nsym/ext/Info.plist", plist);
+                addEntry(zos, "assets/nsym/ok.txt", plist);
+            }
+            Path outsideDir = Files.createDirectory(tmp.resolve("outside-parent-dir"));
+            Path nestedBundle = Files.createDirectory(tmp.resolve("nested-parent-escape"));
+            Path insideTarget = nestedBundle.resolve("inside.plist");
+            Files.write(insideTarget, plist);
+            chmod(insideTarget.toFile(), file0600);
+            Path outsideLeafLink = Files.createSymbolicLink(outsideDir.resolve("Info.plist"), insideTarget);
+            Files.createSymbolicLink(nestedBundle.resolve("ext"), outsideDir);
+            File nestedSymStamp = BundleAssets.stampFile(stampDir, "assets/nsym/", nestedBundle.toFile());
+            check(BundleAssets.install(nestedSymApk, "assets/nsym/", nestedBundle.toFile(), false,
+                    BundleAssetsTest::setPosix, nestedSymStamp) == 1);
+            check(Files.isRegularFile(nestedBundle.resolve("ok.txt"), LinkOption.NOFOLLOW_LINKS));
+            check(Files.isSymbolicLink(outsideLeafLink));
+            check(outsideDir.toFile().list().length == 1);
+            check(!perms(insideTarget.toFile()).contains(PosixFilePermission.OTHERS_READ));
+            check(!nestedSymStamp.exists());
+
+            File nulApk = tmp.resolve("nul-entry.apk").toFile();
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(nulApk))) {
+                addEntry(zos, "assets/nul/bad\0name", plist);
+                addEntry(zos, "assets/nul/good.txt", plist);
+            }
+            Path nulBundle = tmp.resolve("nul-bundle");
+            File nulStamp = BundleAssets.stampFile(stampDir, "assets/nul/", nulBundle.toFile());
+            check(BundleAssets.install(nulApk, "assets/nul/", nulBundle.toFile(), false,
+                    BundleAssetsTest::setPosix, nulStamp) == 1);
+            check(Files.isRegularFile(nulBundle.resolve("good.txt"), LinkOption.NOFOLLOW_LINKS));
+            check(!nulStamp.exists());
+
+            java.util.List<String> symLines = Files.readAllLines(symStamp.toPath(), StandardCharsets.UTF_8);
+            check(symLines.size() == 3);
+            String nulBody = symLines.get(0) + "\n644\t" + plist.length + "\t" + origMtime
+                    + "\tbad\0rel\n";
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(nulBody.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(Character.forDigit((b >>> 4) & 0xf, 16));
+                hex.append(Character.forDigit(b & 0xf, 16));
+            }
+            Files.write(symStamp.toPath(), (nulBody + "sha256\t" + hex + "\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            Files.delete(symPlist);
+            check(BundleAssets.install(symlinkApk, "assets/sym/", symBundle.toFile(), false,
+                    BundleAssetsTest::setPosix, symStamp) == 1);
+            check(Files.isRegularFile(symPlist, LinkOption.NOFOLLOW_LINKS));
 
             System.out.println("BundleAssetsTest passed: fresh, upgrade 0700/0600 repair, macOS layout, clip exec, traversal, stamp fast-skip");
         } finally {

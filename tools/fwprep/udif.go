@@ -2,13 +2,6 @@
 
 package main
 
-
-
-
-
-
-
-
 import (
 	"bytes"
 	"compress/bzip2"
@@ -43,23 +36,19 @@ const (
 	udifMishHead = 204
 	udifChunkLen = 40
 
-	
-	
-	
 	udifMaxCompressedChunk = 64 << 20
 )
 
 type udifChunk struct {
 	kind            uint32
-	sector, sectors uint64 
-	offset, length  uint64 
+	sector, sectors uint64
+	offset, length  uint64
 }
 
 type udifCacheEntry struct {
 	key  int
 	data []byte
 }
-
 
 type udifCache struct {
 	mu       sync.Mutex
@@ -114,17 +103,18 @@ func (c *udifCache) add(key int, data []byte) {
 	}
 }
 
-
-
+type udifRange struct {
+	start, length int64
+}
 
 type udif struct {
 	src    io.ReaderAt
-	chunks []udifChunk 
+	chunks []udifChunk
+	ranges []udifRange
 	size   int64
 	cache  *udifCache
-	locks  [64]sync.Mutex 
+	locks  [64]sync.Mutex
 }
-
 
 func isUDIF(src io.ReaderAt, size int64) bool {
 	if size < udifSector {
@@ -143,6 +133,10 @@ func openUDIF(src io.ReaderAt, size int64) (*udif, error) {
 	if _, err := src.ReadAt(koly, size-udifSector); err != nil {
 		return nil, err
 	}
+	return readUDIF(src, size, koly, nil)
+}
+
+func readUDIF(src io.ReaderAt, size int64, koly []byte, check func([]byte) error) (*udif, error) {
 	be := binary.BigEndian
 	if string(koly[:4]) != "koly" {
 		return nil, errors.New("not a UDIF image")
@@ -156,6 +150,11 @@ func openUDIF(src io.ReaderAt, size int64) (*udif, error) {
 	raw := make([]byte, xmlLen)
 	if _, err := src.ReadAt(raw, int64(xmlOff)); err != nil {
 		return nil, err
+	}
+	if check != nil {
+		if err := check(raw); err != nil {
+			return nil, err
+		}
 	}
 	doc := map[string]any{}
 	if _, err := plist.Unmarshal(raw, &doc); err != nil {
@@ -175,6 +174,10 @@ func openUDIF(src io.ReaderAt, size int64) (*udif, error) {
 			return nil, errors.New("UDIF block table without its mish header")
 		}
 		first, dataOff := be.Uint64(m[8:]), be.Uint64(m[24:])
+		count := be.Uint64(m[16:])
+		if first <= maxSectors && count != 0 && count <= maxSectors-first {
+			d.ranges = append(d.ranges, udifRange{int64(first * udifSector), int64(count * udifSector)})
+		}
 		n := uint64(be.Uint32(m[200:]))
 		if n > uint64(len(m)-udifMishHead)/udifChunkLen {
 			return nil, errors.New("UDIF block table cut short")
@@ -252,7 +255,6 @@ func (d *udif) ReadAt(p []byte, off int64) (int, error) {
 		sector := uint64(pos / udifSector)
 		i := sort.Search(len(d.chunks), func(i int) bool { return d.chunks[i].sector+d.chunks[i].sectors > sector })
 		if i == len(d.chunks) || d.chunks[i].sector > sector {
-			
 			end := d.size
 			if i < len(d.chunks) {
 				end = int64(d.chunks[i].sector) * udifSector
@@ -317,7 +319,6 @@ func (d *udif) chunk(i int) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("UDIF chunk at sector %d: %w", c.sector, err)
 	}
-	
 	out := make([]byte, decodedBytes, decodedBytes+1)
 	if err := udifDecode(c.kind, in, out); err != nil {
 		return nil, fmt.Errorf("UDIF chunk at sector %d: %w", c.sector, err)
@@ -386,9 +387,6 @@ func udifDecode(kind uint32, in, out []byte) error {
 	return nil
 }
 
-
-
-
 func adcDecode(in, out []byte) error {
 	o, i := 0, 0
 	for i < len(in) && o < len(out) {
@@ -420,7 +418,7 @@ func adcDecode(in, out []byte) error {
 		if from < 0 || o+length > len(out) {
 			return errors.New("ADC match outside the output")
 		}
-		for k := 0; k < length; k++ { 
+		for k := 0; k < length; k++ {
 			out[o+k] = out[from+k]
 		}
 		o += length
@@ -434,10 +432,7 @@ func adcDecode(in, out []byte) error {
 	return nil
 }
 
-
 var apfsGUID = []byte{0xef, 0x57, 0x34, 0x7c, 0x00, 0x00, 0xaa, 0x11, 0xaa, 0x11, 0x00, 0x30, 0x65, 0x43, 0xec, 0xac}
-
-
 
 func apfsPartition(disk io.ReaderAt, size int64) (io.ReaderAt, int64, error) {
 	isNX := func(off int64) bool {

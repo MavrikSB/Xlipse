@@ -3,12 +3,11 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.graphics.Typeface;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -27,33 +26,22 @@ final class InstallHistory {
     private final float scale;
     private final Dialog dialog;
     private final Ui ui;
-    private final int titleRes;
     private String last;
-    private static InstallHistory current;
 
     static void show(Activity a) {
-        show(a, R.string.ipa_history);
+        if (!a.isFinishing() && !a.isDestroyed()) new InstallHistory(a).open();
     }
 
-    static void show(Activity a, int titleRes) {
-        if (a.isFinishing() || a.isDestroyed()) return;
-        if (current != null && current.dialog.isShowing()) current.dialog.dismiss();
-        current = new InstallHistory(a, titleRes);
-        current.open();
-    }
-
-    private InstallHistory(Activity a, int titleRes) {
+    private InstallHistory(Activity a) {
         activity = a;
         ui = new Ui(a);
         device = Device.current(a);
         jobs = new InstallJobs(device.home(a));
         scale = a.getResources().getDisplayMetrics().density;
-        this.titleRes = titleRes;
         rows = column();
         progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ui.accent));
-        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(ui.line));
         dialog = new Dialog(a, R.style.Idroid_Dialog);
     }
 
@@ -78,33 +66,35 @@ final class InstallHistory {
     private void open() {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout card = column();
-        card.setPadding(dp(20), dp(17), dp(20), dp(16));
-        TextView title = label(card, activity.getString(titleRes), 19, ui.textPrimary);
-        title.setGravity(Gravity.CENTER);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(progress, -1, -2);
+        card.setPadding(dp(24), dp(22), dp(24), dp(8));
+        TextView title = label(card, activity.getString(R.string.ipa_history), 22, ui.textPrimary);
+        title.setGravity(Gravity.START);
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
+        card.addView(progress, -1, dp(12));
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(rows, -1, -2);
-        int maxScroll = Math.min(dp(360), (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.55f));
-        card.addView(scroll, new LinearLayout.LayoutParams(-1, maxScroll));
+        card.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
         label(card, activity.getString(R.string.ipa_note), 12, ui.textSecondary);
-        View rule = new View(activity);
-        rule.setBackgroundColor(ui.line);
-        LinearLayout.LayoutParams ruleLp = new LinearLayout.LayoutParams(-1, 1);
-        ruleLp.topMargin = dp(12);
-        card.addView(rule, ruleLp);
-        Button close = ui.button(card, activity.getString(android.R.string.ok), v -> dialog.dismiss());
-        LinearLayout.LayoutParams closeLp = (LinearLayout.LayoutParams) close.getLayoutParams();
-        closeLp.width = -1;
-        closeLp.rightMargin = 0;
-        closeLp.topMargin = dp(14);
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setGravity(Gravity.END);
+        actions.setPadding(0, dp(4), 0, dp(4));
+        TextView close = label(actions, activity.getString(android.R.string.ok), 14, ui.accent);
+        close.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        close.setMinHeight(dp(40));
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(dp(14), 0, dp(14), 0);
+        android.util.TypedValue outValue = new android.util.TypedValue();
+        activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outValue, true);
+        if (outValue.resourceId != 0) close.setBackgroundResource(outValue.resourceId);
+        close.setOnClickListener(v -> dialog.dismiss());
+        card.addView(actions, -1, -2);
         dialog.setContentView(card);
         Window w = dialog.getWindow();
+        w.setBackgroundDrawable(ui.sheet(dp(28)));
+        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(20));
         ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
-        dialog.setOnDismissListener(d -> {
-            timer.shutdownNow();
-            if (current == this) current = null;
-        });
+        dialog.setOnDismissListener(d -> timer.shutdownNow());
         w.getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View v) { }
             public void onViewDetachedFromWindow(View v) { timer.shutdownNow(); }
@@ -125,7 +115,7 @@ final class InstallHistory {
                 }
                 render(all);
             });
-        }, 350, 450, TimeUnit.MILLISECONDS);
+        }, 0, 450, TimeUnit.MILLISECONDS);
     }
 
     private void render(List<InstallJobs.Job> all) {
@@ -136,23 +126,17 @@ final class InstallHistory {
         rows.removeAllViews();
         boolean active = false;
         if (all.isEmpty()) label(rows, activity.getString(R.string.ipa_none), 15, ui.textPrimary);
-        boolean first = true;
         for (InstallJobs.Job j : all) {
-            if (!first) {
-                View line = new View(activity);
-                line.setBackgroundColor(ui.line);
-                LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(-1, 1);
-                lineLp.leftMargin = dp(16);
-                rows.addView(line, lineLp);
-            }
-            first = false;
+            View line = new View(activity);
+            line.setBackgroundColor(ui.line);
+            rows.addView(line, -1, 1);
             LinearLayout item = column();
             item.setPadding(0,dp(10),0,dp(10));
             rows.addView(item, -1, -2);
             boolean running = !j.finished() && !"recovery".equals(j.stage);
             active |= running;
             int color = running ? ui.textPrimary : stageColor(j.stage);
-            TextView name = label(item, j.name, 17, ui.textPrimary);
+            TextView name = label(item, j.name, 16, ui.textPrimary);
             name.setMaxLines(2);
             name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             label(item, device.words(activity.getString(stage(j.stage))).toString(), 15, color);
@@ -160,9 +144,9 @@ final class InstallHistory {
                     + ":" + j.id.substring(11,13) + ":" + j.id.substring(13,15);
             if (j.bytes > 0) time += "   ·   " + activity.getString(R.string.ipa_unpacked, Setup.bytes(j.bytes));
             label(item, time, 12, ui.textSecondary);
-            if (!j.detail.isEmpty() && !"installed".equals(j.stage)) label(item, detail(j.detail), 13, color);
+            if (!j.detail.isEmpty() && !"installed".equals(j.stage)) label(item, detail(j.detail), 13, ui.warn);
         }
-        progress.setVisibility(active ? View.VISIBLE : View.GONE);
+        progress.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
     }
 
     private int stageColor(String stage) {
@@ -173,7 +157,6 @@ final class InstallHistory {
         }
     }
 
-    
     static int executableProblem(String s) {
         if (s.startsWith("Its executable is missing") || s.equals("Its executable is cut short."))
             return R.string.ipa_bad_executable;

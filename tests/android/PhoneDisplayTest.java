@@ -3,6 +3,16 @@ package dev.idroid.panel;
 
 public final class PhoneDisplayTest {
     public static void main(String[] args) throws Exception {
+        cameraHole();
+        navigationBar();
+        float shortAxis = PhoneDisplay.surfaceScale(2400, 1080);
+        float longAxis = PhoneDisplay.surfaceScale(1080, 2400);
+        if (Math.round(378 * shortAxis) != 170 || Math.round(2022 * shortAxis) != 910
+                || Math.round(1080 * longAxis) != 2400 || Math.round(-200 * shortAxis) != -90)
+            throw new AssertionError("rotated or zoomed surface");
+        if (PhoneDisplay.surfaceScale(2400, 2400) != 1f || PhoneDisplay.surfaceScale(0, 1080) != 1f
+                || PhoneDisplay.surfaceScale(1080, 0) != 1f)
+            throw new AssertionError("settled or detached surface");
         java.nio.file.Path root = java.nio.file.Files.createTempDirectory("phone-scale");
         java.nio.file.Path cache = root.resolve("private/var/containers/Shared/SystemGroup/"
                 + "systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist");
@@ -21,17 +31,122 @@ public final class PhoneDisplayTest {
         if (!new PhoneDisplay(-1, 0).standard()) throw new AssertionError();
         if (!new PhoneDisplay(390, 3).mode().equals("1170x2532")) throw new AssertionError();
         if (!new PhoneDisplay(390, 2).mode().equals("780x1688")) throw new AssertionError();
+        PhoneDisplay fixed = new PhoneDisplay(PhoneDisplay.IPHONE_14, 3, false, 1080, 2400);
+        if (fixed.requestedWidth != PhoneDisplay.IPHONE_14 || fixed.points != 390
+                || fixed.effective(java.util.Collections.emptyList()) != null || !fixed.standard())
+            throw new AssertionError(fixed.spec());
+        PhoneDisplay saver = new PhoneDisplay(PhoneDisplay.IPHONE_14, PhoneDisplay.AUTO, true, 1080, 2400);
+        if (!saver.spec().equals("780x1688@2")) throw new AssertionError(saver.spec());
+        if (!fixed.effective(java.util.Arrays.asList("--phone-display", "1170x2598@3"))
+                .spec().equals("1170x2598@3")) throw new AssertionError("tall override of fixed preset");
+        PhoneDisplay fixedImmersive = new PhoneDisplay(PhoneDisplay.IPHONE_14, 3, false, 1224, 2992, 0, true);
+        if (fixedImmersive.requestedWidth != PhoneDisplay.IPHONE_14
+                || !fixedImmersive.spec().equals("1170x2532@3"))
+            throw new AssertionError("iPhone 14 preset stays stock under Immersive " + fixedImmersive.spec());
         PhoneDisplay tall = new PhoneDisplay(390, 3, false, 1200, 2670);
         if (!tall.spec().equals("1170x2604@3") || tall.standard()) throw new AssertionError(tall.spec());
         if (!new PhoneDisplay(390, 3, true, 1200, 2670).spec().equals(tall.spec()))
             throw new AssertionError("manual 3x in saver");
         if (!tall.effective(java.util.Arrays.asList("--phone-display", tall.spec())).spec().equals(tall.spec()))
             throw new AssertionError("tall override");
+        if (!tall.effective(java.util.Arrays.asList("--only", "--panel")).spec().equals(tall.spec()))
+            throw new AssertionError("value --panel");
+        if (!tall.effective(java.util.Arrays.asList("--only", "--phone-display", "/bin/example")).spec().equals(tall.spec()))
+            throw new AssertionError("value --phone-display");
+        if (!tall.effective(java.util.Arrays.asList("/bin/example", "--phone-display", "780x1688@2")).spec().equals(tall.spec()))
+            throw new AssertionError("program argument");
+        if (PhoneDisplay.overrides(java.util.Arrays.asList("--only", "--phone-display", "/bin/example"))
+                || PhoneDisplay.overrides(java.util.Arrays.asList("/bin/example", "--phone-display", "780x1688@2"))
+                || PhoneDisplay.overrides(java.util.Arrays.asList("--only", "--panel")))
+            throw new AssertionError("non-option --phone-display");
+        if (!PhoneDisplay.overrides(java.util.Arrays.asList("--phone-display", "780x1688@2"))
+                || !PhoneDisplay.overrides(java.util.Arrays.asList("--keyboard", "0", "1", "2", "3", "u", "n",
+                        "--phone-display", "780x1688@2")))
+            throw new AssertionError("real --phone-display");
+        try {
+            tall.effective(java.util.Arrays.asList("--phone-display", "780x1688@2", "--phone-display"));
+            throw new AssertionError("trailing --phone-display without value");
+        } catch (IllegalArgumentException expected) { }
         if (!new PhoneDisplay(390, 3, false, 1600, 2400).standard()) throw new AssertionError("tablet fallback");
         if (!new PhoneDisplay(406, 3).spec().equals("1218x2634@3")) throw new AssertionError();
         if (!new PhoneDisplay(406, 2).spec().equals("812x1756@2")) throw new AssertionError();
         if (!new PhoneDisplay(406, 3, false, 1220, 2712).spec().equals("1218x2706@3"))
             throw new AssertionError("406 pt on a tall phone");
+        PhoneDisplay a56 = new PhoneDisplay(360, 3, false, 1080, 2340);
+        if (!a56.spec().equals("1080x2340@3") || !a56.nativeFit()) throw new AssertionError(a56.spec());
+        PhoneDisplay a56Auto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2340);
+        if (a56Auto.requestedWidth != PhoneDisplay.AUTO || !a56Auto.spec().equals("1080x2340@3")
+                || !a56Auto.nativeFit() || a56Auto.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(a56Auto.spec());
+        PhoneDisplay fhd20x9Auto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2400);
+        if (!fhd20x9Auto.spec().equals("1080x2400@3") || !fhd20x9Auto.nativeFit()
+                || fhd20x9Auto.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(fhd20x9Auto.spec());
+        PhoneDisplay qhdAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1440, 3120);
+        if (!qhdAuto.spec().equals("1170x2538@3") || qhdAuto.autoFit() != PhoneDisplay.AutoFit.FITS)
+            throw new AssertionError(qhdAuto.spec());
+        PhoneDisplay hdAuto2x = new PhoneDisplay(PhoneDisplay.AUTO, 2, false, 720, 1600);
+        if (!hdAuto2x.spec().equals("720x1600@2") || !hdAuto2x.nativeFit()
+                || hdAuto2x.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(hdAuto2x.spec());
+        PhoneDisplay hdAuto3x = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 720, 1600);
+        if (hdAuto3x.points != 320 || hdAuto3x.scale != 3 || !hdAuto3x.spec().equals("960x2136@3")
+                || hdAuto3x.nativeFit() || hdAuto3x.autoFit() != PhoneDisplay.AutoFit.MIN_WIDTH)
+            throw new AssertionError(hdAuto3x.spec());
+        PhoneDisplay razrOff = new PhoneDisplay(390, 3, false, 1224, 2992);
+        if (!razrOff.spec().equals("1170x2532@3"))
+            throw new AssertionError("Razr toggle off " + razrOff.spec());
+        PhoneDisplay razrOn = new PhoneDisplay(390, 3, false, 1224, 2992, 0, true);
+        if (!razrOn.spec().equals("1170x2862@3"))
+            throw new AssertionError("Razr toggle on " + razrOn.spec());
+        if (!razrOn.effective(java.util.Arrays.asList("--phone-display", razrOn.spec()))
+                .spec().equals(razrOn.spec()))
+            throw new AssertionError("Razr override " + razrOn.spec());
+        PhoneDisplay razr2x = new PhoneDisplay(390, 2, false, 1224, 2992, 0, true);
+        if (!razr2x.spec().equals("780x1908@2"))
+            throw new AssertionError("Razr 2x " + razr2x.spec());
+        PhoneDisplay razrClamp = new PhoneDisplay(390, 3, false, 1000, 3000, 0, true);
+        if (!razrClamp.spec().equals("1170x2928@3"))
+            throw new AssertionError("Razr clamp " + razrClamp.spec());
+        PhoneDisplay narrowOn = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 720, 1760, 0, true);
+        if (narrowOn.points != 320 || !narrowOn.spec().equals("960x2346@3")
+                || narrowOn.autoFit() != PhoneDisplay.AutoFit.MIN_WIDTH)
+            throw new AssertionError("narrow immersive " + narrowOn.spec() + " " + narrowOn.autoFit());
+        PhoneDisplay narrowOff = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 720, 1760);
+        if (narrowOff.points != 390 || !narrowOff.standard()
+                || narrowOff.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
+            throw new AssertionError("narrow immersive off " + narrowOff.spec() + " " + narrowOff.autoFit());
+        PhoneDisplay razrAutoOn = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1224, 2992, 0, true);
+        if (razrAutoOn.points != 390 || !razrAutoOn.spec().equals("1170x2862@3")
+                || razrAutoOn.autoFit() != PhoneDisplay.AutoFit.FITS)
+            throw new AssertionError("Razr Auto on " + razrAutoOn.spec());
+        PhoneDisplay razrAutoOff = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1224, 2992);
+        if (!razrAutoOff.spec().equals("1170x2532@3")
+                || razrAutoOff.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
+            throw new AssertionError("Razr Auto off " + razrAutoOff.spec());
+        PhoneDisplay autoBothNormal = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, false, 1080, 2340);
+        if (autoBothNormal.quality != PhoneDisplay.AUTO || !autoBothNormal.spec().equals("1080x2340@3")
+                || autoBothNormal.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(autoBothNormal.spec());
+        PhoneDisplay autoBothSaver = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, true, 1080, 2340);
+        if (autoBothSaver.quality != PhoneDisplay.AUTO || !autoBothSaver.spec().equals("780x1692@2")
+                || autoBothSaver.autoFit() != PhoneDisplay.AutoFit.FITS)
+            throw new AssertionError(autoBothSaver.spec());
+        PhoneDisplay shortAspectAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2280);
+        if (shortAspectAuto.points != 390 || !shortAspectAuto.standard()
+                || shortAspectAuto.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
+            throw new AssertionError(shortAspectAuto.spec() + " " + shortAspectAuto.autoFit());
+        PhoneDisplay tabletAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1600, 2400);
+        if (!tabletAuto.standard() || tabletAuto.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
+            throw new AssertionError(tabletAuto.spec() + " " + tabletAuto.autoFit());
+        PhoneDisplay unknownAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 0, 0);
+        if (!unknownAuto.standard() || unknownAuto.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
+            throw new AssertionError(unknownAuto.spec() + " " + unknownAuto.autoFit());
+        PhoneDisplay a56Stock = new PhoneDisplay(390, 3, false, 1080, 2340);
+        if (!a56Stock.spec().equals("1170x2538@3") || a56Stock.nativeFit()) throw new AssertionError(a56Stock.spec());
+        if (new PhoneDisplay(360, 3).nativeFit()) throw new AssertionError("no panel, no native fit");
+        if (!java.util.Arrays.equals(PhoneDisplay.WIDTHS, new int[] {320, 346, 360, 390, 406, 460, 520}))
+            throw new AssertionError("PhoneDisplay.WIDTHS changed: change kernel/identity.cpp too");
         checkNativeRim();
         PhoneDisplay stock = new PhoneDisplay(390, 3);
         if (stock.effective(java.util.Collections.emptyList()) != null) throw new AssertionError();
@@ -75,7 +190,6 @@ public final class PhoneDisplayTest {
 
     private static void checkNativeRim() {
         float band = 5f / 25.4f * 500;
-        
         if (PhoneDisplay.snapToHostRim(806, 3120, 716, 2404, band) != 806
                 || PhoneDisplay.snapToHostRim(2314, 3120, 716, 2404, band) != 2314)
             throw new AssertionError("taps inside the frame keep their positions");
@@ -84,5 +198,76 @@ public final class PhoneDisplayTest {
             throw new AssertionError("touches at the host rim reach the frame edge");
         if (PhoneDisplay.snapToHostRim(2613, 2712, 3, 2709, band) != 2613)
             throw new AssertionError("the band starts at the host edge with thin black bars");
+    }
+
+    private static void navigationBar() {
+        PhoneDisplay pixel = new PhoneDisplay(390, 3, false, 1080, 2410, 63);
+        if (!pixel.spec().equals("1170x2544@3")
+                || Math.abs(1080f * pixel.height / pixel.width - 2347) > 1080f / 320)
+            throw new AssertionError(pixel.spec());
+        PhoneDisplay saving = new PhoneDisplay(390, PhoneDisplay.AUTO, true, 1080, 2410, 63);
+        if (!saving.spec().equals("780x1696@2")) throw new AssertionError(saving.spec());
+        for (String mode : new String[] {"1170x2610@3", "1170x2544@3", "1170x2532@3"}) {
+            PhoneDisplay forced = pixel.effective(java.util.Arrays.asList("--phone-display", mode));
+            if (!mode.equals(forced.spec())) throw new AssertionError(forced.spec());
+        }
+        PhoneDisplay cmf = new PhoneDisplay(390, 3, false, 1080, 2392, 63);
+        if (!cmf.standard()) throw new AssertionError(cmf.spec());
+        if (!PhoneDisplay.navigationSeam(1080, 2329, 2329f * cmf.width / cmf.height)
+                || PhoneDisplay.navigationSeam(1080, 2329, 1052)
+                || PhoneDisplay.navigationSeam(1080, 2410, 1079)
+                || PhoneDisplay.navigationSeam(2329, 1080, 2328))
+            throw new AssertionError("navigation bar seam bounds");
+        PhoneDisplay auto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2392, 63);
+        if (auto.points != 360 || auto.autoFit() != PhoneDisplay.AutoFit.FALLBACK) throw new AssertionError(auto.spec());
+        PhoneDisplay nativeArea = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2403, 63);
+        if (!nativeArea.nativeFit()) throw new AssertionError(nativeArea.spec());
+        for (int height : new int[] {0, 1620, 2600}) {
+            if (!new PhoneDisplay(390, 3, false, 1080, height, 100).standard())
+                throw new AssertionError("non-phone aspect " + height);
+        }
+        PhoneDisplay above = new PhoneDisplay(390, 3, false, 1080, 2800, 200, true);
+        if (!above.spec().equals("1170x2814@3"))
+            throw new AssertionError("immersive nav before ceiling " + above.spec());
+        if (!new PhoneDisplay(390, 3, false, 1080, 2800, 0, true).spec().equals("1170x2928@3"))
+            throw new AssertionError("immersive ceiling without a bar");
+        if (!new PhoneDisplay(390, 3, false, 1080, 2800, 200).standard())
+            throw new AssertionError("nav ignored above 21:9 without Immersive");
+    }
+
+    private static void cameraHole() {
+        String exact = PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 503.5f, 29.5f, 576, 102);
+        String scaled = PhoneDisplay.cameraHole(1170, 2600, 3, 0, 0, 1080, 2400, 503.5f, 29.5f, 576, 102);
+        if (!"21.92,24.17,24.17".equals(exact) || !"23.74,26.18,26.18".equals(scaled))
+            throw new AssertionError("camera hole " + exact + " " + scaled);
+        String edge = PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 503.5f, 0, 576, 102);
+        String two = PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 420, 30, 660, 105);
+        if (!"21.92,24.17,24.17".equals(edge) || !"22.50,80.00,25.00".equals(two))
+            throw new AssertionError("camera hole " + edge + " " + two);
+        String left = PhoneDisplay.cameraHole(1080, 2400, 3, 0, 1, 2400, 1080, 29.5f, 504, 102, 576.5f);
+        String down = PhoneDisplay.cameraHole(1080, 2400, 3, 0, 2, 1080, 2400, 504, 2298, 576.5f, 2370.5f);
+        String over = PhoneDisplay.cameraHole(1080, 2400, 3, 0, 3, 2400, 1080, 2298, 503.5f, 2370.5f, 576);
+        if (!exact.equals(left) || !exact.equals(down) || !exact.equals(over))
+            throw new AssertionError("camera hole " + left + " " + down + " " + over);
+        if (!PhoneDisplay.panel(java.util.Arrays.asList("--panel", "1080x2340"))
+                || PhoneDisplay.panel(java.util.Arrays.asList("--phone-display", "1080x2340@3")))
+            throw new AssertionError("the screen's size as --panel");
+        String above = PhoneDisplay.cameraHole(1170, 2544, 3, 63, 0, 1080, 2410, 504, 30, 576, 102);
+        String beside = PhoneDisplay.cameraHole(1170, 2544, 3, 63, 1, 2410, 1080, 30, 504, 102, 576);
+        String narrow = PhoneDisplay.cameraHole(1170, 2532, 3, 63, 0, 1080, 2392, 504, 30, 576, 102);
+        if (!"23.85,26.01,26.01".equals(above) || !above.equals(beside) || !"23.92,26.09,26.09".equals(narrow)
+                || PhoneDisplay.cameraHole(1170, 2544, 3, 0, 0, 1080, 2410, 504, 30, 576, 102) != null)
+            throw new AssertionError("camera hole above the bar " + above + " " + beside + " " + narrow);
+        if (PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 509, 30, 581, 102) == null
+                || PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 511, 30, 583, 102) != null
+                || PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 566, 30, 614, 78) != null)
+            throw new AssertionError("a camera hole beside the middle");
+        if (PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 0, 0, 0, 0) != null
+                || PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 300, 0, 780, 90) != null
+                || PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 60, 30, 130, 100) != null
+                || PhoneDisplay.cameraHole(1080, 2336, 3, 0, 0, 1080, 2400, 503.5f, 29.5f, 576, 102) != null
+                || PhoneDisplay.cameraHole(1170, 2532, 3, 0, 0, 1600, 2400, 764, 30, 836, 102) != null
+                || PhoneDisplay.cameraHole(1170, 2532, 3, 0, 0, 1812, 2176, 870, 30, 942, 102) != null)
+            throw new AssertionError("no camera hole to line up with");
     }
 }

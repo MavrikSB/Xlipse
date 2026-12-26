@@ -13,16 +13,15 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-
 public final class AudioEofTest {
-    private static void burst(boolean eof) throws Exception {
+    private static void burst(boolean eof, int bits) throws Exception {
         AudioLink link = new AudioLink();
         File path = File.createTempFile("audio", ".sock");
         if (!path.delete()) throw new AssertionError("cannot prepare socket path");
         try (LocalSocket listener = new LocalSocket(LocalSocket.SOCKET_STREAM)) {
             listener.bind(new LocalSocketAddress(path.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
             LocalServerSocket server = new LocalServerSocket(listener.getFileDescriptor());
-            link.start(path);
+            link.start(null, path);
             StructPollfd poll = new StructPollfd();
             poll.fd = listener.getFileDescriptor();
             poll.events = (short) OsConstants.POLLIN;
@@ -30,13 +29,14 @@ public final class AudioEofTest {
             try (LocalSocket peer = server.accept()) {
                 OutputStream out = peer.getOutputStream();
                 out.write(ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-                        .putInt(0x55414449).putInt(48000).putInt(2).putInt(16).array());
-                out.write(new byte[1920]); 
+                        .putInt(0x55414449).putInt(48000).putInt(2).putInt(bits).array());
+                int frame = 2 * bits / 8;
+                out.write(new byte[480 * frame]);
                 long deadline = System.nanoTime() + 2_000_000_000L;
                 while (link.outputLatencyMs() == 0 && System.nanoTime() < deadline) Thread.sleep(1);
                 if (link.outputLatencyMs() == 0) throw new AssertionError("track did not start");
                 long start = System.nanoTime();
-                out.write(new byte[3840]); 
+                out.write(new byte[960 * frame]);
                 if (eof) peer.shutdownOutput();
                 while (link.outputLatencyMs() != 0 && System.nanoTime() - start < 1_000_000_000L)
                     Thread.sleep(1);
@@ -51,8 +51,10 @@ public final class AudioEofTest {
     }
 
     public static void main(String[] args) throws Exception {
-        burst(true);
-        burst(false);
+        for (int bits : new int[]{16, 32}) {
+            burst(true, bits);
+            burst(false, bits);
+        }
         System.out.println("AudioEofTest passed");
     }
 }

@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -11,7 +11,6 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
-
 
 public final class FirmwareResumeTest {
     private static final class EmptyPrefs implements SharedPreferences {
@@ -53,11 +52,8 @@ public final class FirmwareResumeTest {
         File output = new File(dir, "sample.part.inflated");
         File other = new File(dir, "complete");
         check(other.createNewFile());
-
         byte[] valid = {1, 1, 0, -2, -1, 97};
         try {
-
-
             member.compressedSize = valid.length;
             Files.write(part.toPath(), Arrays.copyOf(valid, 3));
             Files.write(list.toPath(), new byte[]{'0', '\n'});
@@ -72,7 +68,6 @@ public final class FirmwareResumeTest {
                     check(Arrays.equals(Files.readAllBytes(list.toPath()), new byte[]{'0', '+', '3', '\n'}));
                 }
             }
-
             for (byte[] data : new byte[][]{{7, 0}, {1, 0}, {3, 0}, {1, 2, 0, -3, -1, 97, 98}, valid}) {
                 member.compressedSize = data.length;
                 Files.write(part.toPath(), data);
@@ -91,7 +86,6 @@ public final class FirmwareResumeTest {
             member.crc = crc.getValue();
             Files.write(part.toPath(), valid);
             Files.write(list.toPath(), new byte[]{'0', '\n'});
-
             check(output.mkdir());
             try {
                 new FirmwareDownload(context).fetch(member);

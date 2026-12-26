@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "nv12.h"
+#import <CoreMedia/CMSync.h>
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <objc/runtime.h>
@@ -12,14 +14,60 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   CVPixelBufferPoolRef _pool;
   CMVideoFormatDescriptionRef _format;
   size_t _width, _height;
+  double _lastPreview;
+  double _lastPts;
+  double _frameInterval;
 }
+- (BOOL)shouldSkipPreview:(CMSampleBufferRef)sample;
 - (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source;
 @end
 
+static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
+  CFTypeRef matrix = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, NULL);
+  const vImage_YpCbCrToARGBMatrix *coefficients = kvImage_YpCbCrToARGBMatrix_ITU_R_601_4;
+  if (matrix) {
+    if (CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2))
+      coefficients = kvImage_YpCbCrToARGBMatrix_ITU_R_709_2;
+    else if (!CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4))
+      coefficients = NULL;
+    CFRelease(matrix);
+  }
+  if (!coefficients) return false;
+  bool full = CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+  if (CVPixelBufferLockBaseAddress(source, kCVPixelBufferLock_ReadOnly)) return false;
+  if (CVPixelBufferLockBaseAddress(image, 0)) {
+    CVPixelBufferUnlockBaseAddress(source, kCVPixelBufferLock_ReadOnly);
+    return false;
+  }
+  vImage_Buffer planes[2];
+  for (size_t i = 0; i < 2; i++)
+    planes[i] = (vImage_Buffer){CVPixelBufferGetBaseAddressOfPlane(source, i),
+                               CVPixelBufferGetHeightOfPlane(source, i),
+                               CVPixelBufferGetWidthOfPlane(source, i),
+                               CVPixelBufferGetBytesPerRowOfPlane(source, i)};
+  bool converted = nv12_to_bgra(planes, image, coefficients, full);
+  CVPixelBufferUnlockBaseAddress(image, 0);
+  CVPixelBufferUnlockBaseAddress(source, kCVPixelBufferLock_ReadOnly);
+  return converted;
+}
+
 @implementation IDroidPreviewConverter
+- (BOOL)shouldSkipPreview:(CMSampleBufferRef)sample {
+  double now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()));
+  double pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+  if (_lastPts > 0.0 && pts > _lastPts && pts - _lastPts < 0.2) {
+    double dt = pts - _lastPts;
+    _frameInterval = _frameInterval > 0.0 ? (_frameInterval * 0.75 + dt * 0.25) : dt;
+  }
+  _lastPts = pts;
+  double cadence = (_frameInterval > 0.010 && _frameInterval < 0.025) ? 0.030 : 0.060;
+  if (now - pts > 0.100 && now - _lastPreview < cadence) return YES;
+  _lastPreview = now;
+  return NO;
+}
+
 - (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source {
   size_t width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source);
-  if (!_transfer && VTPixelTransferSessionCreate(NULL, &_transfer)) return NULL;
   if (!_pool || width != _width || height != _height) {
     NSDictionary *attributes = @{(id)kCVPixelBufferWidthKey: @(width),
                                  (id)kCVPixelBufferHeightKey: @(height),
@@ -36,7 +84,10 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   CVPixelBufferRef image = NULL;
   if (CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &image)) return NULL;
   CMSampleBufferRef copy = NULL;
-  if (!VTPixelTransferSessionTransferImage(_transfer, source, image))
+  bool converted = convertPreview(source, image);
+  if (!converted && (_transfer || !VTPixelTransferSessionCreate(NULL, &_transfer)))
+    converted = !VTPixelTransferSessionTransferImage(_transfer, source, image);
+  if (converted)
     BWCMSampleBufferCreateCopyWithNewPixelBuffer(sample, image, &_format, &copy);
   CVPixelBufferRelease(image);
   return copy;
@@ -69,6 +120,7 @@ static void renderPreview(id sink, SEL selector, CMSampleBufferRef sample, id in
         objc_setAssociatedObject(sink, &converterKey, converter, OBJC_ASSOCIATION_RETAIN);
         [converter release];
       }
+      if ([converter shouldSkipPreview:sample]) return;
       copy = [converter copyPreview:sample image:source];
     }
   }

@@ -1,9 +1,10 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	apfs "github.com/blacktop/go-apfs"
 	"github.com/blacktop/go-apfs/types"
@@ -183,6 +185,12 @@ type entryFilter func(dir string, entries []apfs.Entry) []apfs.Entry
 type extractOptions struct {
 	filter     entryFilter
 	afterWrite func(path string) error
+	meta       bool
+	quarantine []byte
+}
+
+type metaReader interface {
+	Xattrs(id uint64, limit int64) ([]apfs.Xattr, error)
 }
 
 type volumeReader interface {
@@ -193,16 +201,18 @@ type volumeReader interface {
 
 type extractor struct {
 	extractOptions
-	jobs  chan fileJob
-	first map[uint64]*fileTarget
-	dirs  []dirMode
-	files atomic.Int64
-	bytes atomic.Int64
+	jobs    chan fileJob
+	first   map[uint64]*fileTarget
+	dirs    []dirMode
+	files   atomic.Int64
+	bytes   atomic.Int64
+	dropped atomic.Int64
 }
 
 type dirMode struct {
-	path string
-	mode fs.FileMode
+	path  string
+	mode  fs.FileMode
+	mtime int64
 }
 
 func extract(img *image, from, dest string, opts extractOptions, progress func(files, bytes int64)) error {
@@ -267,7 +277,7 @@ func extract(img *image, from, dest string, opts extractOptions, progress func(f
 			}
 		}()
 	}
-	walkErr := e.dir(walker, top.ID, dest, "", stop)
+	walkErr := e.dirWalk(walker, top.ID, dest, "", stop, map[uint64]bool{}, 0)
 	close(e.jobs)
 	wg.Wait()
 	if walkErr != nil && failure == nil {
@@ -275,6 +285,9 @@ func extract(img *image, from, dest string, opts extractOptions, progress func(f
 	}
 	if failure == nil {
 		failure = e.finish()
+	}
+	if n := e.dropped.Load(); n > 0 {
+		fmt.Fprintf(os.Stderr, "fwprep: %d extended attributes too large for this file system left out\n", n)
 	}
 	close(done)
 	if progress != nil {
@@ -285,11 +298,19 @@ func extract(img *image, from, dest string, opts extractOptions, progress func(f
 }
 
 func (e *extractor) dir(r volumeReader, id uint64, dest, rel string, stop <-chan struct{}) error {
+	return e.dirWalk(r, id, dest, rel, stop, map[uint64]bool{}, 0)
+}
+
+func (e *extractor) dirWalk(r volumeReader, id uint64, dest, rel string, stop <-chan struct{}, walked map[uint64]bool, depth int) error {
 	select {
 	case <-stop:
 		return nil
 	default:
 	}
+	if depth > 256 || walked[id] {
+		return fmt.Errorf("%s: APFS directory in a cycle or in two places, or too deep", rel)
+	}
+	walked[id] = true
 	entries, err := r.ReadDirID(id)
 	if err != nil {
 		return fmt.Errorf("%s: %w", rel, err)
@@ -309,18 +330,23 @@ func (e *extractor) dir(r volumeReader, id uint64, dest, rel string, stop <-chan
 			return fmt.Errorf("%s: %w", rel, err)
 		}
 	}
+	seen := map[string]bool{}
 	for _, ent := range entries {
 		childRel := ent.Name
 		if rel != "" {
 			childRel = rel + "/" + ent.Name
 		}
-		if strings.ContainsAny(ent.Name, "/\x00") || ent.Name == "." || ent.Name == ".." {
+		if ent.Name == "" || strings.ContainsAny(ent.Name, "/\x00") || ent.Name == "." || ent.Name == ".." {
 			return fmt.Errorf("unsafe name %q in %s", ent.Name, rel)
 		}
+		if seen[ent.Name] {
+			continue
+		}
+		seen[ent.Name] = true
 		path := filepath.Join(dest, ent.Name)
 		switch ent.Type {
 		case uint16(types.DT_DIR):
-			if err := e.dir(r, ent.ID, path, childRel, stop); err != nil {
+			if err := e.dirWalk(r, ent.ID, path, childRel, stop, walked, depth+1); err != nil {
 				return err
 			}
 		case uint16(types.DT_LNK):
@@ -328,7 +354,7 @@ func (e *extractor) dir(r volumeReader, id uint64, dest, rel string, stop <-chan
 			if err != nil {
 				return fmt.Errorf("%s: %w", childRel, err)
 			}
-			os.Remove(path)
+			unlink(path)
 			if err := os.Symlink(target, path); err != nil {
 				return err
 			}
@@ -356,16 +382,33 @@ func (e *extractor) mkdir(r volumeReader, id uint64, path string, empty bool) er
 	if err != nil {
 		return err
 	}
-	mode := unixMode(f.Mode) | 0o700
+	mode := e.modeOf(f.Mode) | 0o700
 	err = os.Mkdir(path, mode)
-	if err != nil && !os.IsExist(err) {
-		return err
+	if err != nil {
+		if os.IsExist(err) {
+			fi, lerr := os.Lstat(path)
+			if lerr != nil || !fi.IsDir() {
+				return fmt.Errorf("%s: existing entry is not a directory", path)
+			}
+		} else {
+			return err
+		}
 	}
-	if err != nil || mode&extractMask != 0 {
+	if e.meta {
+		if err := markDownload(path, e.quarantine); err != nil {
+			return err
+		}
+		e.applyMeta(r, id, path, f.Mode, true)
+	}
+	if err != nil || mode&extractMask != 0 || e.meta {
 		if empty {
+			if e.meta {
+				t := time.Unix(0, f.ModTime)
+				defer os.Chtimes(path, t, t)
+			}
 			return os.Chmod(path, mode)
 		}
-		e.dirs = append(e.dirs, dirMode{path, mode})
+		e.dirs = append(e.dirs, dirMode{path, mode, f.ModTime})
 	}
 	return nil
 }
@@ -385,9 +428,24 @@ func (e *extractor) unpack(r volumeReader, buf []byte, job fileJob) error {
 		return fmt.Errorf("%s: %w", job.rel, first.err)
 	}
 	if job.path != first.path {
-		return linkOrCopy(first.path, job.path)
+		if err := linkOrCopy(first.path, job.path); err != nil {
+			return err
+		}
+		return markDownload(job.path, e.quarantine)
 	}
 	return nil
+}
+
+func unlink(path string) error {
+	for {
+		err := syscall.Unlink(path)
+		if err == nil {
+			return nil
+		}
+		if err != syscall.EINTR {
+			return &os.PathError{Op: "unlink", Path: path, Err: err}
+		}
+	}
 }
 
 func linkOrCopy(from, to string) error {
@@ -395,7 +453,7 @@ func linkOrCopy(from, to string) error {
 	if err == nil {
 		return nil
 	}
-	if removeErr := os.Remove(to); removeErr != nil && !os.IsNotExist(removeErr) {
+	if removeErr := unlink(to); removeErr != nil && !os.IsNotExist(removeErr) {
 		return removeErr
 	}
 	if os.IsExist(err) && os.Link(from, to) == nil {
@@ -409,11 +467,14 @@ func (e *extractor) file(r volumeReader, buf []byte, id uint64, path string) err
 	if err != nil {
 		return err
 	}
-	mode := unixMode(f.Mode) | 0o600
+	if f.Size < 0 {
+		return errors.New("negative APFS file size")
+	}
+	mode := e.modeOf(f.Mode) | 0o600
 	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	existing := os.IsExist(err)
 	if existing {
-		out, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+		out, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0)
 	}
 	if err != nil {
 		return err
@@ -446,6 +507,14 @@ func (e *extractor) file(r volumeReader, buf []byte, id uint64, path string) err
 	if err := out.Close(); err != nil {
 		return err
 	}
+	if e.meta {
+		if err := markDownload(path, e.quarantine); err != nil {
+			return err
+		}
+		e.applyMeta(r, id, path, f.Mode, false)
+		t := time.Unix(0, f.ModTime)
+		os.Chtimes(path, t, t)
+	}
 	if mode&(fs.ModeSetuid|fs.ModeSetgid) != 0 {
 		var owner [8]byte
 		binary.LittleEndian.PutUint32(owner[0:4], f.UID)
@@ -458,16 +527,60 @@ func (e *extractor) file(r volumeReader, buf []byte, id uint64, path string) err
 	return nil
 }
 
+func (e *extractor) applyMeta(r volumeReader, id uint64, path string, m fs.FileMode, dir bool) {
+	if mr, ok := r.(metaReader); ok {
+		if list, err := mr.Xattrs(id, hfsMaxAttr); err == nil {
+			for _, x := range list {
+				if e.quarantine != nil && x.Name == "com.apple.quarantine" {
+					continue
+				}
+				value := x.Value
+				if x.Name == "com.apple.FinderInfo" {
+					value = append([]byte(nil), value...)
+					clearUnsetFinderLocation(value)
+					if allZero(value) {
+						continue
+					}
+				}
+				err := unix.Setxattr(path, "user."+x.Name, value, 0)
+				if err == unix.E2BIG || err == unix.ENOSPC || err == unix.ERANGE {
+					e.dropped.Add(1)
+				}
+			}
+		}
+	}
+	guest := uint32(m.Perm())
+	host := guest | 0o600
+	if dir {
+		host |= 0o700
+	}
+	if host != guest {
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], uint16(guest))
+		unix.Setxattr(path, "user.idroid.mode", b[:], 0)
+	}
+}
+
 func (e *extractor) finish() error {
 	for i := len(e.dirs) - 1; i >= 0; i-- {
 		if err := os.Chmod(e.dirs[i].path, e.dirs[i].mode); err != nil {
 			return err
 		}
+		if e.meta {
+			t := time.Unix(0, e.dirs[i].mtime)
+			os.Chtimes(e.dirs[i].path, t, t)
+		}
 	}
 	return nil
 }
 
-
+func (e *extractor) modeOf(m fs.FileMode) fs.FileMode {
+	mode := unixMode(m)
+	if e.meta {
+		mode &^= fs.ModeSetuid | fs.ModeSetgid
+	}
+	return mode
+}
 
 func unixMode(m fs.FileMode) fs.FileMode {
 	return m.Perm() | (m & (fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky))

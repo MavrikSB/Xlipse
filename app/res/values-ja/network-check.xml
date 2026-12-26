@@ -1,4 +1,3 @@
-
 <resources>
     <string name="net_lan">ローカル ネットワーク</string>
     <string name="net_lan_on">許可済み · Android の設定でアクセスを管理</string>

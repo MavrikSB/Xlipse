@@ -44,7 +44,6 @@ def parse(log, fourcc):
     lines = log.read_text(encoding="utf-8-sig").splitlines()
     if not 7 <= len(lines) <= COUNT + 1:
         raise ValueError("expected 6 to 144 frame lines and one AVPlayer summary")
-
     times = {f"{i / FPS:.4f}": i for i in range(COUNT)}
     samples = {}
     last, changes, previous = -1, 0, None
@@ -80,7 +79,6 @@ def compare(movie, samples, w, h, pix, size):
                 raise ValueError(f"short FFmpeg frame at PTS {i / FPS:.4f}")
             if i not in samples:
                 continue
-
             levels = [int.from_bytes(y[j:j + size], "little") >> (6 if size == 2 else 0)
                       for row in range(0, h, 16)
                       for j in range(row * w * size, (row + 1) * w * size, 16 * size)]

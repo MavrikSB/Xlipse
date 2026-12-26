@@ -24,7 +24,6 @@ def reference(movie):
     w, h = stream["width"], stream["height"]
     if stream["codec_name"] != "h264" or (w | h) & 1 or min(w, h) <= 0:
         raise ValueError("expected AVC with even dimensions")
-
     by_pos = {p["pos"]: i for i, p in enumerate(packets, 1)}
     frames = info["frames"]
     tags = [by_pos[f["pkt_pos"]] for f in frames]
@@ -33,7 +32,6 @@ def reference(movie):
     for f, tag in zip(frames, tags):
         if f["pts"] != packets[tag - 1]["pts"]:
             raise ValueError(f"inconsistent packet PTS at tag={tag}")
-
         if (f["width"], f["height"], f["pix_fmt"]) != (w, h, "yuv420p") or f.get(
                 "color_range", "unknown") not in ("tv", "unknown"):
             raise ValueError("expected fixed 8-bit limited-range 4:2:0")

@@ -37,9 +37,10 @@ gh release view "$(jq -r '.releases[0].tag' "$TRIAGE_CONTEXT_PATH")" -R "$repo"
 
 Use the snapshot's text for the report itself; do not replace it with a live read.
 
-Every report you see has logs, or what passes for them (a link to an uploaded file, a ZIP or
-a gist): the workflow closes one without them before it reaches you. Whether they are the
-right logs is yours to judge.
+The workflow accepts an upload link, a gist, a pasted excerpt from **Logs as text**,
+or a block of raw ikernel.log lines.
+Read pasted logs in the report or the reporter's comments even when `attachments` is empty.
+Judge whether the logs cover the reported problem.
 
 ## Where the answers are
 
@@ -97,7 +98,9 @@ Fixed in a release:
 
 ## Read the logs
 
-Logs are what decide most reports. When `attachments` lists ZIP files, read them:
+Logs are what decide most reports. For individually uploaded .log or .txt files, read
+the downloaded text directly with the same size and time limits. When `attachments`
+lists ZIP files, read them:
 
 ```bash
 dir="$RUNNER_TEMP/issue-logs"; mkdir -p "$dir"; i=0
@@ -183,9 +186,9 @@ as `vX.Y.Z`, and the log line or file that settled it.
 - No @mentions, no greetings or sign-off, no emoji, no apologies, no raw HTML. Link only
   to this repository.
 - When the logs given cannot show the problem, say why and ask for new ones: long-press
-  iDroid's icon → **Settings** → **Share logs**, right after the problem and before
-  opening the app again (each boot overwrites the log), then drop the ZIP file into a
-  comment here.
+  iDroid's icon → **Settings** → **Feedback and diagnostics** → **Share logs**, right
+  after the problem and before opening the app again (each boot overwrites the log),
+  then drop the ZIP file into a comment here.
 - In `follow_up`, answer what is new; do not repeat the previous triage.
 
 ## Output contract

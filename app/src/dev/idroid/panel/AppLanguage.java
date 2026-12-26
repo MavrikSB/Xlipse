@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -10,26 +10,18 @@ import android.os.LocaleList;
 
 import java.util.Locale;
 
-
-
-
-
-
-
 final class AppLanguage {
     private static final String PREFS = "panel";
     private static final String KEY = "language";
     private static final String GUEST_KEY = "guest-language";
 
-
-    static final String[] TAGS = {"", "en-US", "tr-TR", "ja-JP", "zh-CN"};
-
-    private static final String[] NATIVE_NAMES = {null, "English", "Türkçe", "日本語", "简体中文"};
+    static final String[] TAGS = {"", "en-US", "de-DE", "es-ES", "fr-FR", "id-ID", "it-IT", "ms-MY", "pt-BR", "tr-TR", "vi-VN", "ja-JP", "zh-CN", "th-TH", "hi-IN", "pl-PL", "uk-UA", "fil-PH", "nl-NL", "ro-RO", "cs-CZ", "bn-BD"};
+    private static final String[] NATIVE_NAMES = {null, "English", "Deutsch", "Español", "Français", "Bahasa Indonesia", "Italiano", "Bahasa Melayu", "Português (Brasil)", "Türkçe", "Tiếng Việt", "日本語", "简体中文", "ไทย", "हिन्दी", "Polski", "Українська", "Filipino", "Nederlands", "Română", "Čeština", "বাংলা"};
 
     private AppLanguage() { }
 
     static String saved(Context c) {
-        String tag = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "");
+        String tag = WatchSettings.string(c, KEY, "");
         return indexOf(tag) >= 0 ? tag : "";
     }
 
@@ -80,7 +72,6 @@ final class AppLanguage {
         return guestLabels(c)[guestSelected(c)];
     }
 
-
     static LocaleList guestLocales(Context c) {
         String tag = guest(c);
         if (!tag.isEmpty()) return new LocaleList(Locale.forLanguageTag(tag));
@@ -98,11 +89,6 @@ final class AppLanguage {
         return lm == null ? null : lm.getSystemLocales();
     }
 
-
-
-
-
-
     static Locale locale(Context c) {
         String tag = saved(c);
         if (!tag.isEmpty()) return Locale.forLanguageTag(tag);
@@ -112,7 +98,6 @@ final class AppLanguage {
         LocaleList all = (base != null ? base : c).getResources().getConfiguration().getLocales();
         return all.isEmpty() ? Locale.getDefault() : all.get(0);
     }
-
 
     static Context wrap(Context base) {
         return wrap(base, saved(base));
@@ -126,7 +111,6 @@ final class AppLanguage {
         config.setLayoutDirection(locale);
         return base.createConfigurationContext(config);
     }
-
 
     static boolean needsRefresh(Context c) {
         Locale want = locale(c);

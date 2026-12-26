@@ -155,7 +155,6 @@ class Haptics implements HapticDetector.Sink {
         until = now + LONG_MS;
     }
 
-    @Override
     public void beat(float strength, float hz) {
         long now = SystemClock.uptimeMillis();
         if (!amplitude || until - now <= BEAT_MS) {

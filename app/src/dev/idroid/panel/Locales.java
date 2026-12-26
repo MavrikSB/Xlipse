@@ -1,7 +1,8 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.os.LocaleList;
@@ -13,7 +14,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 
 final class Locales {
     private static final String TAG = "iDroid";
@@ -29,10 +29,6 @@ final class Locales {
         cmd.add("locale");
         cmd.add("-root");
         cmd.add(root.getPath());
-
-
-
-
         LocaleList all = AppLanguage.guestLocales(c);
         Locale l = all.isEmpty() ? Locale.getDefault() : all.get(0);
         cmd.add("-locale");
@@ -50,7 +46,7 @@ final class Locales {
             StringBuilder kbs = new StringBuilder();
             for (int i = 0; i < all.size(); i++) {
                 Locale k = all.get(i);
-                String lang = k.getLanguage(), region = k.getCountry();
+                String lang = iosLang(k), region = k.getCountry();
                 if (!lang.matches("[a-z]{2,3}") || !region.matches("[A-Z]{2}") || !SIMPLE_KEYBOARDS.contains(lang)) continue;
                 if (kbs.length() > 0) kbs.append(',');
                 kbs.append(lang).append('_').append(region);
@@ -62,18 +58,42 @@ final class Locales {
         }
         cmd.add("-hour24");
         cmd.add(DateFormat.is24HourFormat(host) ? "yes" : "no");
-        int night = host.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        if (night != Configuration.UI_MODE_NIGHT_UNDEFINED) {
-            cmd.add("-dark");
-            cmd.add(night == Configuration.UI_MODE_NIGHT_YES ? "yes" : "no");
+        cmd.add("-dark");
+        switch (host.getSystemService(UiModeManager.class).getNightMode()) {
+            case UiModeManager.MODE_NIGHT_YES: cmd.add("yes"); break;
+            case UiModeManager.MODE_NIGHT_NO: cmd.add("no"); break;
+            default: cmd.add("auto"); break;
         }
         accessibility(host, cmd);
+        run(cmd, ProcessBuilder.Redirect.to(new File(root.getParentFile(), "fwprep-locale.log")));
+    }
+
+    static void reduceTransparency(Context c, File root, boolean cpu) {
+        File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+        if (!fwprep.exists()) return;
+        String last = "";
         try {
+            byte[] raw = java.nio.file.Files.readAllBytes(new File(root, "private/var/idroid/locale.json").toPath());
+            last = new org.json.JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8))
+                    .optString("reducetransparency", "");
+        } catch (IOException | org.json.JSONException e) {
+        }
+        String want = cpu ? "yes" : "no";
+        if (want.equals(last) || !cpu && !"yes".equals(last)) return;
+        List<String> cmd = new ArrayList<>();
+        java.util.Collections.addAll(cmd, fwprep.getPath(), "locale", "-root", root.getPath(),
+                "-reducetransparency", want);
+        run(cmd, ProcessBuilder.Redirect.appendTo(new File(root.getParentFile(), "fwprep-locale.log")));
+    }
+
+    private static void run(List<String> cmd, ProcessBuilder.Redirect log) {
+        try {
+            Pin.wrap(cmd);
             Process p = new ProcessBuilder(cmd)
                     .redirectErrorStream(true)
-                    .redirectOutput(new File(root.getParentFile(), "fwprep-locale.log"))
+                    .redirectOutput(log)
                     .start();
-            if (!p.waitFor(15, TimeUnit.SECONDS)) p.destroy();
+            if (!BootWait.exited(p, 15)) p.destroy();
             else if (p.exitValue() != 0) Log.w(TAG, "fwprep locale failed (files/fwprep-locale.log)");
         } catch (IOException e) {
             Log.w(TAG, "cannot hand Android's locale to iOS", e);
@@ -82,17 +102,12 @@ final class Locales {
         }
     }
 
-
     private static Context host(Context c) {
         Context app = c.getApplicationContext();
         if (app instanceof android.content.ContextWrapper)
             return ((android.content.ContextWrapper) app).getBaseContext();
         return app != null ? app : c;
     }
-
-
-
-
 
     private static void accessibility(Context c, List<String> cmd) {
         cmd.add("-textsize");
@@ -126,8 +141,15 @@ final class Locales {
             "en", "de", "fr", "es", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "cs", "sk", "hu", "ro",
             "tr", "ru", "uk", "el", "hr", "ca", "id", "ms", "vi"));
 
+    private static String iosLang(Locale l) {
+        String lang = l.getLanguage();
+        if (lang.isEmpty()) return "";
+        return "in".equals(lang) ? "id" : lang;
+    }
+
     static String iosLocale(Locale l) {
-        String s = l.getLanguage().isEmpty() ? "en" : l.getLanguage();
+        String s = iosLang(l);
+        if (s.isEmpty()) s = "en";
         if (!l.getScript().isEmpty()) s += "-" + l.getScript();
         if (!l.getCountry().isEmpty()) s += "_" + l.getCountry();
         return s;

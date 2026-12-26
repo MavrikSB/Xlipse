@@ -9,10 +9,11 @@
 #include <stdio.h>
 #include <sys/event.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 struct race {
-  int fd, replacement;
+  int fd, replacement, use_dup3;
   atomic_int go;
 };
 
@@ -20,7 +21,25 @@ static void *replace_fd(void *arg) {
   struct race *r = arg;
   while (!atomic_load_explicit(&r->go, memory_order_acquire)) {
   }
-  assert(dup2(r->replacement, r->fd) == r->fd);
+  if (r->use_dup3) assert(dup3(r->replacement, r->fd, O_CLOEXEC) == r->fd);
+  else assert(dup2(r->replacement, r->fd) == r->fd);
+  return NULL;
+}
+
+struct edge_fork_race {
+  int kq, fd;
+  atomic_int stop;
+};
+
+static void *churn_edge_watch(void *arg) {
+  struct edge_fork_race *r = arg;
+  struct kevent add, del;
+  EV_SET(&add, r->fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
+  EV_SET(&del, r->fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+  while (!atomic_load_explicit(&r->stop, memory_order_acquire)) {
+    assert(kevent(r->kq, &add, 1, NULL, 0, NULL) == 0);
+    assert(kevent(r->kq, &del, 1, NULL, 0, NULL) == 0);
+  }
   return NULL;
 }
 
@@ -47,6 +66,18 @@ int main(void) {
   assert(kevent(q, NULL, 0, &event, 1, &wait) == 1);
   assert(!(event.flags & EV_ERROR) && event.ident == s[0] && event.filter == EVFILT_READ);
   assert(dup2(s[1], 900) == 900);
+  {
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+      assert(fcntl(900, F_GETFD) >= 0);
+      assert(fcntl(901, F_GETFD) >= 0);
+      for (int fd = 902; fd < 932; ++fd) assert(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
+      _exit(0);
+    }
+    int status = 0;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  }
   close(q);
   assert(fcntl(900, F_GETFD) >= 0);
   assert(fcntl(901, F_GETFD) >= 0);
@@ -58,10 +89,15 @@ int main(void) {
   signal(SIGPIPE, SIG_IGN);
   int tq = kqueue();
   assert(tq >= 0);
+  assert(fcntl(799, F_GETFD) < 0);
+  EV_SET(&change, 799, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
+  assert(kevent(tq, &change, 1, NULL, 0, NULL) == -1 && errno == EBADF);
+  struct kevent64_s change64 = {.ident = 799, .filter = EVFILT_READ, .flags = EV_ADD | EV_CLEAR};
+  assert(kevent64(tq, &change64, 1, NULL, 0, 0, NULL) == -1 && errno == EBADF);
   int sp[2];
   for (int round = 0; round < 64; ++round) {
     int old_sp[2], new_sp[2];
-    struct race r = {.fd = 700 + round};
+    struct race r = {.fd = 700 + round, .use_dup3 = round % 2};
     assert(fcntl(r.fd, F_GETFD) < 0);
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, old_sp) == 0);
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, new_sp) == 0);
@@ -73,7 +109,8 @@ int main(void) {
     atomic_store_explicit(&r.go, 1, memory_order_release);
     for (int i = 0; i < 4; ++i) {
       EV_SET(&change, r.fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
-      (void)kevent(tq, &change, 1, NULL, 0, NULL);
+      int result = kevent(tq, &change, 1, NULL, 0, NULL);
+      assert(result == 0 || (result == -1 && errno == EBADF));
     }
     pthread_join(th, NULL);
     (void)write(old_sp[1], "w", 1);
@@ -104,6 +141,27 @@ int main(void) {
   EV_SET(&change, 2, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 20, NULL);
   assert(kevent(tq, &change, 1, &event, 1, &wait) == 1);
   assert(!(event.flags & EV_ERROR) && event.ident == 2);
+  {
+    int cf_sp[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, cf_sp) == 0);
+    struct edge_fork_race fr = {.kq = tq, .fd = cf_sp[0]};
+    pthread_t th;
+    assert(pthread_create(&th, NULL, churn_edge_watch, &fr) == 0);
+    for (int round = 0; round < 32; ++round) {
+      pid_t pid = fork();
+      assert(pid >= 0);
+      if (pid == 0) {
+        for (int fd = 900; fd < 932; ++fd) assert(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
+        _exit(0);
+      }
+      int status = 0;
+      assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    atomic_store_explicit(&fr.stop, 1, memory_order_release);
+    pthread_join(th, NULL);
+    close(cf_sp[0]);
+    close(cf_sp[1]);
+  }
   close(tq);
 
   puts("done");

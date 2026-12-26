@@ -1,19 +1,21 @@
-
-
-
-
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 extern int __proc_info(int callnum, int pid, uint32_t flavor, uint64_t arg, void* buffer, int buffersize);
+
+static int terminate_with_payload_call(pid_t pid) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  return syscall(SYS_terminate_with_payload, (long)pid, 1L, 0L, 0L, 0L, 0L, 0L);
+#pragma clang diagnostic pop
+}
 
 static int reap(pid_t pid, int* st) {
   for (int i = 0; i < 100; ++i) {
@@ -46,6 +48,59 @@ static int terminate_and_reap(pid_t pid, const char* label) {
   return WIFSIGNALED(st) && WTERMSIG(st) == sig;
 }
 
+static int payload_refuses_groups(void) {
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    if (setpgid(0, 0) != 0) _exit(2);
+    const pid_t pids[3] = {0, -1, -getpid()};
+    int wrong = 0;
+    for (int i = 0; i < 3; ++i) {
+      errno = 0;
+      int r = terminate_with_payload_call(pids[i]);
+      printf("terminate_with_payload pid %d: %d (errno %d)\n", pids[i], r, errno);
+      fflush(stdout);
+      wrong |= !(r == -1 && errno == EINVAL);
+    }
+    _exit(wrong);
+  }
+  if (child < 0) return 0;
+  int st = 0;
+  if (!reap(child, &st)) {
+    kill(child, SIGKILL);
+    waitpid(child, &st, 0);
+    return 0;
+  }
+  printf("terminate_with_payload group caller: %s %d\n", WIFSIGNALED(st) ? "signal" : "exit",
+         WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st));
+  return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+static int payload_ends_child(void) {
+  errno = 0;
+  int missing = terminate_with_payload_call(999999);
+  printf("terminate_with_payload missing pid: %d (errno %d)\n", missing, errno);
+  int ok = missing == -1 && errno == ESRCH;
+
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    for (;;) pause();
+  }
+  if (child < 0) return 0;
+  usleep(200 * 1000);
+  errno = 0;
+  int r = terminate_with_payload_call(child);
+  printf("terminate_with_payload child: %d (errno %d)\n", r, errno);
+  int st = 0;
+  if (r != 0 || !reap(child, &st)) {
+    kill(child, SIGKILL);
+    waitpid(child, &st, 0);
+    return 0;
+  }
+  return ok && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL;
+}
+
 int main(void) {
   int bad = 0;
   pid_t child = fork();
@@ -58,6 +113,8 @@ int main(void) {
   }
   usleep(200 * 1000);
   bad |= !terminate_and_reap(child, "proc_info");
+  bad |= !payload_refuses_groups();
+  bad |= !payload_ends_child();
 
   errno = 0;
   int self = __proc_info(7, getpid(), 0, 0, NULL, 0);

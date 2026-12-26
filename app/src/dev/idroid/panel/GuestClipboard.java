@@ -13,6 +13,7 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.widget.Toast;
 
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
@@ -20,8 +21,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.function.Consumer;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 final class GuestClipboard {
     private static final Handler ui = new Handler(Looper.getMainLooper());
@@ -33,19 +32,8 @@ final class GuestClipboard {
         busy = false;
     };
     private static final int HEADER = 9, LIMIT = 4096;
-
-    static boolean hasHelper(Activity a) {
-        String base = "assets/clip/Payload/Clip.app/";
-        try (ZipFile apk = new ZipFile(a.getApplicationInfo().sourceDir)) {
-            for (String file : new String[]{"Clip", "Info.plist"}) {
-                ZipEntry entry = apk.getEntry(base + file);
-                if (entry == null || entry.getSize() <= 0) return false;
-            }
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
-    }
+    private static final int MAC_LIMIT = 65534;
+    private static final byte WAKE_OPEN = 'C', WAKE_RESTORE = 'c';
 
     static void menu(Activity a) {
         String[] items = {a.getString(R.string.clip_send), a.getString(R.string.clip_get),
@@ -55,6 +43,19 @@ final class GuestClipboard {
                     if (i == 2) Installer.manageHelper(a, Device.PHONE);
                     else copy(a, i == 0);
                 }).show();
+    }
+
+    static void macMenu(MainActivity a) {
+        String[] items = {a.getString(R.string.clip_send_mac), a.getString(R.string.clip_get_mac)};
+        Dialogs.builder(a).setTitle(R.string.clip_title).setItems(items, (dialog, i) -> {
+            if (busy) return;
+            busy = true;
+            whenFocused(panel -> {
+                if (panel != a || Device.current(panel) != Device.MAC) busy = false;
+                else transfer(panel, i == 0, Device.MAC);
+            });
+            if (a.hasWindowFocus()) onPanelFocus(a);
+        }).show();
     }
 
     private static void whenFocused(Consumer<MainActivity> action) {
@@ -79,10 +80,10 @@ final class GuestClipboard {
         if (busy) return;
         busy = true;
         if (toGuest) {
-            transfer(a, true);
+            transfer(a, true, Device.PHONE);
             return;
         }
-        whenFocused(panel -> transfer(panel, false));
+        whenFocused(panel -> transfer(panel, false, Device.PHONE));
         if (a instanceof MainActivity) {
             if (a.hasWindowFocus()) onPanelFocus((MainActivity) a);
         } else {
@@ -92,7 +93,8 @@ final class GuestClipboard {
         }
     }
 
-    private static void transfer(Activity a, boolean toGuest) {
+    private static void transfer(Activity a, boolean toGuest, Device device) {
+        boolean mac = device == Device.MAC;
         ClipboardManager manager = a.getSystemService(ClipboardManager.class);
         CharSequence content = null;
         if (toGuest) {
@@ -106,18 +108,19 @@ final class GuestClipboard {
         }
         String text = content == null ? "" : content.toString();
         new Thread(() -> {
-            byte[] reply = new byte[LIMIT];
+            byte[] reply = new byte[mac ? HEADER + MAC_LIMIT : LIMIT];
             int result;
-            try { result = launch(a, text, reply); }
+            try { result = mac ? exchangeMac(device.home(a), text, reply) : launch(a, text, reply); }
             catch (IOException | ErrnoException ex) { result = 0; }
             final int count = result;
             ui.post(() -> {
                 if (!toGuest && count > HEADER) {
                     whenFocused(panel -> {
-                        panel.getSystemService(ClipboardManager.class).setPrimaryClip(
-                                ClipData.newPlainText("iOS", new String(reply, HEADER,
-                                        count - HEADER, StandardCharsets.UTF_8)));
                         busy = false;
+                        if (Device.current(panel) != device || (mac && panel != a)) return;
+                        panel.getSystemService(ClipboardManager.class).setPrimaryClip(
+                                ClipData.newPlainText(mac ? "macOS" : "iOS", new String(reply, HEADER,
+                                        count - HEADER, StandardCharsets.UTF_8)));
                         Toast.makeText(panel, R.string.clip_ok, Toast.LENGTH_SHORT).show();
                     });
                     if (a.hasWindowFocus()) onPanelFocus((MainActivity) a);
@@ -125,10 +128,34 @@ final class GuestClipboard {
                 }
                 busy = false;
                 if (a.isDestroyed() || a.isFinishing() || !a.hasWindowFocus()) return;
-                Toast.makeText(a, count < 0 ? R.string.clip_long : count == 0 ? R.string.clip_failed :
+                int tooLong = mac ? R.string.clip_long_mac : R.string.clip_long;
+                Toast.makeText(a, count < 0 ? tooLong : count == 0 ? R.string.clip_failed :
                         R.string.clip_ok, Toast.LENGTH_SHORT).show();
             });
         }, "Clipboard transfer").start();
+    }
+
+    static int exchangeMac(File home, String text, byte[] reply) throws IOException {
+        if (text.length() > MAC_LIMIT) return -1;
+        if (!StandardCharsets.UTF_8.newEncoder().canEncode(text)) return 0;
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAC_LIMIT) return -1;
+        boolean get = bytes.length == 0;
+        try (HostSocket socket = MacInputSource.connect(home)) {
+            socket.setSoTimeout(3000);
+            if (get) socket.getOutputStream().write('G');
+            else socket.getOutputStream().write(ByteBuffer.allocate(3 + bytes.length)
+                    .put((byte) 'P').putShort((short) bytes.length).put(bytes).array());
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            int len = in.readUnsignedShort();
+            if (len == 0) return 0;
+            if (len > MAC_LIMIT) return -1;
+            if (!get) return len == bytes.length ? 1 : 0;
+            if (len > reply.length - HEADER) return -1;
+            in.readFully(reply, HEADER, len);
+            StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(reply, HEADER, len));
+            return HEADER + len;
+        }
     }
 
     private static int launch(Activity a, String text, byte[] reply) throws IOException, ErrnoException {
@@ -137,24 +164,33 @@ final class GuestClipboard {
         File inbox = new InstallJobs(home).inbox;
         File selected = new File(inbox, ".clipboard-client");
         java.nio.file.Files.deleteIfExists(selected.toPath());
-        FileDescriptor wake = pipe(inbox, ".wake", OsConstants.O_WRONLY);
-        try { Os.write(wake, new byte[]{'C'}, 0, 1); }
-        finally { Os.close(wake); }
-        File apps = new File(home, "root/private/var/mobile/Containers/Data/Application").getCanonicalFile();
-        long end = SystemClock.elapsedRealtime() + 12000;
-        while (SystemClock.elapsedRealtime() < end) {
-            SystemClock.sleep(240);
-            if (a.isDestroyed() || a.isFinishing()) return 0;
-            File dir = InstallJobs.clipboardCache(apps, selected);
-            if (dir == null || !new File(dir, "idroid-clip-in").exists()) continue;
-            try {
-                int n = exchange(dir, text, reply);
-                if (n != -2) return n;
-            } catch (ErrnoException e) {
-                if (e.errno != OsConstants.ENXIO && e.errno != OsConstants.ENOENT) throw e;
+        wake(inbox, WAKE_OPEN);
+        try {
+            File apps = new File(home, "root/private/var/mobile/Containers/Data/Application").getCanonicalFile();
+            long end = SystemClock.elapsedRealtime() + 12000;
+            while (SystemClock.elapsedRealtime() < end) {
+                SystemClock.sleep(240);
+                if (a.isDestroyed() || a.isFinishing()) return 0;
+                File dir = InstallJobs.clipboardCache(apps, selected);
+                if (dir == null || !new File(dir, "idroid-clip-in").exists()) continue;
+                try {
+                    int n = exchange(dir, text, reply);
+                    if (n != -2) return n;
+                } catch (ErrnoException e) {
+                    if (e.errno != OsConstants.ENXIO && e.errno != OsConstants.ENOENT) throw e;
+                }
             }
+            return 0;
+        } finally {
+            try { wake(inbox, WAKE_RESTORE); }
+            catch (IOException | ErrnoException ignored) { }
         }
-        return 0;
+    }
+
+    private static void wake(File inbox, byte command) throws ErrnoException, IOException {
+        FileDescriptor fd = pipe(inbox, ".wake", OsConstants.O_WRONLY);
+        try { Os.write(fd, new byte[]{command}, 0, 1); }
+        finally { Os.close(fd); }
     }
 
     private static FileDescriptor pipe(File dir, String name, int mode) throws ErrnoException, IOException {

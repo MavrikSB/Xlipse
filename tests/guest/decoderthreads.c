@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
 #include <mach/mach.h>
 #include <mach/policy.h>
 #include <pthread.h>
@@ -24,7 +23,6 @@ int main(void) {
     atomic_int stop = 0;
     pthread_t t;
     if (pthread_create(&t, NULL, worker, &stop)) return 1;
-    
     thread_t port = pthread_mach_thread_np(t);
     thread_basic_info_data_t basic = {0};
     policy_timeshare_info_data_t share = {0};

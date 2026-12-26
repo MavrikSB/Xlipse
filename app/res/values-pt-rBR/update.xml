@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="update_rate_limited">O GitHub respondeu a tantas verificações desta rede quanto permite por hora (compartilhadas por muitos atrás de um mesmo endereço, como em uma VPN). Tente novamente mais tarde.</string>
+</resources>

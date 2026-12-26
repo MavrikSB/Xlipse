@@ -12,7 +12,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 
-
 final class BootHelp {
     private final Activity activity;
     private final Button button;
@@ -50,7 +49,6 @@ final class BootHelp {
         }
     }
 
-    
     void update() {
         BootStats boot = Kernel.stats;
         long now = SystemClock.elapsedRealtime();
@@ -64,8 +62,7 @@ final class BootHelp {
         if (dialog != null && dialog.isShowing() && !confirming) {
             dialog.setTitle(title);
             dialog.setMessage(BootDiagnostics.summary(activity, boot));
-            
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(waiting != BootStats.Waiting.PREPARATION);
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(waiting != BootStats.Waiting.PREPARATION);
         }
     }
 
@@ -78,7 +75,7 @@ final class BootHelp {
     private void inspect(BootStats boot) {
         if (!current(boot) || (dialog != null && dialog.isShowing())) return;
         confirming = false;
-        dialog = new AlertDialog.Builder(activity, R.style.Idroid_Dialog).setTitle(R.string.diag_title).setMessage("")
+        dialog = Dialogs.builder(activity).setTitle(R.string.diag_title).setMessage("")
                 .setNegativeButton(R.string.boot_wait, null)
                 .setNeutralButton(R.string.boot_hide, (d, w) -> {
                     if (current(boot)) { boot.dismissHelp(); hide(); }
@@ -90,7 +87,7 @@ final class BootHelp {
     private void confirm(BootStats boot) {
         if (!current(boot)) return;
         confirming = true;
-        dialog = new AlertDialog.Builder(activity, R.style.Idroid_Dialog).setTitle(R.string.nav_confirm_restart)
+        dialog = Dialogs.builder(activity).setTitle(R.string.nav_confirm_restart)
                 .setMessage(R.string.boot_confirm)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.boot_restart, (d, w) -> restart(boot)).show();

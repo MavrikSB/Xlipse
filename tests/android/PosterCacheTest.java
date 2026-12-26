@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -13,7 +13,6 @@ public final class PosterCacheTest {
     private static Path cache(Path dir, String type) throws Exception {
         return cache(dir, type.getBytes("US-ASCII"));
     }
-
 
     private static byte[] texture(int clear, int visible) {
         ByteBuffer b = ByteBuffer.allocate(16384 + (clear + visible + 1) * 16 + 8).order(ByteOrder.LITTLE_ENDIAN);
@@ -31,7 +30,7 @@ public final class PosterCacheTest {
     }
 
     public static void main(String[] args) throws Exception {
-        Path root = Files.createTempDirectory("poster-cache");
+        Path root = Files.createTempDirectory("poster-cache").toRealPath();
         try {
             Path ext = root.resolve("private/var/mobile/Library/Application Support/"
                     + "PRBPosterExtensionDataStore/61/Extensions");
@@ -49,8 +48,6 @@ public final class PosterCacheTest {
             PosterCache.refresh(root.toFile());
             if (!Files.exists(gallery) || !Files.exists(gallery.resolveSibling("SnapshotCache.before-png")))
                 throw new AssertionError("second boot");
-
-
             Path original = current.resolveSibling("SnapshotCache.before-png");
             Path marker = Files.createFile(original.resolve("original"));
             Path retry = current.resolveSibling("SnapshotCache.before-png-2");
@@ -68,7 +65,6 @@ public final class PosterCacheTest {
             Path photo = ext.resolve("photo");
             Path empty = cache(photo.resolve("configurations"), texture(63, 0));
             Path shown = cache(photo.resolve("descriptors"), texture(40, 23));
-
             Path large = cache(ext.resolve("large/descriptors"), texture(513, 0));
             Path late = cache(ext.resolve("late/descriptors"), texture(513, 1));
             Path padding = cache(ext.resolve("padding/descriptors"), texture(0, 0));
@@ -82,6 +78,37 @@ public final class PosterCacheTest {
             cache(photo.resolve("configurations"), texture(63, 0));
             PosterCache.refreshEmpty(root.toFile());
             if (!Files.exists(empty)) throw new AssertionError("set aside twice");
+
+            Path outside = Files.createTempDirectory("poster-outside");
+            try {
+                Path outsideCache = cache(outside, texture(63, 0));
+                Path symScratch = ext.resolve("sym-scratch/descriptors/id/versions/0/scratch");
+                Files.createDirectories(symScratch.getParent());
+                Files.createSymbolicLink(symScratch, outsideCache.getParent());
+                Path symImage = ext.resolve("sym-image/descriptors/id/versions/0/scratch/SnapshotCache.cachedb");
+                Path symRes = symImage.resolve("PosterSnapshotCache.bundle/SnapshotBundles/id/Snapshot.pks/Resources");
+                Files.createDirectories(symRes);
+                Files.createSymbolicLink(symRes.resolve("Composite.atx"),
+                        outsideCache.resolve("PosterSnapshotCache.bundle/SnapshotBundles/id/Snapshot.pks/Resources/Composite.atx"));
+                PosterCache.refreshEmpty(root.toFile());
+                if (!Files.exists(outsideCache) || !Files.exists(symImage))
+                    throw new AssertionError("symlinked scratch or image was modified");
+            } finally {
+                try (Stream<Path> paths = Files.walk(outside)) {
+                    for (Path path : paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new)) Files.delete(path);
+                }
+            }
+
+            Path realTarget = Files.createDirectory(ext.resolve("swap-target"));
+            Files.createDirectory(realTarget.resolve("descriptors"));
+            Path swapped = ext.resolve("swapped");
+            Files.createSymbolicLink(swapped, realTarget);
+            swapped.resolve("descriptors").toFile().getCanonicalFile();
+            Files.delete(swapped);
+            Path swappedCache = cache(swapped.resolve("descriptors"), texture(63, 0));
+            PosterCache.refreshEmpty(root.toFile());
+            if (Files.exists(swappedCache) || !Files.exists(swappedCache.resolveSibling("SnapshotCache.empty")))
+                throw new AssertionError("replaced symlink directory was skipped via stale canonical cache");
         } finally {
             try (Stream<Path> paths = Files.walk(root)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toArray(Path[]::new)) Files.delete(path);

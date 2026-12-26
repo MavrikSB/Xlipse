@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
+#include <objc/message.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -110,6 +111,11 @@ int main(void) {
       rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
       id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
       [re setRenderPipelineState:pipelines[i]];
+      if (i == 0) {
+        SEL reference = NSSelectorFromString(@"setAlphaTestReferenceValue:");
+        if (![re respondsToSelector:reference]) return fail("missing setAlphaTestReferenceValue:", nil);
+        ((void (*)(id, SEL, float))objc_msgSend)(re, reference, 0.25f);
+      }
       [re setVertexBuffer:vb offset:0 atIndex:0];
       [re setFragmentBuffer:ub offset:0 atIndex:0];
       [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -148,8 +154,6 @@ int main(void) {
     printf("metaltri: compute: %d of %d words wrong; word 1000 is %u\n", bad_words, kWords, w[1000]);
     if (bad || bad_words) return 1;
 
-    
-    
     MTLTextureDescriptor* up_td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                      width:16
                                                                                     height:16
@@ -159,6 +163,10 @@ int main(void) {
     id<MTLTexture> upload_tex = [device newTextureWithDescriptor:up_td];
     id<MTLBuffer> readback = [device newBufferWithLength:16 * 16 * 4 options:MTLResourceStorageModeShared];
     if (!upload_tex || !readback) return fail("no upload test texture", nil);
+    SEL canGenerate = NSSelectorFromString(@"canGenerateMipmapLevels");
+    if (![upload_tex respondsToSelector:canGenerate]) return fail("missing canGenerateMipmapLevels", nil);
+    if (((BOOL (*)(id, SEL))objc_msgSend)(upload_tex, canGenerate))
+      return fail("unexpected mipmap generation capability", nil);
     uint32_t src_px[16 * 16];
     int bad_upload = 0;
     for (uint32_t iter = 0; iter < 32; ++iter) {
@@ -189,8 +197,6 @@ int main(void) {
     printf("metaltri: cross-queue replaceRegion: %s\n", bad_upload ? "FAIL" : "ok");
     if (bad_upload) return 1;
 
-    
-    
     enum { kWorkers = 4, kWorkerIters = 16 };
     _Atomic int bad_concurrent = 0;
     _Atomic int* bad_concurrent_p = &bad_concurrent;
@@ -237,8 +243,6 @@ int main(void) {
     printf("metaltri: concurrent replaceRegion: %s\n", bad_concurrent ? "FAIL" : "ok");
     if (bad_concurrent) return 1;
 
-    
-    
     NSMutableArray<id<MTLCommandQueue>>* hold_queues = [NSMutableArray arrayWithCapacity:260];
     for (int qi = 0; qi < 260; ++qi) {
       id<MTLCommandQueue> q = [device newCommandQueue];

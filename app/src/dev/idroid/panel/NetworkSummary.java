@@ -18,9 +18,9 @@ final class NetworkSummary {
                 if (bytes % 16 != 0) return "invalid record";
                 in.seek(8);
                 int gateway = in.readInt();
-                int hasDefault = in.readInt();
-                if (hasDefault == 0 && gateway == 0) return "none";
-                if (hasDefault != 1) return "invalid record";
+                int flags = in.readInt();
+                if ((flags & (2 | 8 | 16)) != 0 && (flags & 4) == 0) return "invalid record";
+                if ((flags & 1) == 0) return gateway == 0 ? "none" : "invalid record";
                 return gateway == 0 ? "direct" : "via gateway";
             }
         } catch (IOException | SecurityException e) {

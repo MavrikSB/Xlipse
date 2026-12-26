@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_brightness">Яркость Xlipse</string>
+    <string name="panel_brightness_follow">Как в системе</string>
+    <string name="panel_guest">Яркость гостевой системы</string>
+    <string name="panel_guest_detail">Используйте ползунок в Пункте управления вместо настроек выше во время работы гостевой системы. Влияет только на это окно.</string>
+</resources>

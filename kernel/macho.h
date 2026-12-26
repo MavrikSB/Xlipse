@@ -45,4 +45,22 @@ inline uint32_t command_at(const uint8_t* cmds, uint32_t sizeofcmds, uint32_t of
   return size;
 }
 
+inline constexpr uint32_t kEncryptionInfo = 0x21;
+inline constexpr uint32_t kEncryptionInfo64 = 0x2C;
+inline constexpr uint32_t kEncryptionInfoSize = 20;
+
+inline int encrypted_errno(const uint8_t* c, uint32_t size, uint32_t* off = nullptr,
+                           uint32_t* len = nullptr) {
+  if (size < kEncryptionInfoSize) return 88;
+  uint32_t cryptoff, cryptsize, cryptid;
+  __builtin_memcpy(&cryptoff, c + 8, sizeof cryptoff);
+  __builtin_memcpy(&cryptsize, c + 12, sizeof cryptsize);
+  __builtin_memcpy(&cryptid, c + 16, sizeof cryptid);
+  if (off) *off = cryptoff;
+  if (len) *len = cryptsize;
+  if (cryptid == 0 || cryptid == 0x10) return 0;
+  if (cryptid != 1) return 88;
+  return cryptsize ? 80  : 0;
+}
+
 }

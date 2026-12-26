@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -38,10 +35,9 @@ int main() {
     return 2;
   }
   idroid::path::set_root(root.c_str());
-  root = idroid::path::root();  
+  root = idroid::path::root();
   const std::string app = root + "/private/var/containers/Bundle/Application/ID/A.app";
   const std::string data = root + "/private/var/mobile/Documents";
-  
   const std::string copy = root + "/private/var/tmp/restore/private/var/containers/Bundle/Application/ID/A.app";
   std::error_code error;
   for (const std::string& dir : {app + "/dir", data, copy}) {
@@ -71,8 +67,6 @@ int main() {
   expect("a rename into the bundle is refused",
          d::app_bundle_denies_rename((data + "/.").c_str(), missing.c_str(), 501, 501), d::EACCES_);
 
-  
-  
   d::set_owner(app.c_str(), -1, 501, 501);
   struct stat st;
   stat(app.c_str(), &st);

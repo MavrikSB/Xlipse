@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -40,6 +40,18 @@ final class WindowBrightness {
     static void apply(Activity a) {
         SharedPreferences p = prefs(a);
         set(a.getWindow(), followsSystem(p) ? -1 : p.getInt(KEY, 50));
+    }
+
+    static void setBlackout(Activity a, boolean blackout) {
+        if (!blackout) {
+            apply(a);
+            return;
+        }
+        Window w = a.getWindow();
+        WindowManager.LayoutParams p = w.getAttributes();
+        if (p.screenBrightness == 0.01f) return;
+        p.screenBrightness = 0.01f;
+        w.setAttributes(p);
     }
 
     static Switch controls(Activity a, Window overlay, SeekBar bar) {

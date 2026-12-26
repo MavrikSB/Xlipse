@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"net"
 	"os"
 	"path/filepath"
@@ -61,7 +62,6 @@ func readServices(t *testing.T, path string) map[string]any {
 	return doc["NetworkServices"].(map[string]any)
 }
 
-
 var testV4 = []byte{
 	10, 0, 0, 9, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	192, 168, 1, 105, 255, 255, 255, 0, 192, 168, 1, 1, 0, 0, 0, 1,
@@ -88,7 +88,6 @@ func TestSyncMacEthernet(t *testing.T) {
 		t.Fatalf("en1 changed: %v", got)
 	}
 
-	
 	next := append([]byte{}, testV4...)
 	next[19] = 42
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-v4"), next, 0o600); err != nil {
@@ -113,6 +112,18 @@ func TestSyncMacEthernetKeepsUserManual(t *testing.T) {
 	}
 }
 
+func TestSyncMacEthernetRejectsPartialRecord(t *testing.T) {
+	v4 := append(append([]byte{}, testV4...), 1)
+	root, path := macNetFixture(t, map[string]any{"ConfigMethod": "DHCP"}, v4)
+	before, _ := os.ReadFile(path)
+	if err := syncMacEthernet(root); err == nil {
+		t.Fatal("partial network-v4 record accepted")
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("preferences changed with a partial network-v4 record")
+	}
+}
+
 func TestSyncMacEthernetOffline(t *testing.T) {
 	root, path := macNetFixture(t, map[string]any{"ConfigMethod": "DHCP"}, nil)
 	before, _ := os.ReadFile(path)
@@ -126,7 +137,6 @@ func TestSyncMacEthernetOffline(t *testing.T) {
 
 func TestSyncMacEthernetPrivateDNSClearsAutoDNS(t *testing.T) {
 	root, path := macNetFixture(t, map[string]any{"ConfigMethod": "DHCP"}, testV4)
-	
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +157,6 @@ func TestSyncMacEthernetPrivateDNSClearsAutoDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	
 	if err := syncMacEthernet(root); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +168,6 @@ func TestSyncMacEthernetPrivateDNSClearsAutoDNS(t *testing.T) {
 		t.Fatalf("boot 1 auto-dns marker = %v", dns[macAutoDNSKey])
 	}
 
-	
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-dns"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +224,6 @@ func TestSyncMacEthernetPreservesCustomDNSOnDHCP(t *testing.T) {
 		t.Fatalf("auto-dns marker set on user DNS: %v", dns)
 	}
 
-	
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-dns"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +241,6 @@ func TestSyncMacEthernetPreservesUserEditedDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +260,6 @@ func TestSyncMacEthernetPreservesUserEditedDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-dns"), []byte("10.0.0.1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +274,6 @@ func TestSyncMacEthernetPreservesUserEditedDNS(t *testing.T) {
 		t.Fatalf("stale auto-dns marker not removed: %v", dns)
 	}
 
-	
 	if err := os.WriteFile(filepath.Join(filepath.Dir(root), "network-dns"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +335,6 @@ func TestSyncMacEthernetSkipsUnconfiguredIPv4(t *testing.T) {
 }
 
 func TestSyncMacEthernetSelectsActiveSource(t *testing.T) {
-	
 	multiV4 := []byte{
 		10, 10, 0, 2, 255, 255, 0, 0, 10, 10, 0, 1, 0, 0, 0, 1,
 		192, 168, 1, 105, 255, 255, 255, 0, 192, 168, 1, 1, 0, 0, 0, 1,
@@ -351,7 +354,6 @@ func TestSyncMacEthernetSelectsActiveSource(t *testing.T) {
 		t.Fatalf("active source not selected: got %v, want %v", got, want)
 	}
 
-	
 	if err := syncMacEthernetWithSource(root, func() net.IP { return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -364,5 +366,59 @@ func TestSyncMacEthernetSelectsActiveSource(t *testing.T) {
 	}
 	if got := readServices(t, path)["S1"].(map[string]any)["IPv4"]; !reflect.DeepEqual(got, wantFallback) {
 		t.Fatalf("fallback not selected: got %v, want %v", got, wantFallback)
+	}
+}
+
+func TestReadMacIPv4PublishedFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		flags       uint32
+		wantDefault bool
+	}{
+		{"legacy-default", 1, true},
+		{"legacy-no-default", 0, false},
+		{"wifi-metadata-default", 0x0727, true},
+		{"vpn-metadata-without-default", 0x0864, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := append([]byte(nil), testV4[16:]...)
+			binary.BigEndian.PutUint32(record[12:16], tc.flags)
+			root, path := macNetFixture(t, map[string]any{"ConfigMethod": "DHCP"}, record)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := readMacIPv4(filepath.Dir(root), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (got != nil) != tc.wantDefault {
+				t.Fatalf("route flags %#x: accepted=%t, want=%t", tc.flags, got != nil, tc.wantDefault)
+			}
+			if err := syncMacEthernetWithSource(root, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantDefault {
+				if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+					t.Fatal("metadata-only route changed macOS preferences")
+				}
+			} else if got := readServices(t, path)["S1"].(map[string]any)["IPv4"].(map[string]any)["Addresses"]; !reflect.DeepEqual(got, []any{"192.168.1.105"}) {
+				t.Fatalf("default metadata address not installed: %v", got)
+			}
+		})
+	}
+}
+
+func TestReadMacIPv4SkipsMetadataOnlyBeforeDefault(t *testing.T) {
+	records := append([]byte(nil), testV4...)
+	binary.BigEndian.PutUint32(records[12:16], 0x0864)
+	binary.BigEndian.PutUint32(records[28:32], 0x0727)
+	root, _ := macNetFixture(t, map[string]any{"ConfigMethod": "DHCP"}, records)
+	got, err := readMacIPv4(filepath.Dir(root), func() net.IP { return net.IPv4(10, 0, 0, 9) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || !got.addr.Equal(net.IPv4(192, 168, 1, 105)) {
+		t.Fatalf("metadata-only candidate displaced the published default: %#v", got)
 	}
 }

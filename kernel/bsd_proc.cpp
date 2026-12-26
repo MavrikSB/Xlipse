@@ -1,15 +1,13 @@
-
-
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,15 +17,17 @@
 #include "commpage.h"
 #include "darwin.h"
 #include "fileport.h"
+#include "gpu.h"
 #include "identity.h"
 #include "kevent.h"
 #include "loader.h"
 #include "log.h"
+#include "maps_reader.h"
 #include "path.h"
+#include "proc_stat_parse.h"
 #include "trap.h"
+#include "tcp_endpoints.h"
 #include "proc.h"
-#include "signals.h"
-#include "threadinfo.h"
 #include "vm.h"
 #include "wifi.h"
 
@@ -45,12 +45,15 @@ const char* exe_name(const char* path) {
   return s ? s + 1 : path;
 }
 
+void copy_comm(uint8_t* dst, size_t cap, const char* src) {
+  size_t len = strnlen(src, cap - 1);
+  memcpy(dst, src, len);
+  dst[len] = '\0';
+}
+
 time_t g_start = time(nullptr);
 
 }
-
-
-
 
 void task_counters(int hp, uint8_t (&b)[96], bool want_vsize) {
   if (hp <= 0) return;
@@ -58,25 +61,46 @@ void task_counters(int hp, uint8_t (&b)[96], bool want_vsize) {
   static const long page_size = sysconf(_SC_PAGESIZE);
   if (clk_tck <= 0 || page_size <= 0) return;
   char path[64], line[1024];
-  snprintf(path, sizeof path, "/proc/%d/stat", hp);
-  FILE* file = fopen(path, "re");
-  if (!file) return;
-  const char* end = fgets(line, sizeof line, file) ? strrchr(line, ')') : nullptr;
-  fclose(file);
+  path::format_proc_pid(path, sizeof path, hp, "/stat");
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return;
+  ssize_t nr = read(fd, line, sizeof line - 1);
+  close(fd);
+  if (nr <= 0) return;
+  line[nr] = '\0';
+  const char* end = strrchr(line, ')');
   if (!end) return;
-  unsigned long long user = 0, system = 0, size = 0, minor = 0, major = 0;
-  long long pages = 0;
+  uint64_t user = 0, system = 0, size = 0, minor = 0, major = 0;
+  int64_t pages = 0;
   int threads = 0;
-  if (sscanf(end + 1, " %*c %*d %*d %*d %*d %*d %*u %llu %*llu %llu %*llu %llu %llu"
-                      " %*lld %*lld %*ld %*ld %d %*ld %*llu %llu %lld",
-             &minor, &major, &user, &system, &threads, &size, &pages) != 7) return;
-  if (pages < 0) pages = 0;
-  if (threads < 0) threads = 0;
+  const char* p = end + 1;
+  const char* lim = line + nr;
+  for (int field = 3; field <= 24; ++field) {
+    const char *ts = nullptr, *te = nullptr;
+    if (!proc_stat::next_stat_tok(p, lim, &ts, &te)) return;
+    switch (field) {
+      case 10: if (!proc_stat::parse_u64_tok(ts, te, &minor)) return; break;
+      case 12: if (!proc_stat::parse_u64_tok(ts, te, &major)) return; break;
+      case 14: if (!proc_stat::parse_u64_tok(ts, te, &user)) return; break;
+      case 15: if (!proc_stat::parse_u64_tok(ts, te, &system)) return; break;
+      case 20: {
+        int64_t t = 0;
+        if (!proc_stat::parse_i64_tok(ts, te, &t)) return;
+        threads = proc_stat::clamp_thread_count(t);
+        break;
+      }
+      case 23: if (!proc_stat::parse_u64_tok(ts, te, &size)) return; break;
+      case 24: if (!proc_stat::parse_i64_tok(ts, te, &pages)) return; break;
+      default: break;
+    }
+  }
   const uint64_t hz = static_cast<uint64_t>(clk_tck);
   const uint64_t freq = commpage::frequency();
-  uint64_t rsz = static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size);
+  uint64_t rsz = proc_stat::pages_to_bytes(pages, static_cast<uint64_t>(page_size));
   uint64_t gv = want_vsize ? proc::guest_vsize(hp) : 0;
-  uint64_t values[] = {gv ? gv : rsz, rsz, user * freq / hz, system * freq / hz};
+  uint64_t values[] = {gv ? gv : rsz, rsz,
+                       proc_stat::ticks_to_counter(user, freq, hz),
+                       proc_stat::ticks_to_counter(system, freq, hz)};
   memcpy(b, values, sizeof values);
   uint32_t faults[] = {static_cast<uint32_t>(minor + major), static_cast<uint32_t>(major)};
   memcpy(b + 52, faults, sizeof faults);
@@ -91,52 +115,6 @@ Sys copy_out(uint64_t buf, uint64_t cap, const void* src, size_t len) {
   return Sys::ok(len);
 }
 
-
-
-bool thread_facts(int hp, int64_t tid, threadinfo::Facts* facts, char name[64]) {
-  static const long clk_tck = sysconf(_SC_CLK_TCK);
-  if (clk_tck <= 0) return false;
-  char path[80], line[1024];
-  snprintf(path, sizeof path, "/proc/%d/task/%lld/stat", hp, (long long)tid);
-  FILE* file = fopen(path, "re");
-  if (!file) return false;
-  const char* end = fgets(line, sizeof line, file) ? strrchr(line, ')') : nullptr;
-  fclose(file);
-  if (!end) return false;
-  char state = 0;
-  unsigned long long utime = 0, stime = 0;
-  long nice = 0;
-  if (sscanf(end + 1, " %c %*d %*d %*d %*d %*d %*u %*llu %*llu %*llu %*llu %llu %llu"
-                       " %*lld %*lld %*ld %ld",
-             &state, &utime, &stime, &nice) != 4) return false;
-  const uint64_t hz = static_cast<uint64_t>(clk_tck), freq = commpage::frequency();
-  facts->user_time = utime * freq / hz;
-  facts->system_time = stime * freq / hz;
-  facts->policy = 1;
-  switch (state) {
-    case 'R': facts->run_state = 1; break;
-    case 'T': case 't': facts->run_state = 2; break;
-    case 'D': facts->run_state = 4; break;
-    case 'Z': case 'X': facts->run_state = 5; break;
-    default: facts->run_state = 3; break;
-  }
-
-  int32_t base = static_cast<int32_t>(31 - nice);
-  facts->priority = facts->curpri = base < 0 ? 0 : (base > 63 ? 63 : base);
-  facts->maxpriority = 63;
-  snprintf(path, sizeof path, "/proc/%d/task/%lld/comm", hp, (long long)tid);
-  name[0] = 0;
-  if (FILE* comm = fopen(path, "re")) {
-    if (char* got = fgets(name, 64, comm)) {
-      size_t n = strlen(got);
-      while (n && (got[n - 1] == '\n' || got[n - 1] == '\r')) got[--n] = 0;
-    }
-    fclose(comm);
-  }
-  facts->name = name;
-  return true;
-}
-
 bool can_inspect(int32_t target, int32_t caller) {
   if (target == caller || proc::cred().euid == 0) return true;
   if (identity::ios()) return false;
@@ -144,21 +122,8 @@ bool can_inspect(int32_t target, int32_t caller) {
   return proc::cred_of_pid(target, &tc) && tc.euid == proc::cred().euid;
 }
 
-
-
-
-bool can_signal(int32_t target, int32_t caller) {
-  if (target == caller) return true;
-  if (target == 1) return false;
-  const proc::Cred cc = proc::cred();
-  if (cc.euid == 0) return true;
-  proc::Cred tc{};
-  return proc::cred_of_pid(target, &tc) &&
-         (cc.ruid == tc.ruid || cc.ruid == tc.svuid ||
-          cc.euid == tc.ruid || cc.euid == tc.svuid);
-}
-
-void fill_vinfo_stat(uint8_t* dst, const struct stat& st) {
+void fill_vinfo_stat(uint8_t* dst, struct stat st, const char* host_path = nullptr) {
+  if (host_path) d::sealed_volume_times(host_path, st);
   uint32_t dev = static_cast<uint32_t>(st.st_dev);
   uint16_t mode = static_cast<uint16_t>(st.st_mode);
   uint16_t nlink = static_cast<uint16_t>(st.st_nlink);
@@ -224,17 +189,45 @@ bool host_to_guest_path(const char* hpath, char* out, size_t cap) {
 bool is_hidden_fd(int32_t target, int32_t caller, int fd, int self_dir_fd = -1) {
   if (fd < 0 || fd == self_dir_fd || fd == kLogFd) return true;
   if (target == caller) {
-    return fileport::is_internal_fd(fd) || proc::is_image_fd(fd) ||
+    return is_open_receiver(fd) || fileport::is_internal_fd(fd) || proc::is_image_fd(fd) ||
+           gpu::is_host_pidfd(fd) ||
            kevent::is_internal_fd(fd) || net_is_internal_fd(fd) || wifi::is_internal_fd(fd);
   }
   return fd >= fileport::kPrivate;
 }
 
+bool parse_fd_name(const char* name, int* out) {
+  if (!name || !name[0]) return false;
+  uint64_t val = 0;
+  for (const char* p = name; *p; ++p) {
+    if (*p < '0' || *p > '9') return false;
+    val = val * 10 + static_cast<uint64_t>(*p - '0');
+    if (val > static_cast<uint64_t>(INT32_MAX)) return false;
+  }
+  *out = static_cast<int>(val);
+  return true;
 }
 
+uint32_t visible_fd_count(int32_t target, int32_t caller) {
+  if (!can_inspect(target, caller)) return 0;
+  int hp = proc::host_pid_of(target);
+  if (hp <= 0) return 0;
+  char pathbuf[64];
+  path::format_proc_pid(pathbuf, sizeof pathbuf, hp, "/fd");
+  DIR* dir = opendir(pathbuf);
+  if (!dir) return 0;
+  uint32_t count = 0;
+  int skip = target == caller ? dirfd(dir) : -1;
+  while (dirent* ent = readdir(dir)) {
+    int fd = -1;
+    if (!parse_fd_name(ent->d_name, &fd)) continue;
+    if (!is_hidden_fd(target, caller, fd, skip)) ++count;
+  }
+  closedir(dir);
+  return count;
+}
 
-
-
+}
 
 Sys proc_info(Ctx&, const uint64_t* a);
 Sys proc_info_extended_id(Ctx& c, const uint64_t* a) {
@@ -267,8 +260,6 @@ Sys proc_info(Ctx&, const uint64_t* a) {
   switch (call) {
     case 1: {
       int32_t bufsize = static_cast<int32_t>(cap);
-
-
       if ((!identity::ios() || proc::cred().euid == 0) &&
           (pid == 1 || pid == 2 || pid == 4 || pid == 5 || pid == 6)) {
         int32_t pids[proc::kMaxProcs];
@@ -294,12 +285,22 @@ Sys proc_info(Ctx&, const uint64_t* a) {
                           static_cast<uint32_t>(target_ppid), cr.euid, cr.egid, cr.ruid, cr.rgid, cr.svuid,
                           cr.svgid};
         memcpy(b, v, 48);
-        strncpy(reinterpret_cast<char*>(b + 48), exe_name(target_path), 16);
-        strncpy(reinterpret_cast<char*>(b + 64), exe_name(target_path), 32);
+        copy_comm(b + 48, 16, exe_name(target_path));
+        copy_comm(b + 64, 32, exe_name(target_path));
+        if (d::g_macos_ssv) {
+          uint32_t nfiles = visible_fd_count(pid, caller);
+          memcpy(b + 96, &nfiles, 4);
+        }
         uint32_t pgid = static_cast<uint32_t>(self);
         memcpy(b + 100, &pgid, 4);
-        uint64_t start = static_cast<uint64_t>(g_start);
-        memcpy(b + 120, &start, 8);
+        int64_t sec;
+        int32_t usec;
+        if (!proc::start_time_of(self, &sec, &usec)) {
+          sec = static_cast<int64_t>(g_start);
+          usec = 0;
+        }
+        const uint64_t tv[2] = {static_cast<uint64_t>(sec), static_cast<uint64_t>(usec)};
+        memcpy(b + 120, tv, 16);
       };
       auto taskinfo = [pid](uint8_t* b) {
         uint8_t task[96] = {};
@@ -323,18 +324,18 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           int32_t bufsize = static_cast<int32_t>(cap);
           if (buf && bufsize < 0) return Sys::fail(d::ENOMEM_);
           char dirpath[64];
-          snprintf(dirpath, sizeof dirpath, "/proc/%d/fd", hp);
+          path::format_proc_pid(dirpath, sizeof dirpath, hp, "/fd");
           DIR* dir = opendir(dirpath);
           if (!dir) return Sys::ok(0);
           struct FdEnt { int32_t fd; uint32_t type; };
           std::vector<FdEnt> fds;
           const int self_dir_fd = (pid == caller) ? dirfd(dir) : -1;
           while (dirent* ent = readdir(dir)) {
-            if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
-            int fd = atoi(ent->d_name);
+            int fd = -1;
+            if (!parse_fd_name(ent->d_name, &fd)) continue;
             if (is_hidden_fd(pid, caller, fd, self_dir_fd)) continue;
             char fpath[96];
-            snprintf(fpath, sizeof fpath, "/proc/%d/fd/%d", hp, fd);
+            path::format_proc_pid_fd(fpath, sizeof fpath, hp, fd);
             struct stat st{};
             if (stat(fpath, &st) != 0) continue;
             fds.push_back({fd, fd_type_of(st)});
@@ -364,7 +365,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           uint32_t v[4] = {static_cast<uint32_t>(self), static_cast<uint32_t>(target_ppid),
                            static_cast<uint32_t>(self), 2};
           memcpy(b, v, 16);
-          strncpy(reinterpret_cast<char*>(b + 16), exe_name(target_path), 16);
+          copy_comm(b + 16, 16, exe_name(target_path));
           uint32_t tail[7] = {0x10 , cr.euid, cr.egid, cr.ruid, cr.rgid, cr.svuid, cr.svgid};
           memcpy(b + 32, tail, sizeof tail);
           return copy_out(buf, cap, b, sizeof b);
@@ -403,87 +404,55 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           taskinfo(b);
           return copy_out(buf, cap, b, sizeof b);
         }
-        case 5: {
-          int hp = proc::host_pid_of(pid);
-          if (hp <= 0) return Sys::fail(d::ESRCH_);
-          if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
-          const int32_t tid = thread_of_handle(a[3]);
-          threadinfo::Facts facts;
-          char name[64];
-          if (tid <= 0 || !thread_facts(hp, tid, &facts, name)) return Sys::fail(d::ESRCH_);
-          uint8_t b[threadinfo::kProcThreadInfoSize] = {};
-          threadinfo::fill(b, facts);
-          return copy_out(buf, cap, b, sizeof b);
-        }
-        case 6: {
-          int hp = proc::host_pid_of(pid);
-          if (hp <= 0) return Sys::fail(d::ESRCH_);
-          if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
-          int32_t bufsize = static_cast<int32_t>(cap);
-          if (buf && bufsize < 0) return Sys::fail(d::ENOMEM_);
-          char dirpath[64];
-          snprintf(dirpath, sizeof dirpath, "/proc/%d/task", hp);
-          DIR* dir = opendir(dirpath);
-          if (!dir) return Sys::ok(0);
-          std::vector<uint64_t> handles;
-          while (dirent* ent = readdir(dir)) {
-            if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
-            if (uint64_t handle = thread_handle(static_cast<int32_t>(strtoul(ent->d_name, nullptr, 10))))
-              handles.push_back(handle);
-          }
-          closedir(dir);
-          std::sort(handles.begin(), handles.end());
-          if (!buf) return Sys::ok(handles.size() * sizeof(uint64_t));
-          size_t fit = threadinfo::ids_fit(static_cast<size_t>(bufsize), handles.size());
-          if (fit && !idroid::trap::copy_out(buf, handles.data(), fit * sizeof(uint64_t)))
-            return Sys::fail(d::EFAULT_);
-          return Sys::ok(fit * sizeof(uint64_t));
-        }
-        case 8: case 22: case 23: {
-
-
+        case 8: case 22: case 23: case 31: {
           int hp = proc::host_pid_of(pid);
           if (hp <= 0) return Sys::fail(d::ESRCH_);
           if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
           uint64_t want = a[3];
           char mpath[64];
-          snprintf(mpath, sizeof mpath, "/proc/%d/maps", hp);
-          FILE* f = fopen(mpath, "re");
-          if (!f) return Sys::fail(d::ESRCH_);
-          char line[1024];
+          path::format_proc_pid(mpath, sizeof mpath, hp, "/maps");
+          int fd = open(mpath, O_RDONLY | O_CLOEXEC);
+          if (fd < 0) return Sys::fail(d::ESRCH_);
           uint8_t b[96 + 1176] = {};
           bool found = false;
-          while (fgets(line, sizeof line, f)) {
-            unsigned long long lo = 0, hi = 0, off = 0;
-            char perm[8] = {};
-            int consumed = 0;
-            if (sscanf(line, "%llx-%llx %7s %llx %*x:%*x %*u%n", &lo, &hi, perm, &off, &consumed) != 4) continue;
-            if (hi <= vm::kGuestLo || lo >= vm::guest_hi()) continue;
-            if (flavor != 23 && hi <= want) continue;
-            if (perm[0] == '-' && perm[1] == '-' && perm[2] == '-') continue;
-            const char* p = line + consumed;
+          const uint64_t glo = vm::kGuestLo, ghi = vm::guest_hi();
+          auto check_vma = [&](uint64_t lo, uint64_t hi, uint64_t off, int prot, bool shared,
+                               const char* p) -> bool {
+            if (lo >= ghi) return false;
+            if (hi <= glo) return true;
+            if (flavor != 23 && hi <= want) return true;
+            if (prot == 0) return true;
             while (*p == ' ' || *p == '\t') ++p;
-            char fpath[512] = {};
+            char name[512] = {};
             if (*p == '/') {
               size_t len = strcspn(p, "\r\n");
-              if (len >= sizeof fpath) len = sizeof fpath - 1;
-              memcpy(fpath, p, len);
-              fpath[len] = 0;
+              if (len >= sizeof name) len = sizeof name - 1;
+              memcpy(name, p, len);
+              name[len] = 0;
             }
-            if (!fpath[0] && (flavor == 22 || flavor == 23)) continue;
+            const char* fpath = loader::cache_region_path(name, lo, hi, off);
+            if (!fpath[0] && (flavor == 22 || flavor == 23 || flavor == 31)) return true;
             struct stat st{};
             bool have_stat = fpath[0] && stat(fpath, &st) == 0;
             if (flavor == 23) {
-              if (!have_stat) continue;
+              if (!have_stat) return true;
               int32_t dev = volume_dev(fpath);
-              if (dev < 0 || static_cast<uint64_t>(static_cast<uint32_t>(dev)) != want) continue;
+              if (dev < 0 || static_cast<uint64_t>(static_cast<uint32_t>(dev)) != want) return true;
             }
-            uint32_t prot = (perm[0] == 'r' ? 1 : 0) | (perm[1] == 'w' ? 2 : 0) | (perm[2] == 'x' ? 4 : 0);
+            if (flavor == 31) {
+              uint64_t sz = hi - lo;
+              memcpy(b + 0, &lo, 8);
+              memcpy(b + 8, &sz, 8);
+              host_to_guest_path(fpath, reinterpret_cast<char*>(b + 16), 1024);
+              found = true;
+              return false;
+            }
+            uint32_t uprot = static_cast<uint32_t>(prot);
             uint32_t max_prot = 7, inh = 1;
-            uint32_t flags = perm[3] == 's' ? 1u : 0u;
+            uint32_t flags = shared ? 1u : 0u;
             uint64_t sz = hi - lo;
-            uint32_t share_mode = perm[3] == 's' ? 4u : 2u;
-            memcpy(b + 0, &prot, 4);
+            uint32_t share_mode = shared ? 4u : 2u;
+            memcpy(b + 0, &uprot, 4);
             memcpy(b + 4, &max_prot, 4);
             memcpy(b + 8, &inh, 4);
             memcpy(b + 12, &flags, 4);
@@ -493,17 +462,22 @@ Sys proc_info(Ctx&, const uint64_t* a) {
             memcpy(b + 88, &sz, 8);
             if (fpath[0]) {
               if (have_stat) {
-                fill_vinfo_stat(b + 96, st);
+                fill_vinfo_stat(b + 96, st, fpath);
                 int vtype = vnode_type_of(st.st_mode);
                 memcpy(b + 96 + 136, &vtype, 4);
               }
               host_to_guest_path(fpath, reinterpret_cast<char*>(b + 96 + 152), 1024);
             }
             found = true;
-            break;
-          }
-          fclose(f);
+            return false;
+          };
+          const uint64_t start = (flavor == 23) ? glo : (want > glo ? want : glo);
+          const uint64_t qflags =
+              (flavor == 22 || flavor == 23 || flavor == 31) ? PROCMAP_QUERY_FILE_BACKED_VMA : 0;
+          memobj::scan_maps_fd(fd, start, check_vma, qflags);
+          close(fd);
           if (!found) return Sys::fail(d::EINVAL_);
+          if (flavor == 31) return copy_out(buf, cap, b, 16 + 1024);
           return copy_out(buf, cap, b, sizeof b);
         }
         case 9: {
@@ -514,7 +488,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           auto fill_stat = [](uint8_t* dst, const char* hpath) {
             struct stat st{};
             if (hpath && stat(hpath, &st) == 0) {
-              fill_vinfo_stat(dst, st);
+              fill_vinfo_stat(dst, st, hpath);
               int vtype = vnode_type_of(st.st_mode);
               memcpy(dst + 136, &vtype, 4);
             }
@@ -558,7 +532,7 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       if (is_hidden_fd(t, caller, fd))
         return Sys::fail(d::EBADF_);
       char fpath[96];
-      snprintf(fpath, sizeof fpath, "/proc/%d/fd/%d", hp, fd);
+      path::format_proc_pid_fd(fpath, sizeof fpath, hp, fd);
       struct stat st{};
       if (stat(fpath, &st) != 0) return Sys::fail(d::EBADF_);
       uint32_t actual_type = fd_type_of(st);
@@ -566,17 +540,13 @@ Sys proc_info(Ctx&, const uint64_t* a) {
         if (actual_type != 1) return Sys::fail(d::EBADF_);
         uint8_t b[24 + 152 + 1024] = {};
         memcpy(b + 16, &actual_type, 4);
-        fill_vinfo_stat(b + 24, st);
+        char link[path::kMax];
+        ssize_t n = readlink(fpath, link, sizeof link - 1);
+        link[n > 0 ? n : 0] = 0;
+        fill_vinfo_stat(b + 24, st, link);
         int vtype = vnode_type_of(st.st_mode);
         memcpy(b + 24 + 136, &vtype, 4);
-        if (flavor == 2) {
-          char link[path::kMax];
-          ssize_t n = readlink(fpath, link, sizeof link - 1);
-          if (n > 0) {
-            link[n] = 0;
-            host_to_guest_path(link, reinterpret_cast<char*>(b + 24 + 152), 1024);
-          }
-        }
+        if (flavor == 2 && n > 0) host_to_guest_path(link, reinterpret_cast<char*>(b + 24 + 152), 1024);
         size_t sz = flavor == 1 ? (24 + 152) : (24 + 152 + 1024);
         return copy_out(buf, cap, b, sz);
       }
@@ -603,6 +573,24 @@ Sys proc_info(Ctx&, const uint64_t* a) {
           slen = sizeof proto;
           if (getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &proto, &slen) != 0) proto = 0;
           if (kind == 1 && stype == SOCK_STREAM) kind = 2;
+          if (proto == IPPROTO_TCP) tcp_endpoints::connected(fd);
+        }
+        tcp_endpoints::Tuple tcp{};
+        if (tcp_endpoints::lookup(st, tcp)) {
+          family = tcp.family == AF_INET ? 2 : 30;
+          stype = SOCK_STREAM;
+          proto = IPPROTO_TCP;
+          kind = 2;
+          uint8_t* ip = b + 24 + 240;
+          const int32_t foreign = tcp.remote_port, local = tcp.local_port;
+          memcpy(ip, &foreign, 4);
+          memcpy(ip + 4, &local, 4);
+          ip[24] = tcp.family == AF_INET ? 1 : 2;
+          memcpy(ip + 32, &tcp.remote, 16);
+          memcpy(ip + 48, &tcp.local, 16);
+          memcpy(b + 24 + 144, &handle, 8);
+          b[24 + 168] = tcp.state == 4 ? 2 : 0;
+          ip[80] = tcp.state;
         }
         memcpy(b + 24 + 152, &stype, 4);
         memcpy(b + 24 + 156, &proto, 4);
@@ -684,24 +672,20 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       return Sys::ok(fit);
     }
     case 7: {
-
-
-
       if (pid <= 0) return Sys::fail(d::EINVAL_);
       if (pid == caller) return Sys::fail(d::EPERM_);
-
       if (proc::host_pid_of(pid) <= 0) return Sys::fail(d::ESRCH_);
-      if (!can_signal(pid, caller)) return Sys::fail(d::EPERM_);
+      if (!proc::may_signal(pid, 9 )) return Sys::fail(d::EPERM_);
       int error = proc::terminate_process(pid);
       if (error) return Sys::fail(error);
       return Sys::ok(SIGKILL);
     }
-    case 5:
     case 8:
+      return proc::dirty_control(pid, flavor, static_cast<uint32_t>(a[3]));
+    case 5:
     case 0xe:
       return Sys::ok();
     case 0xf:
-
       if (pid != self || !proc::update_dyld_info(buf, static_cast<uint32_t>(cap)))
         return Sys::fail(d::EINVAL_);
       return Sys::ok();

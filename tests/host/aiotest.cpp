@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -16,6 +16,7 @@
 
 #include "../../kernel/bsd_aio.h"
 #include "../../kernel/darwin.h"
+#include "../../kernel/threads.h"
 #include "../../kernel/gen/trap_names.inc"
 
 namespace idroid {
@@ -247,8 +248,17 @@ static void test_fsync_waits_for_write(int wfd, int sfd, int sync_op, off_t off,
 }
 
 int main() {
-  char path[] = "/data/local/tmp/aiotest-XXXXXX";
-  int fd = mkstemp(path);
+  const char* tmp = getenv("TMPDIR");
+  char path[256] = {};
+  int fd = -1;
+  if (tmp && *tmp) {
+    snprintf(path, sizeof path, "%s/aiotest-XXXXXX", tmp);
+    fd = mkstemp(path);
+  }
+  if (fd < 0) {
+    strcpy(path, "/data/local/tmp/aiotest-XXXXXX");
+    fd = mkstemp(path);
+  }
   if (fd < 0) {
     strcpy(path, "/tmp/aiotest-XXXXXX");
     fd = mkstemp(path);
@@ -306,8 +316,16 @@ int main() {
   r = run(B_aio_return, ptr(&eofcb));
   check(r.err == 0 && r.v0 == 0, "aio_read at EOF returns 0 bytes");
 
-  char apath[] = "/data/local/tmp/aioapp-XXXXXX";
-  int afd = mkstemp(apath);
+  char apath[256] = {};
+  int afd = -1;
+  if (tmp && *tmp) {
+    snprintf(apath, sizeof apath, "%s/aioapp-XXXXXX", tmp);
+    afd = mkstemp(apath);
+  }
+  if (afd < 0) {
+    strcpy(apath, "/data/local/tmp/aioapp-XXXXXX");
+    afd = mkstemp(apath);
+  }
   if (afd < 0) {
     strcpy(apath, "/tmp/aioapp-XXXXXX");
     afd = mkstemp(apath);
@@ -465,8 +483,9 @@ int main() {
     close(wofd);
   }
 
-  int dirfd = open("/", O_RDONLY);
-  check(dirfd >= 0, "open root dir");
+  int dirfd = tmp && *tmp ? open(tmp, O_RDONLY | O_DIRECTORY) : -1;
+  if (dirfd < 0) dirfd = open("/", O_RDONLY | O_DIRECTORY);
+  check(dirfd >= 0, "open directory for aio_read");
   if (dirfd >= 0) {
     DarwinAiocb dcb = make_cb(dirfd, 0, rbuf, 4);
     check(run(B_aio_read, ptr(&dcb)).err == 0, "aio_read on dir submits");
@@ -558,7 +577,6 @@ int main() {
   reset();
   check(run(B_aio_error, ptr(&kcb)).err == d::EINVAL_, "reset() clears pending/done requests");
 
-
   static DarwinAiocb slots[257];
   bool filled = true;
   for (int i = 0; i <= 256; ++i) {
@@ -578,6 +596,38 @@ int main() {
             run(B_aio_return, ptr(&slots[256])).v0 == 1 && run(B_aio_return, ptr(&slots[0])).v0 == 1 &&
             run(B_aio_suspend, ptr(last), 1, ptr(&zero)).err == d::EINVAL_,
         "trimming a sparse tail preserves other requests and eventually empties the table");
+
+  {
+    static int guard_enters = 0;
+    static int guard_leaves = 0;
+    guard_enters = 0;
+    guard_leaves = 0;
+    auto* prev_enter = idroid::threads::g_blocking_enter;
+    auto* prev_leave = idroid::threads::g_blocking_leave;
+    bool prev_worker = idroid::threads::t_constrained_worker;
+    idroid::threads::g_blocking_enter = [](bool* active) {
+      ++guard_enters;
+      *active = true;
+    };
+    idroid::threads::g_blocking_leave = [](bool active) {
+      if (active) ++guard_leaves;
+    };
+    idroid::threads::t_constrained_worker = true;
+
+    DarwinAiocb qcb = make_cb(fd, 0, wbuf, 4);
+    check(run(B_aio_write, ptr(&qcb)).err == 0, "queue request for BlockingGuard suspend check");
+    uint64_t other_bg[1] = {ptr(&bad)};
+    d::timespec_ short_ts{0, 1000000};
+    check(run(B_aio_suspend, ptr(other_bg), 1, ptr(&short_ts)).err == d::EAGAIN_,
+          "aio_suspend timeout returns EAGAIN under BlockingGuard");
+    check(run(B_aio_return, ptr(&qcb)).v0 == 4, "consume completed request after BlockingGuard check");
+
+    idroid::threads::t_constrained_worker = prev_worker;
+    idroid::threads::g_blocking_enter = prev_enter;
+    idroid::threads::g_blocking_leave = prev_leave;
+    check(guard_enters >= 1 && guard_enters == guard_leaves,
+          "aio_suspend enters and leaves BlockingGuard on constrained worker");
+  }
 
   close(fd);
   if (failures) return 1;

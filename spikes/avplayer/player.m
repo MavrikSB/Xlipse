@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
@@ -17,7 +15,6 @@
 
 #if PLAYER_CRC32
 #include <zlib.h>
-
 
 static unsigned uv_crc;
 
@@ -45,7 +42,6 @@ static int inspect(CVPixelBufferRef image, unsigned* hash, int* range) {
         checks[p] = crc32(checks[p], base + i * stride, row);
     }
     if (!p) {
-      
       for (size_t y = 0; y < h; y += 16) {
         for (size_t x = 0; x < w; x += 16) {
           const unsigned char* s = base + y * stride + x * bytes;
@@ -70,7 +66,6 @@ static int inspect(CVPixelBufferRef image, unsigned* hash, int* range) {
   const unsigned char* base = CVPixelBufferGetBaseAddressOfPlane(image, 0);
   const int bytes = OUTPUT_FORMAT == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ? 2 : 1;
   int ok = base && width && height && stride >= width * bytes;
-  
   unsigned value = 2166136261u;
   int lo = 1023, hi = 0;
   for (size_t y = 0; ok && y < height; ++y) {
@@ -98,7 +93,6 @@ static int play(AVPlayer* player, AVPlayerItem* item, AVPlayerItemVideoOutput* o
   [player play];
   while (CFAbsoluteTimeGetCurrent() < limit) {
     @autoreleasepool {
-      
       if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.002, 0) == kCFRunLoopRunFinished) usleep(2000);
       if (item.status == AVPlayerItemStatusFailed || player.status == AVPlayerStatusFailed) return 1;
       if (item.status != AVPlayerItemStatusReadyToPlay) continue;

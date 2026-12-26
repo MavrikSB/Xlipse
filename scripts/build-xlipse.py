@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-
 import glob, hashlib, os, re, shutil, subprocess, sys, urllib.request, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -18,8 +17,8 @@ SHARE_ASSETS = ("assets/share/", "assets/daemons/idroid-sensors.dylib", "assets/
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 PACKAGE = "dev.xlipse.panel"
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
-VERSION_NAME = os.environ.get("VERSION_NAME", "0.7-xlipse43")
-VERSION_CODE = os.environ.get("VERSION_CODE", "550")
+VERSION_NAME = os.environ.get("VERSION_NAME", "0.12-xlipse48")
+VERSION_CODE = os.environ.get("VERSION_CODE", "600")
 RUST_TARGET = "aarch64-linux-android"
 PREBUILT_ASSET = re.compile(r"assets/(?!LICENSE$)")
 GUEST_BUILT = {
@@ -57,9 +56,15 @@ def gpu_sources():
 
 def gpu_libraries(llvm, lib):
     gpu_sources()
+    prebuilt = os.environ.get("XLIPSE_PREBUILT_GPU")
+    if prebuilt:
+        for f in ("libreims_vgpu.so", "libreims_vgpu_compile.so"):
+            shutil.copy(os.path.join(prebuilt, f), os.path.join(lib, f))
+        return
     cargo = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo" + EXE)
     wrapper = lambda n: os.path.join(llvm, n + (".cmd" if os.name == "nt" else ""))
     env = dict(os.environ,
+               CARGO_TARGET_DIR=os.environ.get("CARGO_TARGET_DIR") or os.path.join(RVG, "target"),
                CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=wrapper("aarch64-linux-android33-clang"),
                CC_aarch64_linux_android=wrapper("aarch64-linux-android33-clang"),
                CXX_aarch64_linux_android=wrapper("aarch64-linux-android33-clang++"),
@@ -70,7 +75,7 @@ def gpu_libraries(llvm, lib):
          "--no-default-features", "--features", "vulkan", "--", "-C", "link-arg=-Wl,-soname,libreims_vgpu.so"], cwd=RVG, env=env)
     run([cargo, "build", "--release", "--target", RUST_TARGET, "-p", "reims-vgpu-c", "-p", "reims-vgpu-vulkan",
          "--no-default-features", "--features", "reims-vgpu-c/vulkan", "--bin", "reims-vgpu-compile"], cwd=RVG, env=env)
-    built = os.path.join(RVG, "target", RUST_TARGET, "release")
+    built = os.path.join(env["CARGO_TARGET_DIR"], RUST_TARGET, "release")
     strip = os.path.join(llvm, "llvm-strip" + EXE)
     run([strip, "-o", os.path.join(lib, "libreims_vgpu.so"), os.path.join(built, "libreims_vgpu_c.so")])
     run([strip, "-o", os.path.join(lib, "libreims_vgpu_compile.so"), os.path.join(built, "reims-vgpu-compile")])
@@ -159,6 +164,8 @@ def main():
          "-landroid", "-lnativewindow", "-llog", "-ldl"])
     run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-fPIE", "-pie"] + page + [
          "-o", os.path.join(lib, "libidroidrelay.so"), os.path.join(ROOT, "tools", "display-relay.c")])
+    run([clang, "--target=aarch64-linux-android29", "-O2", "-Wall", "-Wextra", "-fPIE", "-pie"] + page + [
+         "-o", os.path.join(lib, "libidroidkeygrab.so"), os.path.join(ROOT, "app", "jni", "keygrab.c")])
     run([clangxx, "--target=aarch64-linux-android29", "-std=c++17", "-O3", "-Wall", "-Wextra", "-shared", "-fPIC",
          "-static-libstdc++"] + page + ["-o", os.path.join(lib, "libidroidavc.so"),
          os.path.join(ROOT, "app", "jni", "avc_service.cpp"), os.path.join(ROOT, "app", "hw_avc.cpp"),
@@ -185,7 +192,11 @@ def main():
     for root, dirs, files in os.walk(apfs_dir):
         for name in files:
             os.chmod(os.path.join(root, name), 0o644)
-    subprocess.run(["git", "-C", apfs_dir, "apply", "-p1", os.path.join(fwdir, "go-apfs-owner.patch")], check=True)
+    patch_bin = shutil.which("patch") or r"C:\Program Files\Git\usr\bin\patch.exe"
+    for patch in ("go-apfs.patch", "go-apfs-owner.patch", "go-apfs-meta.patch"):
+        patch_path = os.path.join(fwdir, patch)
+        if os.path.isfile(patch_path):
+            subprocess.run([patch_bin, "-s", "-f", "-F", "0", "-d", apfs_dir, "-p1", "-i", patch_path], check=True)
     fwsrc = os.path.join(OUT, "fwprep-src")
     if os.path.isdir(fwsrc):
         _rmtree(fwsrc)
@@ -193,7 +204,8 @@ def main():
     for name in os.listdir(fwdir):
         if name.endswith(".go") or name in ("go.mod", "go.sum"):
             shutil.copy2(os.path.join(fwdir, name), os.path.join(fwsrc, name))
-    shutil.copytree(os.path.join(fwdir, "aea"), os.path.join(fwsrc, "aea"))
+    for package in ("aea", "lzraven"):
+        shutil.copytree(os.path.join(fwdir, package), os.path.join(fwsrc, package))
     run(["go", "mod", "edit", "-replace=github.com/blacktop/go-apfs=../apfs"], cwd=fwsrc, env=env)
     run(["go", "build", "-trimpath", "-ldflags=-s -w -extldflags=" + page[0], "-o", os.path.join(lib, "libfwprep.so"), "."],
         cwd=fwsrc, env=env)
@@ -224,14 +236,25 @@ def main():
          "--rename-manifest-package", PACKAGE, "--version-code", VERSION_CODE, "--version-name", VERSION_NAME, res])
     java = [os.path.join(dp, f) for top in (os.path.join(ROOT, "app", "src"), os.path.join(OUT, "gen"))
             for dp, _, fs in os.walk(top) for f in fs if f.endswith(".java")]
-    run(["javac", "--release", "8", "-Xlint:-options", "-nowarn", "-cp", jar, "-d", os.path.join(OUT, "classes")] + java)
+    hidden_dir = os.path.join(ROOT, "app", "hidden-api")
+    hidden_classes = os.path.join(OUT, "hidden-classes")
+    hidden = [os.path.join(dp, f) for dp, _, fs in os.walk(hidden_dir) for f in fs if f.endswith(".java")] \
+        if os.path.isdir(hidden_dir) else []
+    if hidden:
+        run(["javac", "--release", "8", "-Xlint:-options", "-nowarn", "-cp", jar, "-d", hidden_classes] + hidden)
+    runtime_jars = sorted(os.path.join(ROOT, "app", "libs", "runtime", f)
+                           for f in os.listdir(os.path.join(ROOT, "app", "libs", "runtime"))) \
+        if os.path.isdir(os.path.join(ROOT, "app", "libs", "runtime")) else []
+    cp = jar + (os.pathsep + hidden_classes if hidden else "") \
+        + ("".join(os.pathsep + j for j in runtime_jars))
+    run(["javac", "--release", "8", "-Xlint:-options", "-nowarn", "-cp", cp, "-d", os.path.join(OUT, "classes")] + java)
     cj = os.path.join(OUT, "classes.jar")
     with zipfile.ZipFile(cj, "w") as z:
         for dp, _, fs in os.walk(os.path.join(OUT, "classes")):
             for f in fs:
                 if f.endswith(".class"):
                     z.write(os.path.join(dp, f), os.path.relpath(os.path.join(dp, f), os.path.join(OUT, "classes")))
-    run([tool("d8"), "--lib", jar, "--min-api", "26", "--output", os.path.join(OUT, "dex"), cj])
+    run([tool("d8"), "--lib", jar, "--min-api", "26", "--output", os.path.join(OUT, "dex"), cj] + runtime_jars)
 
     unsigned = os.path.join(OUT, "unsigned.apk")
     taken = []
@@ -239,7 +262,8 @@ def main():
             zipfile.ZipFile(unsigned, "w", zipfile.ZIP_DEFLATED) as z:
         for i in b.infolist():
             z.writestr(i, b.read(i.filename))
-        z.write(os.path.join(OUT, "dex", "classes.dex"), "classes.dex")
+        for f in sorted(os.listdir(os.path.join(OUT, "dex"))):
+            z.write(os.path.join(OUT, "dex", f), f)
         for f in sorted(os.listdir(lib)):
             z.write(os.path.join(lib, f), "lib/arm64-v8a/" + f)
         for name, (path, how) in GUEST_BUILT.items():
@@ -247,6 +271,9 @@ def main():
             if not os.path.isfile(src):
                 sys.exit("build-xlipse: no " + path + " (scripts/build-installer.sh, scripts/build-sileo.sh)")
             z.write(src, name, how)
+        chime = os.path.join(ROOT, "build", "boot_chime.mp3")
+        if os.path.isfile(chime):
+            z.write(chime, "assets/boot_chime.mp3", zipfile.ZIP_STORED)
         for i in up.infolist():
             if os.path.basename(i.filename) in NOT_CARRIED or i.filename in GUEST_BUILT \
                     or i.filename.startswith(PHONE_GPU_ASSET):

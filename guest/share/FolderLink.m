@@ -18,8 +18,6 @@ static BOOL transfer(int fd, void *buffer, size_t size, BOOL sending) {
   return YES;
 }
 
-
-
 NSDictionary *folderRequest(NSString *op, NSArray *path, NSURL *target, NSProgress *progress, NSError **error) {
   NSError *__autoreleasing ignored = nil;
   if (!error) error = &ignored;

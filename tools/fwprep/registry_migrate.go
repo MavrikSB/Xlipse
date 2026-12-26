@@ -1,8 +1,9 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -112,11 +113,19 @@ func maxRegistryID(v value) uint64 {
 	return uint64(maxID)
 }
 
-func migrateRegistry(dir string) error {
+func migrateRegistry(root, dir string) error {
 	path := filepath.Join(dir, registryFile)
 	v, err := readRegistry(path)
 	if err != nil {
 		return err
+	}
+	devID, idErr := loadDeviceIdentity(root)
+	if idErr != nil && !errors.Is(idErr, errMalformedDeviceIdentity) {
+		return fmt.Errorf("device identity: %w", idErr)
+	}
+	migFills := fills
+	if devID != nil {
+		migFills = applyIdentityFills(fills, devID)
 	}
 	_, children, _ := registryNodes(v)
 	for _, child := range children {
@@ -132,20 +141,31 @@ func migrateRegistry(dir string) error {
 			class, _ := node.get("class")
 			name, _ := node.get("name")
 			names[name] = true
-			if class == vStr("AppleSmartBattery") {
-				entryID, _ := node.get("id")
-				id, ok := entryID.(vNum)
-				if !ok {
-					return fmt.Errorf("invalid battery registry ID")
-				}
-				services[i] = nodeValue(batteryService(&ids{uint64(id)}))
+			var replace func(*ids) *regNode
+			switch {
+			case class == vStr("AppleSmartBattery"):
+				replace = batteryService
 				battery = true
+			case name == vStr("gamepad"):
+				replace = gamepadService
+			case name == vStr("stylus"):
+				replace = stylusService
+			case name == vStr("mouse"):
+				replace = mouseService
+			default:
+				continue
 			}
+			entryID, _ := node.get("id")
+			id, ok := entryID.(vNum)
+			if !ok {
+				return fmt.Errorf("invalid %v registry ID", name)
+			}
+			services[i] = nodeValue(replace(&ids{uint64(id)}))
 		}
 		if !battery {
 			services = append(services, nodeValue(batteryService(next)))
 		}
-		for _, n := range append(motionServices(&ids{}), ringerService(&ids{})) {
+		for _, n := range append(motionServices(&ids{}), stylusService(&ids{}), ringerService(&ids{}), keyboardService(&ids{}), gamepadService(&ids{}), mouseService(&ids{}), lightService(&ids{})) {
 			if !names[vStr(n.name)] {
 				n.id = next.take()
 				services = append(services, nodeValue(n))
@@ -154,6 +174,10 @@ func migrateRegistry(dir string) error {
 		platform.set("children", services)
 		singleFramebufferLayer(v)
 		addBacklightControl(v, next)
+		clampBacklightEDR(v)
+		removeDeviceTreeNodes(v)
+		wrapBlockStorageDevice(v, next)
+		fillZeroDeviceTreeProps(v, migFills)
 		return writeRegistryAndStamp(dir, v, registryVersion)
 	}
 	return fmt.Errorf("registry has no AppleARMPE node")
@@ -197,8 +221,6 @@ func readRegistry(path string) (value, error) {
 	return v, nil
 }
 
-
-
 func addBacklightControl(v value, next *ids) {
 	node, children, ok := registryNodes(v)
 	if !ok {
@@ -220,5 +242,113 @@ func addBacklightControl(v value, next *ids) {
 	}
 	for _, child := range children {
 		addBacklightControl(child, next)
+	}
+}
+
+func clampBacklightEDR(v value) {
+	node, children, ok := registryNodes(v)
+	if !ok {
+		return
+	}
+	if name, _ := node.get("name"); name == vStr("backlight") {
+		if props, i := node.get("props"); i >= 0 {
+			if d, ok := props.(vDict); ok {
+				clampBacklightEDRHeadroom(&d)
+				node[i].v = d
+			}
+		}
+		return
+	}
+	for _, child := range children {
+		clampBacklightEDR(child)
+	}
+}
+
+func removeDeviceTreeNodes(v value) {
+	node, children, ok := registryNodes(v)
+	if !ok {
+		return
+	}
+	var kept vArray
+	for i, child := range children {
+		if cn, _, ok := registryNodes(child); ok {
+			if planes, _ := cn.get("planes"); planes == vNum(2) {
+				if name, _ := cn.get("name"); name != nil {
+					if s, ok := name.(vStr); ok && removed[string(s)] {
+						if kept == nil {
+							kept = append(make(vArray, 0, len(children)-1), children[:i]...)
+						}
+						continue
+					}
+				}
+			}
+		}
+		removeDeviceTreeNodes(child)
+		if kept != nil {
+			kept = append(kept, child)
+		}
+	}
+	if kept != nil {
+		node.set("children", kept)
+	}
+}
+
+func wrapBlockStorageDevice(v value, next *ids) {
+	node, children, ok := registryNodes(v)
+	if !ok {
+		return
+	}
+	if class, _ := node.get("class"); class == vStr("IOBlockStorageDevice") {
+		return
+	}
+	for i, child := range children {
+		cnode, _, _ := registryNodes(child)
+		if class, _ := cnode.get("class"); class == vStr("IOMedia") {
+			if props, _ := cnode.get("props"); props != nil {
+				if d, ok := props.(vDict); ok {
+					bsd, _ := d.get("BSD Name")
+					whole, _ := d.get("Whole")
+					if bsd == vStr("disk0") && whole == vBool(true) {
+						blk := nodeValue(&regNode{
+							name:   "IOBlockStorageDevice",
+							class:  "IOBlockStorageDevice",
+							chain:  []string{"IOBlockStorageDevice", "IOService", "IORegistryEntry", "OSObject"},
+							planes: 1,
+							id:     next.take(),
+						}).(vDict)
+						blk.set("children", vArray{child})
+						children[i] = blk
+						return
+					}
+				}
+			}
+		}
+		wrapBlockStorageDevice(child, next)
+	}
+}
+
+func fillZeroDeviceTreeProps(v value, f map[string][]byte) {
+	node, children, ok := registryNodes(v)
+	if !ok {
+		return
+	}
+	if planes, _ := node.get("planes"); planes == vNum(2) {
+		if props, idx := node.get("props"); idx >= 0 {
+			if d, ok := props.(vDict); ok {
+				for i, e := range d {
+					b, ok := e.v.(vData)
+					if !ok || len(b) == 0 || !isAllZero(b) {
+						continue
+					}
+					if rep, ok := f[e.k]; ok {
+						d[i].v = vData(rep)
+					}
+				}
+				node[idx].v = d
+			}
+		}
+	}
+	for _, child := range children {
+		fillZeroDeviceTreeProps(child, f)
 	}
 }

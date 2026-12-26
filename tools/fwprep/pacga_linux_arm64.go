@@ -16,16 +16,13 @@ package main
 #include <sys/wait.h>
 #include <unistd.h>
 
-enum { kCores = 64, kRan = 1, kTraps = 2 };
+enum { kCores = 64, kAsks = 2, kRan = 1, kTraps = 2 };
 struct answer { uint64_t code; uint32_t state; };
 
 static sigjmp_buf on_trap;
 static void trapped(int sig) { (void)sig; siglongjmp(on_trap, 1); }
 
-static int ask_cores(struct answer* out) {
-  size_t len = sizeof(struct answer) * kCores;
-  struct answer* got = mmap(0, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-  if (got == MAP_FAILED) return -1;
+static int ask_cores(struct answer* got) {
   pid_t pid = fork();
   if (pid == 0) {
     struct sigaction sa;
@@ -36,7 +33,11 @@ static int ask_cores(struct answer* out) {
     sigemptyset(&ill);
     sigaddset(&ill, SIGILL);
     sigprocmask(SIG_UNBLOCK, &ill, 0);
+    cpu_set_t allowed;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof allowed, &allowed) != 0) _exit(1);
     for (int cpu = 0; cpu < kCores; ++cpu) {
+      if (!CPU_ISSET(cpu, &allowed)) continue;
       cpu_set_t one;
       CPU_ZERO(&one);
       CPU_SET(cpu, &one);
@@ -56,22 +57,28 @@ static int ask_cores(struct answer* out) {
   int status = -1;
   if (pid > 0)
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  return pid > 0 && status == 0 ? 0 : -1;
+}
+
+static void ask_twice(struct answer* out) {
+  size_t len = sizeof(struct answer) * kCores * kAsks;
+  struct answer* got = mmap(0, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (got == MAP_FAILED) return;
+  for (int i = 0; i < kAsks; ++i)
+    if (ask_cores(got + i * kCores) != 0) memset(got + i * kCores, 0, sizeof(struct answer) * kCores);
   memcpy(out, got, len);
   munmap(got, len);
-  return pid > 0 && status == 0 ? 0 : -1;
 }
 */
 import "C"
 
 func pacgaByCore() []coreCode {
-	var got [C.kCores]C.struct_answer
-	if C.ask_cores(&got[0]) != 0 {
-		return nil
-	}
+	var got [C.kCores * C.kAsks]C.struct_answer
+	C.ask_twice(&got[0])
 	var cores []coreCode
-	for cpu, a := range got {
+	for i, a := range got {
 		if a.state != 0 {
-			cores = append(cores, coreCode{cpu, uint64(a.code), a.state == C.kTraps})
+			cores = append(cores, coreCode{i % C.kCores, uint64(a.code), a.state == C.kTraps})
 		}
 	}
 	return cores

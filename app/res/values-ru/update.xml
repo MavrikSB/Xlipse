@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_rate_limited">Для этого IP-адреса исчерпан часовой лимит проверок на GitHub. Лимит общий для всех, кто выходит в сеть с одного адреса, например через VPN. Попробуйте позже.</string>
+</resources>

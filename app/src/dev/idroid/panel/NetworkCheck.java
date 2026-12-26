@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -45,7 +45,6 @@ final class NetworkCheck {
                     if (links != null) dns = c.getString(NetworkLink.privateDnsActive(links)
                             ? R.string.net_enabled : R.string.net_disabled);
                 } catch (RuntimeException ignored) {
-
                 }
             }
             String vpn = c.getString(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)

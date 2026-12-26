@@ -34,7 +34,6 @@ class GapTest(unittest.TestCase):
         self.assertEqual(out.getvalue().count("unknown"), 2)
 
     def test_longest_first_and_limit(self):
-
         pairs = [(1_000_000_000, None)]
         for ms, wait in ((50, 11), (60, 15), (90, 35), (80, 10), (70, 30), (100, 20), (49, 12)):
             shown = pairs[-1][0] + ms * 1_000_000

@@ -12,7 +12,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import static java.nio.file.FileVisitResult.CONTINUE;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-
 final class FirmwareStaging {
     static File dir(File home) {
         return new File(home, "root.new");
@@ -25,7 +24,6 @@ final class FirmwareStaging {
 
     static void clear(File home) throws IOException {
         if (!exists(home)) throw new IOException("No staging directory");
-        
         Files.walkFileTree(dir(home).toPath(), new SimpleFileVisitor<Path>() {
             @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
                 Files.delete(file);

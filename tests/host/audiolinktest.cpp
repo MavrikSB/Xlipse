@@ -15,6 +15,7 @@
 #include "../../kernel/hostlink.h"
 
 namespace idroid {
+namespace identity { bool mac() { return false; } }
 void logf(const char*, ...) {}
 
 pthread_t link_thread;

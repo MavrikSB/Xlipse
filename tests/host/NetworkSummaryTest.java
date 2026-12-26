@@ -32,6 +32,20 @@ public final class NetworkSummaryTest {
             check(file, "via gateway");
             write(file, address, mask, gateway, 1, 0xc6336401, 0xffffff00, gateway, 1);
             check(file, "via gateway");
+            write(file, address, mask, 0, 0x0707);
+            check(file, "direct");
+            write(file, address, mask, gateway, 0x0727);
+            check(file, "via gateway");
+            write(file, address, mask, gateway, 0x076d);
+            check(file, "via gateway");
+            write(file, address, mask, 0, 0xffffff2d);
+            check(file, "direct");
+            for (int flags : new int[]{0x20, 0x60, 0x0726, 0x076c, 0x80000000}) {
+                write(file, address, mask, 0, flags);
+                check(file, "none");
+            }
+            write(file, address, mask, gateway, 0x076c);
+            check(file, "invalid record");
             write(file, address, mask, 0, 1, address);
             check(file, "invalid record");
             write(file, address, mask, gateway, 0);

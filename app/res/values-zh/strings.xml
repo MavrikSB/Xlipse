@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="status_first_boot">正在首次启动 iOS</string>
     <string name="status_first_boot_detail">大约需要一分钟，以后启动会更快。</string>
-    <string name="boot_lag_note">进入主屏幕后的头几秒 iOS 可能会有点卡，大约 5 到 15 秒后就会流畅起来。</string>
     <string name="status_failed">iOS 没有启动</string>
+    <string name="status_stopped">iOS 已停止运行</string>
     <string name="status_failed_detail">日志在 files/ikernel.log</string>
+    <string name="status_failed_phantom">可能被 Android 的 32 子进程限制终止。请在开发者选项或用 ADB 解除限制。</string>
 
     <string name="setup_step">第 %1$d 步，共 %2$d 步</string>
     <string name="next">下一步</string>
@@ -64,10 +66,17 @@
     <string name="phantom_off">已解除</string>
     <string name="phantom_adb_confirmed">已用 ADB 解除（按你的确认）</string>
     <string name="phantom_on">尚未确认限制是否解除</string>
-    <string name="phantom_adb_verify">已经用过 ADB？请运行下方命令核对。若显示 max_phantom_processes=2147483647，即使仍有警告，也可以点击下方的“%1$s”。否则，请按提示解除限制。</string>
+    <string name="phantom_adb_verify">已经用过 ADB？请用下方命令核对。若显示 max_phantom_processes=2147483647，即使仍有警告，也可以点击“%1$s”。</string>
     <string name="phantom_not_needed">这个 Android 版本没有这项限制。</string>
-    <string name="phantom_how_settings">在开发者选项中打开<b>停用子进程限制</b>（Disable child process restrictions），然后回到这里。</string>
-    <string name="phantom_how_devoptions">开发者选项还没有打开。进入<b>关于手机</b>，连续点按<b>版本号</b>（有些手机是系统版本号）七次，然后回到这里。</string>
+    <string name="phantom_steps">在 Android 设置中完成两步即可解除限制，无需电脑。只做第一步是不够的。</string>
+    <string name="phantom_step1">第 1 步（共 2 步）：显示开发者选项</string>
+    <string name="phantom_step2">第 2 步（共 2 步）：打开开关</string>
+    <string name="phantom_step_next">现在进行</string>
+    <string name="phantom_step_skip">已能看到开发者选项，跳过</string>
+    <string name="phantom_step_done">已完成</string>
+    <string name="phantom_other_way">没有这个开关，或已经用电脑操作过了？</string>
+    <string name="phantom_how_settings">点击下方按钮。在列表很靠下的位置打开<b>停止限制子进程</b>（Disable child process restrictions），然后回到这里。</string>
+    <string name="phantom_how_devoptions">点击下方按钮。在<b>关于手机</b>中找到<b>版本号</b>（通常在最下方，三星手机在“软件信息”中，有些手机是系统版本号），连续点击七次。Android 可能会要求输入你的 PIN 码。完成后回到这里进行第 2 步。</string>
     <string name="phantom_how_adb">这个 Android 版本只能在电脑上用 ADB 解除（需打开 USB 调试）。运行：</string>
     <string name="phantom_how_adb_fallback">如果手机上没有这个开关，可以在电脑上用 ADB 解除：</string>
     <string name="phantom_open_devoptions">打开开发者选项</string>
@@ -79,8 +88,13 @@
     <string name="phantom_adb_note">App 读不到 ADB 设置的限制。重启手机后设置可能失效；如果重启后 iOS 被结束，请再运行一次。</string>
     <string name="battery_item">电池优化</string>
     <string name="battery_off">已对 Xlipse 关闭</string>
-    <string name="battery_on">开启中：Android 可能在后台结束下载或 iOS</string>
+    <string name="battery_on">开启中：可能导致卡顿、切回缓慢，或切后台后重启 iOS</string>
     <string name="battery_allow">允许后台运行</string>
+    <string name="battery_warn_title">电池优化可能导致卡顿</string>
+    <string name="battery_warn_body">Xlipse 的电池优化尚未关闭。Android 可能会限制性能并压榨后台内存，导致切回时严重卡顿、响应缓慢，甚至冻结或直接重启 iOS（丢失未保存的应用状态），也可能中断固件下载。</string>
+    <string name="battery_skip_confirm">仍然继续</string>
+    <string name="battery_dont_ask">不再提醒</string>
+    <string name="battery_settings_banner_detail">点按关闭电池优化，避免切回卡顿、响应缓慢或 iOS 被杀重启。</string>
     <string name="vendor_hint">部分手机（小米、华为、OPPO、vivo 等）还需要在系统的应用设置中允许 Xlipse 自启动和后台运行。</string>
 
     <string name="firmware_title">iOS 固件</string>
@@ -138,7 +152,6 @@
 
     <string name="notification_channel">固件下载</string>
     <string name="notification_title">正在下载 iOS 固件</string>
-
     <string name="ipa_pick">安装 IPA</string>
     <string name="ipa_pick_detail">从安卓本地选择 .ipa 或 .tipa 文件并安装到 %1$s</string>
     <string name="share_install">Xlipse 助手</string>
@@ -164,16 +177,18 @@
     <string name="share_failed">无法加载 Xlipse 助手</string>
     <string name="ipa_no_picker">无法打开系统文件选择器</string>
     <string name="ipa_invalid_selection">无法读取所选文件，请重新选择本地 IPA 文件</string>
-    <string name="ipa_target">安装到 iOS</string>
+    <string name="ipa_target">通过 Xlipse 安装 IPA</string>
     <string name="ipa_not_ipa">请选择 IPA 或 TIPA 文件：%1$s</string>
     <string name="ipa_not_zip">%1$s 不是 IPA 文件（不是 ZIP 压缩包）。</string>
     <string name="ipa_no_payload">%1$s 里没有 App（缺少 Payload 文件夹）。</string>
     <string name="ipa_no_ios">请先在 Xlipse 中完成 iOS 的设置。</string>
     <string name="ipa_storage_full">解压 IPA 时存储空间已满。请释放空间后重试。</string>
     <string name="ipa_no_space">存储空间不足：需要 %1$s，可用 %2$s。</string>
-    <string name="ipa_phone_only">App 只能安装到 iPhone 或 iPad：请先在设置中切换。</string>
+    <string name="ipa_phone_only">App 只能安装到 iPhone、iPad 或 Apple TV：请先在设置中切换。</string>
     <string name="ipa_read_failed">无法读取 %1$s。</string>
 
+    <string name="homeview_zoom_guest">将双指手势交给 HomeView</string>
+    <string name="homeview_zoom_panel">用双指缩放 HomeView 屏幕</string>
     <string name="pad_zoom_guest">将双指手势交给 iPadOS</string>
     <string name="pad_zoom_panel">用双指缩放 iPad 屏幕</string>
     <string name="settings_pad_zoom">面板缩放</string>
@@ -186,8 +201,9 @@
     <string name="local_hint">请选择手机本地的原始 iPhone 14 IPSW。首次安装可能仍需联网获取少量 Apple 密钥数据。</string>
 
 
-
     <string name="settings_title">设置</string>
+<string name="settings_search_hint">搜索设置项</string>
+<string name="settings_search_empty">没有匹配的设置项</string>
     <string name="settings_version">版本 %1$s</string>
     <string name="settings_update">检查更新</string>
     <string name="settings_beta">接收测试版</string>
@@ -200,7 +216,21 @@
     <string name="settings_language_guest">客体系统语言</string>
     <string name="settings_language_guest_system">跟随 Android</string>
     <string name="settings_language_guest_note">客体系统将在下次启动时使用此语言。</string>
+    <string name="settings_appearance">外观</string>
+    <string name="settings_theme">主题模式</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
+    <string name="settings_color_style">动态取色（Monet）</string>
+    <string name="settings_color_style_detail">关闭时使用默认绿色主题，开启后跟随壁纸取色</string>
     <string name="settings_device">设备</string>
+    <string name="settings_cat_display">显示与图形</string>
+    <string name="settings_cat_controls">导航与输入</string>
+    <string name="settings_cat_apps">应用与文件</string>
+    <string name="settings_cat_hardware">硬件与权限</string>
+    <string name="settings_cat_support">反馈与诊断</string>
+    <string name="settings_cat_about">关于与更新</string>
+    <string name="settings_advanced">高级</string>
     <string name="settings_download_connections">固件下载连接数</string>
     <string name="settings_download_connections_help">Apple 的服务器会限制单个连接的速度，因此固件会同时通过多个分段下载。如果网络阻止或限速并行下载，请选择 1 个连接。连接越少，占用的 CPU、内存和电量越少，但下载可能更慢。更改会在下次开始下载时生效；下载进行中时，请暂停后再继续。</string>
     <string name="settings_download_connections_one">1 个连接</string>
@@ -211,11 +241,33 @@
     <string name="settings_nav_bar">安卓导航栏</string>
     <string name="settings_nav_bar_on">始终显示在屏幕下方，从底部边缘上滑总是交给 iOS</string>
     <string name="settings_nav_bar_off">隐藏；从底部边缘滑动可能会让它重新出现</string>
+    <string name="settings_status_room">为安卓状态栏下拉留出空间</string>
+    <string name="settings_status_room_on">顶部留出一条给安卓，从 iOS 顶部边缘开始的滑动和点按更不容易被安卓抢走</string>
+    <string name="settings_status_room_off">画面铺满到顶部边缘；安卓的状态栏下拉可能抢走那里的滑动和点按</string>
+    <string name="settings_bottom_room">为安卓底部手势留出空间</string>
+    <string name="settings_bottom_room_on">安卓导航栏隐藏时，底部留出一条黑边给安卓，从 iOS 底部边缘上滑不会触发安卓的回到桌面</string>
+    <string name="settings_bottom_room_off">画面铺满到底部边缘；安卓的回到桌面手势可能抢走那里的上滑</string>
+    <string name="settings_right_edge_home">右边缘返回手势回到主屏幕</string>
+    <string name="settings_right_edge_home_on">从安卓右边缘向内滑动会回到 iOS 主屏幕，不会传给 iOS</string>
+    <string name="settings_right_edge_home_off">右边缘的滑动不触发安卓返回，直接交给 iOS</string>
+    <string name="settings_pin_screen">固定屏幕以阻止安卓手势</string>
+    <string name="settings_pin_screen_on">打开时请求安卓固定屏幕，阻止安卓的回到桌面、最近任务和通知栏下拉手势</string>
+    <string name="settings_pin_screen_off">安卓系统手势在顶部和底部边缘仍然有效</string>
     <string name="location_access">Android 定位权限</string>
     <string name="location_allowed">已允许。还需在客体系统中为各应用授权。</string>
     <string name="location_denied">未允许。如需在地图中定位，请点按此处，进入“权限 → 位置信息”，允许仅在使用 Xlipse 时访问。</string>
+    <string name="settings_audio_effects">系统音效</string>
+    <string name="settings_audio_effects_on">让客体音频走普通混音路径，使设备有机会应用系统音效（如杜比全景声 / 空间音频，视设备与耳机支持而定），可能提升音质；若发现铃声与振动不同步可关闭</string>
+    <string name="settings_audio_effects_off">低延迟路径（默认），保持铃声与振动同步</string>
+    <string name="settings_background_audio">后台播放</string>
+    <string name="settings_background_audio_detail">离开 Xlipse 或锁屏后，iOS 继续播放声音，并可用通知栏和耳机控制。</string>
+    <string name="media_play">播放</string>
+    <string name="media_pause">暂停</string>
+    <string name="media_next">下一首</string>
+    <string name="media_previous">上一首</string>
     <string name="settings_camera">iPhone 相机</string>
     <string name="settings_camera_detail">不使用相机时可关闭此功能，减少内存和 GPU 占用。下次启动 iOS 时生效。</string>
+    <string name="bluetooth_permission_off">要在 iOS 中发现蓝牙设备，请在 Android 的 Xlipse 应用权限中允许访问「附近的设备」，然后在 iOS 中重新打开蓝牙。</string>
     <string name="camera_permission_off">请在 Android 的 Xlipse 应用设置中允许使用相机。</string>
     <string name="camera_wide">优先使用超广角</string>
     <string name="camera_wide_detail">下次打开 iPhone 后置相机时使用最广视角。iOS 中的变焦标签保持不变。</string>
@@ -254,6 +306,9 @@
     <string name="settings_shutdown_all_confirm_detail">所有正在运行的 Xlipse 系统都将停止，应用也会关闭。已安装的应用和数据会保留。</string>
     <string name="settings_shutdown_all_action">关闭</string>
     <string name="settings_mac_touch">macOS 触控方式</string>
+    <string name="settings_mac_resolution">显示分辨率</string>
+    <string name="settings_mac_resolution_auto_detail">自动（%1$s）</string>
+    <string name="settings_mac_resolution_desktop_override">由电脑桌面模式接管</string>
     <string name="settings_mac_touchscreen">原生触屏</string>
     <string name="settings_mac_trackpad">触控板</string>
     <string name="settings_mac_touch_external">macOS 显示在外接屏幕上时，本机会作为触控板。</string>
@@ -261,6 +316,10 @@
     <string name="settings_mac_keyboard_button_detail">在右下角显示 ⌨ 按钮。开启顶部快捷栏下拉条时仍可从顶部栏打开键盘；若两者都关闭，需回设置重新开启其一。</string>
     <string name="settings_mac_top_handle">顶部快捷栏下拉条</string>
     <string name="settings_mac_top_handle_detail">在菜单栏顶部居中显示下拉快捷键条。若同时关闭此项与悬浮键盘按钮，需回设置重新开启其一才能打开屏幕键盘。</string>
+    <string name="settings_mac_capture_keys">所有按键交给 macOS</string>
+    <string name="settings_mac_capture_keys_on">Xlipse 在前台时，物理键盘只交给 macOS：Win/Command、Ctrl、Alt 及其快捷键（Command-Tab、Control-空格等）都进入 Mac，不再被 Android 拦截。</string>
+    <string name="settings_mac_capture_keys_needs_bridge">需要开启下方的特权桥接（Shizuku 或 Root）。开启前，Win/Command、Alt-Tab、Ctrl-空格等系统快捷键仍由 Android 拦截。</string>
+    <string name="settings_mac_capture_keys_off">已关闭：键盘先交给 Android，系统快捷键由 Android 处理。开启后通过下方的特权桥接，把 Win/Command、Alt-Tab、Ctrl-空格等交给 macOS。</string>
     <string name="mac_bar_handle_desc">展开 Mac 控制栏</string>
     <string name="settings_refresh">刷新率</string>
     <string name="settings_refresh_auto">自动</string>
@@ -272,6 +331,7 @@
     <string name="settings_gpu_driver">GPU 驱动</string>
     <string name="settings_gpu_driver_auto">自动</string>
     <string name="settings_gpu_driver_turnip">Turnip</string>
+    <string name="settings_gpu_driver_panvk">PanVK</string>
     <string name="settings_gpu_driver_system">系统驱动</string>
     <string name="settings_turnip_mode">Turnip GPU 模式</string>
     <string name="settings_turnip_detail">%1$s · 下次启动时生效</string>
@@ -291,7 +351,6 @@
     <string name="logs_text_detail">如果 ZIP 上传失败，可以预览设备信息和日志片段。分享前请删除个人信息。</string>
     <string name="logs_collecting">正在收集日志…</string>
     <string name="logs_failed">收集日志失败：%1$s</string>
-    <string name="settings_about">关于</string>
     <string name="settings_licenses">开源许可</string>
     <string name="about_body">Xlipse 在一个 Android App 里运行 iPhone 的系统 iOS，直接跑在这台设备的处理器上。</string>
     <string name="about_site">网站</string>
@@ -354,45 +413,35 @@
     <string name="running_channel">系统运行中</string>
     <string name="running_title">iOS 正在运行</string>
     <string name="running_text">在后台保持运行，以便通知和计时器继续工作。</string>
-    <string name="device_chip">芯片</string>
-    <string name="device_chip_ok">Exynos，%1$s</string>
-    <string name="device_chip_bad">不是搭载 Xclipse GPU 的 Exynos 芯片</string>
-    <string name="unsupported_title">Xlipse 需要 Xclipse GPU</string>
-    <string name="unsupported_body">Xlipse 运行在搭载 Exynos 芯片和 Xclipse GPU 的三星手机上，例如 Exynos 版 Galaxy S22 和 S24。这台手机（%1$s）不符合。</string>
-    <string name="notice_title">iPhone 运行可能较慢</string>
-    <string name="notice_banner_title">这台设备未达到 Xlipse 的推荐配置</string>
-    <string name="notice_banner_body">iOS 可以启动并使用。受设备性能限制，有些操作会比较慢。</string>
-    <string name="notice_cpu">iOS 使用处理器代替 GPU 绘制画面。动画和滚动会卡顿，部分界面或应用可能显示异常。</string>
-    <string name="notice_memory">这台设备有 %1$s 内存，推荐 8 GB。同时打开多个应用时，部分应用可能会退出。内存不足时，Android 也可能会结束 iOS。</string>
-    <string name="notice_expected">这些情况符合这台设备的性能表现。反馈问题时，请注明设备型号和内存容量，方便我们判断是否另有故障。</string>
-    <string name="notice_continue">我知道了</string>
-    <string name="settings_camera_on">开：iOS 相机使用本机摄像头，但启动时会让 Exynos 的 GPU 卡顿。下次启动 iOS 时生效</string>
-    <string name="settings_camera_off">关：在 Exynos 上更流畅，iOS 相机无法使用。下次启动 iOS 时生效</string>
-    <string name="settings_glass">液态玻璃</string>
-    <string name="settings_glass_on">开：iOS 27 的玻璃和模糊效果，与 iPhone 相同。下次启动 iOS 时生效</string>
-    <string name="settings_glass_off">关：玻璃和模糊变为纯色（iOS 的“降低透明度”），GPU 负担大幅减少。下次启动 iOS 时生效</string>
-    <string name="settings_motion">动态效果</string>
-    <string name="settings_motion_full">完整：iOS 的缩放和视差效果，与 iPhone 相同。下次启动 iOS 时生效</string>
-    <string name="settings_motion_reduced">减弱：缩放变为淡入淡出，视差关闭（iOS 的“减弱动态效果”），GPU 负担更轻。下次启动 iOS 时生效</string>
-    <string name="settings_gpu_paths">Xclipse GPU 路径（实验性）</string>
-    <string name="settings_gpu_paths_off">关：安全路径，Core Animation 的预编译管线和 SwiftUI 的 GPU 绘制保持关闭。下次启动 iOS 时生效</string>
-    <string name="settings_gpu_paths_reverted">iOS 无法在 Xclipse GPU 路径上绘制：已自动关闭，iOS 正在重启</string>
-    <string name="settings_gpu_paths_on">开：通过 Xclipse 的附件反馈环路启用 Core Animation 的预编译管线和 SwiftUI 的 GPU 绘制。如果 iOS 无法这样绘制，Xlipse 会自动关闭它并重启 iOS。下次启动 iOS 时生效</string>
+    <string name="settings_sileo">Sileo 与 rootless 环境</string>
+    <string name="settings_sileo_detail">下载并在 /var/jb 下安装 Procursus 命令行工具、dpkg/apt 与 Sileo</string>
+    <string name="settings_sileo_confirm">启用 Sileo？</string>
+    <string name="settings_sileo_enable">启用</string>
+    <string name="settings_sileo_warning">仅供学习。Sileo 默认关闭。Sileo 和 Procursus 引导环境不属于 Xlipse：启用时会从各自项目（github.com/Sileo 与 apt.procurs.us）下载（约 23 MB），它们按各自的许可证提供，并在下次启动时安装。再次启用会沿用现有环境，不会恢复已卸载的软件包。软件包能运行脚本并修改虚拟设备中的文件，请只安装可信的软件包。\n\n插件注入需单独开启开关并安装注入器。关闭 Sileo 后，已安装的软件包和图标仍会保留。</string>
+    <string name="settings_sileo_downloading">正在下载 Sileo 和 Procursus 引导环境… %1$d%%</string>
+    <string name="settings_sileo_download_failed">无法下载 Sileo 和 Procursus 引导环境，Sileo 保持关闭。\n\n%1$s</string>
+    <string name="settings_tweaks">启用插件注入</string>
+    <string name="settings_tweaks_detail">下次启动时将已安装的插件加载到 SpringBoard、客体应用及插件指定的系统守护进程</string>
+    <string name="settings_tweaks_confirm">启用插件注入？</string>
+    <string name="settings_tweaks_enable">启用注入</string>
+    <string name="settings_tweaks_warning">默认关闭。此设置在下次启动时生效，且仅在安装了兼容的注入器和插件后才会加载插件。插件在 SpringBoard、客体应用及其指定的系统守护进程中运行，可读取或修改客体数据，也可能导致崩溃或无法启动。请只安装可信且兼容此 iOS 版本的插件。\n\nSpringBoard 连续崩溃后，Xlipse 会尝试不加载插件启动并显示安全模式提醒；此措施无法解决所有故障。若需恢复，请关闭此开关并重启客体系统，再到 Sileo 中移除有问题的插件。关闭开关不会卸载软件包或撤销其改动。</string>
     <string name="safemode_channel">安全模式提醒</string>
     <string name="safemode_title">SpringBoard 已进入安全模式</string>
     <string name="safemode_body_culprit">启用插件后 SpringBoard 反复崩溃，已临时禁用插件。\n\n疑似插件：%1$s\n\n请打开 Sileo 卸载该插件，然后注销桌面。</string>
     <string name="safemode_body_loaded">启用插件后 SpringBoard 反复崩溃，已临时禁用插件。\n\n已加载插件：%1$s\n\n请打开 Sileo 卸载不兼容的插件，然后注销桌面。</string>
     <string name="safemode_body_unknown">启用插件后 SpringBoard 反复崩溃，已临时禁用插件。\n\n请打开 Sileo 卸载最近安装的插件，然后注销桌面。</string>
-    <string name="boot_title">选择系统</string>
-    <string name="boot_auto">%2$d 秒后启动 %1$s</string>
-    <string name="boot_pick">轻点一个系统以启动。</string>
-    <string name="boot_last">上次使用</string>
-    <string name="boot_settings">设置</string>
-    <string name="settings_lock_screen">启动时显示锁屏</string>
-    <string name="settings_lock_screen_on">iOS 启动后显示锁屏，并按“自动锁定”时间锁定（iOS 设置 → 显示与亮度）。锁屏会要求输入密码：输入任意密码即可打开。</string>
-    <string name="settings_lock_screen_off">iOS 启动后直接进入主屏幕，且从不锁定</string>
-    <string name="settings_gpu_fast">更快的 GPU 路径（实验性）</string>
-    <string name="settings_gpu_fast_off">关：Xlipse 在 Xclipse 上测试过的渲染路径。下次启动 iOS 时生效</string>
-    <string name="settings_gpu_fast_on">开：Xlipse 最新的渲染通道路径（更晚开始渲染通道、更小的渲染区域、更少的清除和存储）。尚未在 Xclipse 上测试。如果 iOS 没有进入主屏幕，Xlipse 会在下次启动时自动关闭它。下次启动 iOS 时生效</string>
-    <string name="settings_gpu_fast_undone">关：iOS 使用这些路径时未能进入主屏幕，Xlipse 已将其关闭</string>
+    <string name="settings_privilege">特权桥接底座（Shizuku / Root）</string>
+    <string name="settings_privilege_help">可选的增强后端，通过 Shizuku 或 Direct Root 提供免限频 Wi-Fi 扫描与特权 Wi-Fi 状态读取；关闭或未授权时始终回落到标准 Android SDK。在 Mac 上，它还让 Xlipse 在前台时把整个物理键盘交给 macOS。</string>
+    <string name="settings_priv_mode_off">关闭（标准 Android SDK）</string>
+    <string name="settings_priv_mode_auto">自动（优先已授权 Shizuku 或直连 Root）</string>
+    <string name="settings_priv_mode_shizuku">仅 Shizuku</string>
+    <string name="settings_priv_mode_root">仅直连 Root</string>
+    <string name="settings_priv_status_off">已关闭 · 标准 Android SDK</string>
+    <string name="settings_priv_status_root">已就绪（直连 Root）</string>
+    <string name="settings_priv_status_shizuku_root">已就绪（Shizuku Root）</string>
+    <string name="settings_priv_status_shizuku_adb">已就绪（Shizuku ADB）</string>
+    <string name="settings_priv_status_waiting">%1$s · 点击连接或切换模式</string>
+    <string name="settings_mac_orientation">显示方向</string>
+    <string name="settings_mac_orientation_landscape">横屏</string>
+    <string name="settings_mac_orientation_portrait">竖屏</string>
 </resources>

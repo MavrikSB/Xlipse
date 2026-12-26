@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <dirent.h>
 #include <dlfcn.h>
@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -34,6 +35,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -56,12 +58,17 @@
 #include "RgfxUserClientABI.hpp"
 
 #include "gpu_link.h"
+#include "mem_warm.hpp"
 
 #include "control_wait.hpp"
+#include "display_events.hpp"
 #include "display_out.hpp"
 #include "frame_hint.hpp"
+#include "frame_trace.hpp"
 #include "gpu_perf.hpp"
 #include "peer_watch.hpp"
+#include "surface_writes.hpp"
+#include "queue_waiters.hpp"
 
 namespace threads {
 const int kSignal = SIGRTMIN + 7;
@@ -178,11 +185,33 @@ struct Record {
 constexpr uint32_t kRecordMagic = 0x56444749;
 
 bool g_verbose = false;
+bool g_trace_frames = false;
 bool g_trace = false;
 bool g_trace_draws = false;
+bool g_trace_pipelines = false;
 bool g_batch = true;
 bool g_frame_hint = true;
-bool g_hint_async = true;
+bool g_guest_work_hint = true;
+
+std::string format_log(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  char line[512];
+  va_list again;
+  va_copy(again, ap);
+  const int n = vsnprintf(line, sizeof line, fmt, ap);
+  va_end(ap);
+  std::string out;
+  if (n >= static_cast<int>(sizeof line)) {
+    out.resize(static_cast<size_t>(n) + 1);
+    vsnprintf(&out[0], out.size(), fmt, again);
+    out.pop_back();
+  } else if (n > 0) {
+    out.assign(line, static_cast<size_t>(n));
+  }
+  va_end(again);
+  return out;
+}
 
 void say(const char* fmt, ...) {
   va_list ap;
@@ -230,8 +259,6 @@ constexpr uint64_t kConsumer = offsetof(RgfxRingHeader, consumer);
 constexpr uint64_t kConsumerIdle = offsetof(RgfxRingHeader, consumer_idle);
 constexpr uint64_t kArmed = offsetof(RgfxRingHeader, armed);
 
-
-
 struct ControlMessage {
   const uint8_t* data;
   size_t size;
@@ -265,21 +292,15 @@ struct SurfaceBlock {
   uint64_t serial = 0;
   uint64_t ram_offset = 0, length = 0;
   std::map<uint64_t, int> holds;
-
   bool making = true;
   bool releasing = false;
   uint64_t cpu_gen = 0;
   bool syncing = false;
+  int warm_pins = 0;
   bool written = false;
-  std::vector<std::pair<uint64_t, uint64_t>> writes;
+  SurfaceWrites::List writes;
 };
 
-struct EventPort {
-  bool exporting = false;
-  bool exported = false;
-  uint64_t display_obj = 0;
-  uint64_t value = 0;
-};
 
 struct Client {
   uint64_t id = 0;
@@ -288,10 +309,12 @@ struct Client {
   int connections = 0;
   int calls = 0;
   std::atomic<bool> closed{false};
+  bool drained = false;
   bool has_context = false;
   uint32_t context = 0;
   uint32_t first_unit = 0, units = 0;
   std::map<uint64_t, uint64_t> blocks;
+  uint64_t block_misses = 0, last_miss_log_ns = 0;
   std::vector<Queue> queues;
   uint64_t creating_queue = 0;
   uint64_t wakes = 0;
@@ -306,10 +329,38 @@ struct Client {
   uint64_t posted_buffers = 0, posted_bytes = 0, passes = 0, computes = 0, blits = 0, draws = 0, dispatches = 0;
 };
 
+constexpr int kPresentDrawnMs = 50;
+constexpr int kPresentDrawnPanVkMs = 250;
+
 class Host {
  public:
+  int placement_fd() const { return placement_fd_; }
+  void refresh_placement() {
+    uint64_t requests;
+    if (read(placement_fd_, &requests, sizeof requests) == sizeof requests) apply_placement();
+  }
+  void apply_placement() {
+    perf_.apply_placement(g_frame_hint && placement_fd_ >= 0 ? &frame_hint_ : nullptr);
+  }
+  void set_present_drawn_ms(int ms) { present_drawn_ms_ = ms; }
+
   bool start(DisplayOut* display, uint64_t surface_ram_bytes) {
     display_out_ = display;
+    if (display_out_) {
+      display_out_->set_release_callback(
+          [](void* ctx, uint64_t name, uint64_t value) {
+            static_cast<Host*>(ctx)->display_signal(name, value);
+          },
+          this,
+          [](void* ctx, uint64_t name) {
+            return static_cast<Host*>(ctx)->display_event_admit(name);
+          });
+      display_out_->set_showing_callback(
+          [](void* ctx, bool showing) {
+            static_cast<Host*>(ctx)->warm_.on_visibility(showing);
+          },
+          this);
+    }
     RvgMemoryRange ram_range = {};
     RvgMemoryMap ram_map = {&ram_range, 1};
     if (surface_ram_bytes) {
@@ -323,6 +374,7 @@ class Host {
         if (ram_fd_ >= 0) close(ram_fd_);
         ram_fd_ = -1;
       } else {
+        ram_base_ = at;
         ram_size_ = surface_ram_bytes;
         ram_range.physical_address = kSurfaceRamBase;
         ram_range.physical_length = surface_ram_bytes;
@@ -366,11 +418,12 @@ class Host {
     features_ = (static_cast<uint64_t>(read_reg(RGFX_REG_FEATURES_HI)) << 32) |
                 read_reg(RGFX_REG_FEATURES_LO);
     features_ext_ = read_reg(RGFX_REG_FEATURES_EXT);
-    write_reg(RGFX_REG_STATUS, RGFX_STATUS_RESET);
+    if (read_reg(RGFX_REG_STATUS) != RGFX_STATUS_RESET)
+      write_reg(RGFX_REG_STATUS, RGFX_STATUS_RESET);
     surfaces_in_place_ = ram_size_ != 0 && (features_ & RGFX_FEATURE_SURFACE_PAGES) &&
                          (features_ & RGFX_FEATURE_SURFACE_CACHE);
-    uint32_t carried = RGFX_FEATURE_SHARED_EVENT_NAMES;
-    if (surfaces_in_place_) carried |= RGFX_FEATURE_SURFACE_ORDER | RGFX_FEATURE_COMMIT_ORDER;
+    uint32_t carried = RGFX_FEATURE_SHARED_EVENT_NAMES | RGFX_FEATURE_COMMIT_ORDER;
+    if (surfaces_in_place_) carried |= RGFX_FEATURE_SURFACE_ORDER;
     write_reg(RGFX_REG_DRIVER_FEATURES_LO, static_cast<uint32_t>(features_) & carried);
     constexpr uint64_t kCarriedHi = RGFX_FEATURE_PIPELINE_KEYS | RGFX_FEATURE_PIPELINE_ANSWERS;
     write_reg(RGFX_REG_DRIVER_FEATURES_HI, static_cast<uint32_t>((features_ & kCarriedHi) >> 32));
@@ -396,6 +449,7 @@ class Host {
     perf_.init();
     peers_.start([this](uint64_t watch_id) { on_peer_gone(watch_id); });
     service_ = std::thread([this] { service_loop(); });
+    if (surfaces_in_place_) block_worker_ = std::thread([this] { release_loop(); });
     if (shared_pipelines_ && (taken_ & RGFX_FEATURE_PIPELINE_ANSWERS))
       seed_shared_pipelines();
     RgfxDeviceInfo info;
@@ -409,11 +463,24 @@ class Host {
     say("surfaces: %s (surface RAM %llu MiB, linear textures' rows aligned to %u bytes)",
         surfaces_in_place_ ? "in place, cached" : "copied", (unsigned long long)(ram_size_ >> 20),
         info.version == RGFX_DEVICE_INFO_VERSION ? info.min_linear_alignment_bgra8 : 0);
-    perf_.apply_placement();
+    apply_placement();
+    MemWarm::SurfaceProvider surface_provider{};
+    surface_provider.ctx = this;
+    surface_provider.snapshot = [](void* ctx, int* fd, uint64_t* base, uint64_t* size,
+                                   std::vector<idroid::swap_warm::MemfdRange>* out) {
+      return static_cast<Host*>(ctx)->snapshot_live_surfaces(fd, base, size, out);
+    };
+    surface_provider.pin = [](const idroid::swap_warm::MemfdRange& r, void* ctx) {
+      return static_cast<Host*>(ctx)->pin_surface_for_warm(r.id, r.serial);
+    };
+    surface_provider.unpin = [](const idroid::swap_warm::MemfdRange& r, void* ctx) {
+      static_cast<Host*>(ctx)->unpin_surface_for_warm(r.id, r.serial);
+    };
+    warm_.set_surface_provider(surface_provider);
+    warm_.start();
+    warm_.trigger_start();
     return true;
   }
-
-
 
   struct SwapTimes {
     double since = 0, wait = 0, copy = 0, release = 0;
@@ -431,46 +498,9 @@ class Host {
     }
   };
 
-  void start_hint_reporter() {
-    std::thread([this] {
-      pthread_setname_np(pthread_self(), "hint-report");
-      for (;;) frame_hint_.report_next();
-    }).detach();
+  void boost_client_thread(const char* name) {
+    perf_.place_thread(static_cast<int32_t>(syscall(SYS_gettid)), name);
   }
-
-  void start_present_logger() {
-    std::thread([this] {
-      pthread_setname_np(pthread_self(), "present-log");
-      std::unique_lock<std::mutex> hold(present_times_lock_);
-      for (;;) {
-        present_times_changed_.wait(hold, [&] { return present_log_running_; });
-        const auto since = present_times_since_;
-        const auto due = since + std::chrono::seconds(1);
-        while (std::chrono::steady_clock::now() < due) present_times_changed_.wait_until(hold, due);
-        const auto now = std::chrono::steady_clock::now();
-        present_before_log_.swap(present_before_ns_);
-        present_wait_log_.swap(present_wait_ns_);
-        present_before_ns_.clear();
-        present_wait_ns_.clear();
-        present_log_running_ = false;
-        hold.unlock();
-        if (!present_before_log_.empty() || !present_wait_log_.empty())
-          say("presents: %zu frames in %.2f s took %.1f ms from the swap to this call, and %.1f ms in the wait "
-              "for the window's draw, at the median",
-              present_before_log_.size(), std::chrono::duration<double>(now - since).count(),
-              median_ms(present_before_log_), median_ms(present_wait_log_));
-        present_before_log_.clear();
-        present_wait_log_.clear();
-        hold.lock();
-      }
-    }).detach();
-  }
-
-  void place_thread(int32_t tid, const char* comm) { perf_.place_thread(tid, comm); }
-
-
-  void release_thread(int32_t tid) { perf_.forget_thread(tid); }
-
 
   void serve(int fd) {
     bool display = false;
@@ -492,7 +522,6 @@ class Host {
           sizeof rq + rq.struct_in_size != static_cast<size_t>(n))
         break;
       gpulink::Reply rp = {};
-      ScalerTiming timing{};
       struct_out.clear();
       int pass_fd = -1;
       switch (rq.op) {
@@ -518,8 +547,6 @@ class Host {
             break;
           }
           client = new_client(fd);
-          if (client->name.size() > 15 && client->name.compare(client->name.size() - 15, 15, " cameracaptured") == 0)
-            setpriority(PRIO_PROCESS, 0, 10);
           if (peer && client) {
             std::lock_guard<std::mutex> hold(lock_);
             conn_clients_[peer->id] = client;
@@ -558,12 +585,11 @@ class Host {
           rp.result = display_signal(rq.in[0], rq.in[1]);
           break;
         case gpulink::kSwap: {
-          if (rq.scalars_in != 8 || !rq.in[0] || rq.in[0] > UINT32_MAX || rq.in[5] > UINT32_MAX) {
+          if ((rq.scalars_in != 8 && rq.scalars_in != 10) || !rq.in[0] || rq.in[0] > UINT32_MAX ||
+              rq.in[5] > UINT32_MAX || (rq.scalars_in == 10 && rq.in[8] > UINT32_MAX)) {
             rp.result = kIOReturnBadArgument;
             break;
           }
-
-
           if (!display) {
             display = true;
             pthread_setname_np(pthread_self(), "display-link-rx");
@@ -572,55 +598,149 @@ class Host {
           uint64_t now = 0;
           const double start = g_verbose ? trace_now_ms() : 0;
           double ready = 0, copied_at = 0;
+          std::optional<FrameTrace> frame;
+          if (g_trace_frames)
+            frame.emplace(say, record_now_ns, "swap", static_cast<uint32_t>(rq.in[0]), rq.in[1],
+                          rq.in[3], rq.in[4], rq.in[6], rq.in[7]);
           rp.scalars_out = 1;
-          const auto result = gpulink::run_swap(
-              [&] { return display_wait(fd, peer.get(), rq.in[3], rq.in[4], rq.in[5], &now) == kIOReturnSuccess; },
+          bool unwaited = false;
+          const auto epoch = hide_epoch_.load(std::memory_order_relaxed);
+          auto result = gpulink::run_swap(
+              [&] {
+                if (frame) frame->mark(FrameTrace::Ready);
+                return true;
+              },
               [&](uint64_t* copied) {
                 if (g_verbose) ready = trace_now_ms();
-                return present(static_cast<uint32_t>(rq.in[0]), copied, rq.in[1], rq.in[2]) == kIOReturnSuccess;
+                RgfxPresentSurfaceWait signal = {};
+                signal.event_obj_id = display_event(rq.in[3]);
+                signal.value = rq.in[4];
+                signal.timeout_ms = static_cast<uint32_t>(rq.in[5]);
+                const bool ok = present(static_cast<uint32_t>(rq.in[0]), copied, rq.in[1], rq.in[2], epoch,
+                                        rq.scalars_in == 10 ? static_cast<uint32_t>(rq.in[8]) : 0,
+                                        rq.scalars_in == 10 ? rq.in[9] : 0,
+                                        frame ? &*frame : nullptr,
+                                        static_cast<int>(std::min<uint64_t>(rq.in[5], kSwapWaitMaxMs)),
+                                        signal.event_obj_id ? &signal : nullptr) == kIOReturnSuccess;
+                if (!ok)
+                  unwaited = display_wait(fd, peer.get(), rq.in[3], rq.in[4], rq.in[5], &now) != kIOReturnSuccess;
+                if (frame) frame->mark(FrameTrace::Returned);
+                return ok;
               },
               [&] {
                 if (g_verbose) copied_at = trace_now_ms();
+                if (display_out_ && display_event_ready(rq.in[6]) &&
+                    display_out_->defer_release(rq.in[2], rq.in[6], rq.in[7]))
+                  return true;
                 return display_signal(rq.in[6], rq.in[7]) == kIOReturnSuccess;
               });
+          if (result == gpulink::SwapResult::Panel && unwaited) result = gpulink::SwapResult::WaitFailed;
           rp.out[0] = static_cast<uint64_t>(result);
+          const double end = g_verbose && result == gpulink::SwapResult::Released ? trace_now_ms() : 0;
+          if (frame) frame->finish(static_cast<uint64_t>(result));
           if (g_verbose && result == gpulink::SwapResult::Released)
-            swaps.note(start, ready, copied_at, trace_now_ms());
+            swaps.note(start, ready, copied_at, end);
           break;
         }
-        case gpulink::kPresent:
+        case gpulink::kPresent: {
+          std::optional<FrameTrace> frame;
+          if (g_trace_frames) {
+            frame.emplace(say, record_now_ns, "present", static_cast<uint32_t>(rq.in[0]),
+                          rq.scalars_in > 1 ? rq.in[1] : 0);
+            frame->mark(FrameTrace::Ready);
+          }
           rp.scalars_out = 1;
           rp.result = present(static_cast<uint32_t>(rq.in[0]), &rp.out[0], rq.scalars_in > 1 ? rq.in[1] : 0,
-                              rq.scalars_in > 2 ? rq.in[2] : 0);
+                              rq.scalars_in > 2 ? rq.in[2] : 0, hide_epoch_.load(std::memory_order_relaxed),
+                              rq.scalars_in > 3 ? static_cast<uint32_t>(rq.in[3]) : 0,
+                              rq.scalars_in > 4 ? rq.in[4] : 0, frame ? &*frame : nullptr);
+          if (frame) {
+            frame->mark(FrameTrace::Returned);
+            frame->finish(static_cast<uint32_t>(rp.result));
+          }
           break;
+        }
+        case gpulink::kShown: {
+          if (!display_out_) {
+            rp.result = kIOReturnUnsupported;
+            break;
+          }
+          DisplayOut::Shown shown[gpulink::kShownMax];
+          const unsigned feedback = rq.scalars_in >= 2 ? static_cast<unsigned>(rq.in[1]) : 0;
+          const unsigned stride = gpulink::shown_stride(feedback);
+          const int n = display_out_->take_shown(shown, (gpulink::kScalars - 1) / stride,
+                                                 std::min<uint64_t>(rq.scalars_in ? rq.in[0] : 0, 5000), feedback);
+          rp.scalars_out = static_cast<uint32_t>(1 + stride * n);
+          rp.out[0] = static_cast<uint64_t>(n);
+          for (int k = 0; k < n; ++k) {
+            rp.out[1 + stride * k] = shown[k].swap;
+            rp.out[2 + stride * k] = shown[k].glass_ns;
+            rp.out[3 + stride * k] = shown[k].lead_ns;
+            if (stride >= 4) rp.out[4 + stride * k] = shown[k].budget;
+            if (stride == 5) rp.out[5 + stride * k] = shown[k].delivery;
+          }
+          break;
+        }
         case gpulink::kSurfaceRam:
           if (!surfaces_in_place_) {
             rp.result = kIOReturnUnsupported;
             break;
           }
-          rp.scalars_out = 1;
+          rp.scalars_out = 2;
           rp.out[0] = ram_size_;
+          rp.out[1] = gpulink::kSurfacePolling;
           pass_fd = ram_fd_;
           break;
-        case gpulink::kSurfaceLock:
-          rp.result = surface_lock(fd, static_cast<uint32_t>(rq.in[0]), rq.in[1] != 0);
-          break;
-        case gpulink::kScalerSurfaceLock:
-          if (rq.scalars_in != 5 || !rq.in[0] || rq.in[0] > UINT32_MAX || !rq.in[1] ||
-              !rq.in[2] || rq.in[3] <= rq.in[2] || rq.in[4] > UINT32_MAX) {
+        case gpulink::kSurfacePublish: {
+          if (rq.scalars_in != 1 || !rq.in[0] || rq.in[0] > UINT32_MAX) {
             rp.result = kIOReturnBadArgument;
             break;
           }
-          rp.result = scaler_surface_lock(fd, peer.get(), static_cast<uint32_t>(rq.in[0]), rq.in[1], rq.in[2], rq.in[3],
-                                          static_cast<uint32_t>(rq.in[4]), timing);
+          std::lock_guard<std::mutex> hold(surface_lock_);
+          auto it = surfaces_.find(static_cast<uint32_t>(rq.in[0]));
+          if (it != surfaces_.end()) {
+            SurfaceBlock& b = it->second;
+            if (!b.making && !b.releasing && !b.syncing && !b.written && b.writes.empty())
+              store64(region_ + b.offset + kSurfaceGenAt, ++b.cpu_gen);
+          }
+          rp.result = kIOReturnSuccess;
           break;
+        }
+        case gpulink::kSurfaceLock:
+          rp.result = surface_lock(fd, static_cast<uint32_t>(rq.in[0]), rq.in[1] != 0);
+          break;
+        case gpulink::kSurfacePoll: {
+          std::lock_guard<std::mutex> hold(surface_lock_);
+          rp.scalars_out = 1;
+          ++surface_polls_;
+          surface_checks_ += rq.scalars_in;
+          for (uint32_t i = 0; i < rq.scalars_in; ++i) {
+            if (surfaces_.count(static_cast<uint32_t>(rq.in[i]))) ++surface_deferred_;
+            else rp.out[0] |= uint64_t{1} << i;
+          }
+          break;
+        }
+        case gpulink::kSurfaceClientGone: {
+          std::lock_guard<std::mutex> hold(lock_);
+          const uint64_t id = rq.in[0];
+          if (rq.scalars_in != 1 || !id || id > client_ids_) {
+            rp.result = kIOReturnBadArgument;
+            break;
+          }
+          auto it = clients_.find(id);
+          rp.scalars_out = 1;
+          if (it == clients_.end() || it->second->drained) rp.out[0] = id;
+          break;
+        }
         case gpulink::kSurfaceGone:
           rp.result = surface_gone(fd, static_cast<uint32_t>(rq.in[0]));
           break;
-        case gpulink::kFrameThread:
+        case gpulink::kFrameThread: {
+          const uint64_t kind = rq.scalars_in > 1 ? rq.in[1] : 0;
           rp.result = frame_thread(fd, rq.scalars_in ? static_cast<int32_t>(rq.in[0]) : 0,
-                                   rq.scalars_in > 1 && rq.in[1] == 1);
+                                   kind == 1, kind == 2);
           break;
+        }
         case gpulink::kEventExport:
         case gpulink::kEventImport:
         case gpulink::kMethod:
@@ -639,8 +759,6 @@ class Host {
       }
       rp.struct_out_size = static_cast<uint32_t>(struct_out.size());
       if (!send_packet(fd, rp, struct_out, pass_fd)) break;
-      if (timing.elapsed > 0 && rp.result == kIOReturnSuccess)
-        frame_hint_.report(timing.elapsed, 1000000000LL / 60, timing.start, timing.cpu, timing.gpu);
     }
     if (peer) {
       {
@@ -729,6 +847,8 @@ class Host {
       say("surfaces: %zu blocks in place; %llu made, %llu locks, %llu downloads", surfaces_.size(),
           (unsigned long long)surface_serials_, (unsigned long long)surface_locks_,
           (unsigned long long)surface_downloads_);
+      say("surface polls: %llu batches, %llu checks, %llu deferred", (unsigned long long)surface_polls_,
+          (unsigned long long)surface_checks_, (unsigned long long)surface_deferred_);
       for (const auto& [id, b] : surfaces_)
         say("  surface %u: block %#llx, %llu KiB at %#llx, %zu holders, generation %llu%s%s%s, %zu writes pending",
             id, (unsigned long long)b.offset, (unsigned long long)(b.length >> 10),
@@ -777,31 +897,22 @@ class Host {
   };
 
   using SizeDescKey = std::array<uint8_t, sizeof(RgfxTextureDescriptor)>;
-  static SizeDescKey make_size_key(const uint8_t* desc_bytes) {
-    RgfxTextureDescriptor d;
-    memcpy(&d, desc_bytes, sizeof(d));
-    d.swizzle = 0;
-    d.reserved_2c = 0;
-    SizeDescKey key;
-    memcpy(key.data(), &d, key.size());
-    return key;
-  }
-  static bool want_size_direct() {
-    static const bool on = [] {
-      const char* fast = getenv("XLIPSE_GPU_FAST");
-      if (!fast || fast[0] != '1' || fast[1]) return false;
-      const char* mask = getenv("XLIPSE_GPU_FAST_MASK");
-      if (!mask) return true;
-      return (strtoul(mask, nullptr, 10) & (1u << 6)) != 0;
-    }();
-    return on;
-  }
   struct SizeDescHash {
     size_t operator()(const SizeDescKey& k) const {
       return std::hash<std::string_view>{}({reinterpret_cast<const char*>(k.data()), k.size()});
     }
   };
   static constexpr size_t kSizeCacheGenMax = 8192;
+
+  static SizeDescKey make_size_key(const uint8_t* desc_bytes) {
+    RgfxTextureDescriptor desc = {};
+    memcpy(&desc, desc_bytes, sizeof desc);
+    desc.swizzle = 0;
+    desc.reserved_2c = 0;
+    SizeDescKey key;
+    memcpy(key.data(), &desc, key.size());
+    return key;
+  }
 
   void rotate_size_cache() {
     size_cache_cur_.swap(size_cache_prev_);
@@ -903,7 +1014,7 @@ class Host {
   void service_loop() {
     pthread_setname_np(pthread_self(), "gpu-service");
     perf_.place_thread(static_cast<int32_t>(syscall(SYS_gettid)), "gpu-service");
-    perf_.apply_placement();
+    apply_placement();
     const uint64_t data = RGFX_CONTROL_RING_DATA_SIZE;
     uint64_t serviced = 0;
     for (;;) {
@@ -941,6 +1052,7 @@ class Host {
                   it->second.reply = std::move(msg.bytes);
                   it->second.done = true;
                   it->second.changed.notify_one();
+                  if (it->second.sent_type == RGFX_CMD_BLOCK_RELEASE) returns_changed_.notify_one();
                 }
                 continue;
               }
@@ -973,12 +1085,22 @@ class Host {
             say("a broken record on the control completion ring (type %u, size %u)", h.type, h.size);
             abort();
           }
-          std::vector<uint8_t> bytes(h.size);
-          memcpy(bytes.data(), const_cast<uint8_t*>(rec), h.size);
+          const auto* record = const_cast<const uint8_t*>(rec);
+          std::vector<uint8_t> bytes;
+          RgfxComplete complete;
+          const bool plain = h.type == RGFX_EVT_COMPLETE && h.size == sizeof complete;
+          if (plain) {
+            memcpy(&complete, record, sizeof complete);
+            h.seqno = complete.header.seqno;
+          } else if (h.type == kPresentCopied && h.size >= sizeof h) {
+            memcpy(&h.seqno, record + offsetof(RgfxMsgHeader, seqno), sizeof h.seqno);
+          } else if (h.type != RGFX_MSG_PAD && h.size >= sizeof h) {
+            bytes.assign(record, record + h.size);
+            memcpy(&h.seqno, bytes.data() + offsetof(RgfxMsgHeader, seqno), sizeof h.seqno);
+          }
           consumed_ += h.size;
           store64(ring0_complete() + kConsumer, consumed_);
           if (h.type == RGFX_MSG_PAD || h.size < sizeof h) continue;
-          memcpy(&h, bytes.data(), sizeof h);
           if (h.type == kPresentCopied) {
             {
               std::lock_guard<std::mutex> hold(present_lock_);
@@ -991,7 +1113,13 @@ class Host {
             if (copied) flush_control();
             continue;
           }
-          if (h.type == RGFX_EVT_COMPLETE && present_answered(h.seqno, status_of(bytes))) continue;
+          if (h.type == RGFX_EVT_COMPLETE) {
+            if (present_answered(h.seqno, plain ? complete.status : status_of(bytes))) continue;
+            if (plain) {
+              bytes.resize(sizeof complete);
+              memcpy(bytes.data(), &complete, sizeof complete);
+            }
+          }
           pending_replies.push_back({h.seqno, h.type, std::move(bytes)});
           if (pending_replies.size() >= 64) flush_control();
         }
@@ -1000,9 +1128,7 @@ class Host {
         if (load64(ring0_complete() + kProducer) == consumed_) break;
       }
       take_display_ring();
-      bool completed = false;
-      std::vector<std::shared_ptr<Client>> woke_clients;
-      const bool trace_posted = g_verbose && g_trace;
+      std::vector<std::string> deferred_logs;
       {
         std::lock_guard<std::mutex> hold(lock_);
         for (auto& [id, c] : clients_) {
@@ -1010,49 +1136,40 @@ class Host {
           for (Queue& q : c->queues) {
             volatile uint8_t* complete = region_ + q.create.complete_offset;
             uint64_t producer = load64(complete + kProducer);
-            if (trace_posted) note_posted(*c, q);
+            if (g_verbose) note_posted(*c, q);
             if (producer == q.last_producer) continue;
-            completed |= note_completed(*c, q, complete, producer);
+            const bool moved = note_completed(*c, q, complete, producer, &deferred_logs);
+            if (moved) queue_waiters_.completed(q.create.obj_id, q.completed);
             q.last_producer = producer;
             if (producer != load64(complete + kConsumer)) {
               c->wakes++;
               client_woke = true;
             }
           }
-          if (client_woke) woke_clients.push_back(c);
+          if (client_woke) c->wakes_changed.notify_all();
         }
       }
-      for (const auto& c : woke_clients) c->wakes_changed.notify_all();
-      if (completed) queues_changed_.notify_all();
-      if (g_verbose && !g_trace) note_all_posted();
+      for (const std::string& line : deferred_logs) say("%s", line.c_str());
     }
-  }
-
-  void flush_display_signals(std::vector<RgfxEventSignalled>& signalled) {
-    if (signalled.empty()) return;
-    bool advanced = false;
-    {
-      std::lock_guard<std::mutex> hold(lock_);
-      for (const auto& s : signalled) {
-        for (auto& [name, e] : events_) {
-          if (e.display_obj == s.obj_id && e.value < s.value) {
-            e.value = s.value;
-            advanced = true;
-          }
-        }
-      }
-      if (advanced) queues_changed_.notify_all();
-    }
-    signalled.clear();
-    if (advanced) events_changed_.notify_all();
   }
 
   void take_display_ring() {
     const uint64_t at = display_complete_.load();
     if (!at) return;
     volatile uint8_t* ring = region_ + at;
-    std::vector<RgfxEventSignalled> signalled;
-    static constexpr size_t kDisplayBatchLimit = 64;
+    std::array<RgfxEventSignalled, 64> signals;
+    size_t count = 0;
+    auto flush_signals = [&] {
+      if (!count) return;
+      bool advanced = false;
+      {
+        std::lock_guard<std::mutex> hold(lock_);
+        for (size_t i = 0; i < count; ++i)
+          if (display_events_.advance(signals[i].obj_id, signals[i].value)) advanced = true;
+      }
+      count = 0;
+      if (advanced) events_changed_.notify_all();
+    };
     for (;;) {
       const uint64_t produced = load64(ring + kProducer);
       while (display_consumed_ != produced) {
@@ -1060,7 +1177,7 @@ class Host {
         uint32_t words[2];
         memcpy(words, const_cast<uint8_t*>(rec), sizeof words);
         if (words[1] < 8 || words[1] % 8 || words[1] > kDisplayRing - display_consumed_ % kDisplayRing) {
-          flush_display_signals(signalled);
+          flush_signals();
           say("a broken record on the display's ring (type %u, size %u)", words[0], words[1]);
           display_complete_.store(0);
           return;
@@ -1068,24 +1185,17 @@ class Host {
         RgfxEventSignalled s = {};
         if (words[0] == RGFX_EVT_EVENT_SIGNALLED && words[1] >= sizeof s)
           memcpy(&s, const_cast<uint8_t*>(rec), sizeof s);
+        if (s.obj_id) signals[count++] = s;
         display_consumed_ += words[1];
         store64(ring + kConsumer, display_consumed_);
-        if (s.obj_id) {
-          signalled.push_back(s);
-          if (signalled.size() >= kDisplayBatchLimit) flush_display_signals(signalled);
-        }
+        if (count == signals.size()) flush_signals();
       }
-      flush_display_signals(signalled);
+      flush_signals();
       store32(ring + kArmed, 1);
       __atomic_thread_fence(__ATOMIC_SEQ_CST);
       if (load64(ring + kProducer) == display_consumed_) break;
     }
   }
-
-
-
-
-
 
   uint64_t wait_ring0_room(uint64_t size) {
     const uint64_t data = RGFX_CONTROL_RING_DATA_SIZE;
@@ -1099,7 +1209,6 @@ class Host {
     return pad;
   }
 
-
   uint32_t write_ring0_record(ControlMessage message, uint64_t seqno, uint64_t pad) {
     const uint64_t data = RGFX_CONTROL_RING_DATA_SIZE;
     if (pad) {
@@ -1112,7 +1221,6 @@ class Host {
     memcpy(&h, message.data, sizeof h);
     h.size = static_cast<uint32_t>(message.size);
     h.seqno = seqno;
-
     uint8_t* at = const_cast<uint8_t*>(ring0_submit() + RGFX_RING_HEADER_SIZE + produced_ % data);
     memcpy(at, message.data, message.size);
     memcpy(at, &h, sizeof h);
@@ -1120,11 +1228,35 @@ class Host {
     return h.type;
   }
 
-
   void publish_ring0() {
     store64(ring0_submit() + kProducer, produced_);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (load32(ring0_submit() + kConsumerIdle) == 1) write_reg(RGFX_REG_DOORBELL, RGFX_CONTROL_RING_ID);
+  }
+
+  uint64_t submit_control(ControlMessage message, uint32_t reply_type, bool is_seed = false,
+                          uint32_t seed_order = 0) {
+    const uint64_t seqno = ++seqno_;
+    const uint64_t pad = wait_ring0_room(message.size);
+    const uint32_t type = write_ring0_record(message, seqno, pad);
+    if (reply_type != 0) {
+      std::lock_guard<std::mutex> hold(lock_);
+      waiters_.try_emplace(seqno, reply_type, type, is_seed, seed_order);
+    }
+    publish_ring0();
+    return seqno;
+  }
+
+  template <typename Gone>
+  int32_t await_control(uint64_t seqno, std::vector<uint8_t>* reply, const std::atomic<bool>* closed,
+                        Gone gone) {
+    std::unique_lock<std::mutex> hold(lock_);
+    auto it = waiters_.find(seqno);
+    Waiter& waiter = it->second;
+    const bool answered = wait_for_control_reply(hold, waiter.changed, waiter.done, closed, gone);
+    if (answered && reply) *reply = std::move(waiter.reply);
+    waiters_.erase(it);
+    return answered ? kIOReturnSuccess : kIOReturnAborted;
   }
 
   template <typename Gone>
@@ -1134,31 +1266,14 @@ class Host {
     uint64_t seqno;
     {
       std::lock_guard<std::mutex> posting(post_lock_);
-      seqno = ++seqno_;
-      const uint64_t pad = wait_ring0_room(message.size);
-      const uint32_t type = write_ring0_record(message, seqno, pad);
-      if (reply_type != 0) {
-        std::lock_guard<std::mutex> hold(lock_);
-        waiters_.try_emplace(seqno, reply_type, type, is_seed, seed_order);
-      }
-      publish_ring0();
+      seqno = submit_control(message, reply_type, is_seed, seed_order);
     }
     if (out_seqno) *out_seqno = seqno;
-    if (reply_type == 0) return kIOReturnSuccess;
-    std::unique_lock<std::mutex> hold(lock_);
-    auto it = waiters_.find(seqno);
-    Waiter& waiter = it->second;
-    const bool answered = wait_for_control_reply(hold, waiter.changed, waiter.done, closed, gone);
-    if (answered && reply) *reply = std::move(waiter.reply);
-    waiters_.erase(it);
-    return answered ? kIOReturnSuccess : kIOReturnAborted;
+    return reply_type ? await_control(seqno, reply, closed, gone) : kIOReturnSuccess;
   }
   int32_t post(ControlMessage message, uint32_t reply_type = 0, std::vector<uint8_t>* reply = nullptr) {
     return post(message, reply_type, reply, nullptr, [] { return false; });
   }
-
-
-
 
   int32_t post_deferred(uint32_t context, ControlMessage message, uint64_t* out_seqno,
                         const uint8_t* key) {
@@ -1208,9 +1323,6 @@ class Host {
     }
     VERBOSE("pipeline answers: %u from earlier runs, %u kept", handed, kept);
   }
-
-
-
 
   void post_run(const uint8_t* messages, uint32_t count) {
     const uint64_t data = RGFX_CONTROL_RING_DATA_SIZE;
@@ -1305,6 +1417,17 @@ class Host {
     return complete.status;
   }
 
+  int32_t frame_thread(int fd, int32_t tid, bool compositor, bool launch = false) {
+    ucred cred = {};
+    socklen_t len = sizeof cred;
+    char task[64];
+    if (tid <= 0 || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) return kIOReturnBadArgument;
+    snprintf(task, sizeof task, "/proc/%d/task/%d", cred.pid, tid);
+    if (access(task, F_OK) != 0) return kIOReturnBadArgument;
+    if (g_frame_hint) frame_hint_.add_guest(tid, compositor, launch);
+    return kIOReturnSuccess;
+  }
+
   static std::string peer_name(int fd) {
     ucred cred = {};
     socklen_t len = sizeof cred;
@@ -1319,7 +1442,7 @@ class Host {
   }
 
   Client* new_client(int peer) {
-    auto c = std::make_shared<Client>();
+    auto c = std::make_unique<Client>();
     c->name = peer_name(peer);
     uint64_t key = 0;
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -1351,16 +1474,17 @@ class Host {
       std::unique_lock<std::mutex> hold(lock_);
       if (!c->closed) {
         c->closed = true;
+        queue_waiters_.cancel(c->id);
         closer = true;
         c->wakes_changed.notify_all();
         deferred_changed_.notify_all();
         for (auto& [seqno, waiter] : waiters_) waiter.changed.notify_one();
-
         c->wakes_changed.wait(hold, [&] { return c->calls == 0; });
       }
     }
     if (closer) close_context(*c);
     std::lock_guard<std::mutex> hold(lock_);
+    if (closer) c->drained = true;
     if (--c->connections == 0) {
       VERBOSE("client %llu gone (%s)", (unsigned long long)c->id, c->name.c_str());
       clients_.erase(c->id);
@@ -1375,7 +1499,7 @@ class Host {
       std::lock_guard<std::mutex> hold(lock_);
       queues.swap(c.queues);
       blocks.swap(c.blocks);
-      if (!queues.empty()) queues_changed_.notify_all();
+      if (!queues.empty()) queue_waiters_.removed();
       had = c.has_context;
     }
     if (!had) return;
@@ -1421,10 +1545,158 @@ class Host {
     VERBOSE("context %u closed (%zu queues, %zu blocks)", c.context, queues.size(), blocks.size());
   }
 
-  bool take_block(uint64_t bytes, uint64_t align, uint64_t* offset) {
+  struct BlockReturn {
+    Client* owner;
+    uint64_t seqno, offset, bytes;
+  };
+
+  static constexpr uint64_t kDeferredBlock = 4 * 1024 * 1024;
+  static constexpr size_t kReturnSlots = 8;
+
+  bool room_to_defer(uint64_t offset) const {
+    if (free_.empty() || !offset) return false;
+    const uint64_t align = offset & -offset;
+    const uint64_t spare = free_.rbegin()->second;
+    return spare >= align - 1 && spare - (align - 1) >= returns_.size() * kDeferredBlock;
+  }
+
+  void finish_return(const BlockReturn& block) {
+    std::vector<uint8_t> reply;
+    bool asked = false;
+    await_control(block.seqno, &reply, nullptr, [&] {
+      if (!asked) asked = present_none("a block's release waits", block.offset);
+      return false;
+    });
+    const auto status = status_of(reply);
+    if (status == RGFX_STATUS_OK) {
+      reclaim_block(block.offset, block.bytes);
+    } else {
+      say("context %u: the release of the block at %#llx was answered %u; it stays held",
+          block.owner->context, (unsigned long long)block.offset, status);
+    }
+  }
+
+  void return_block(Client& c, const RgfxBlockRelease& release, bool had_queue) {
+    BlockReturn block{&c, 0, release.offset, release.size};
+    {
+      std::lock_guard<std::mutex> posting(post_lock_);
+      block.seqno = submit_control(bytes_of(release), RGFX_EVT_COMPLETE);
+    }
+    if (surfaces_in_place_ && !had_queue && block.bytes <= kDeferredBlock) {
+      std::lock_guard<std::mutex> blocks(blocks_lock_);
+      if (room_to_defer(block.offset)) {
+        std::lock_guard<std::mutex> hold(lock_);
+        if (!c.closed && returns_count_ < returns_.size()) {
+          ++c.calls;
+          returns_[returns_count_] = block;
+          ++returns_count_;
+          returns_changed_.notify_one();
+          return;
+        }
+      }
+    }
+    finish_return(block);
+  }
+
+  size_t ready_return() const {
+    const size_t end = returns_count_;
+    for (size_t i = 0; i < end; ++i)
+      if (waiters_.at(returns_[i].seqno).done) return i;
+    return end;
+  }
+
+  void pop_return(size_t i) {
+    Client& owner = *returns_[i].owner;
+    std::move(returns_.begin() + i + 1, returns_.begin() + returns_count_, returns_.begin() + i);
+    --returns_count_;
+    blocks_changed_.notify_all();
+    if (--owner.calls == 0 && owner.closed) owner.wakes_changed.notify_all();
+  }
+
+  void release_loop() {
+    pthread_setname_np(pthread_self(), "gpu-blocks");
+    std::unique_lock<std::mutex> hold(lock_);
+    for (;;) {
+      returns_changed_.wait(hold, [&] { return returns_count_ != 0; });
+      size_t i;
+      if (!returns_changed_.wait_for(hold, std::chrono::milliseconds(200), [&] {
+            i = ready_return();
+            return i < returns_count_;
+          })) {
+        const uint64_t offset = returns_[0].offset;
+        hold.unlock();
+        present_none("a block's release waits", offset);
+        hold.lock();
+        continue;
+      }
+      const BlockReturn block = returns_[i];
+      hold.unlock();
+      finish_return(block);
+      std::lock_guard<std::mutex> blocks(blocks_lock_);
+      hold.lock();
+      pop_return(i);
+    }
+  }
+
+  struct BlockDeadline {
+    std::chrono::steady_clock::time_point until{};
+    uint64_t through = UINT64_MAX;
+  };
+
+  std::optional<uint64_t> pending_fit(const Client& caller, uint64_t through,
+                                      uint64_t bytes, uint64_t align) const {
+    std::array<std::pair<uint64_t, uint64_t>, kReturnSlots> spans;
+    size_t n = 0;
+    for (size_t i = 0; i < returns_count_; ++i) {
+      const auto& block = returns_[i];
+      if (block.owner != &caller || block.seqno > through) continue;
+      uint64_t lo = block.offset, hi = lo + block.bytes;
+      auto next = free_.lower_bound(lo);
+      if (next != free_.end() && next->first == hi) hi += next->second;
+      if (next != free_.begin()) {
+        const auto& prev = *std::prev(next);
+        if (prev.first + prev.second == lo) lo = prev.first;
+      }
+      spans[n++] = {lo, hi};
+    }
+    std::sort(spans.begin(), spans.begin() + n);
+    uint64_t at = 0, end = 0;
+    for (size_t i = 0; i < n; ++i) {
+      const auto [lo, hi] = spans[i];
+      if (!i || lo > end) at = (lo + align - 1) & ~(align - 1);
+      end = std::max(end, hi);
+      if (at <= end && end - at >= bytes) return at;
+    }
+    return std::nullopt;
+  }
+
+  bool wait_for_blocks(std::unique_lock<std::mutex>& blocks, BlockDeadline& deadline,
+                       const Client* caller = nullptr, uint64_t bytes = 0, uint64_t align = 0) {
+    constexpr auto interval = std::chrono::milliseconds(200);
+    if (!returns_count_ && !reclaiming_) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (deadline.until == std::chrono::steady_clock::time_point{}) {
+      deadline.until = now + interval;
+      deadline.through = 0;
+      for (size_t i = 0; i < returns_count_; ++i)
+        deadline.through = std::max(deadline.through, returns_[i].seqno);
+    }
+    if (now < deadline.until) blocks_changed_.wait_until(blocks, deadline.until);
+    else if (reclaiming_ || (caller && pending_fit(*caller, deadline.through, bytes, align)))
+      blocks_changed_.wait_for(blocks, interval);
+    else return false;
+    return true;
+  }
+
+  bool take_block(uint64_t bytes, uint64_t align, uint64_t* offset,
+                  const Client* caller = nullptr, uint64_t through = UINT64_MAX) {
     for (auto it = free_.begin(); it != free_.end(); ++it) {
       const uint64_t at = (it->first + align - 1) & ~(align - 1);
       if (at < it->first || at - it->first > it->second || it->second - (at - it->first) < bytes) continue;
+      if (caller && returns_count_) {
+        auto earlier = pending_fit(*caller, through, bytes, align);
+        if (earlier && *earlier < at) return false;
+      }
       const uint64_t lo = it->first, len = it->second;
       free_.erase(it);
       if (at > lo) free_[lo] = at - lo;
@@ -1435,13 +1707,10 @@ class Host {
     return false;
   }
 
-
-
   void zero_block(uint64_t offset, uint64_t bytes) {
     uint8_t* at = const_cast<uint8_t*>(region_) + offset;
     if (madvise(at, bytes, MADV_REMOVE) != 0) memset(at, 0, bytes);
   }
-
 
   void reclaim_block(uint64_t offset, uint64_t bytes) {
     {
@@ -1456,7 +1725,6 @@ class Host {
     }
     blocks_changed_.notify_all();
   }
-
 
   void give_block(uint64_t offset, uint64_t bytes) {
     auto next = free_.lower_bound(offset);
@@ -1488,7 +1756,7 @@ class Host {
                              [&](const Queue& q) { return q.create.obj_id == obj_id; });
       if (it == c.queues.end()) return false;
       c.queues.erase(it);
-      queues_changed_.notify_all();
+      queue_waiters_.removed();
     }
     RgfxObjectDestroy destroy = {};
     destroy.header.type = RGFX_CMD_OBJECT_DESTROY;
@@ -1510,19 +1778,23 @@ class Host {
         g_verbose
             ? std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count()
             : 0;
-    std::lock_guard<std::mutex> hold(lock_);
-    if (--c.calls == 0 && c.closed) c.wakes_changed.notify_all();
-    if (g_verbose) note_call(c, rq.op, rq.selector, took);
+    std::string call_log;
+    {
+      std::lock_guard<std::mutex> hold(lock_);
+      if (--c.calls == 0 && c.closed) c.wakes_changed.notify_all();
+      if (g_verbose) call_log = note_call(c, rq.op, rq.selector, took);
+    }
+    if (!call_log.empty()) say("%s", call_log.c_str());
     return r;
   }
 
-  void note_call(Client& c, uint32_t op, uint32_t selector, uint64_t micros) {
+  std::string note_call(Client& c, uint32_t op, uint32_t selector, uint64_t micros) {
     const auto now = std::chrono::steady_clock::now();
     if (c.calls_noted.empty()) c.calls_since = now;
     auto& one = c.calls_noted[(uint64_t{op} << 32) | selector];
     one.first++;
     one.second += micros;
-    if (now - c.calls_since < std::chrono::seconds(1)) return;
+    if (now - c.calls_since < std::chrono::seconds(1)) return {};
     constexpr uint64_t kAsleep = (uint64_t{gpulink::kMethod} << 32) | kRgfxAccelMethodWaitCompletions;
     std::string all, asleep;
     uint64_t count = 0, sum = 0;
@@ -1546,9 +1818,11 @@ class Host {
     }
     if (!all.empty() && !asleep.empty()) all += ";";
     all += asleep;
-    say("calls: %s: %llu in %.2f s, %.1f ms here;%s", c.name.c_str(), (unsigned long long)count,
+    std::string line = format_log(
+        "calls: %s: %llu in %.2f s, %.1f ms here;%s", c.name.c_str(), (unsigned long long)count,
         std::chrono::duration<double>(now - c.calls_since).count(), sum / 1e3, all.c_str());
     c.calls_noted.clear();
+    return line;
   }
 
   int32_t dispatch(Client& c, int fd, const PeerWatcher::Watch* peer, const gpulink::Request& rq,
@@ -1556,8 +1830,7 @@ class Host {
     const uint64_t* in = rq.in;
     uint64_t* out = rp.out;
     const uint32_t n_in = rq.scalars_in, n_out = rq.scalars_out;
-    const uint64_t word = (features_ & 7) | (taken_ & ~uint64_t{7}) |
-                          (surfaces_in_place_ ? RGFX_FEATURE_SURFACE_CACHE_EVERY : 0);
+    const uint64_t word = (features_ & 7) | (taken_ & ~uint64_t{7});
     auto gone = [&] {
       if (peer && !peer->fallback.load(std::memory_order_acquire))
         return peer->gone.load(std::memory_order_acquire) || c.closed.load();
@@ -1643,22 +1916,35 @@ class Host {
           return kIOReturnBadArgument;
         const uint64_t bytes = (size + kPage - 1) & ~(kPage - 1);
         uint64_t offset = 0;
+        BlockDeadline deadline{};
         {
           std::unique_lock<std::mutex> blocks(blocks_lock_);
           for (;;) {
             {
               std::lock_guard<std::mutex> hold(lock_);
               if (!c.has_context) return kIOReturnBadArgument;
-              if (take_block(bytes, align, &offset)) {
+              if (take_block(bytes, align, &offset, &c, deadline.through)) {
                 c.blocks[offset] = bytes;
                 break;
               }
             }
-            if (reclaiming_ == 0) {
-              say("context %u: no room for a block of %llu bytes", c.context, (unsigned long long)bytes);
+            if (!wait_for_blocks(blocks, deadline, &c, bytes, align)) {
+              const uint64_t misses = ++c.block_misses;
+              const uint64_t now = record_now_ns();
+              if (misses == 1 || now - c.last_miss_log_ns >= 1000000000ull) {
+                c.last_miss_log_ns = now;
+                uint64_t left = 0, largest = 0;
+                for (const auto& range : free_) {
+                  left += range.second;
+                  largest = std::max(largest, range.second);
+                }
+                blocks.unlock();
+                say("context %u: no room for a block of %llu bytes (%llu misses, %llu KiB free, largest %llu KiB)",
+                    c.context, (unsigned long long)bytes, (unsigned long long)misses,
+                    (unsigned long long)(left >> 10), (unsigned long long)(largest >> 10));
+              }
               return kIOReturnNoMemory;
             }
-            blocks_changed_.wait_for(blocks, std::chrono::milliseconds(200));
             blocks.unlock();
             const bool is_gone = gone();
             blocks.lock();
@@ -1679,6 +1965,7 @@ class Host {
       case kRgfxAccelMethodFree: {
         if (n_in != 1) return kIOReturnBadArgument;
         uint64_t bytes = 0;
+        bool had_queue = false;
         {
           std::lock_guard<std::mutex> hold(lock_);
           auto it = c.blocks.find(in[0]);
@@ -1690,8 +1977,9 @@ class Host {
             return in_block(q.create.submit_offset) || in_block(q.create.complete_offset);
           });
           if (rm != c.queues.end()) {
+            had_queue = true;
             c.queues.erase(rm, c.queues.end());
-            queues_changed_.notify_all();
+            queue_waiters_.removed();
           }
         }
         RgfxBlockRelease release = {};
@@ -1699,18 +1987,7 @@ class Host {
         release.context = c.context;
         release.offset = in[0];
         release.size = bytes;
-        std::vector<uint8_t> reply;
-        bool asked = false;
-        post(bytes_of(release), RGFX_EVT_COMPLETE, &reply, nullptr, [&] {
-          if (!asked) asked = present_none("a block's release waits", release.offset);
-          return false;
-        });
-        if (status_of(reply) != RGFX_STATUS_OK) {
-          say("context %u: the release of the block at %#llx was answered %u; it stays held",
-              c.context, (unsigned long long)in[0], status_of(reply));
-          return kIOReturnSuccess;
-        }
-        reclaim_block(in[0], bytes);
+        return_block(c, release, had_queue);
         return kIOReturnSuccess;
       }
       case kRgfxAccelMethodQueueCreate: {
@@ -1752,10 +2029,10 @@ class Host {
                                  [&](const Queue& q) { return q.create.obj_id == open.obj_id; });
           if (it != c.queues.end()) {
             c.queues.erase(it);
-            queues_changed_.notify_all();
+            queue_waiters_.removed();
           }
         } else {
-          perf_.apply_placement();
+          apply_placement();
         }
         out[0] = status;
         if (flagged) out[1] = granted;
@@ -1782,7 +2059,6 @@ class Host {
         memcpy(&type, struct_in, sizeof type);
         memcpy(&obj_id, struct_in + sizeof(RgfxMsgHeader), sizeof obj_id);
         const bool pipeline = rgfxSubmitIsPipelineCreate(type);
-
         if (!c.has_context || !rgfxSubmitAdmitted(type) || (obj_id >> RGFX_CONTEXT_OBJ_ID_SHIFT) != c.context ||
             ((defer_asked || shared_asked) && !pipeline))
           return kIOReturnBadArgument;
@@ -1802,10 +2078,11 @@ class Host {
           const SizeDescKey key = make_size_key(struct_in + offsetof(RgfxHeapTextureSizeAndAlign, desc));
           RgfxSizeAndAlign ans = {};
           bool answered = lookup_size_cache(key, &ans);
-          if (!answered && want_size_direct() &&
+          if (!answered &&
               rvg_graphics_device_heap_texture_size(device_, struct_in, size,
                                                     reinterpret_cast<uint8_t*>(&ans), sizeof(ans)) == RVG_OK &&
               ans.header.type == RGFX_EVT_SIZE_AND_ALIGN) {
+            ans.header.seqno = 0;
             if (ans.status == RGFX_STATUS_OK) store_size_cache(key, ans);
             answered = true;
           }
@@ -1872,7 +2149,7 @@ class Host {
                  type == RGFX_CMD_PAGES_BUFFER_ADDRESS ||
                  (type == RGFX_CMD_LIBRARY_FROM_REGION && last_library_chunk(struct_in, size)))
           reply_type = RGFX_EVT_COMPLETE;
-        if (g_trace) note_texture(struct_in, size);
+        if (g_trace || (g_trace_pipelines && pipeline)) note_texture(struct_in, size);
         if (g_verbose) {
           std::lock_guard<std::mutex> hold(lock_);
           c.submits_noted[type]++;
@@ -1883,8 +2160,8 @@ class Host {
           RgfxTextureFromIOSurface texture;
           memcpy(&texture, struct_in, sizeof texture);
           constexpr uint32_t kShaderRead = 1;
-          if (texture.desc.usage == kShaderRead)
-            wait_for_surface_writers(c.context, texture.iosurface_id);
+          if (texture.desc.usage == kShaderRead && !wait_for_surface_writers(c, texture.iosurface_id, gone))
+            return kIOReturnAborted;
         }
         bool deferred = false, shared_hit = false;
         RgfxPipelineReflection kept = {};
@@ -1921,8 +2198,6 @@ class Host {
         }
         const bool posted = (r == kIOReturnSuccess || r == kIOReturnAborted);
         if (rgfxSubmitDestroysBehind(type, posted, r == kIOReturnAborted, closed_since)) {
-
-
           RgfxObjectDestroy destroy = {};
           destroy.header.type = RGFX_CMD_OBJECT_DESTROY;
           destroy.obj_id = obj_id;
@@ -1932,8 +2207,6 @@ class Host {
           std::lock_guard<std::mutex> hold(lock_);
           deferred_answers_.forget(seqno);
         }
-
-
         if (!deferred && reply_type == RGFX_EVT_PIPELINE_REFLECTION && r == kIOReturnSuccess) {
           RgfxPipelineReflection reflection = {};
           if (reply.size() >= sizeof reflection) {
@@ -1946,12 +2219,7 @@ class Host {
                 if (refused_pipelines_.size() >= 512) {
                   for (auto it = refused_pipelines_.begin(); it != refused_pipelines_.end();)
                     it = (now - it->second.at >= kRefusalCacheTtl) ? refused_pipelines_.erase(it) : ++it;
-                  while (refused_pipelines_.size() >= 512) {
-                    auto oldest = refused_pipelines_.begin();
-                    for (auto it = refused_pipelines_.begin(); it != refused_pipelines_.end(); ++it)
-                      if (it->second.at < oldest->second.at) oldest = it;
-                    refused_pipelines_.erase(oldest);
-                  }
+                  if (refused_pipelines_.size() >= 512) refused_pipelines_.clear();
                 }
                 refused_pipelines_[refusal_key] = {reply, now};
               }
@@ -2144,19 +2412,14 @@ class Host {
           auto it = surfaces_.find(static_cast<uint32_t>(pair[1]));
           if (it == surfaces_.end() || it->second.offset != pair[0]) continue;
           it->second.written = true;
-          it->second.writes.emplace_back(words[0], words[1]);
+          surface_writes_.add(it->second.writes, words[0], words[1]);
         }
         return kIOReturnSuccess;
       }
       case kRgfxAccelMethodSurfaceRetire: {
         if (n_in != 2) return kIOReturnBadArgument;
         std::lock_guard<std::mutex> hold(surface_lock_);
-        for (auto& [id, b] : surfaces_)
-          b.writes.erase(std::remove_if(b.writes.begin(), b.writes.end(),
-                                        [&](const auto& w) { return w.first == in[0] && w.second <= in[1]; }),
-                         b.writes.end());
-
-
+        surface_writes_.retire(in[0], in[1]);
         if (surface_retire_waiters_) surface_changed_.notify_all();
         return kIOReturnSuccess;
       }
@@ -2224,16 +2487,24 @@ class Host {
   }
 
   void event_unname(uint64_t name) {
-    std::lock_guard<std::mutex> display(display_lock_);
+    if (display_out_) display_out_->begin_unname(name);
     EventPort e;
+    bool found = false;
     {
       std::lock_guard<std::mutex> hold(lock_);
       auto it = events_.find(name);
-      if (it == events_.end()) return;
-      e = it->second;
-      events_.erase(it);
-      events_changed_.notify_all();
+      if (it != events_.end()) {
+        found = true;
+        e = it->second;
+        display_events_.unlink(it->second);
+        events_.erase(it);
+        events_changed_.notify_all();
+      }
     }
+    if (display_out_) display_out_->end_unname(name);
+    if (!found) return;
+    if (!e.display_obj && !e.exported && !e.exporting) return;
+    std::lock_guard<std::mutex> display(display_lock_);
     if (e.display_obj) {
       RgfxObjectDestroy destroy = {};
       destroy.header.type = RGFX_CMD_OBJECT_DESTROY;
@@ -2339,6 +2610,9 @@ class Host {
       RgfxComputePipelineCreate m;
       memcpy(&m, message, sizeof m);
       if (m.name_offset > size || m.name_len > size - m.name_offset) return;
+      if (g_trace_pipelines)
+        say("pipeline 0x%llx compute %.*s", (unsigned long long)obj_id, (int)m.name_len, message + m.name_offset);
+      if (!g_trace) return;
       std::lock_guard<std::mutex> hold(trace_lock_);
       if (names_.size() > 20000) names_.clear();
       names_[obj_id] = std::string(reinterpret_cast<const char*>(message) + m.name_offset, m.name_len);
@@ -2347,6 +2621,13 @@ class Host {
       RgfxRenderPipelineCreate m;
       memcpy(&m, message, sizeof m);
       if (m.fragment_name_offset > size || m.fragment_name_len > size - m.fragment_name_offset) return;
+      if (g_trace_pipelines) {
+        if (m.vertex_name_offset > size || m.vertex_name_len > size - m.vertex_name_offset) return;
+        say("pipeline 0x%llx vertex %.*s fragment %.*s", (unsigned long long)obj_id,
+            (int)m.vertex_name_len, message + m.vertex_name_offset,
+            (int)m.fragment_name_len, message + m.fragment_name_offset);
+      }
+      if (!g_trace) return;
       std::lock_guard<std::mutex> hold(trace_lock_);
       if (names_.size() > 20000) names_.clear();
       names_[obj_id] = std::string(reinterpret_cast<const char*>(message) + m.fragment_name_offset, m.fragment_name_len);
@@ -2370,7 +2651,8 @@ class Host {
     kinds_[obj_id] = memoryless ? static_cast<char>(toupper(kind)) : kind;
   }
 
-  bool note_completed(Client& c, Queue& q, volatile uint8_t* complete, uint64_t producer) {
+  bool note_completed(Client& c, Queue& q, volatile uint8_t* complete, uint64_t producer,
+                      std::vector<std::string>* deferred_logs) {
     const uint64_t data = q.create.complete_data_size;
     if (!data || producer - q.last_producer > data) return false;
     bool moved = false;
@@ -2381,9 +2663,10 @@ class Host {
       if (g_trace && words[1] >= sizeof(RgfxMsgHeader)) {
         RgfxMsgHeader h;
         memcpy(&h, const_cast<uint8_t*>(complete + RGFX_RING_HEADER_SIZE + at % data), sizeof h);
-        say("rec %s: seq %llu %s at %.2f", c.name.c_str(), (unsigned long long)h.seqno,
+        deferred_logs->push_back(format_log(
+            "rec %s: seq %llu %s at %.2f", c.name.c_str(), (unsigned long long)h.seqno,
             words[0] == RGFX_EVT_CB_COMPLETE ? "complete" : words[0] == RGFX_EVT_CB_SUBMITTED ? "submitted" :
-            words[0] == RGFX_EVT_CB_SCHEDULED ? "scheduled" : "other", trace_now_ms());
+            words[0] == RGFX_EVT_CB_SCHEDULED ? "scheduled" : "other", trace_now_ms()));
       }
       if (words[0] == RGFX_EVT_CB_COMPLETE && words[1] >= sizeof(RgfxMsgHeader)) {
         RgfxMsgHeader h;
@@ -2393,25 +2676,18 @@ class Host {
           moved = true;
         }
         RgfxCbComplete done;
-        if (words[1] >= sizeof done) {
-          memcpy(&done, const_cast<uint8_t*>(complete + RGFX_RING_HEADER_SIZE + at % data), sizeof done);
-          note_delivery(c, done.gpu_start_ns, done.gpu_end_ns);
-          if (g_frame_hint && scaler_timing_ && !done.status && done.gpu_start_ns &&
-              done.gpu_end_ns > done.gpu_start_ns) {
-            auto& t = completed_times_[next_time_++ % completed_times_.size()];
-            t = {q.create.obj_id, h.seqno, done.gpu_end_ns - done.gpu_start_ns,
-                 clock_ns(CLOCK_MONOTONIC)};
-          }
-        }
         if (g_verbose && words[1] >= sizeof done) {
-          note_gpu_time(c, done.gpu_start_ns, done.gpu_end_ns);
+          memcpy(&done, const_cast<uint8_t*>(complete + RGFX_RING_HEADER_SIZE + at % data), sizeof done);
+          note_delivery(c, done.gpu_start_ns, done.gpu_end_ns, deferred_logs);
+          note_gpu_time(c, done.gpu_start_ns, done.gpu_end_ns, deferred_logs);
           if (g_trace) {
             std::lock_guard<std::mutex> tracing(trace_lock_);
             if (!trace_base_ns_) trace_base_ns_ = done.gpu_start_ns;
             auto it = posted_text_.find({q.create.obj_id, h.seqno});
-            say("cb %s: seq %llu from %.1f ms ran %.1f ms:%s", c.name.c_str(), (unsigned long long)h.seqno,
+            deferred_logs->push_back(format_log(
+                "cb %s: seq %llu from %.1f ms ran %.1f ms:%s", c.name.c_str(), (unsigned long long)h.seqno,
                 (static_cast<double>(done.gpu_start_ns) - static_cast<double>(trace_base_ns_)) / 1e6,
-                (done.gpu_end_ns - done.gpu_start_ns) / 1e6, it != posted_text_.end() ? it->second.c_str() : " ?");
+                (done.gpu_end_ns - done.gpu_start_ns) / 1e6, it != posted_text_.end() ? it->second.c_str() : " ?"));
             if (it != posted_text_.end()) posted_text_.erase(it);
             if (posted_text_.size() > 4096) posted_text_.clear();
           }
@@ -2420,107 +2696,6 @@ class Host {
       at += words[1];
     }
     return moved;
-  }
-
-  struct PostedDelta {
-    std::shared_ptr<Client> client;
-    uint64_t queue_obj_id = 0;
-    uint64_t submit_offset = 0;
-    uint32_t submit_data_size = 0;
-    uint64_t posted_seen = 0;
-    uint64_t new_seen = 0;
-    uint64_t posted_buffers = 0;
-    uint64_t posted_bytes = 0;
-    uint64_t passes = 0;
-    uint64_t computes = 0;
-    uint64_t blits = 0;
-    uint64_t draws = 0;
-    uint64_t dispatches = 0;
-  };
-
-  void scan_posted_counts(PostedDelta& d) {
-    volatile uint8_t* ring = region_ + d.submit_offset;
-    const uint64_t data = d.submit_data_size;
-    const uint64_t producer = load64(ring + kProducer);
-    if (!data || !d.posted_seen || producer - d.posted_seen > data) {
-      d.new_seen = producer;
-      return;
-    }
-    for (uint64_t at = d.posted_seen; at + 8 <= producer;) {
-      const uint8_t* entry = const_cast<uint8_t*>(ring + RGFX_RING_HEADER_SIZE + at % data);
-      uint32_t words[2];
-      memcpy(words, entry, sizeof words);
-      if (words[1] < 8 || words[1] % 8 || words[1] > data - at % data || words[1] > producer - at) break;
-      const uint8_t* bytes = nullptr;
-      size_t length = 0;
-      if (words[0] == RGFX_CMD_COMMAND_BUFFER && words[1] >= sizeof(RgfxCommandBuffer)) {
-        bytes = entry;
-        length = words[1];
-      } else if (words[0] == RGFX_CMD_COMMAND_BUFFER_IN_REGION && words[1] >= sizeof(RgfxCommandBufferInRegion)) {
-        RgfxCommandBufferInRegion ref;
-        memcpy(&ref, entry, sizeof ref);
-        if (ref.byte_length >= sizeof(RgfxCommandBuffer) && ref.byte_length <= (64u << 20) &&
-            ref.region_offset <= size_ && ref.byte_length <= size_ - ref.region_offset) {
-          bytes = const_cast<uint8_t*>(region_ + ref.region_offset);
-          length = ref.byte_length;
-        }
-      }
-      if (bytes) {
-        ++d.posted_buffers;
-        d.posted_bytes += length;
-        for (uint64_t o = sizeof(RgfxCommandBuffer); o + sizeof(RgfxOpHeader) <= length;) {
-          RgfxOpHeader h;
-          memcpy(&h, bytes + o, sizeof h);
-          if (h.len < sizeof h || h.len % 8 || h.len > length - o) break;
-          if (h.tag == 1) ++d.passes;
-          else if (h.tag == 2) ++d.computes;
-          else if (h.tag == 3) ++d.blits;
-          else if (h.tag >= 4102 && h.tag <= 4113) ++d.draws;
-          else if (h.tag >= 8205 && h.tag <= 8208) ++d.dispatches;
-          o += h.len;
-        }
-      }
-      at += words[1];
-    }
-    d.new_seen = producer;
-  }
-
-  void note_all_posted() {
-    std::vector<PostedDelta> work;
-    {
-      std::lock_guard<std::mutex> hold(lock_);
-      for (auto& [id, c] : clients_) {
-        for (Queue& q : c->queues) {
-          const uint64_t producer = load64(region_ + q.create.submit_offset + kProducer);
-          if (producer == q.posted_seen) continue;
-          PostedDelta d;
-          d.client = c;
-          d.queue_obj_id = q.create.obj_id;
-          d.submit_offset = q.create.submit_offset;
-          d.submit_data_size = q.create.submit_data_size;
-          d.posted_seen = q.posted_seen;
-          work.push_back(std::move(d));
-        }
-      }
-    }
-    if (work.empty()) return;
-    for (auto& d : work) scan_posted_counts(d);
-    std::lock_guard<std::mutex> hold(lock_);
-    for (const auto& d : work) {
-      d.client->posted_buffers += d.posted_buffers;
-      d.client->posted_bytes += d.posted_bytes;
-      d.client->passes += d.passes;
-      d.client->computes += d.computes;
-      d.client->blits += d.blits;
-      d.client->draws += d.draws;
-      d.client->dispatches += d.dispatches;
-      for (Queue& q : d.client->queues) {
-        if (q.create.obj_id == d.queue_obj_id) {
-          q.posted_seen = d.new_seen;
-          break;
-        }
-      }
-    }
   }
 
   void note_posted(Client& c, Queue& q) {
@@ -2758,7 +2933,8 @@ class Host {
     q.posted_seen = producer;
   }
 
-  void note_delivery(Client& c, uint64_t start_ns, uint64_t end_ns) {
+  void note_delivery(Client& c, uint64_t start_ns, uint64_t end_ns,
+                     std::vector<std::string>* deferred_logs) {
     if (!end_ns || end_ns < start_ns) return;
     const uint64_t now = record_now_ns();
     if (now < end_ns) return;
@@ -2780,19 +2956,21 @@ class Host {
       if (!got95 && seen >= want95) { p95 = static_cast<uint64_t>(i); got95 = true; }
       if (!got99 && seen >= want99) { p99 = static_cast<uint64_t>(i); got99 = true; }
     }
-    say("delivery (an upper bound: a buffer split between encoders counts its later parts): %s: %llu "
+    deferred_logs->push_back(format_log(
+        "delivery (an upper bound: a buffer split between encoders counts its later parts): %s: %llu "
         "completions over a %.1f s window, the GPU ran %.1f ms of them, each seen this long after the "
         "GPU ended it: p50 %llu ms, p95 %llu ms, p99 %llu ms, max %llu ms, mean %llu ms",
         c.name.c_str(), (unsigned long long)c.lat_count, (now - c.lat_first_ns) / 1e9,
         c.lat_run_ns / 1e6, (unsigned long long)p50, (unsigned long long)p95,
         (unsigned long long)p99, (unsigned long long)c.lat_max_ms,
-        (unsigned long long)(c.lat_sum_ms / (c.lat_count ? c.lat_count : 1)));
+        (unsigned long long)(c.lat_sum_ms / (c.lat_count ? c.lat_count : 1))));
     c.lat_first_ns = now;
     memset(c.lat_ms, 0, sizeof c.lat_ms);
     c.lat_count = c.lat_sum_ms = c.lat_max_ms = c.lat_run_ns = 0;
   }
 
-  void note_gpu_time(Client& c, uint64_t start_ns, uint64_t end_ns) {
+  void note_gpu_time(Client& c, uint64_t start_ns, uint64_t end_ns,
+                     std::vector<std::string>* deferred_logs) {
     if (!start_ns || end_ns < start_ns) return;
     const uint64_t now = record_now_ns();
     ++c.gpu_buffers;
@@ -2800,40 +2978,59 @@ class Host {
     if (end_ns - start_ns > c.gpu_longest_ns) c.gpu_longest_ns = end_ns - start_ns;
     if (!c.gpu_first_ns) c.gpu_first_ns = now;
     if (now - c.gpu_first_ns < 1000000000ull) return;
-    VERBOSE("the GPU: %s: %llu command buffers in %.2f s, %.1f ms of the GPU's time (longest %.1f); posted %llu "
-            "(%llu KiB): %llu render passes, %llu draws, %llu blit and %llu compute encoders, %llu dispatches",
-            c.name.c_str(), (unsigned long long)c.gpu_buffers, (now - c.gpu_first_ns) / 1e9, c.gpu_ns / 1e6,
-            c.gpu_longest_ns / 1e6, (unsigned long long)c.posted_buffers, (unsigned long long)(c.posted_bytes >> 10),
-            (unsigned long long)c.passes, (unsigned long long)c.draws, (unsigned long long)c.blits,
-            (unsigned long long)c.computes, (unsigned long long)c.dispatches);
+    deferred_logs->push_back(format_log(
+        "the GPU: %s: %llu command buffers in %.2f s, %.1f ms of the GPU's time (longest %.1f); posted %llu "
+        "(%llu KiB): %llu render passes, %llu draws, %llu blit and %llu compute encoders, %llu dispatches",
+        c.name.c_str(), (unsigned long long)c.gpu_buffers, (now - c.gpu_first_ns) / 1e9, c.gpu_ns / 1e6,
+        c.gpu_longest_ns / 1e6, (unsigned long long)c.posted_buffers, (unsigned long long)(c.posted_bytes >> 10),
+        (unsigned long long)c.passes, (unsigned long long)c.draws, (unsigned long long)c.blits,
+        (unsigned long long)c.computes, (unsigned long long)c.dispatches));
     c.gpu_buffers = c.gpu_ns = c.gpu_longest_ns = c.gpu_first_ns = 0;
     c.posted_buffers = c.posted_bytes = c.passes = c.computes = c.blits = c.draws = c.dispatches = 0;
   }
 
   bool still_runs(uint64_t queue, uint64_t seqno) {
-    for (auto& [id, c] : clients_)
+    const uint64_t context = queue >> RGFX_CONTEXT_OBJ_ID_SHIFT;
+    for (auto& [id, c] : clients_) {
+      if (c->context != context) continue;
       for (const Queue& q : c->queues)
         if (q.create.obj_id == queue) return q.completed < seqno;
+    }
     return false;
   }
 
-  void wait_for_surface_writers(uint32_t context, uint32_t surface) {
-    std::vector<std::pair<uint64_t, uint64_t>> writes;
+  template <typename Gone>
+  bool wait_for_surface_writers(const Client& c, uint32_t surface, Gone gone) {
+    SurfaceWrites::Targets targets;
     {
       std::lock_guard<std::mutex> hold(surface_lock_);
       auto it = surfaces_.find(surface);
-      if (it == surfaces_.end()) return;
+      if (it == surfaces_.end()) return true;
       for (const auto& w : it->second.writes)
-        if ((w.first >> RGFX_CONTEXT_OBJ_ID_SHIFT) != context) writes.push_back(w);
+        if ((w.first >> RGFX_CONTEXT_OBJ_ID_SHIFT) != c.context) targets.add(w);
     }
-    if (writes.empty()) return;
+    if (targets.empty()) return true;
     std::unique_lock<std::mutex> queues(lock_);
-    const bool ready = queues_changed_.wait_for(queues, std::chrono::milliseconds(500), [&] {
-      return std::none_of(writes.begin(), writes.end(), [&](const auto& w) {
-        return still_runs(w.first, w.second);
-      });
-    });
-    if (!ready) VERBOSE("surface %u: a read view still has pending writes after 500 ms", surface);
+    const auto start = std::chrono::steady_clock::now();
+    const auto deadline = start + std::chrono::milliseconds(500);
+    constexpr auto kPeerCheck = std::chrono::milliseconds(100);
+    auto next_check = start + kPeerCheck;
+    for (;;) {
+      if (c.closed) return false;
+      auto pending = targets.pending([&](uint64_t queue, uint64_t seq) { return still_runs(queue, seq); });
+      if (!pending || std::chrono::steady_clock::now() >= deadline) {
+        if (pending) VERBOSE("surface %u: a read view still has pending writes after 500 ms", surface);
+        queues.unlock();
+        return !gone();
+      }
+      queue_waiters_.wait_until(queues, pending->first, pending->second, std::min(deadline, next_check), c.id);
+      if (std::chrono::steady_clock::now() >= next_check) {
+        queues.unlock();
+        if (gone()) return false;
+        queues.lock();
+        next_check = std::chrono::steady_clock::now() + kPeerCheck;
+      }
+    }
   }
 
   template <typename Gone>
@@ -2848,6 +3045,7 @@ class Host {
     const bool with_layout = struct_in_size >= sizeof(RgfxSurfacePagesLayout);
     std::unique_lock<std::mutex> hold(surface_lock_);
     uint64_t offset = 0;
+    BlockDeadline deadline{};
     for (;;) {
       auto it = surfaces_.find(surface);
       if (it == surfaces_.end()) {
@@ -2857,10 +3055,9 @@ class Host {
           std::lock(hold, blocks);
           if (surfaces_.count(surface)) continue;
         }
-        if (take_block(kSurfaceTaken, kPage, &offset)) break;
-        if (reclaiming_ == 0) return kIOReturnNoResources;
+        if (take_block(kSurfaceTaken, kPage, &offset, &c, deadline.through)) break;
         hold.unlock();
-        blocks_changed_.wait_for(blocks, std::chrono::milliseconds(200));
+        if (!wait_for_blocks(blocks, deadline, &c, kSurfaceTaken, kPage)) return kIOReturnNoResources;
         blocks.unlock();
         if (gone()) return kIOReturnAborted;
         hold.lock();
@@ -2927,7 +3124,7 @@ class Host {
         hold.lock();
         if (r == kIOReturnSuccess && ++surfaces_refused_ <= 8)
           say("surface %u: the device refused its pages (status %u): it is copied", surface, status);
-
+        surface_writes_.forget(surfaces_.at(surface).writes);
         surfaces_.erase(surface);
         surface_changed_.notify_all();
         hold.unlock();
@@ -2937,6 +3134,7 @@ class Host {
     }
     hold.lock();
     b.making = false;
+    surfaces_by_offset_.emplace(offset, &b);
     b.holds[c.id] = 1;
     RgfxBlockGrant share = {};
     share.header.type = RGFX_CMD_BLOCK_SHARE;
@@ -2953,21 +3151,16 @@ class Host {
     return kIOReturnSuccess;
   }
 
-
   int32_t surface_let_go(Client& c, uint64_t offset) {
     std::unique_lock<std::mutex> hold(surface_lock_);
-    auto it = std::find_if(surfaces_.begin(), surfaces_.end(), [&](const auto& e) {
-      return e.second.offset == offset && !e.second.making && !e.second.releasing;
-    });
-    if (it == surfaces_.end()) return kIOReturnBadArgument;
-    SurfaceBlock& b = it->second;
+    auto it = surfaces_by_offset_.find(offset);
+    if (it == surfaces_by_offset_.end() || it->second->releasing) return kIOReturnBadArgument;
+    SurfaceBlock& b = *it->second;
     auto mine = b.holds.find(c.id);
     if (mine == b.holds.end()) return kIOReturnBadArgument;
     if (--mine->second == 0) surface_drop(c, b, hold);
     return kIOReturnSuccess;
   }
-
-
 
   void surface_drop(Client& c, SurfaceBlock& b, std::unique_lock<std::mutex>& hold) {
     b.holds.erase(c.id);
@@ -2985,16 +3178,10 @@ class Host {
     b.releasing = true;
     const uint32_t surface = b.surface;
     const uint64_t offset = b.offset;
-
-    while (b.syncing) surface_changed_.wait(hold);
+    while (b.syncing || b.warm_pins > 0) surface_changed_.wait(hold);
     hold.unlock();
     surface_release(c, surface, offset);
   }
-
-
-
-
-
 
   bool surface_release(Client& c, uint32_t surface, uint64_t offset) {
     RgfxBlockRelease release = {};
@@ -3012,6 +3199,8 @@ class Host {
     if (status == RGFX_STATUS_OK) {
       {
         std::lock_guard<std::mutex> hold(surface_lock_);
+        surfaces_by_offset_.erase(offset);
+        surface_writes_.forget(surfaces_.at(surface).writes);
         surfaces_.erase(surface);
       }
       surface_changed_.notify_all();
@@ -3028,9 +3217,6 @@ class Host {
     return false;
   }
 
-
-
-
   void surfaces_release_unheld(Client& c) {
     size_t released = 0, kept = 0;
     std::unique_lock<std::mutex> hold(surface_lock_);
@@ -3041,7 +3227,7 @@ class Host {
         ++it;
         continue;
       }
-      if (b.syncing) {
+      if (b.syncing || b.warm_pins > 0) {
         ++surface_retire_waiters_;
         surface_changed_.wait(hold);
         --surface_retire_waiters_;
@@ -3059,10 +3245,6 @@ class Host {
       VERBOSE("context %u: after its close %zu surface blocks released, %zu refused again", c.context, released, kept);
   }
 
-
-
-
-
   void surface_let_go_all(Client& c) {
     std::unique_lock<std::mutex> hold(surface_lock_);
     for (auto it = surfaces_.begin(); it != surfaces_.end();) {
@@ -3071,7 +3253,6 @@ class Host {
         ++it;
         continue;
       }
-
       const uint32_t surface = it->first;
       surface_drop(c, b, hold);
       hold.lock();
@@ -3079,80 +3260,7 @@ class Host {
     }
   }
 
-  static int64_t clock_ns(clockid_t id) {
-    timespec t{};
-    if (clock_gettime(id, &t) != 0) return 0;
-    return t.tv_sec * 1000000000LL + t.tv_nsec;
-  }
-
-  using Writers = std::vector<std::pair<uint64_t, uint64_t>>;
-  Writers scaler_writers(uint32_t surface) {
-    std::lock_guard<std::mutex> hold(surface_lock_);
-    auto it = surfaces_.find(surface);
-    return it == surfaces_.end() ? Writers{} : it->second.writes;
-  }
-
-  int64_t scaler_gpu_ns(const Writers& writers, int64_t start, int64_t end) {
-    std::lock_guard<std::mutex> hold(lock_);
-    scaler_timing_ = true;
-    int64_t gpu = 0;
-    for (const auto& t : completed_times_) {
-      if (t.observed < start || t.observed > end ||
-          std::find(writers.begin(), writers.end(), std::make_pair(t.queue, t.seqno)) == writers.end())
-        continue;
-      if (gpu || t.ns > static_cast<uint64_t>(end - start)) return 0;
-      gpu = static_cast<int64_t>(t.ns);
-    }
-    return gpu;
-  }
-
-  struct ScalerTiming {
-    int64_t elapsed, start, cpu, gpu;
-  };
-
-  int32_t scaler_surface_lock(int fd, const PeerWatcher::Watch* peer, uint32_t surface, uint64_t name, uint64_t ready,
-                              uint64_t release, uint32_t timeout_ms, ScalerTiming& timing) {
-    uint64_t value = 0;
-    const int64_t start = g_frame_hint ? clock_ns(CLOCK_MONOTONIC) : 0;
-    const int64_t cpu = start ? clock_ns(CLOCK_THREAD_CPUTIME_ID) : 0;
-    const Writers writers = cpu ? scaler_writers(surface) : Writers{};
-    const auto begin = std::chrono::steady_clock::now();
-    const int32_t wait = display_wait(fd, peer, name, ready, timeout_ms, &value);
-    static std::atomic<bool> noted{false};
-    if (!noted.exchange(true))
-      say("scaler: surface %u ready %llu release %llu observed %llu wait %#x", surface,
-          (unsigned long long)ready, (unsigned long long)release, (unsigned long long)value, wait);
-    if (wait != kIOReturnSuccess) return wait;
-    if (value >= release) return kIOReturnAborted;
-    const auto ready_at = std::chrono::steady_clock::now();
-    const int32_t result = surface_lock(fd, surface, true, true);
-    const auto copied_at = std::chrono::steady_clock::now();
-    if (result != kIOReturnSuccess) return result;
-    if (g_frame_hint) {
-      const int64_t used = cpu ? clock_ns(CLOCK_THREAD_CPUTIME_ID) - cpu : 0;
-      const int64_t end = clock_ns(CLOCK_MONOTONIC);
-      if (start > 0 && end > start)
-        timing = {end - start, start, used, scaler_gpu_ns(writers, start, end)};
-      else
-        timing.elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(copied_at - begin).count();
-    }
-    {
-      static thread_local uint64_t wait_us = 0, copy_us = 0, samples = 0;
-      wait_us += std::chrono::duration_cast<std::chrono::microseconds>(ready_at - begin).count();
-      copy_us += std::chrono::duration_cast<std::chrono::microseconds>(copied_at - ready_at).count();
-      if (++samples == 120) {
-        say("scaler: mean ready %llu us readback %llu us over 120 frames",
-            (unsigned long long)(wait_us / samples), (unsigned long long)(copy_us / samples));
-        samples = wait_us = copy_us = 0;
-      }
-    }
-    std::lock_guard<std::mutex> hold(lock_);
-    auto it = events_.find(name);
-    if (it == events_.end() || it->second.value >= release) return kIOReturnAborted;
-    return kIOReturnSuccess;
-  }
-
-  int32_t surface_lock(int fd, uint32_t surface, bool read_only, bool fenced = false) {
+  int32_t surface_lock(int fd, uint32_t surface, bool read_only) {
     std::unique_lock<std::mutex> hold(surface_lock_);
     constexpr auto kSurfacePeerCheck = std::chrono::milliseconds(200);
     auto next_check = std::chrono::steady_clock::now() + kSurfacePeerCheck;
@@ -3172,27 +3280,27 @@ class Host {
     }
     SurfaceBlock& b = surfaces_[surface];
     ++surface_locks_;
-
-
-    const bool written = b.written || fenced;
+    const bool written = b.written;
     if (!written && b.writes.empty()) {
       if (!read_only) store64(region_ + b.offset + kSurfaceGenAt, ++b.cpu_gen);
       return kIOReturnSuccess;
     }
     b.syncing = true;
-    std::vector<std::pair<uint64_t, uint64_t>> writes;
-    if (!fenced) writes = b.writes;
+    const std::vector<std::pair<uint64_t, uint64_t>> writes = b.writes;
     const uint64_t serial = b.serial, offset = b.offset;
     b.written = false;
     hold.unlock();
     int32_t result = kIOReturnSuccess;
     if (!writes.empty()) {
+      SurfaceWrites::Targets targets;
+      for (const auto& w : writes) targets.add(w);
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
       constexpr auto kQueuePeerCheck = std::chrono::milliseconds(100);
       auto next_qcheck = std::chrono::steady_clock::now() + kQueuePeerCheck;
       std::unique_lock<std::mutex> queues(lock_);
-      while (result == kIOReturnSuccess &&
-             std::any_of(writes.begin(), writes.end(), [&](const auto& w) { return still_runs(w.first, w.second); })) {
+      while (result == kIOReturnSuccess) {
+        auto pending = targets.pending([&](uint64_t queue, uint64_t seq) { return still_runs(queue, seq); });
+        if (!pending) break;
         const auto now = std::chrono::steady_clock::now();
         if (now >= deadline) {
           if (++surface_waits_out_ <= 8)
@@ -3200,7 +3308,7 @@ class Host {
                 surface);
           break;
         }
-        queues_changed_.wait_until(queues, std::min(deadline, next_qcheck));
+        queue_waiters_.wait_until(queues, pending->first, pending->second, std::min(deadline, next_qcheck));
         if (std::chrono::steady_clock::now() >= next_qcheck) {
           queues.unlock();
           const bool is_gone = peer_gone(fd);
@@ -3216,11 +3324,8 @@ class Host {
       download.block_offset = offset;
       std::vector<uint8_t> reply;
       result = post(bytes_of(download), RGFX_EVT_COMPLETE, &reply, nullptr, [&] { return peer_gone(fd); });
-      if (result == kIOReturnSuccess && status_of(reply) != RGFX_STATUS_OK) {
-        if (++surface_downloads_refused_ <= 8)
-          say("surface %u: the device's copy was not written to its pages (status %u)", surface, status_of(reply));
-        if (fenced) result = kIOReturnInternalError;
-      }
+      if (result == kIOReturnSuccess && status_of(reply) != RGFX_STATUS_OK && ++surface_downloads_refused_ <= 8)
+        say("surface %u: the device's copy was not written to its pages (status %u)", surface, status_of(reply));
     }
     hold.lock();
     auto it = surfaces_.find(surface);
@@ -3229,12 +3334,7 @@ class Host {
       now.syncing = false;
       if (result == kIOReturnSuccess) {
         if (written) ++surface_downloads_;
-        if (!writes.empty())
-          now.writes.erase(std::remove_if(now.writes.begin(), now.writes.end(),
-                                          [&](const auto& w) {
-                                            return std::find(writes.begin(), writes.end(), w) != writes.end();
-                                          }),
-                           now.writes.end());
+        surface_writes_.downloaded(now.writes, writes);
         if (!read_only) store64(region_ + now.offset + kSurfaceGenAt, ++now.cpu_gen);
       } else if (written) {
         now.written = true;
@@ -3264,31 +3364,20 @@ class Host {
     return kIOReturnSuccess;
   }
 
-  int32_t frame_thread(int fd, int32_t tid, bool compositor) {
-    ucred cred = {};
-    socklen_t len = sizeof cred;
-    char task[64];
-    if (tid <= 0 || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) return kIOReturnBadArgument;
-    snprintf(task, sizeof task, "/proc/%d/task/%d", cred.pid, tid);
-    if (access(task, F_OK) != 0) return kIOReturnBadArgument;
-    if (g_frame_hint) frame_hint_.add_guest(tid, compositor);
-    return kIOReturnSuccess;
-  }
-
   bool display_start() {
     if (display_queue_) return true;
     if (display_failed_) return false;
     display_failed_ = true;
     uint64_t offset = 0;
     uint32_t context;
+    BlockDeadline deadline{};
     {
       std::unique_lock<std::mutex> blocks(blocks_lock_);
       while (!take_block(kDisplayBlock, kPage, &offset)) {
-        if (reclaiming_ == 0) {
+        if (!wait_for_blocks(blocks, deadline)) {
           say("the display: no room for its queue's rings");
           return false;
         }
-        blocks_changed_.wait(blocks);
       }
     }
     {
@@ -3329,6 +3418,11 @@ class Host {
   }
 
   uint64_t display_event(uint64_t name) {
+    {
+      std::lock_guard<std::mutex> hold(lock_);
+      auto it = events_.find(name);
+      if (it == events_.end() || !it->second.exported) return 0;
+    }
     std::lock_guard<std::mutex> display(display_lock_);
     {
       std::lock_guard<std::mutex> hold(lock_);
@@ -3340,7 +3434,9 @@ class Host {
     const uint64_t obj = (static_cast<uint64_t>(display_context_) << RGFX_CONTEXT_OBJ_ID_SHIFT) | ++display_ids_;
     {
       std::lock_guard<std::mutex> hold(lock_);
-      events_[name].display_obj = obj;
+      auto it = events_.find(name);
+      if (it == events_.end() || !it->second.exported) return 0;
+      display_events_.link(it->second, obj);
     }
     std::vector<uint8_t> reply;
     post(bytes_of(rgfxSharedEventImportMessage(obj, name, display_queue_)), RGFX_EVT_SHARED_EVENT_VALUE,
@@ -3348,13 +3444,15 @@ class Host {
     RgfxSharedEventValue answer = {};
     if (reply.size() >= sizeof answer) memcpy(&answer, reply.data(), sizeof answer);
     std::lock_guard<std::mutex> hold(lock_);
-    EventPort& e = events_[name];
+    auto it = events_.find(name);
+    if (it == events_.end() || it->second.display_obj != obj) return 0;
+    EventPort& e = it->second;
     if (reply.size() < sizeof answer || answer.status != RGFX_STATUS_OK) {
       say("the display: no event of port %llu (status %u)", (unsigned long long)name, answer.status);
-      e.display_obj = 0;
+      display_events_.unlink(e);
       return 0;
     }
-    if (e.value < answer.value) e.value = answer.value;
+    e.imported(answer.value);
     VERBOSE("the display: event %#llx of port %llu, at %llu", (unsigned long long)obj,
             (unsigned long long)name, (unsigned long long)answer.value);
     return obj;
@@ -3362,11 +3460,15 @@ class Host {
 
   int32_t display_wait(int fd, const PeerWatcher::Watch* peer, uint64_t name, uint64_t value,
                        uint64_t timeout_ms, uint64_t* now) {
-    if (!display_event(name)) return kIOReturnNotReady;
+    std::unique_lock<std::mutex> hold(lock_);
+    if (auto it = events_.find(name); it == events_.end() || !it->second.display_ready) {
+      hold.unlock();
+      if (!display_event(name)) return kIOReturnNotReady;
+    }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     constexpr auto kEventPeerCheck = std::chrono::milliseconds(200);
     auto next_check = std::chrono::steady_clock::now() + kEventPeerCheck;
-    std::unique_lock<std::mutex> hold(lock_);
+    if (!hold.owns_lock()) hold.lock();
     for (;;) {
       auto it = events_.find(name);
       if (it == events_.end()) return kIOReturnAborted;
@@ -3390,9 +3492,34 @@ class Host {
     }
   }
 
+  bool display_event_admit(uint64_t name) {
+    std::lock_guard<std::mutex> hold(lock_);
+    auto it = events_.find(name);
+    return it != events_.end() && it->second.exported && it->second.display_ready;
+  }
+
+  bool display_event_ready(uint64_t name) {
+    if (display_event_admit(name)) return true;
+    return display_event(name) != 0;
+  }
+
   int32_t display_signal(uint64_t name, uint64_t value) {
-    const uint64_t obj = display_event(name);
+    uint64_t obj = 0;
+    {
+      std::lock_guard<std::mutex> hold(lock_);
+      auto it = events_.find(name);
+      if (it == events_.end() || !it->second.exported) return kIOReturnNotReady;
+      if (it->second.display_ready) obj = it->second.display_obj;
+    }
+    if (!obj) obj = display_event(name);
     if (!obj) return kIOReturnNotReady;
+    std::lock_guard<std::mutex> display(display_lock_);
+    {
+      std::lock_guard<std::mutex> hold(lock_);
+      auto it = events_.find(name);
+      if (it == events_.end() || !it->second.display_ready || it->second.display_obj != obj)
+        return kIOReturnNotReady;
+    }
     RgfxSharedEventSetValue set = {};
     set.header.type = RGFX_CMD_SHARED_EVENT_SET_VALUE;
     set.obj_id = obj;
@@ -3405,111 +3532,96 @@ class Host {
     return kIOReturnSuccess;
   }
 
-  int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns) {
-    const bool timed = g_verbose;
-    uint64_t entered_ns = 0, done_ns = 0;
-    if (timed) {
-      struct timespec ts;
-      clock_gettime(CLOCK_MONOTONIC, &ts);
-      entered_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
-    }
+  int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns,
+                  uint64_t epoch, uint32_t swap, uint64_t not_before_ns, FrameTrace* frame = nullptr,
+                  int render_ms = 0, const RgfxPresentSurfaceWait* signal = nullptr) {
     *copied = 0;
     if (!display_out_) return kIOReturnUnsupported;
-    if (surface == 0 || !display_out_->showing()) {
-
-      if (surface == 0) display_out_->hide();
-      present_none(surface == 0 ? nullptr : "the app shows nothing");
-      return surface == 0 ? kIOReturnSuccess : kIOReturnUnsupported;
+    if (surface == 0) {
+      std::lock_guard<std::mutex> hold(present_lock_);
+      PresentStage stage(frame);
+      stage.locked();
+      hide_epoch_.fetch_add(1, std::memory_order_relaxed);
+      display_out_->hide();
+      if (shown_surface_) stage.posted(post_present(0));
+      return kIOReturnSuccess;
+    }
+    if (!display_out_->showing()) {
+      present_none("the app shows nothing", 0, frame);
+      if (!display_out_->wait_until_showing(std::chrono::milliseconds(kHiddenPresentWaitMs)))
+        return kIOReturnUnsupported;
+      since_ns = 0;
+    }
+    if (period_ns) {
+      const int64_t clamped = display_clamp_period_ns(static_cast<int64_t>(period_ns),
+                                                      display_out_->display_period_ns());
+      if (clamped > 0) period_ns = static_cast<uint64_t>(clamped);
     }
     std::unique_lock<std::mutex> hold(present_lock_);
-    if (surface == refused_surface_) return kIOReturnUnsupported;
-
-
-    display_out_->note_presented();
-    const uint64_t seqno = post_present(surface);
+    PresentStage stage(frame);
+    stage.locked();
+    if (epoch != hide_epoch_.load(std::memory_order_relaxed) || surface == refused_surface_)
+      return kIOReturnUnsupported;
+    display_out_->note_presented(swap, not_before_ns);
+    const uint64_t seqno = stage.posted(post_present(surface, signal));
     auto pending = copies_.emplace(seqno, CopyState::kPending).first;
-    copy_changed_.wait_for(hold, std::chrono::milliseconds(kPresentDrawnMs),
+    const int drawn_ms = present_drawn_ms_ + render_ms;
+    copy_changed_.wait_for(hold, std::chrono::milliseconds(drawn_ms),
                            [&] { return pending->second != CopyState::kPending; });
     const CopyState state = pending->second;
+    if (frame) {
+      frame->mark(FrameTrace::Notified);
+      frame->state = state == CopyState::kDrawn ? "drawn" : state == CopyState::kRefused ? "refused" : "pending";
+    }
     copies_.erase(pending);
-    if (state == CopyState::kRefused) return kIOReturnUnsupported;
+    if (state == CopyState::kRefused) {
+      display_out_->forget_presented(swap);
+      return kIOReturnUnsupported;
+    }
     const bool drawn = state == CopyState::kDrawn;
-    if (drawn)
+    if (drawn) {
+      display_out_->note_drawn(swap);
       *copied = 1;
-    else if (++presents_not_drawn_ <= 10 || presents_not_drawn_ % 256 == 0)
-      say("the display: no copy of surface %u's present after %d ms (%llu so far)", surface, kPresentDrawnMs,
-          (unsigned long long)presents_not_drawn_.load());
+    } else {
+      if (++presents_not_drawn_ <= 10 || presents_not_drawn_ % 256 == 0)
+        say("the display: no copy of surface %u's present after %d ms (%llu so far)", surface, drawn_ms,
+            (unsigned long long)presents_not_drawn_.load());
+    }
     hold.unlock();
-    if (timed) {
-      struct timespec ts;
-      clock_gettime(CLOCK_MONOTONIC, &ts);
-      done_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
-      note_present_time(since_ns, entered_ns, done_ns);
+    const uint64_t now = since_ns ? record_now_ns() : 0;
+    const int64_t actual_ns = now > since_ns ? static_cast<int64_t>(now - since_ns) : 0;
+    if (perf_.refresh_due(actual_ns)) {
+      if (placement_fd_ < 0) {
+        apply_placement();
+      } else {
+        const uint64_t request = 1;
+        (void)write(placement_fd_, &request, sizeof request);
+      }
     }
-    if (since_ns && period_ns && g_frame_hint) {
-      struct timespec ts;
-      clock_gettime(CLOCK_MONOTONIC, &ts);
-      const uint64_t now = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
-      if (now > since_ns)
-        frame_hint_.report(static_cast<int64_t>(now - since_ns), static_cast<int64_t>(period_ns),
-                           0, 0, 0, drawn);
-
-
-      static std::atomic<uint64_t> last_placement_ns{0};
-      uint64_t prev = last_placement_ns.load(std::memory_order_relaxed);
-      if (now - prev >= 2000000000ull &&
-          last_placement_ns.compare_exchange_strong(prev, now, std::memory_order_relaxed))
-        perf_.apply_placement();
-    }
+    if (actual_ns && period_ns && g_frame_hint)
+      frame_hint_.report(actual_ns, static_cast<int64_t>(period_ns), drawn, placement_fd_ >= 0);
     return kIOReturnSuccess;
   }
 
-
-
-
-
-
-  void note_present_time(uint64_t since_ns, uint64_t entered_ns, uint64_t done_ns) {
-    std::lock_guard<std::mutex> hold(present_times_lock_);
-    bool recorded = false;
-    if (entered_ns > since_ns) {
-      present_before_ns_.push_back(static_cast<int64_t>(entered_ns - since_ns));
-      recorded = true;
-    }
-    if (done_ns > entered_ns) {
-      present_wait_ns_.push_back(static_cast<int64_t>(done_ns - entered_ns));
-      recorded = true;
-    }
-    if (recorded && !present_log_running_) {
-      present_log_running_ = true;
-      present_times_since_ = std::chrono::steady_clock::now();
-      present_times_changed_.notify_one();
-    }
-  }
-
-
-  static double median_ms(std::vector<int64_t> times) {
-    if (times.empty()) return 0;
-    std::sort(times.begin(), times.end());
-    return static_cast<double>(times[times.size() / 2]) / 1e6;
-  }
-
-
-  bool present_none(const char* why, uint64_t releasing = 0) {
+  bool present_none(const char* why, uint64_t releasing = 0, FrameTrace* frame = nullptr) {
     std::lock_guard<std::mutex> hold(present_lock_);
+    PresentStage stage(frame);
+    stage.locked();
     if (!shown_surface_) return false;
     if (releasing && shown_block_ && releasing != shown_block_) return false;
     if (why) VERBOSE("the display lets go of surface %u: %s", shown_surface_, why);
-    post_present(0);
+    stage.posted(post_present(0));
     return true;
   }
 
-  uint64_t post_present(uint32_t surface) {
+  uint64_t post_present(uint32_t surface, const RgfxPresentSurfaceWait* signal = nullptr) {
     struct {
       RgfxPresentSurface show;
       RgfxPresentSurfaceGen gen;
+      RgfxPresentSurfaceWait signal;
     } message = {};
     static_assert(offsetof(decltype(message), gen) == RGFX_PRESENT_SURFACE_GEN_OFFSET, "the generation follows");
+    static_assert(offsetof(decltype(message), signal) == RGFX_PRESENT_SURFACE_WAIT_OFFSET, "the signal follows");
     message.show.header.type = RGFX_CMD_PRESENT_SURFACE;
     message.show.iosurface_id = surface;
     message.show.transaction_id = ++present_ids_;
@@ -3525,9 +3637,16 @@ class Host {
       }
     }
     uint64_t seqno = 0;
-    post(cached ? bytes_of(message) : bytes_of(message.show), 0, nullptr, &seqno, [] { return false; });
+    if (signal) {
+      message.signal = *signal;
+      if (!cached) message.signal.flags |= RGFX_PRESENT_WAIT_NO_GEN;
+    }
+    const size_t size = signal ? sizeof message : cached ? RGFX_PRESENT_SURFACE_WAIT_OFFSET : sizeof message.show;
+    post(ControlMessage{reinterpret_cast<const uint8_t*>(&message), size},
+         0, nullptr, &seqno, [] { return false; });
     presents_[seqno] = surface;
     shown_surface_ = surface;
+    shown_surface_hint_.store(surface, std::memory_order_relaxed);
     shown_seqno_ = seqno;
     return seqno;
   }
@@ -3616,17 +3735,6 @@ class Host {
   uint32_t reclaiming_ = 0;
   std::map<uint64_t, uint64_t> free_;
 
-  struct CompletionTime {
-    uint64_t queue, seqno, ns;
-    int64_t observed;
-  };
-  std::array<CompletionTime, 128> completed_times_{};
-  size_t next_time_ = 0;
-  bool scaler_timing_ = false;
-  std::condition_variable replies_changed_;
-  std::mutex lock_;
-  std::condition_variable queues_changed_;
-  std::condition_variable events_changed_;
   void on_peer_gone(uint64_t watch_id) {
     std::lock_guard<std::mutex> hold(lock_);
     auto it = conn_clients_.find(watch_id);
@@ -3635,26 +3743,31 @@ class Host {
     events_changed_.notify_all();
   }
 
+  std::mutex lock_;
   std::unordered_map<uint64_t, Client*> conn_clients_;
+  QueueWaiters queue_waiters_;
+  std::condition_variable events_changed_;
   std::condition_variable deferred_changed_;
   std::map<uint64_t, Waiter> waiters_;
+  std::thread block_worker_;
+  std::condition_variable returns_changed_;
+  std::array<BlockReturn, kReturnSlots> returns_{};
+  size_t returns_count_ = 0;
   DeferredAnswers deferred_answers_;
   std::unique_ptr<SharedPipelines> shared_pipelines_;
-
-
-
   struct RefusedPipeline {
     std::vector<uint8_t> reply;
     std::chrono::steady_clock::time_point at;
   };
   static constexpr auto kRefusalCacheTtl = std::chrono::seconds(30);
   std::unordered_map<uint64_t, RefusedPipeline> refused_pipelines_;
-  std::map<uint64_t, std::shared_ptr<Client>> clients_;
+  std::map<uint64_t, std::unique_ptr<Client>> clients_;
   uint64_t client_ids_ = 0;
   RgfxContextSlots slots_ = kRgfxContextSlotsEmpty;
   uint32_t context_units_ = kRgfxContextOldSpanUnits;
   uint32_t next_context_ = 1;
   const void* id_owners_[RGFX_RESOURCE_ID_SMALL_CHUNKS] = {};
+  DisplayEvents display_events_;
   std::map<uint64_t, EventPort> events_;
   uint64_t event_names_ = 0;
   uint32_t display_context_ = 0;
@@ -3664,31 +3777,90 @@ class Host {
   bool display_failed_ = false;
   uint64_t display_ids_ = 1;
   std::atomic<uint64_t> display_complete_{0};
-  std::mutex present_times_lock_;
-  std::vector<int64_t> present_before_ns_, present_wait_ns_;
-  std::vector<int64_t> present_before_log_, present_wait_log_;
-  std::chrono::steady_clock::time_point present_times_since_{};
-  std::condition_variable present_times_changed_;
-  bool present_log_running_ = false;
   uint64_t display_consumed_ = 0;
 
+  bool snapshot_live_surfaces(int* fd, uint64_t* base, uint64_t* size,
+                              std::vector<idroid::swap_warm::MemfdRange>* out) {
+    if (!surfaces_in_place_ || ram_fd_ < 0 || !ram_base_ || !ram_size_ || !out) return false;
+    *fd = ram_fd_;
+    *base = reinterpret_cast<uint64_t>(ram_base_);
+    *size = ram_size_;
+    const uint32_t shown = shown_surface_hint_.load(std::memory_order_relaxed);
+    struct Entry {
+      uint32_t id;
+      uint64_t serial;
+      uint64_t off;
+      uint64_t len;
+    };
+    std::vector<Entry> live;
+    {
+      std::lock_guard<std::mutex> hold(surface_lock_);
+      live.reserve(surfaces_.size());
+      for (const auto& [id, b] : surfaces_) {
+        if (b.making || b.releasing || b.holds.empty() || !b.length) continue;
+        if (b.ram_offset >= ram_size_ || b.length > ram_size_ - b.ram_offset) continue;
+        live.push_back({id, b.serial, b.ram_offset, b.length});
+      }
+    }
+    if (live.empty()) return false;
+    std::sort(live.begin(), live.end(), [shown](const Entry& a, const Entry& b) {
+      const bool a_shown = (a.id == shown);
+      const bool b_shown = (b.id == shown);
+      if (a_shown != b_shown) return a_shown;
+      return a.serial > b.serial;
+    });
+    out->clear();
+    out->reserve(live.size());
+    for (const auto& e : live) out->push_back({e.off, e.len, e.id, e.serial});
+    return true;
+  }
+
+  bool pin_surface_for_warm(uint32_t id, uint64_t serial) {
+    std::lock_guard<std::mutex> hold(surface_lock_);
+    auto it = surfaces_.find(id);
+    if (it == surfaces_.end()) return false;
+    SurfaceBlock& b = it->second;
+    if (b.making || b.releasing || b.holds.empty() || b.serial != serial) return false;
+    ++b.warm_pins;
+    return true;
+  }
+
+  void unpin_surface_for_warm(uint32_t id, uint64_t serial) {
+    bool notify = false;
+    {
+      std::lock_guard<std::mutex> hold(surface_lock_);
+      auto it = surfaces_.find(id);
+      if (it != surfaces_.end() && it->second.serial == serial && it->second.warm_pins > 0) {
+        if (--it->second.warm_pins == 0) notify = true;
+      }
+    }
+    if (notify) surface_changed_.notify_all();
+  }
+
   int ram_fd_ = -1;
+  void* ram_base_ = nullptr;
   uint64_t ram_size_ = 0;
   bool surfaces_in_place_ = false;
   std::mutex surface_lock_;
   std::condition_variable surface_changed_;
   size_t surface_retire_waiters_ = 0;
   std::map<uint32_t, SurfaceBlock> surfaces_;
+  std::unordered_map<uint64_t, SurfaceBlock*> surfaces_by_offset_;
+  SurfaceWrites surface_writes_;
   uint64_t surface_serials_ = 0;
+  uint64_t surface_polls_ = 0, surface_checks_ = 0, surface_deferred_ = 0;
   uint64_t surface_locks_ = 0, surface_downloads_ = 0;
   uint32_t surfaces_refused_ = 0, surface_downloads_refused_ = 0, surface_waits_out_ = 0;
 
   DisplayOut* display_out_ = nullptr;
   static constexpr uint32_t kPresentCopied = 0x49444350;
-  static constexpr int kPresentDrawnMs = 50;
+  static constexpr uint64_t kSwapWaitMaxMs = 60000;
+  static constexpr int kHiddenPresentWaitMs = 100;
+  int present_drawn_ms_ = kPresentDrawnMs;
   std::atomic<uint64_t> presents_not_drawn_{0};
-  FrameHint frame_hint_{say};
+  FrameHint frame_hint_{say, g_guest_work_hint};
   enum class CopyState : uint8_t { kPending, kDrawn, kRefused };
+  std::atomic<uint64_t> hide_epoch_{0};
   std::mutex present_lock_;
   std::condition_variable copy_changed_;
   std::map<uint64_t, CopyState> copies_;
@@ -3696,6 +3868,7 @@ class Host {
   std::map<uint64_t, uint32_t> presents_;
   uint32_t refused_surface_ = 0;
   uint32_t shown_surface_ = 0;
+  std::atomic<uint32_t> shown_surface_hint_{0};
   uint64_t shown_seqno_ = 0;
   uint64_t shown_block_ = 0;
   uint32_t presents_refused_ = 0;
@@ -3703,6 +3876,8 @@ class Host {
   std::mutex size_cache_lock_;
   std::unordered_map<SizeDescKey, RgfxSizeAndAlign, SizeDescHash> size_cache_cur_, size_cache_prev_;
   GpuPerf perf_{say};
+  MemWarm warm_{say};
+  const int placement_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   PeerWatcher peers_;
 };
 
@@ -3735,22 +3910,32 @@ static void exit_on_sigterm() {
   }).detach();
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+static bool use_driver(const char* dir, bool adapt) {
+  char exe[4096];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (n <= 0) return false;
+  exe[n] = 0;
+  const char* slash = strrchr(exe, '/');
+  if (!slash) return false;
+  std::string here(exe, slash - exe + 1);
+  std::string shim = here + "libidroid_vulkan.so";
+  std::string driver(dir ? dir : "");
+  if (dir) {
+    if (driver.empty() || driver.back() != '/') driver += '/';
+    setenv("IDROID_VULKAN_DRIVER_DIR", driver.c_str(), 1);
+    setenv("IDROID_VULKAN_HOOK_DIR", here.c_str(), 1);
+  }
+  if (adapt) setenv("IDROID_VULKAN_ADAPT", "1", 1);
+  setenv("LD_PRELOAD", shim.c_str(), 1);
+  if (!dlopen(shim.c_str(), RTLD_NOW | RTLD_GLOBAL)) {
+    fprintf(stderr, "gpu-host: %s: %s\n",
+            dir ? "--driver" : adapt ? "--adapt" : "extension filter", dlerror());
+    return false;
+  }
+  if (dir) fprintf(stderr, "gpu-host: Vulkan through the driver in %s\n", driver.c_str());
+  if (adapt) fprintf(stderr, "gpu-host: Vulkan through the 1.3 adapter\n");
+  return true;
+}
 
 static void start_binder_pool() {
   void* lib = dlopen("libbinder_ndk.so", RTLD_LAZY);
@@ -3762,12 +3947,33 @@ static void start_binder_pool() {
   if (start) start();
 }
 
+static bool extension_filter_requested() {
+  const char* list = getenv("IDROID_VULKAN_HIDE_EXTENSIONS");
+  for (const char* p = list; p && *p; p++) {
+    if (*p != ',' && *p != ' ' && *p != '\t') return true;
+  }
+  const char* feedback = getenv("IDROID_VULKAN_HIDE_FEEDBACK_LOOP");
+  return feedback && *feedback && strcmp(feedback, "0") != 0;
+}
+
+static bool parse_wait_ms(const char* text, int* out) {
+  if (!text || !*text) return false;
+  char* end = nullptr;
+  long value = strtol(text, &end, 10);
+  if (!end || *end || value <= 0 || value > 60000) return false;
+  *out = static_cast<int>(value);
+  return true;
+}
+
 int main(int argc, char** argv) {
   exit_on_sigterm();
   int arg = 1;
   const char* relay = nullptr;
+  const char* driver = nullptr;
+  bool adapt = false;
   uint32_t mode_width = 1170, mode_height = 2532;
   uint64_t surface_ram_mib = 1024;
+  int present_wait_ms = 0;
   for (; arg < argc && argv[arg][0] == '-'; arg++) {
     if (!strcmp(argv[arg], "-v")) {
       g_verbose = true;
@@ -3782,6 +3988,10 @@ int main(int argc, char** argv) {
       g_trace = g_verbose = true;
     } else if (!strcmp(argv[arg], "--trace-draws")) {
       g_trace_draws = g_trace = g_verbose = true;
+    } else if (!strcmp(argv[arg], "--trace-frames")) {
+      g_trace_frames = true;
+    } else if (!strcmp(argv[arg], "--trace-pipelines")) {
+      g_trace_pipelines = true;
     } else if (!strcmp(argv[arg], "--env") && arg + 1 < argc) {
       char* pair = strdup(argv[++arg]);
       char* value = strchr(pair, '=');
@@ -3792,12 +4002,21 @@ int main(int argc, char** argv) {
       *value = 0;
       setenv(pair, value + 1, 1);
       free(pair);
+    } else if (!strcmp(argv[arg], "--driver") && arg + 1 < argc) {
+      driver = argv[++arg];
+    } else if (!strcmp(argv[arg], "--adapt")) {
+      adapt = true;
+    } else if (!strcmp(argv[arg], "--present-wait-ms")) {
+      if (arg + 1 >= argc || !parse_wait_ms(argv[++arg], &present_wait_ms)) {
+        fprintf(stderr, "gpu-host: --present-wait-ms takes a positive number of milliseconds\n");
+        return 2;
+      }
     } else if (!strcmp(argv[arg], "--no-batch")) {
       g_batch = false;
     } else if (!strcmp(argv[arg], "--no-frame-hint")) {
       g_frame_hint = false;
-    } else if (!strcmp(argv[arg], "--no-hint-async")) {
-      g_hint_async = false;
+    } else if (!strcmp(argv[arg], "--no-guest-work-hint")) {
+      g_guest_work_hint = false;
     } else {
       break;
     }
@@ -3805,26 +4024,46 @@ int main(int argc, char** argv) {
   if (argc - arg != 1) {
     fprintf(stderr,
             "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
-            "                [--no-frame-hint] [--no-hint-async] SOCKET\n"
+            "                [--trace-frames] [--trace-pipelines] [--no-frame-hint] [--no-guest-work-hint]\n"
+            "                [--driver DIR] [--adapt] [--present-wait-ms MS] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
             "                   every surface is copied)\n"
             "  --trace          -v, and a line for each command buffer the GPU completed: when it ran, how\n"
             "                   long, its encoders, each render pass's first colour, load, store and draws\n"
+            "  --trace-pipelines  log pipeline object IDs and shader names at creation for device-loss reports\n"
             "  --trace-draws    --trace, and in each render pass the fragment function of every pipeline\n"
             "                   it sets, with the draws made with it, its scissors and its fragment\n"
             "                   textures; every texture with the low bits of its object\n"
+            "  --trace-frames   display request stages in monotonic ns, including failed copies\n"
             "  --env NAME=VALUE the environment variable, set before the library is loaded\n"
             "  --no-batch       the bundle's creates and destroys one a call, not held and sent together\n"
             "  --no-frame-hint  no performance hint session of this process's threads, which each frame's\n"
             "                   time from its swap to the window's picture is reported to (frame_hint.hpp)\n"
-            "  --no-hint-async  the present's own thread reports each frame to the hint service,\n"
-            "                   instead of a reporter thread\n"
+            "  --no-guest-work-hint  use the host's work duration for both frame hint sessions\n"
+            "  --driver DIR     Vulkan through the driver in DIR (libvulkan_freedreno.so) in place of the\n"
+            "                   device's own, by libidroid_vulkan.so beside this program\n"
+            "  --adapt          show Vulkan 1.1 and 1.2 drivers to the runtime as 1.3\n"
+            "  --present-wait-ms MS  how long a present waits for its picture before it goes on without it:\n"
+            "                   default 50 (250 for PanVK); IDROID_PRESENT_WAIT_MS overrides the default\n"
             "  --display RELAY  the panel's pictures go to the app as the GPU's buffers; RELAY is the\n"
             "                   command that runs the display link's relay as the app's user\n");
     return 2;
   }
+  if (present_wait_ms <= 0) {
+    const char* env = getenv("IDROID_PRESENT_WAIT_MS");
+    if (env && *env && !parse_wait_ms(env, &present_wait_ms)) {
+      fprintf(stderr, "gpu-host: IDROID_PRESENT_WAIT_MS takes a positive number of milliseconds\n");
+      return 2;
+    }
+  }
+  if (present_wait_ms <= 0) {
+    const char* name = getenv("IDROID_VULKAN_DRIVER_NAME");
+    present_wait_ms = name && !strcmp(name, "libvulkan_panfrost.so")
+        ? kPresentDrawnPanVkMs : kPresentDrawnMs;
+  }
   const char* path = argv[arg];
+  if ((driver || adapt || extension_filter_requested()) && !use_driver(driver, adapt)) return 1;
   signal(SIGPIPE, SIG_IGN);
   sockaddr_un addr = {};
   addr.sun_family = AF_UNIX;
@@ -3839,7 +4078,7 @@ int main(int argc, char** argv) {
     addr.sun_path[0] = 0;
   else
     unlink(path);
-  int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+  int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
   if (listener < 0 || bind(listener, reinterpret_cast<sockaddr*>(&addr), addr_len) != 0 ||
       listen(listener, 64) != 0) {
     say("cannot listen on %s: %s", path, strerror(errno));
@@ -3854,15 +4093,10 @@ int main(int argc, char** argv) {
   start_binder_pool();
   static Host host;
   static DisplayOut display(say);
+  host.set_present_drawn_ms(present_wait_ms);
   if (relay && !display.start(mode_width, mode_height, relay)) relay = nullptr;
   if (!host.start(relay ? &display : nullptr, surface_ram_mib << 20)) return 1;
-  if (g_frame_hint && g_hint_async && relay) host.start_hint_reporter();
-  if (g_verbose && relay) host.start_present_logger();
   started.store(true);
-  if (g_frame_hint) {
-    if (relay) say("the frame hint: %s reports each frame", g_hint_async ? "a reporter thread" : "the present's thread");
-    else say("the frame hint: no display, no frames to report");
-  }
   std::thread([dump_set] {
     for (int sig;;)
       if (sigwait(&dump_set, &sig) == 0) {
@@ -3870,18 +4104,20 @@ int main(int argc, char** argv) {
         else host.dump();
       }
   }).detach();
-  if (g_verbose)
-    std::thread([] {
-      for (;;) {
-        std::this_thread::sleep_for(std::chrono::seconds(10));
-        rvg_write_counts();
-      }
-    }).detach();
   say("listening on %s", path);
+  pollfd wake[] = {{listener, POLLIN, 0}, {host.placement_fd(), POLLIN, 0}};
   for (;;) {
+    if (poll(wake, 2, -1) < 0) {
+      if (errno == EINTR) continue;
+      say("poll: %s", strerror(errno));
+      return 1;
+    }
+    if (wake[1].revents & POLLIN) host.refresh_placement();
+    if (wake[1].revents & (POLLERR | POLLHUP | POLLNVAL)) wake[1].fd = -1;
+    if (!wake[0].revents) continue;
     int fd = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
     if (fd < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR || errno == EAGAIN) continue;
       say("accept: %s", strerror(errno));
       return 1;
     }
@@ -3891,10 +4127,8 @@ int main(int argc, char** argv) {
       char name[16];
       snprintf(name, sizeof name, "gpu-client-%u", id);
       pthread_setname_np(pthread_self(), name);
-      const int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
-      host.place_thread(tid, name);
+      host.boost_client_thread(name);
       host.serve(fd);
-      host.release_thread(tid);
     }).detach();
   }
 }

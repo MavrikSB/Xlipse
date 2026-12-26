@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <errno.h>
 #include <fcntl.h>
@@ -24,7 +24,6 @@ int main(void) {
   bad += futimes(f, times) != 0;
   close(f);
   symlink("sub/file", "/tmp/clone-test/src/link");
-
 
   bad += mkdir("/tmp/clone-test/src/PlugIns", 0755) != 0;
   bad += mkdir("/tmp/clone-test/src/PlugIns/Widget.appex", 0755) != 0;

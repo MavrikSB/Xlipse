@@ -3,8 +3,8 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -61,14 +61,13 @@ final class BootDiagnostics {
     }
 
     private static String seconds(long stamp, long base) {
-        return stamp < 0 ? "—" : String.format("%.1f s", Math.max(0, stamp - base) / 1000.0);
+        return stamp < 0 ? "—" : String.format(java.util.Locale.ROOT, "%.1f s", Math.max(0, stamp - base) / 1000.0);
     }
 
     private static SharedPreferences history(Context c) {
         return c.getSharedPreferences("boot-diagnostics", Context.MODE_PRIVATE);
     }
 
-    
     static synchronized void keepPrevious(Context c, String report) {
         String at = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString();
         history(c).edit().putString("previous", at + "\n\n" + report).apply();

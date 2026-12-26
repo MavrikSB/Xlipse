@@ -4,6 +4,7 @@
 import argparse
 import io
 import json
+import math
 import socket
 import struct
 import threading
@@ -126,14 +127,14 @@ img.addEventListener('pointermove', (e) => {
   const [x, y] = coords(e);
   post('/api/touch', {phase: 1, x, y});
 });
-function endPointer(e) {
+function endPointer(e, phase) {
   if (!down) return;
   down = false;
   const [x, y] = coords(e);
-  post('/api/touch', {phase: 2, x, y});
+  post('/api/touch', {phase, x, y});
 }
-img.addEventListener('pointerup', endPointer);
-img.addEventListener('pointercancel', endPointer);
+img.addEventListener('pointerup', (e) => endPointer(e, 2));
+img.addEventListener('pointercancel', (e) => endPointer(e, 3));
 
 function sendKey(name) { post('/api/key', {name}); }
 function homeSwipe() { post('/api/swipe', {x0: 0.5, y0: 0.995, x1: 0.5, y1: 0.4, duration: 0.25}); }
@@ -143,7 +144,7 @@ async function pollStatus() {
   try {
     const r = await fetch('/api/status');
     const s = await r.json();
-    if (s.frames > 0) {
+    if (s.connected && s.frames > 0) {
       statusEl.style.display = 'none';
       metaEl.textContent = `Connected | ${s.width}x${s.height} | frame #${s.frames} | panel ${s.power ? 'on' : 'off'}`;
     } else {
@@ -153,7 +154,12 @@ async function pollStatus() {
         : 'Booting iOS... waiting for backboardd panel link (port 27042)';
       metaEl.textContent = s.connected ? 'Waiting for first frame...' : 'Waiting for backboardd...';
     }
-  } catch (e) {}
+  } catch (e) {
+    // The stream does not start again by itself: a page opened anew has one.
+    statusEl.style.display = 'flex';
+    statusEl.textContent = 'The viewer does not answer. Reload this page once it runs again.';
+    metaEl.textContent = 'Not connected';
+  }
   setTimeout(pollStatus, 1000);
 }
 pollStatus();
@@ -283,11 +289,54 @@ class PanelBridge:
             self._send_touch(2, x1, y1)
 
 
+MAX_CONTROL_BODY = 1 << 20
+
+
+class InvalidContentLength(ValueError):
+    pass
+
+
+class ContentTooLarge(ValueError):
+    pass
+
+
+class InvalidControl(ValueError):
+    pass
+
+
+def control_number(data: dict, key: str, default, low: float, high: float):
+    value = data.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InvalidControl(f"{key} is not a number")
+    if not math.isfinite(value) or not low <= value <= high:
+        raise InvalidControl(f"{key} is outside {low:g}..{high:g}")
+    return value
+
+
+def parse_content_length(value: str | None) -> int:
+    if value is None:
+        raise InvalidContentLength("missing Content-Length")
+    value = value.strip()
+    if not value or not value.isascii() or not value.isdigit():
+        raise InvalidContentLength("invalid Content-Length")
+    digits = value.lstrip("0") or "0"
+    if len(digits) > len(str(MAX_CONTROL_BODY)):
+        raise ContentTooLarge("control request body too large")
+    length = int(digits)
+    if length > MAX_CONTROL_BODY:
+        raise ContentTooLarge("control request body too large")
+    return length
+
+
 def _host_matches(url_header: str, host_header: str) -> bool:
     parsed = urlparse(url_header)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return False
     return parsed.netloc.lower() == host_header.strip().lower()
+
+
+def _reject_constant(name: str):
+    raise InvalidControl(f"{name} is not a number the panel can use")
 
 
 def make_handler(bridge: PanelBridge):
@@ -384,27 +433,49 @@ def make_handler(bridge: PanelBridge):
             if not self._same_origin_ok():
                 self.send_error(HTTPStatus.FORBIDDEN, "cross-origin or non-JSON control request rejected")
                 return
-            n = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(n) if n > 0 else b"{}"
             try:
-                data = json.loads(raw.decode("utf-8"))
-            except Exception:
-                self.send_error(HTTPStatus.BAD_REQUEST)
+                n = parse_content_length(self.headers.get("Content-Length"))
+            except ContentTooLarge as e:
+                self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, str(e))
                 return
-            if self.path == "/api/touch":
-                bridge.touch(int(data.get("phase", 0)), float(data.get("x", 0.5)), float(data.get("y", 0.5)))
-            elif self.path == "/api/key":
-                bridge.key(str(data.get("name", "")))
-            elif self.path == "/api/swipe":
-                bridge.swipe(
-                    float(data.get("x0", 0.5)),
-                    float(data.get("y0", 0.99)),
-                    float(data.get("x1", 0.5)),
-                    float(data.get("y1", 0.4)),
-                    float(data.get("duration", 0.25)),
-                )
-            else:
-                self.send_error(HTTPStatus.NOT_FOUND)
+            except InvalidContentLength as e:
+                self.send_error(HTTPStatus.BAD_REQUEST, str(e))
+                return
+            raw = self.rfile.read(n) if n > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
+            except InvalidControl as e:
+                self.send_error(HTTPStatus.BAD_REQUEST, str(e))
+                return
+            except Exception:
+                self.send_error(HTTPStatus.BAD_REQUEST, "control body is not JSON")
+                return
+            if not isinstance(data, dict):
+                self.send_error(HTTPStatus.BAD_REQUEST, "control body is not a JSON object")
+                return
+            try:
+                if self.path == "/api/touch":
+                    phase = int(control_number(data, "phase", 0, 0, 3))
+                    bridge.touch(phase, control_number(data, "x", 0.5, 0.0, 1.0),
+                                 control_number(data, "y", 0.5, 0.0, 1.0))
+                elif self.path == "/api/key":
+                    name = data.get("name", "")
+                    if not isinstance(name, str) or name not in KEY_CODES:
+                        raise InvalidControl(f"unknown key: {name!r}")
+                    bridge.key(name)
+                elif self.path == "/api/swipe":
+                    bridge.swipe(
+                        control_number(data, "x0", 0.5, 0.0, 1.0),
+                        control_number(data, "y0", 0.99, 0.0, 1.0),
+                        control_number(data, "x1", 0.5, 0.0, 1.0),
+                        control_number(data, "y1", 0.4, 0.0, 1.0),
+                        control_number(data, "duration", 0.25, 0.0, 60.0),
+                    )
+                else:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+            except InvalidControl as e:
+                self.send_error(HTTPStatus.BAD_REQUEST, str(e))
                 return
             self.send_response(HTTPStatus.NO_CONTENT)
             self.send_header("Content-Length", "0")

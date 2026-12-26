@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -18,9 +13,11 @@
 #include "../../kernel/shm.h"
 
 namespace idroid {
+static bool ending;
+bool thread_ending() { return ending; }
 namespace commpage {
 uint64_t host_frequency() { return 1000000000; }
-}  
+}
 void logf(const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -36,7 +33,7 @@ void logf(const char* fmt, ...) {
   fputc('\n', stderr);
   abort();
 }
-}  
+}
 
 using namespace idroid;
 
@@ -55,14 +52,19 @@ int main() {
   shm::init();
   std::atomic<uint32_t>* v = shm::make<std::atomic<uint32_t>>();
 
-  
   sem::post(v);
   check(v->load() == 1, "a post adds one");
   check(sem::trywait(v) == 0, "a trywait takes it");
   check(v->load() == 0, "it is gone");
   check(sem::trywait(v) == darwin::EAGAIN_, "an empty semaphore is EAGAIN");
 
-  
+  ending = true;
+  check(sem::wait(v) == darwin::EINTR_, "termination ends an empty wait");
+  sem::post(v);
+  check(sem::wait(v) == darwin::EINTR_ && v->load() == 1, "termination leaves a posted token available");
+  ending = false;
+  check(sem::wait(v) == 0, "a live waiter can consume the token");
+
   v->store(0);
   int ready[2];
   if (pipe(ready) != 0) {
@@ -75,7 +77,7 @@ int main() {
     char go = 'w';
     if (write(ready[1], &go, 1) != 1) _exit(2);
     sem::wait(v);
-    _exit(v->load() == 0 ? 0 : 1);  
+    _exit(v->load() == 0 ? 0 : 1);
   }
   close(ready[1]);
   char go;

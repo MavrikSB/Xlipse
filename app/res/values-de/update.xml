@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="update_rate_limited">GitHub hat so viele Prüfungen von diesem Netzwerk beantwortet, wie es pro Stunde zulässt (geteilt von vielen hinter einer Adresse, etwa bei einem VPN). Versuche es später erneut.</string>
+</resources>

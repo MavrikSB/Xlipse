@@ -3,7 +3,6 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-
 static inline NSFileHandle *registerFolder(NSURL *file, NSString *key, NSError **error) {
   NSURL *tmp = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:file.lastPathComponent];
   if (![key writeToURL:tmp atomically:YES encoding:NSUTF8StringEncoding error:error]) return nil;

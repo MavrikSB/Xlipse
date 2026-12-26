@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -9,6 +9,7 @@ import java.util.Random;
 public final class CameraYuvTest {
     private static final Random random = new Random(42);
     private static final int HEADER = 9;
+    private static boolean nativeAvailable;
 
     private static ByteBuffer samples(int size) {
         byte[] bytes = new byte[size];
@@ -56,13 +57,18 @@ public final class CameraYuvTest {
             throw new AssertionError(w + "x" + h + " rotation " + rotation + " pad " + pad
                     + " stride " + pixel + " order " + order);
         if (rotation == 0 && w >= 4 && h >= 4) {
-            boolean detected = CameraYuv.isInterleavedNv12(u.duplicate(), uRow, pixel,
-                    v.duplicate(), vRow, pixel, w, h);
+            boolean detected = CameraYuv.isInterleavedNv12(u, uRow, pixel, v, vRow, pixel, w, h, nativeAvailable);
             boolean expectNv12 = pixel == 2 && order == 1;
             if (detected != expectNv12)
                 throw new AssertionError("isInterleavedNv12=" + detected + " expected " + expectNv12
                         + " for " + w + "x" + h + " pad " + pad + " stride " + pixel + " order " + order);
             if (expectNv12) {
+                ByteBuffer shortU = u.duplicate(), shortV = v.duplicate();
+                shortU.limit(u.limit() - 1);
+                shortV.limit(v.limit() - 1);
+                if (CameraYuv.isInterleavedNv12(shortU, uRow, pixel, v, vRow, pixel, w, h, nativeAvailable)
+                        || CameraYuv.isInterleavedNv12(u, uRow, pixel, shortV, vRow, pixel, w, h, nativeAvailable))
+                    throw new AssertionError("truncated chroma plane");
                 byte[] direct = new byte[actual.length];
                 System.arraycopy(expected, 0, direct, 0, HEADER);
                 System.arraycopy(expected, HEADER + w * h * 3 / 2, direct, HEADER + w * h * 3 / 2, 5);
@@ -74,7 +80,66 @@ public final class CameraYuvTest {
         }
     }
 
+    private static void separateChroma() {
+        int w = 32, h = 16, row = w + 4;
+        ByteBuffer u = plane(ByteBuffer.allocateDirect(row * h / 2), 2, w / 2, h / 2, row, 2);
+        ByteBuffer v = plane(ByteBuffer.allocateDirect(row * h / 2), 3, w / 2, h / 2, row, 2);
+        if (!CameraYuv.isInterleavedNv12(u, row, 2, v, row, 2, w, h, nativeAvailable))
+            throw new AssertionError("identical non-aliasing planes");
+        int last = v.limit() - 2;
+        v.put(last, (byte) 1);
+        if (CameraYuv.isInterleavedNv12(u, row, 2, v, row, 2, w, h, nativeAvailable))
+            throw new AssertionError("mismatch at end of compared span");
+        v.put(last, (byte) 0);
+        v.put(v.position() + row + 6, (byte) 99);
+        u = u.asReadOnlyBuffer();
+        v = v.asReadOnlyBuffer();
+        if (CameraYuv.isInterleavedNv12(u, row, 2, v, row, 2, w, h, nativeAvailable))
+            throw new AssertionError("separate planes lose a Cr sample");
+        if (u.position() != 2 || v.position() != 3)
+            throw new AssertionError("moved planes before fallback");
+        byte[] frame = new byte[w * h * 3 / 2];
+        new CameraYuv(w, h, 0).copy(frame, 0, ByteBuffer.allocate(w * h), w, 1, u, row, 2, v, row, 2);
+        if (frame[w * h + w + 7] != 99) throw new AssertionError("fallback Cr");
+    }
+
+    private static void argbToNv12AndExif() {
+        int[][] cases = new int[][]{
+            {0, 0, 0, 16, 128, 128},
+            {255, 255, 255, 235, 128, 128},
+            {128, 128, 128, 126, 128, 128},
+            {255, 0, 0, 81, 90, 240},
+            {0, 255, 0, 145, 54, 34},
+            {0, 0, 255, 41, 240, 110},
+            {255, 255, 0, 210, 16, 146},
+            {0, 255, 255, 170, 166, 16},
+        };
+        for (int[] c : cases) {
+            int argb = (0xff << 24) | (c[0] << 16) | (c[1] << 8) | c[2];
+            int[] twoRows = new int[]{argb, argb, argb, argb};
+            byte[] dst = new byte[6];
+            CameraYuv.argbRowPairToNv12(twoRows, 2, dst, 0, 4);
+            for (int i = 0; i < 4; i++)
+                if ((dst[i] & 0xff) != c[3]) throw new AssertionError("Y mismatch");
+            if ((dst[4] & 0xff) != c[4] || (dst[5] & 0xff) != c[5])
+                throw new AssertionError("CbCr mismatch");
+        }
+        int[] expectedRot = new int[]{0, 0, 0, 180, 180, 270, 90, 90, 270};
+        boolean[] expectedFlip = new boolean[]{false, false, true, false, true, true, false, true, false};
+        for (int exif = 1; exif <= 8; exif++) {
+            if (CameraYuv.exifRotationDegrees(exif) != expectedRot[exif]
+                    || CameraYuv.exifFlipHorizontal(exif) != expectedFlip[exif])
+                throw new AssertionError("EXIF transform mismatch for " + exif);
+        }
+    }
+
     public static void main(String[] args) {
+        if (args.length == 1) {
+            System.load(args[0]);
+            nativeAvailable = true;
+        }
+        separateChroma();
+        argbToNv12AndExif();
         for (int rotation : new int[]{0, 90, 180, 270}) {
             for (int[] size : new int[][]{{2, 2}, {4, 4}, {18, 14}, {32, 32}, {34, 38}, {640, 480}}) {
                 int w = size[0], h = size[1];

@@ -18,6 +18,7 @@ add_executable(ikernel
   kernel/avc.cpp
   kernel/log.cpp
   kernel/darwin.cpp
+  kernel/diskimage.cpp
   kernel/cred.cpp
   kernel/threadinfo.cpp
   kernel/vm.cpp
@@ -26,6 +27,8 @@ add_executable(ikernel
   kernel/commpage.cpp
   kernel/counter.cpp
   kernel/path.cpp
+  kernel/device_id.cpp
+  kernel/rlimit.cpp
   kernel/identity.cpp
   kernel/signals.cpp
   kernel/isa_compat.cpp
@@ -39,10 +42,13 @@ add_executable(ikernel
   kernel/bsd_sysctl.cpp
   kernel/bsd_proc.cpp
   kernel/bsd_fs.cpp
+  kernel/sysv_sem.cpp
+  kernel/sysv_shm.cpp
   kernel/bsd_net.cpp
   kernel/bsd_if.cpp
   kernel/bsd_misc.cpp
   kernel/fileport.cpp
+  kernel/fsevents.cpp
   kernel/codesign.cpp
   kernel/mach.cpp
   kernel/mig.cpp
@@ -51,11 +57,14 @@ add_executable(ikernel
   kernel/scaler.cpp
   kernel/gpu.cpp
   kernel/shm.cpp
+  kernel/sandbox.cpp
   kernel/sem.cpp
   kernel/proc.cpp
   kernel/memobj.cpp
   kernel/iokit.cpp
   kernel/battery.cpp
+  kernel/cellular.cpp
+  kernel/bluetooth_audio.cpp
   kernel/sensors.cpp
   kernel/torch.cpp
   kernel/wifi.cpp

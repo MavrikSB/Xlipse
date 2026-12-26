@@ -7,11 +7,10 @@ import android.net.Uri;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-
 public final class InstallShareTest {
     private static void expect(Intent intent, Uri... expected) {
-        if (!InstallActivity.files(intent).equals(Arrays.asList(expected)))
-            throw new AssertionError(intent.getAction() + " " + InstallActivity.files(intent));
+        if (!SharedFiles.files(intent).equals(Arrays.asList(expected)))
+            throw new AssertionError(intent.getAction() + " " + SharedFiles.files(intent));
     }
 
     public static void main(String[] args) {
@@ -34,7 +33,6 @@ public final class InstallShareTest {
         batch.putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<>(Arrays.asList(two, null, one)));
         expect(batch, two, one);
 
-        
         batch.putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<>(Arrays.asList(two, two, one, two)));
         expect(batch, two, one);
         Uri other = Uri.parse("content://another/One.ipa");

@@ -30,7 +30,6 @@ public final class IpaSpaceTest {
                 zip.write(new byte[2 << 20]);
                 zip.putNextEntry(new ZipEntry("././Payload/App.app/small"));
                 zip.write(new byte[10]);
-                
                 zip.putNextEntry(new ZipEntry("Payload/._App.app"));
                 zip.write(new byte[1024]);
                 zip.putNextEntry(new ZipEntry("./Payload/App.app/._small"));

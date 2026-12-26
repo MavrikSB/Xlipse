@@ -4,11 +4,18 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
+"""Count instructions in a dyld shared cache's executable mappings that need CPU
+features beyond Armv8.0, or that a native-execution host must rewrite.
+
+Scans every executable mapping of every subcache file. Data inside executable
+mappings (strings, constants) can match a mask by chance; with 20+ fixed bits that
+is a few hundred words in a few GB, so counts are approximate in their last digits.
+
+usage: uv run fw/isa_census.py CACHE_DIR
+"""
 import struct
 import sys
 from pathlib import Path
-
-import numpy as np
 
 CLASSES = {
     "LSE ld<op>/swp":      (0x3F208C00, 0x38200000, "needs LSE (v8.1)"),
@@ -21,8 +28,8 @@ CLASSES = {
     "br/blr/ret *A*":      (0xFE9FF800, 0xD61F0800, "v8.3, 1:1 -> br/blr/ret"),
     "ldraa/ldrab":         (0xFF200400, 0xF8200400, "v8.3, ldr if offset fits"),
     "fjcvtzs":             (0xFFFFFC00, 0x1E7E0000, "v8.3, multi-instruction"),
-    "fp16 scalar (approx)":(0xFF200000, 0x1EE00000, "v8.2 FP16"),
-    "sdot/udot vector":    (0xBFA0FC00, 0x0E809400, "v8.2 DotProd"),
+    "fp16 scalar (approx)":(0xFFE00000, 0x1EE00000, "v8.2 FP16"),
+    "sdot/udot vector":    (0x9FE0FC00, 0x0E809400, "v8.2 DotProd"),
     "mrs tpidrro_el0":     (0xFFFFFFE0, 0xD53BD060, "1:1 rewrite (Linux keeps 0)"),
     "svc #0x80":           (0xFFFFFFFF, 0xD4001001, "trap (seccomp) or rewrite"),
     "hint pac (paciasp..)":(0xFFFFFD1F, 0xD503211F, "nop on v8.0: free"),
@@ -47,6 +54,9 @@ def mappings(path: Path):
 def main(cache_dir: str) -> None:
     files = sorted(p for p in Path(cache_dir).glob("dyld_shared_cache_arm64e*")
                    if p.suffix not in (".atlas", ".symbols", ".map"))
+    if not files:
+        sys.exit(f"error: no dyld_shared_cache_arm64e* files in {cache_dir}")
+    import numpy as np
     totals = {k: 0 for k in CLASSES}
     sysregs: dict[int, int] = {}
     words_total = 0
@@ -73,4 +83,6 @@ def main(cache_dir: str) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: fw/isa_census.py CACHE_DIR")
     main(sys.argv[1])

@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 import java.io.File;
 import java.nio.file.Files;
 
-
 public class ExitReportTest extends ContextWrapper {
     private static final class SaveAttempt extends RuntimeException {}
     private final File dir;
@@ -27,7 +26,6 @@ public class ExitReportTest extends ContextWrapper {
     private boolean records(int code) throws Exception {
         Process child = new ProcessBuilder("/system/bin/sh", "-c", "exit " + code).start();
         if (child.waitFor() != code) throw new AssertionError();
-        
         synchronized (Kernel.class) {
             ExitReport.watch(this, child);
             try {
@@ -42,6 +40,18 @@ public class ExitReportTest extends ContextWrapper {
     public static void main(String[] args) throws Exception {
         File tmp = Files.createTempDirectory("guest-end").toFile();
         try {
+            File marker = new File(tmp, "ikernel.reboot");
+            for (String word : new String[]{"halt", "restart"}) {
+                Kernel.End end = word.equals("halt") ? Kernel.End.HALT : Kernel.End.RESTART;
+                Files.write(marker.toPath(), (word + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                if (Kernel.takeEnd(marker, -1) != end || marker.exists()) throw new AssertionError(word);
+                if (Kernel.takeEnd(marker, -1) != Kernel.End.UNKNOWN) throw new AssertionError();
+                if (Kernel.takeEnd(marker, word.equals("halt") ? 'H' : 'R') != end) throw new AssertionError();
+            }
+            for (int code : new int[]{0, 'H', 'R', 1, 134, 137, 139}) {
+                if (ExitReport.storedFailure(code) != (code != 'H' && code != 'R'))
+                    throw new AssertionError("stored code " + code);
+            }
             ExitReportTest test = new ExitReportTest(tmp);
             for (int code : new int[]{0, 'H', 'R', 1, 134, 139}) {
                 boolean saved = test.records(code);

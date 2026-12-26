@@ -21,16 +21,6 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 
-
-
-
-
-
-
-
-
-
-
 final class PerformanceOverlay extends TextView {
     private static final long SAMPLE_MS = 1000;
     private static final String FILE = "perf-overlay";
@@ -114,7 +104,7 @@ final class PerformanceOverlay extends TextView {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        return false;  
+        return false;
     }
 
     static boolean enabled(Context context) {

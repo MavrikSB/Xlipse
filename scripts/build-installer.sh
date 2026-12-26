@@ -11,8 +11,7 @@ rm -rf "$O/idroid-installd.dSYM"
 codesign -f -s - --entitlements guest/installer/entitlements.plist "$O/idroid-installd" 2>/dev/null
 ls -l "$O/idroid-installd"
 
-xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall \
-  guest/installer/idroid-pkgclient.c -o "$O/idroid-pkgclient"
+xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall   guest/installer/idroid-pkgclient.c -o "$O/idroid-pkgclient"
 codesign -f -s - "$O/idroid-pkgclient" 2>/dev/null
 ls -l "$O/idroid-pkgclient"
 
@@ -20,6 +19,11 @@ xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -Os -fobjc-ar
   -dynamiclib -install_name /usr/libexec/idroid-map-snapshot.dylib -framework Foundation \
   guest/maps/MapSnapshot.m -o "$O/idroid-map-snapshot.dylib"
 codesign -f -s - "$O/idroid-map-snapshot.dylib"
+
+xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -Os -fobjc-arc -Wall \
+  -dynamiclib -install_name /usr/libexec/idroid-airdrop.dylib -framework Foundation -framework UIKit \
+  -framework CoreGraphics -framework UniformTypeIdentifiers guest/airdrop/AirDrop.m -o "$O/idroid-airdrop.dylib"
+codesign -f -s - "$O/idroid-airdrop.dylib"
 
 app="$O/share/Payload/Install.app"
 ext="$app/PlugIns/Share.appex"
@@ -55,8 +59,19 @@ codesign -f -s - --entitlements guest/share/Folder.entitlements "$folder"
 build_share guest/clipboard/main.m -framework FileProvider -o "$app/Install"
 codesign -f -s - --entitlements guest/share/Folder.entitlements "$app"
 
-
 xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=17.0 -Os -fobjc-arc -Wall -Werror \
   -dynamiclib -install_name /usr/libexec/idroid-sensors.dylib -framework Foundation -framework CoreLocation \
   -framework UIKit -framework CoreMotion guest/panel/Motion.m -o "$O/idroid-sensors.dylib"
 codesign -f -s - "$O/idroid-sensors.dylib"
+
+xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=16.0 -Os -Wall \
+  -dynamiclib -install_name /usr/libexec/idroid-status-bar.dylib -framework Foundation \
+  guest/panel/StatusBar.m guest/panel/HomeLayout.m guest/panel/IconEditing.m -o "$O/idroid-status-bar.dylib"
+codesign -f -s - "$O/idroid-status-bar.dylib"
+
+xcrun -sdk macosx clang -arch arm64 -mmacosx-version-min=14.0 -Os -Wall \
+  -framework Carbon -framework CoreFoundation -framework ApplicationServices -framework CoreGraphics \
+  guest/panel/mac-input.c -o "$O/idroid-mac-input"
+codesign -f -s - "$O/idroid-mac-input"
+
+scripts/build-stopwatch.sh

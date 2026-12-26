@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """Fast PR hygiene and gpu/patches/ guardrails for iDroid.
 
@@ -7,8 +6,9 @@ Checks:
   1. DCO sign-off (`Signed-off-by: Name <email>`) on every commit in BASE..HEAD,
      including merge commits.
   2. SPDX-License-Identifier header (and license zone) on newly added source,
-     script, and app/res XML files in BASE...HEAD, plus newly added source files
-     inside added or modified gpu/patches/**/*.patch files.
+     script, and app/res XML files in BASE...HEAD, on a modified or renamed file
+     that no longer carries the header it had at the merge base, plus newly added
+     source files inside added or modified gpu/patches/**/*.patch files.
   3. gpu/patches/<series>/ series manifest integrity, unnumbered <slug>.patch
      filenames, and Upstream-Status: trailers across the tree.
 """
@@ -23,19 +23,15 @@ import subprocess
 import sys
 
 
-
 DCO_LINE_RE = re.compile(
     r"^Signed-off-by:\s+\S.*?\s+<[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>\s*$"
 )
-
 
 SPDX_LINE_RE = re.compile(
     r"SPDX-License-Identifier:\s*(.+?)\s*(?:\*/|-->)?\s*$"
 )
 
-
 LEGACY_PATCH_PREFIX_RE = re.compile(r"^\d{4}-.*\.patch$")
-
 
 TRAILER_LINE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:\s+\S.*$")
 UPSTREAM_STATUS_LINE_RE = re.compile(r"^Upstream-Status:(.*)$")
@@ -123,6 +119,8 @@ def expected_licenses(rel_path: str) -> tuple[str, ...]:
         return ("GPL-2.0-or-later OR LGPL-3.0-or-later",)
     if rel_path.startswith("tools/fwprep/aea/"):
         return ("MIT",)
+    if rel_path.startswith("tools/fwprep/lzraven/"):
+        return ("GPL-2.0-or-later",)
     return ("GPL-3.0-or-later",)
 
 
@@ -134,7 +132,6 @@ def is_generated_source(lines: list[str]) -> bool:
 
 
 def extract_spdx(lines: list[str], *, is_xml: bool) -> tuple[str | None, bool]:
-    """Return (spdx_expression_or_None, misplaced_later_in_file)."""
     if not lines:
         return None, False
     first = lines[0].lstrip("\ufeff")
@@ -187,7 +184,35 @@ def check_spdx_lines(
 def unquote_git_path(raw: str) -> str:
     raw = raw.strip()
     if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
-        raw = raw[1:-1].encode("utf-8").decode("unicode_escape")
+        inner = raw[1:-1]
+        out = bytearray()
+        i = 0
+        while i < len(inner):
+            ch = inner[i]
+            if ch != "\\":
+                out.extend(ch.encode("utf-8"))
+                i += 1
+                continue
+            i += 1
+            if i >= len(inner):
+                out.append(ord("\\"))
+                break
+            esc = inner[i]
+            if esc in "01234567":
+                j = i
+                while j < len(inner) and j - i < 3 and inner[j] in "01234567":
+                    j += 1
+                out.append(int(inner[i:j], 8) & 0xFF)
+                i = j
+                continue
+            escapes = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12,
+                       "r": 13, '"': 34, "\\": 92}
+            if esc in escapes:
+                out.append(escapes[esc])
+            else:
+                out.extend(esc.encode("utf-8"))
+            i += 1
+        return out.decode("utf-8", errors="surrogateescape")
     return raw
 
 
@@ -216,7 +241,6 @@ def is_real_diff_git_line(lines: list[str], idx: int) -> bool:
 
 
 def split_patch_header_and_diff(patch_text: str) -> tuple[str, list[str]]:
-    """Split a git format-patch file into (header_text, diff_lines), handling CRLF and body '---'."""
     lines = patch_text.splitlines()
     n = len(lines)
     for k, line in enumerate(lines):
@@ -239,9 +263,7 @@ def is_trailer_line(line: str) -> bool:
 
 
 def extract_patch_trailer_lines(header: str) -> list[str]:
-    """Return trailer lines from the final trailer block of a git format-patch header."""
     lines = header.splitlines()
-
     first_blank: int | None = None
     for idx, line in enumerate(lines):
         if line == "":
@@ -264,8 +286,6 @@ def extract_patch_trailer_lines(header: str) -> list[str]:
     if not paragraphs:
         return []
 
-
-
     last_para = paragraphs[-1]
     trailers: list[str] = []
     idx = len(last_para) - 1
@@ -273,9 +293,6 @@ def extract_patch_trailer_lines(header: str) -> list[str]:
         trailers.append(last_para[idx])
         idx -= 1
     trailers.reverse()
-
-
-
 
     if idx < 0:
         for para in reversed(paragraphs[:-1]):
@@ -287,7 +304,6 @@ def extract_patch_trailer_lines(header: str) -> list[str]:
 
 
 def parse_patch_new_files(patch_text: str) -> list[tuple[str, list[str]]]:
-    """Return [(new_rel_path, first_added_lines), ...] for newly added files in a git patch."""
     _, lines = split_patch_header_and_diff(patch_text)
     results: list[tuple[str, list[str]]] = []
     i = 0
@@ -450,12 +466,34 @@ def check_diff_spdx(
             if err:
                 errors.append(err)
 
+        if code in ("M", "R") and requires_spdx(entry.path):
+            blob = run_git(repo, ["show", f"{head}:{entry.path}"], binary=True)
+            if b"\x00" in blob[:8192]:
+                continue
+            if merge_base is None:
+                merge_base = run_git(repo, ["merge-base", base, head]).strip()
+            base_blob = run_git(repo, ["show", f"{merge_base}:{entry.old_path or entry.path}"],
+                                binary=True)
+            is_xml = PurePosixPath(entry.path).suffix.lower() == ".xml"
+            before = base_blob.decode("utf-8", errors="replace").splitlines()
+            after = blob.decode("utf-8", errors="replace").splitlines()
+            before_err = check_spdx_lines(entry.path, entry.path, before, is_xml=is_xml)
+            after_err = check_spdx_lines(entry.path, entry.path, after, is_xml=is_xml)
+            if before_err is None and after_err is not None:
+                identifier, misplaced = extract_spdx(after, is_xml=is_xml)
+                if identifier is not None or misplaced:
+                    errors.append(after_err)
+                else:
+                    checked_added += 1
+                    errors.append(
+                        f"{entry.path}: the SPDX-License-Identifier header was removed"
+                    )
+
         if (
             code in ("A", "M", "R", "C")
             and entry.path.startswith("gpu/patches/")
             and entry.path.endswith(".patch")
         ):
-
             if entry.status == "R100":
                 continue
 
@@ -477,7 +515,6 @@ def check_diff_spdx(
             for inner_path, added_lines in parse_patch_new_files(patch_text):
                 if not is_inner_patch_source(inner_path):
                     continue
-
                 if inner_path in base_inner and base_inner[inner_path] == added_lines:
                     continue
                 err = check_spdx_lines(
@@ -656,12 +693,23 @@ def check_gpu_patches_tree(patches_dir: Path) -> tuple[int, int, list[str]]:
     return series_count, total_patches, errors
 
 
+def _repo_root() -> Path:
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / ".git").exists():
+            return parent
+    for parent in here.parents:
+        if (parent / "CMakeLists.txt").is_file():
+            return parent
+    return here.parents[1]
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--repo",
         type=Path,
-        default=Path(__file__).resolve().parents[1],
+        default=_repo_root(),
         help="path to git repository root (default: repo containing this script)",
     )
     range_group = parser.add_mutually_exclusive_group()

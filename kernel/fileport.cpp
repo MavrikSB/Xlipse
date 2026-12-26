@@ -61,6 +61,7 @@ bool private_pair(int& first, int& second, int minimum = kPrivate) {
 }
 
 int client = -1, server = -1;
+int added = -1;
 std::mutex server_lock;
 struct Held {
   uint64_t key;
@@ -248,7 +249,7 @@ bool raise_open_files(rlimit& was, rlimit& now) {
 
 bool is_endpoint(int fd) {
   if (fd < kPrivate) return false;
-  if (fd == client || fd == server) return true;
+  if (fd == client || fd == server || fd == added) return true;
   for (unsigned i = 0; i < nshared; ++i)
     if (fd == shared[i].send || fd == shared[i].receive) return true;
   return false;
@@ -268,6 +269,14 @@ bool is_internal_fd(int fd) {
       if (h.key && h.fd == fd) return true;
   }
   return false;
+}
+
+int add_endpoint(int fd) {
+  added = fcntl(fd, F_DUPFD_CLOEXEC, kPrivate);
+  const int error = errno;
+  close(fd);
+  errno = error;
+  return added;
 }
 
 void init(bool try_pidfd) {
@@ -301,7 +310,11 @@ void after_fork(bool child) {
     if (child) {
       close(server);
       server = -1;
-      for (const auto& h : held) if (h.key) close(h.fd);
+      for (auto& h : held) {
+        if (!h.key) continue;
+        close(h.fd);
+        h = {};
+      }
     }
     server_lock.unlock();
   }

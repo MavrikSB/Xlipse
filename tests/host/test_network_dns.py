@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise NetworkLink's DNS publisher with real files and host Android stubs."""
 
 from pathlib import Path
@@ -18,7 +19,10 @@ STUBS = {
     """,
     "android.net.Network": "",
     "android.net.NetworkCapabilities": """
-        public static final int TRANSPORT_VPN = 4;
+        public static final int TRANSPORT_VPN=4, TRANSPORT_WIFI=1, TRANSPORT_CELLULAR=0, TRANSPORT_ETHERNET=3;
+        public static final int NET_CAPABILITY_NOT_METERED=11, NET_CAPABILITY_TEMPORARILY_NOT_METERED=25;
+        public boolean hasTransport(int t) { return false; }
+        public boolean hasCapability(int c) { return false; }
         public static final int NET_CAPABILITY_NOT_VPN = 15;
     """,
     "android.net.NetworkRequest": """
@@ -31,10 +35,12 @@ STUBS = {
     "android.net.ConnectivityManager": """
         public static class NetworkCallback {
             public void onAvailable(Network network) {}
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {}
             public void onLost(Network network) {}
             public void onLinkPropertiesChanged(Network network, LinkProperties properties) {}
         }
         public Network getActiveNetwork() { return null; }
+        public NetworkCapabilities getNetworkCapabilities(Network n) { return null; }
         public Network[] getAllNetworks() { return new Network[0]; }
         public LinkProperties getLinkProperties(Network network) { return null; }
         public void registerDefaultNetworkCallback(NetworkCallback callback) {}
@@ -68,9 +74,11 @@ STUBS = {
         public java.util.List<java.net.InetAddress> getDnsServers() { return dns; }
         public void setPrivateDnsServerName(String value) { name = value; }
         public String getPrivateDnsServerName() { return name; }
+        public String getInterfaceName() { return null; }
         public void setUsePrivateDns(boolean value) { active = value; }
         public boolean isPrivateDnsActive() { return active; }
     """,
+    "android.system.Os": "public static int if_nametoindex(String name) { return 0; }",
     "android.os.Build": "public static class VERSION { public static final int SDK_INT = 33; }",
     "android.util.Log": """
         public static int w(String tag, String message) { return 0; }
@@ -235,6 +243,7 @@ public final class NetworkDnsReplay {
             update(p);
             expect(wanted);
         } else if (scenario.equals("repair")) {
+            // Absence is not the empty policy; compare content, not just size.
             updateOne(properties(1, "strict"));
             expect(new byte[0]);
             Files.delete(dns);
@@ -247,6 +256,7 @@ public final class NetworkDnsReplay {
             expect(FIRST);
             updateOne(properties(2, "plain"));
             expect(SECOND);
+            // An empty directory is not an already-published empty policy.
             Files.delete(dns);
             Files.createDirectory(dns);
             updateOne(properties(1, "strict"));

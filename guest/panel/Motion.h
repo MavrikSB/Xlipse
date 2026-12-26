@@ -5,7 +5,6 @@
 #include <sys/sysctl.h>
 #include <math.h>
 
-
 enum { Accelerometer, Gyro, Magnetometer, Gravity, Linear, Rotation, NorthReference };
 typedef struct { float x, y, z; } Vector3;
 typedef struct {
@@ -17,8 +16,6 @@ typedef struct {
 } MotionSample;
 _Static_assert(sizeof(MotionSample) == 152, "MotionLink sample");
 static inline bool hasSensor(const MotionSample *s, int type) { return (s->valid & (1u << type)) != 0; }
-
-
 static inline double motionTime(const MotionSample *s, int type, double uptime) {
   uint64_t age = s->readTime > s->time[type] ? s->readTime - s->time[type] : 0;
   return fmax(0, uptime - age * 1e-9);

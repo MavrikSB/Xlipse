@@ -18,4 +18,6 @@ bool listed_at(const uint8_t* block, size_t used, size_t* at, Listed* out);
 
 bool listed_is_dot(const Listed& e);
 
+int reserve(int fd, int64_t length, int64_t* got);
+
 }

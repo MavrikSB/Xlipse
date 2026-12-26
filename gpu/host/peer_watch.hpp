@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
 #pragma once
 #include <errno.h>
 #include <pthread.h>
@@ -24,7 +21,7 @@ class PeerWatcher {
   struct Watch {
     uint64_t id = 0;
     std::atomic<bool> gone{false};
-    std::atomic<bool> fallback{false};  
+    std::atomic<bool> fallback{false};
   };
 
   using OnGone = std::function<void(uint64_t)>;
@@ -47,7 +44,7 @@ class PeerWatcher {
     }
     epoll_event ev{};
     ev.events = EPOLLIN;
-    ev.data.u64 = 0;  
+    ev.data.u64 = 0;
     if (epoll_ctl(ep, EPOLL_CTL_ADD, efd, &ev) != 0) {
       close(efd);
       close(ep);
@@ -83,8 +80,6 @@ class PeerWatcher {
     }
   }
 
-  
-  
   std::shared_ptr<Watch> add(int fd) {
     std::lock_guard<std::mutex> hold(lock_);
     if (epfd_ < 0 || failed_ || fd < 0) return nullptr;
@@ -117,7 +112,6 @@ class PeerWatcher {
       const int n = epoll_wait(epfd_, events, 16, -1);
       if (n < 0) {
         if (errno == EINTR) continue;
-        
         std::vector<uint64_t> all;
         {
           std::lock_guard<std::mutex> hold(lock_);

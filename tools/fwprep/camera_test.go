@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
 
@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -23,12 +24,15 @@ func TestCameraInstallAndUpgrade(t *testing.T) {
 	for _, name := range []string{"Back Camera", "Front Camera"} {
 		devices = append(devices, map[string]any{"uniqueName": name, "MultiStream": map[string]any{"AVCaptureSessionPresets": map[string]any{"Common": map[string]any{}, "Photo": map[string]any{}, "Video": map[string]any{}}}})
 	}
+	devices = append(devices, map[string]any{"uniqueName": "Microphone"})
 	if err := writePlist(profilePath, map[string]any{
 		"AVCaptureDevices": devices,
 		"AVCaptureDeviceCommonSettings": map[string]any{
 			"initialMemoryPoolSizeDistributionsMB": map[string]any{"Default": 100, "RealTime": 200, "WriteCombine": 50},
 			"BackgroundBlurSupported":              true,
 			"SemanticRenderingVersion":             3,
+			"SWFRVersion":                          2,
+			"DCProcessorVersion":                   1,
 			"softISPSupported":                     true,
 		},
 	}); err != nil {
@@ -117,9 +121,26 @@ func TestCameraInstallAndUpgrade(t *testing.T) {
 	if len(got["AVCaptureDevices"].([]any)) != 2 {
 		t.Fatal("upgrade lost the front camera")
 	}
+	withoutMic := read(profilePath)
+	if err := cameraCmd([]string{root, module, caps, "-microphone"}); err != nil {
+		t.Fatal(err)
+	}
+	var enabled struct{ AVCaptureDevices []map[string]any }
+	if _, err := plist.Unmarshal(read(profilePath), &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if len(enabled.AVCaptureDevices) != 3 || enabled.AVCaptureDevices[2]["uniqueName"] != "Microphone" {
+		t.Fatalf("missing microphone on upgrade: %v", enabled.AVCaptureDevices)
+	}
+	run("updated", both)
+	if !bytes.Equal(withoutMic, read(profilePath)) {
+		t.Fatal("disabling microphone did not restore the camera-only profile")
+	}
 	common := got["AVCaptureDeviceCommonSettings"].(map[string]any)
 	pools := common["initialMemoryPoolSizeDistributionsMB"].(map[string]any)
-	if pools["RealTime"] != uint64(24) || common["BackgroundBlurSupported"] != false || common["SemanticRenderingVersion"] != uint64(0) {
+	if pools["RealTime"] != uint64(24) || common["BackgroundBlurSupported"] != false ||
+		common["SemanticRenderingVersion"] != uint64(0) || common["SWFRVersion"] != uint64(0) ||
+		common["DCProcessorVersion"] != uint64(0) {
 		t.Fatalf("common camera settings not trimmed: %#v", common)
 	}
 	for _, class := range []string{"AppleCamera", "AppleM2ScalerCSCDriver"} {
@@ -146,7 +167,7 @@ func TestCameraUltraWide(t *testing.T) {
 	}
 	lens := cameraLens{Width: 4080, Height: 3060}
 	three := map[string]cameraLens{"Back Camera": lens, "Front Camera": lens, ultraWideCamera: lens}
-	out, err := configureCameraProfile(profile("Back Camera", "Back Dual Wide Camera", "Back Ultra Wide Camera", "Front Camera"), three)
+	out, err := configureCameraProfile(profile("Back Camera", "Back Dual Wide Camera", "Back Ultra Wide Camera", "Front Camera"), three, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +182,7 @@ func TestCameraUltraWide(t *testing.T) {
 	if len(streams) != 3 || streams["Back Camera"] != 5 || streams["Back Ultra Wide Camera"] != 6 || streams["Front Camera"] != 7 {
 		t.Fatalf("streams = %v", streams)
 	}
-	if out, err = configureCameraProfile(profile("Back Camera", "Front Camera"), three); err != nil {
+	if out, err = configureCameraProfile(profile("Back Camera", "Front Camera"), three, false); err != nil {
 		t.Fatal(err)
 	}
 	var two struct{ AVCaptureDevices []map[string]any }
@@ -190,7 +211,7 @@ func TestCameraUltraWideWithoutPresets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := configureCameraProfile(b, three)
+		out, err := configureCameraProfile(b, three, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,5 +291,308 @@ func TestCameraPadProfile(t *testing.T) {
 		if got := strings.Join(found, ","); got != "Back Camera=5,Front Camera=7" {
 			t.Fatalf("boot %d: devices %s", boot, got)
 		}
+	}
+}
+
+func TestCameraResolutionPresets(t *testing.T) {
+	for _, lens := range []cameraLens{{Width: 4096, Height: 3072}, {Width: 2304, Height: 1728}, {Width: 640, Height: 480}, {Width: 320, Height: 240}} {
+		presets := map[string]any{"AVCaptureSessionPreset640x480": map[string]any{}, "High": map[string]any{}, "Photo": map[string]any{}}
+		for _, size := range []string{"1280x720", "1920x1080", "3840x2160"} {
+			presets["AVCaptureSessionPreset"+size] = map[string]any{}
+		}
+		source, err := plist.Marshal(map[string]any{"AVCaptureDevices": []any{map[string]any{
+			"uniqueName": "Front Camera", "MultiStream": map[string]any{"AVCaptureSessionPresets": presets},
+		}}}, plist.BinaryFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := configureCameraProfile(source, map[string]cameraLens{"Front Camera": lens}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			AVCaptureDevices []struct {
+				MultiStream struct {
+					AVCaptureSessionPresets map[string]struct{ DeviceFormat string }
+					AVCaptureDeviceFormats  map[string]struct {
+						Width, Height       int
+						CaptureStreamFormat string
+					}
+				}
+			}
+		}
+		if _, err := plist.Unmarshal(out, &result); err != nil {
+			t.Fatal(err)
+		}
+		m := result.AVCaptureDevices[0].MultiStream
+		sensor := fmt.Sprintf("%dx%d", lens.Width, lens.Height)
+		for _, width := range []int{1280, 1920, 3840} {
+			key := fmt.Sprintf("AVCaptureSessionPreset%dx%d", width, width*9/16)
+			got := m.AVCaptureDeviceFormats[m.AVCaptureSessionPresets[key].DeviceFormat]
+			want := m.AVCaptureDeviceFormats[m.AVCaptureSessionPresets["High"].DeviceFormat]
+			if lens.Width >= width && lens.Height >= width*9/16 {
+				want.Width, want.Height = width, width*9/16
+			}
+			if got != want || got.CaptureStreamFormat != sensor {
+				t.Fatalf("%s %s = %+v, want %+v", sensor, key, got, want)
+			}
+		}
+		vga := m.AVCaptureDeviceFormats[m.AVCaptureSessionPresets["AVCaptureSessionPreset640x480"].DeviceFormat]
+		if vga.Width != min(lens.Width, 640) || vga.Height != min(lens.Height, 480) || vga.CaptureStreamFormat != sensor {
+			t.Fatalf("%s VGA format = %+v", sensor, vga)
+		}
+		if m.AVCaptureSessionPresets["Photo"].DeviceFormat != sensor || (lens.Width >= 1280 && m.AVCaptureSessionPresets["High"].DeviceFormat != "720p30") {
+			t.Fatalf("other presets changed: %+v", m.AVCaptureSessionPresets)
+		}
+	}
+}
+
+func TestCameraKeepsMicrophonePresets(t *testing.T) {
+	mic := map[string]any{
+		"uniqueName":                 "Microphone",
+		"AVCaptureSessionPresetHigh": map[string]any{"TestAudioSetting": true},
+	}
+	source, err := plist.Marshal(map[string]any{"AVCaptureDevices": []any{
+		mic,
+		map[string]any{"uniqueName": "Back Dual Wide Camera"},
+		map[string]any{"uniqueName": "Back Camera", "MultiStream": map[string]any{
+			"AVCaptureSessionPresets": map[string]any{"Video": map[string]any{}},
+		}},
+	}}, plist.BinaryFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lenses := map[string]cameraLens{"Front Camera": {Width: 1280, Height: 720}}
+	if _, err := configureCameraProfile(source, lenses, true); err == nil {
+		t.Fatal("microphone satisfied a missing lens")
+	}
+	lenses = map[string]cameraLens{"Back Camera": {Width: 1280, Height: 720}}
+	for _, withMic := range []bool{false, true} {
+		out, err := configureCameraProfile(source, lenses, withMic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ AVCaptureDevices []map[string]any }
+		if _, err := plist.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		devices := got.AVCaptureDevices
+		if len(devices) == 0 || devices[0]["uniqueName"] != "Back Camera" {
+			t.Fatalf("missing back camera: %v", devices)
+		}
+		if withMic {
+			if len(devices) != 2 || !reflect.DeepEqual(devices[1], mic) {
+				t.Fatalf("expected the original microphone, got %v", devices)
+			}
+		} else if len(devices) != 1 {
+			t.Fatalf("unexpected devices without input: %v", devices)
+		}
+	}
+}
+
+func TestCameraBackARKitFormats(t *testing.T) {
+	makeProfile := func(backExtra map[string]any, common map[string]any) []byte {
+		back := map[string]any{
+			"uniqueName": "Back Camera",
+			"MultiStream": map[string]any{
+				"AVCaptureSessionPresets": map[string]any{
+					"Common": map[string]any{},
+					"Photo":  map[string]any{},
+					"High":   map[string]any{},
+				},
+			},
+		}
+		for k, v := range backExtra {
+			back[k] = v
+		}
+		front := map[string]any{
+			"uniqueName": "Front Camera",
+			"MultiStream": map[string]any{
+				"AVCaptureSessionPresets": map[string]any{
+					"Common": map[string]any{},
+					"Photo":  map[string]any{},
+					"High":   map[string]any{},
+				},
+			},
+		}
+		doc := map[string]any{"AVCaptureDevices": []any{back, front}}
+		if common != nil {
+			doc["AVCaptureDeviceCommonSettings"] = common
+		}
+		b, err := plist.Marshal(doc, plist.BinaryFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	decode := func(b []byte) (map[string]map[string]any, map[string]any) {
+		var got map[string]any
+		if _, err := plist.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		byName := map[string]map[string]any{}
+		for _, entry := range got["AVCaptureDevices"].([]any) {
+			d := entry.(map[string]any)
+			byName[d["uniqueName"].(string)] = d
+		}
+		common, _ := got["AVCaptureDeviceCommonSettings"].(map[string]any)
+		return byName, common
+	}
+	checkARKitFmt := func(t *testing.T, formats map[string]any, key string, wantW, wantH uint64, wantStream string) {
+		t.Helper()
+		f, ok := formats[key].(map[string]any)
+		if !ok {
+			t.Fatalf("missing format %s in %v", key, formats)
+		}
+		if f["Width"] != wantW || f["Height"] != wantH || f["CaptureStreamFormat"] != wantStream ||
+			f["MaxFrameRateOverride"] != uint64(30) || f["MultiCamSupported"] != true {
+			t.Fatalf("format %s = %#v, want %dx%d@30 stream=%s MultiCamSupported=true", key, f, wantW, wantH, wantStream)
+		}
+	}
+
+	out, err := configureCameraProfile(
+		makeProfile(map[string]any{"visionDataDeliverySupported": true}, map[string]any{"visionDataDeliverySupported": true}),
+		map[string]cameraLens{"Back Camera": {Width: 4096, Height: 3072}, "Front Camera": {Width: 3264, Height: 2448}},
+		false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs, common := decode(out)
+	if devs["Back Camera"]["visionDataDeliverySupported"] != false {
+		t.Fatalf("Back visionDataDeliverySupported = %#v, want false", devs["Back Camera"]["visionDataDeliverySupported"])
+	}
+	if common["visionDataDeliverySupported"] != false {
+		t.Fatalf("common visionDataDeliverySupported = %#v, want false", common["visionDataDeliverySupported"])
+	}
+	backFmts := devs["Back Camera"]["MultiStream"].(map[string]any)["AVCaptureDeviceFormats"].(map[string]any)
+	checkARKitFmt(t, backFmts, "1920x1440", 1920, 1440, "4096x3072")
+	checkARKitFmt(t, backFmts, "1440x1080", 1440, 1080, "4096x3072")
+	frontFmts := devs["Front Camera"]["MultiStream"].(map[string]any)["AVCaptureDeviceFormats"].(map[string]any)
+	for _, k := range []string{"1920x1440", "1440x1080"} {
+		if _, exists := frontFmts[k]; exists {
+			t.Fatalf("Front Camera unexpectedly got ARKit format %s: %#v", k, frontFmts[k])
+		}
+	}
+
+	out, err = configureCameraProfile(
+		makeProfile(nil, nil),
+		map[string]cameraLens{"Back Camera": {Width: 1920, Height: 1440}},
+		false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs, _ = decode(out)
+	backFmts = devs["Back Camera"]["MultiStream"].(map[string]any)["AVCaptureDeviceFormats"].(map[string]any)
+	checkARKitFmt(t, backFmts, "1920x1440", 1920, 1440, "1920x1440")
+	checkARKitFmt(t, backFmts, "1440x1080", 1440, 1080, "1920x1440")
+
+	out, err = configureCameraProfile(
+		makeProfile(nil, nil),
+		map[string]cameraLens{"Back Camera": {Width: 1600, Height: 1200}},
+		false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs, _ = decode(out)
+	backFmts = devs["Back Camera"]["MultiStream"].(map[string]any)["AVCaptureDeviceFormats"].(map[string]any)
+	checkARKitFmt(t, backFmts, "1440x1080", 1440, 1080, "1600x1200")
+	if _, exists := backFmts["1920x1440"]; exists {
+		t.Fatalf("1600x1200 unexpectedly got 1920x1440: %#v", backFmts["1920x1440"])
+	}
+
+	out, err = configureCameraProfile(
+		makeProfile(nil, nil),
+		map[string]cameraLens{"Back Camera": {Width: 640, Height: 480}},
+		false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs, _ = decode(out)
+	backFmts = devs["Back Camera"]["MultiStream"].(map[string]any)["AVCaptureDeviceFormats"].(map[string]any)
+	for _, k := range []string{"1920x1440", "1440x1080"} {
+		if _, exists := backFmts[k]; exists {
+			t.Fatalf("640x480 unexpectedly got %s: %#v", k, backFmts[k])
+		}
+	}
+
+	src60 := func() []byte {
+		back := map[string]any{
+			"uniqueName": "Back Camera",
+			"MultiStream": map[string]any{
+				"AVCaptureSessionPresets": map[string]any{
+					"Common":                          map[string]any{},
+					"AVCaptureSessionPresetPhoto":     map[string]any{},
+					"AVCaptureSessionPresetHigh":      map[string]any{},
+					"AVCaptureSessionPresetHigh60":    map[string]any{},
+					"AVCaptureSessionPreset1920x1080": map[string]any{},
+					"AVCaptureSessionPreset3840x2160": map[string]any{},
+				},
+			},
+		}
+		front := map[string]any{
+			"uniqueName": "Front Camera",
+			"MultiStream": map[string]any{
+				"AVCaptureSessionPresets": map[string]any{
+					"Common":                          map[string]any{},
+					"AVCaptureSessionPresetPhoto":     map[string]any{},
+					"AVCaptureSessionPresetHigh60":    map[string]any{},
+					"AVCaptureSessionPreset1920x1080": map[string]any{},
+				},
+			},
+		}
+		b, err := plist.Marshal(map[string]any{"AVCaptureDevices": []any{back, front}}, plist.BinaryFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}()
+	out, err = configureCameraProfile(
+		src60,
+		map[string]cameraLens{
+			"Back Camera":  {Width: 4096, Height: 3072, MaxFrameRate: 60},
+			"Front Camera": {Width: 3264, Height: 2448, MaxFrameRate: 30},
+		},
+		false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs, _ = decode(out)
+	backMS := devs["Back Camera"]["MultiStream"].(map[string]any)
+	backStream := backMS["FigCaptureStreamFormats"].(map[string]any)["4096x3072"].(map[string]any)
+	if backStream["MaxFrameRate"] != uint64(60) {
+		t.Fatalf("Back FigCaptureStreamFormats MaxFrameRate = %#v, want 60", backStream["MaxFrameRate"])
+	}
+	backFmts = backMS["AVCaptureDeviceFormats"].(map[string]any)
+	for _, k := range []string{"720p30", "1920x1080", "3840x2160"} {
+		if backFmts[k].(map[string]any)["MaxFrameRateOverride"] != uint64(60) {
+			t.Fatalf("Back format %s MaxFrameRateOverride = %#v, want 60", k, backFmts[k])
+		}
+	}
+	if backFmts["4096x3072"].(map[string]any)["MaxFrameRateOverride"] != uint64(30) {
+		t.Fatalf("Back photo format should stay 30 fps: %#v", backFmts["4096x3072"])
+	}
+	checkARKitFmt(t, backFmts, "1920x1440", 1920, 1440, "4096x3072")
+	backPresets := backMS["AVCaptureSessionPresets"].(map[string]any)
+	if backPresets["AVCaptureSessionPresetHigh60"].(map[string]any)["MaxFrameRate"] != uint64(60) {
+		t.Fatalf("High60 preset MaxFrameRate = %#v, want 60", backPresets["AVCaptureSessionPresetHigh60"])
+	}
+	if backPresets["AVCaptureSessionPreset1920x1080"].(map[string]any)["MaxFrameRate"] != uint64(30) {
+		t.Fatalf("1080p default preset should stay 30 fps: %#v", backPresets["AVCaptureSessionPreset1920x1080"])
+	}
+	if backPresets["AVCaptureSessionPreset3840x2160"].(map[string]any)["MaxFrameRate"] != uint64(30) {
+		t.Fatalf("4K default preset should stay 30 fps: %#v", backPresets["AVCaptureSessionPreset3840x2160"])
+	}
+	frontMS := devs["Front Camera"]["MultiStream"].(map[string]any)
+	frontStream := frontMS["FigCaptureStreamFormats"].(map[string]any)["3264x2448"].(map[string]any)
+	if frontStream["MaxFrameRate"] != uint64(30) {
+		t.Fatalf("Front FigCaptureStreamFormats MaxFrameRate = %#v, want 30", frontStream["MaxFrameRate"])
+	}
+	if frontMS["AVCaptureSessionPresets"].(map[string]any)["AVCaptureSessionPresetHigh60"].(map[string]any)["MaxFrameRate"] != uint64(30) {
+		t.Fatalf("Front High60 preset should stay 30 fps when lens max is 30")
 	}
 }

@@ -1,4 +1,3 @@
-
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import argparse
@@ -44,7 +43,6 @@ def presentations(lines):
         _, shown, ready = fields
         windows[-1].add(shown)
         first[ready] = min(shown, first.get(ready, shown))
-
         if ready > shown or (shown in ready_at and ready_at[shown] != ready):
             ready_at[shown] = None
         else:

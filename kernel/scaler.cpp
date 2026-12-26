@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "scaler.h"
 
@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <vector>
 
 #include "log.h"
 #include "signals.h"
@@ -28,22 +29,15 @@ constexpr uint32_t fourcc(const char (&s)[5]) {
          uint8_t(s[3]);
 }
 
-
 struct Code {
   char s[5];
 };
 Code code(uint32_t f) { return {{char(f >> 24), char(f >> 16), char(f >> 8), char(f), 0}}; }
 
-
 constexpr size_t kRequestSize = 0x1b0;
 constexpr size_t kSrcId = 0x00, kDstId = 0x04;
-
 constexpr size_t kOptions = 0x20;
-
-
 constexpr size_t kSrcRect = 0x28;
-
-
 constexpr size_t kDstRect = 0x60;
 
 enum class Kind { kNone, kRgb32, kYuv8, kYuv10 };
@@ -67,7 +61,6 @@ Format format_of(uint32_t f) {
   }
 }
 
-
 inline uint32_t unit8(uint8_t v) { return v * 257u; }
 inline uint32_t unit10(uint16_t word) {
   const uint32_t c = word >> 6;
@@ -82,8 +75,6 @@ struct Plane {
   int w, h, bpe;
 };
 
-
-
 struct Image {
   Format f;
   Plane pl[2];
@@ -91,7 +82,6 @@ struct Image {
   bool yuv() const { return f.kind == Kind::kYuv8 || f.kind == Kind::kYuv10; }
   bool ten() const { return f.kind == Kind::kYuv10; }
 };
-
 
 bool rows_fit(uint64_t offset, uint64_t stride, uint64_t rows, uint64_t row, uint64_t size) {
   if (!rows || !row || stride < row || offset > size) return false;
@@ -108,7 +98,6 @@ bool knows(const iosurface::Props& p) {
   if (f.kind == Kind::kRgb32)
     return p.plane_count == 0 && p.bytes_per_element == 4 && p.element_width == 1 && p.element_height == 1 &&
            rows_fit(p.offset, p.bytes_per_row, p.height, p.width * 4, p.alloc_size);
-
   const uint64_t unit = f.kind == Kind::kYuv10 ? 2 : 1;
   if (p.plane_count != 2) return false;
   for (int i = 0; i < 2; ++i) {
@@ -122,9 +111,6 @@ bool knows(const iosurface::Props& p) {
 }
 
 namespace {
-
-
-
 
 Image image_of(const iosurface::Props& p, const uint8_t* base) {
   Image m{};
@@ -141,7 +127,6 @@ Image image_of(const iosurface::Props& p, const uint8_t* base) {
   return m;
 }
 
-
 inline uint32_t texel(const uint8_t* q, int at, bool ten) {
   if (ten) {
     uint16_t w;
@@ -150,8 +135,6 @@ inline uint32_t texel(const uint8_t* q, int at, bool ten) {
   }
   return unit8(q[at]);
 }
-
-
 
 inline void sample(const Plane& p, int32_t fx, int32_t fy, const int* at, int n, bool ten, uint32_t* out) {
   int x0 = fx >> 16, y0 = fy >> 16;
@@ -174,22 +157,15 @@ inline void sample(const Plane& p, int32_t fx, int32_t fy, const int* at, int n,
   }
 }
 
-
-
 struct Csc {
   int32_t m[3][3];
   int64_t off[3];
 };
 
-
-
 struct Matrix {
   double kr, kb;
 };
 Matrix matrix_for(const Image& m) { return m.h >= 720 || m.w >= 1280 ? Matrix{.2126, .0722} : Matrix{.299, .114}; }
-
-
-
 
 struct Levels {
   double black, y_span, centre, c_span;
@@ -199,7 +175,6 @@ Levels levels_of(const Image& m) {
   if (m.f.full_range) return {0, 1, 128 * unit / top, 1};
   return {16 * unit / top, 219 * unit / top, 128 * unit / top, 224 * unit / top};
 }
-
 
 void convert(const Image& s, const Image& d, const double in[3], double out[3]) {
   double c[3] = {in[0] / 65535, in[1] / 65535, in[2] / 65535};
@@ -218,7 +193,6 @@ void convert(const Image& s, const Image& d, const double in[3], double out[3]) 
     const double y = k.kr * c[0] + (1 - k.kr - k.kb) * c[1] + k.kb * c[2];
     c[1] = (c[2] - y) / (2 * (1 - k.kb)), c[2] = (c[0] - y) / (2 * (1 - k.kr)), c[0] = y;
   }
-
   if (d.yuv()) {
     const Levels l = levels_of(d);
     c[0] = c[0] * l.y_span + l.black;
@@ -247,8 +221,6 @@ inline uint32_t apply(const Csc& k, int i, const uint32_t* in) {
       (int64_t(k.m[i][0]) * in[0] + int64_t(k.m[i][1]) * in[1] + int64_t(k.m[i][2]) * in[2] + k.off[i]) >> 12;
   return uint32_t(std::clamp<int64_t>(v, 0, 65535));
 }
-
-
 
 class Pool {
  public:
@@ -320,7 +292,6 @@ class Pool {
     static std::mutex making;
     const int me = getpid();
     if (pid.load(std::memory_order_acquire) == me) return pool.load(std::memory_order_acquire);
-
     if (!making.try_lock()) return nullptr;
     if (pid.load(std::memory_order_acquire) != me) {
       Pool* p = new Pool;
@@ -346,12 +317,9 @@ class Pool {
   int acked_ = 0, workers_ = 0;
 };
 
-
-
 struct Walk {
   int64_t x0, y0, dxx, dxy, dyx, dyy;
 };
-
 
 struct PlaneCopy {
   const Image* s;
@@ -362,9 +330,31 @@ struct PlaneCopy {
   int x0, x1, y0;
   Walk walk[2];
   bool read[2];
+
+  template <bool ten>
+  void yuv_to_rgb(int first, int last) const {
+    const Plane luma = s->pl[0], chroma = s->pl[1], out = d->pl[0];
+    const Walk y = walk[0], uv = walk[1];
+    const Format dst = d->f;
+    const Csc matrix = *k;
+    static constexpr int at[2] = {0, 1};
+    for (int row = first; row < last; ++row) {
+      uint8_t* q = out.p + uint64_t(y0 + row) * out.stride + 4 * x0;
+      int64_t lx = y.x0 + y.dyx * row, cx = uv.x0 + uv.dyx * row;
+      const int32_t ly = int32_t(y.y0 + y.dyy * row), cy = int32_t(uv.y0 + uv.dyy * row);
+      for (int x = x0; x < x1; ++x, q += 4) {
+        uint32_t in[3];
+        sample(luma, int32_t(lx), ly, at, 1, ten, in);
+        sample(chroma, int32_t(cx), cy, at, 2, ten, in + 1);
+        lx += y.dxx, cx += uv.dxx;
+        q[dst.r] = code8(apply(matrix, 0, in));
+        q[dst.g] = code8(apply(matrix, 1, in));
+        q[dst.b] = code8(apply(matrix, 2, in));
+        q[dst.a] = 255;
+      }
+    }
+  }
 };
-
-
 
 template <int plane>
 void copy_yuv8_rows(void* ctx, int first, int last) {
@@ -385,11 +375,110 @@ void copy_yuv8_rows(void* ctx, int first, int last) {
   }
 }
 
+struct Tap {
+  int lo, hi;
+  uint32_t weight;
+};
+
+std::vector<Tap> taps(int64_t pos, int64_t step, int count, int size) {
+  std::vector<Tap> result;
+  result.reserve(count);
+  for (int i = 0; i < count; ++i, pos += step) {
+    const int at = int(pos >> 16);
+    result.push_back({std::clamp(at, 0, size - 1), std::clamp(at + 1, 0, size - 1), uint32_t(pos >> 8) & 255});
+  }
+  return result;
+}
+
+struct YuvEnlargement {
+  const PlaneCopy& plane;
+  std::vector<Tap> x, y;
+};
+
+template <int channels, bool turn>
+void enlarge_yuv8_rows(void* ctx, int first, int last) {
+  const auto& job = *static_cast<const YuvEnlargement*>(ctx);
+  const PlaneCopy& c = job.plane;
+  const Plane& src = c.s->pl[c.plane];
+  const Plane& dst = c.d->pl[c.plane];
+  const int x0 = turn ? first : 0, x1 = turn ? last : int(job.x.size());
+  const int y0 = turn ? 0 : first, y1 = turn ? int(job.y.size()) : last;
+  constexpr int tile = 32;
+  for (int base = x0; base < x1; base += tile) {
+    const int n = std::min(tile, x1 - base);
+    uint16_t cache[2][tile * channels];
+    int tag[2] = {-1, -1};
+    auto line = [&](int sy) {
+      const int slot = sy & 1;
+      if (tag[slot] != sy) {
+        const uint8_t* row = src.p + sy * src.stride;
+        for (int j = 0; j < n; ++j) {
+          const Tap& x = job.x[base + j];
+          for (int i = 0; i < channels; ++i) {
+            const uint32_t a = unit8(row[x.lo * channels + i]), b = unit8(row[x.hi * channels + i]);
+            cache[slot][j * channels + i] = (a * (256 - x.weight) + b * x.weight) >> 8;
+          }
+        }
+        tag[slot] = sy;
+      }
+      return cache[slot];
+    };
+    constexpr int group = turn ? 8 : 1;
+    for (int y = y0; y < y1; y += group) {
+      uint8_t column[group][tile * channels];
+      const int count = std::min(group, y1 - y);
+      for (int k = 0; k < count; ++k) {
+        const Tap& t = job.y[y + k];
+        const uint16_t* a = line(t.lo);
+        const uint16_t* b = line(t.hi);
+        uint8_t* out = turn ? column[k] : dst.p + (c.y0 + y) * dst.stride + (c.x0 + base) * channels;
+        for (int i = 0; i < n * channels; ++i)
+          out[i] = code8((a[i] * (256 - t.weight) + b[i] * t.weight) >> 8);
+      }
+      if (turn) {
+        for (int x = 0; x < n; ++x) {
+          uint8_t* dstrow = dst.p + (c.y0 + base + x) * dst.stride + (c.x0 + y) * channels;
+          for (int k = 0; k < count; ++k)
+            memcpy(dstrow + k * channels, column[k] + x * channels, channels);
+        }
+      }
+    }
+  }
+}
+
+bool try_copy_or_enlarge_yuv8(const PlaneCopy& c, int rows, bool turn) {
+  const Plane& src = c.s->pl[c.plane];
+  const Plane& dst = c.d->pl[c.plane];
+  const Walk& w = c.walk[c.plane];
+  const int width = c.x1 - c.x0;
+  constexpr int one = 1 << 16;
+  if (w.dxx == one && w.dyy == one && !((w.x0 | w.y0) & (one - 1)) &&
+      w.x0 >= 0 && w.y0 >= 0 && (w.x0 >> 16) + width <= src.w && (w.y0 >> 16) + rows <= src.h) {
+    for (int y = 0; y < rows; ++y)
+      memcpy(dst.p + (c.y0 + y) * dst.stride + c.x0 * dst.bpe,
+             src.p + ((w.y0 >> 16) + y) * src.stride + (w.x0 >> 16) * src.bpe, width * src.bpe);
+    return true;
+  }
+  const int64_t step = turn ? w.dxy : w.dyy;
+  if (std::abs(step) >= one) return false;
+  YuvEnlargement job{c, taps(w.x0, turn ? w.dyx : w.dxx, turn ? rows : width, src.w),
+                     taps(w.y0, step, turn ? width : rows, src.h)};
+  auto fn = turn ? (c.plane ? enlarge_yuv8_rows<2, true> : enlarge_yuv8_rows<1, true>)
+                 : (c.plane ? enlarge_yuv8_rows<2, false> : enlarge_yuv8_rows<1, false>);
+  Pool::run(rows, fn, &job);
+  return true;
+}
+
 void copy_rows(void* ctx, int first, int last) {
   const PlaneCopy& c = *static_cast<const PlaneCopy*>(ctx);
   const Image& s = *c.s;
   const Image& d = *c.d;
   const Csc& k = *c.k;
+  if (s.yuv() && !d.yuv() && !c.walk[0].dxy && !c.walk[1].dxy) {
+    if (s.ten()) c.yuv_to_rgb<true>(first, last);
+    else c.yuv_to_rgb<false>(first, last);
+    return;
+  }
   const Plane& out = d.pl[c.plane];
   static constexpr int kYuvAt[2] = {0, 1};
   const int rgb_at[4] = {s.f.r, s.f.g, s.f.b, s.f.a};
@@ -409,8 +498,6 @@ void copy_rows(void* ctx, int first, int last) {
       }
       for (int i = 0; i < 2; ++i) px[i] += c.walk[i].dxx, py[i] += c.walk[i].dxy;
       uint8_t* q = line + uint64_t(x) * out.bpe;
-
-
       if (c.over && in[3] != 65535) {
         if (!(in[0] | in[1] | in[2] | in[3])) continue;
         const uint32_t keep = 65535 - in[3];
@@ -449,9 +536,6 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
           Box to, uint32_t transform, bool over) {
   const Image s = image_of(sp, sbase), d = image_of(dp, dbase);
   const Csc k = csc_for(s, d);
-
-
-
   auto src_at = [&](double X, double Y, double* sx, double* sy) {
     double u = (X - to.x) / to.w, v = (Y - to.y) / to.h;
     if (transform & kTurn) {
@@ -470,14 +554,12 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
 
   for (int dpl = 0; dpl < (d.yuv() ? 2 : 1); ++dpl) {
     const Plane& out = d.pl[dpl];
-
     const double ex = double(d.w) / out.w, ey = double(d.h) / out.h;
     PlaneCopy c{&s, &d, &k, dpl, over && !d.yuv(), 0, 0, 0, {}, {false, false}};
     c.x0 = int(to.x / ex), c.y0 = int(to.y / ey);
     c.x1 = std::min(out.w, int(std::ceil((to.x + to.w) / ex)));
     const int y1 = std::min(out.h, int(std::ceil((to.y + to.h) / ey)));
     if (c.x1 <= c.x0 || y1 <= c.y0) continue;
-
     const int lo = d.yuv() ? (dpl ? 1 : 0) : 0, hi = d.yuv() ? (dpl ? 2 : 0) : 2;
     bool need[3] = {false, false, false};
     for (int i = lo; i <= hi; ++i)
@@ -486,7 +568,6 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
     c.read[1] = s.yuv() && (need[1] || need[2]);
     for (int spl = 0; spl < (s.yuv() ? 2 : 1); ++spl) {
       const double rx = double(s.pl[spl].w) / s.w, ry = double(s.pl[spl].h) / s.h;
-
       const double X = (c.x0 + .5) * ex, Y = (c.y0 + .5) * ey;
       const double sx = (ox + X * ax + Y * bx) * rx - .5, sy = (oy + X * ay + Y * by) * ry - .5;
       auto fixed = [](double v) { return int64_t(std::llround(v * 65536)); };
@@ -494,14 +575,15 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
                      fixed(ey * by * ry)};
     }
     Pool::Fn rows = copy_rows;
-    if (s.f.kind == Kind::kYuv8 && sp.pixel_format == dp.pixel_format)
+    if (s.f.kind == Kind::kYuv8 && sp.pixel_format == dp.pixel_format) {
+      if (sbase != dbase && try_copy_or_enlarge_yuv8(c, y1 - c.y0, transform & kTurn)) continue;
       rows = dpl ? copy_yuv8_rows<1> : copy_yuv8_rows<0>;
+    }
     Pool::run(y1 - c.y0, rows, &c);
   }
 }
 
 namespace {
-
 
 struct Held {
   uint32_t id = 0;
@@ -526,7 +608,11 @@ uint64_t now_us() {
 }
 
 int32_t transfer(const std::string& in) {
-  if (in.size() < kRequestSize) return kIOReturnBadArgument;
+  if (in.size() < kRequestSize) {
+    ILOG(kMissing, "scaler: refused pid %d reason request-size bytes %zu -> %#x", getpid(), in.size(),
+         static_cast<uint32_t>(kIOReturnBadArgument));
+    return kIOReturnBadArgument;
+  }
   auto u32 = [&](size_t o) {
     uint32_t v;
     memcpy(&v, in.data() + o, 4);
@@ -538,22 +624,35 @@ int32_t transfer(const std::string& in) {
     return v;
   };
   Held s, d;
-  if (!s.take(u32(kSrcId)) || !d.take(u32(kDstId))) return kIOReturnNotFound;
+  if (!s.take(u32(kSrcId)) || !d.take(u32(kDstId))) {
+    ILOG(kMissing, "scaler: refused pid %d reason surface src %u held %u dst %u held %u -> %#x", getpid(),
+         u32(kSrcId), unsigned(s.held), u32(kDstId), unsigned(d.held), static_cast<uint32_t>(kIOReturnNotFound));
+    return kIOReturnNotFound;
+  }
   const uint32_t transform = u64(kOptions) & 0x1f;
   if (!knows(s.p) || !knows(d.p) || (transform & ~(kMirrorX | kMirrorY | kTurn))) {
-
-    ILOG(kMissing, "scaler: transfer %u (%s) -> %u (%s) transform %#x: unsupported", s.id, code(s.p.pixel_format).s,
-         d.id, code(d.p.pixel_format).s, transform);
+    ILOG(kMissing, "scaler: transfer %u (%s) -> %u (%s) transform %#x: unsupported pid %d src-known %u dst-known %u -> %#x",
+         s.id, code(s.p.pixel_format).s, d.id, code(d.p.pixel_format).s, transform, getpid(), unsigned(knows(s.p)),
+         unsigned(knows(d.p)), static_cast<uint32_t>(kIOReturnUnsupported));
     return kIOReturnUnsupported;
   }
   Rect from{float(u64(kSrcRect)) / 65536, float(u64(kSrcRect + 8)) / 65536, float(u64(kSrcRect + 16)) / 65536,
             float(u64(kSrcRect + 24)) / 65536};
   if (from.w <= 0 || from.h <= 0) from = {0, 0, float(s.p.width), float(s.p.height)};
-  if (from.x < 0 || from.y < 0 || from.x + from.w > s.p.width + .5f || from.y + from.h > s.p.height + .5f)
+  if (from.x < 0 || from.y < 0 || from.x + from.w > s.p.width + .5f || from.y + from.h > s.p.height + .5f) {
+    ILOG(kMissing, "scaler: refused pid %d reason source-rect surface %u %llux%llu %s [%g %g %g %g] -> %#x",
+         getpid(), s.id, static_cast<unsigned long long>(s.p.width), static_cast<unsigned long long>(s.p.height),
+         code(s.p.pixel_format).s, from.x, from.y, from.w, from.h, static_cast<uint32_t>(kIOReturnBadArgument));
     return kIOReturnBadArgument;
+  }
   Box to{u32(kDstRect), u32(kDstRect + 4), u32(kDstRect + 8), u32(kDstRect + 12)};
   if (!to.w || !to.h) to = {0, 0, uint32_t(d.p.width), uint32_t(d.p.height)};
-  if (to.x >= d.p.width || to.y >= d.p.height) return kIOReturnBadArgument;
+  if (to.x >= d.p.width || to.y >= d.p.height) {
+    ILOG(kMissing, "scaler: refused pid %d reason destination-rect surface %u %llux%llu %s [%u %u %u %u] -> %#x",
+         getpid(), d.id, static_cast<unsigned long long>(d.p.width), static_cast<unsigned long long>(d.p.height),
+         code(d.p.pixel_format).s, to.x, to.y, to.w, to.h, static_cast<uint32_t>(kIOReturnBadArgument));
+    return kIOReturnBadArgument;
+  }
   to.w = std::min<uint32_t>(to.w, uint32_t(d.p.width) - to.x);
   to.h = std::min<uint32_t>(to.h, uint32_t(d.p.height) - to.y);
 
@@ -575,8 +674,6 @@ int32_t method(uint32_t selector, const std::string& in) {
     case 1:
       return transfer(in);
     default:
-
-
       return 0;
   }
 }

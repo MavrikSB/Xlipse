@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -28,10 +28,6 @@ final class CameraYuv {
         }
     }
 
-
-
-
-
     void copyNv12Direct(byte[] dst, int start, ByteBuffer y, int yRow,
                         ByteBuffer u, int uRow, ByteBuffer v, int vRow) {
         plane(y, yRow, 1, dst, start, width, height, 1);
@@ -52,25 +48,22 @@ final class CameraYuv {
         }
     }
 
+    private static native boolean sameBytes(ByteBuffer a, int first, ByteBuffer b, int second, int length);
 
     static boolean isInterleavedNv12(ByteBuffer u, int uRow, int uPixel,
-                                     ByteBuffer v, int vRow, int vPixel, int width, int height) {
-        if (uPixel != 2 || vPixel != 2 || uRow != vRow || width < 4 || height < 4) return false;
-        int pu = u.position(), pv = v.position();
-        int halfH = height / 2;
-        int lastOff = (halfH - 1) * uRow + width - 2;
-        if (u.limit() < pu + lastOff + 1 || v.limit() < pv + lastOff + 1) return false;
-        int[] rows = {0, halfH / 3, (halfH * 2) / 3, halfH - 1};
-        int[] cols = {0, Math.min((width / 2) & ~1, width - 4), width - 4};
-        for (int r : rows) {
-            int rowOff = r * uRow;
-            for (int c : cols) {
-                if (u.get(pu + rowOff + c + 1) != v.get(pv + rowOff + c)
-                        || v.get(pv + rowOff + c + 1) != u.get(pu + rowOff + c + 2))
-                    return false;
-            }
-        }
-        return true;
+                                     ByteBuffer v, int vRow, int vPixel, int width, int height,
+                                     boolean nativeAvailable) {
+        if (uPixel != 2 || vPixel != 2 || uRow != vRow || uRow < width || width < 4 || height < 4)
+            return false;
+        long span = (long) (height / 2 - 1) * uRow + width - 1;
+        if (span > u.remaining() || span > v.remaining()) return false;
+        if (nativeAvailable && u.isDirect() && v.isDirect())
+            return sameBytes(u, u.position() + 1, v, v.position(), (int) span - 1);
+        ByteBuffer fromU = u.duplicate(), fromV = v.duplicate();
+        fromU.position(u.position() + 1);
+        fromU.limit(u.position() + (int) span);
+        fromV.limit(v.position() + (int) span - 1);
+        return fromU.equals(fromV);
     }
 
     private void chroma(ByteBuffer u, int uRow, ByteBuffer v, int vRow, int pixel, byte[] dst, int at) {
@@ -125,7 +118,6 @@ final class CameraYuv {
             for (int y = 0; y < h; y++) {
                 src.position(first + row * y);
                 src.get(scratch, 0, w);
-
                 int x = 0;
                 for (; x <= w - 8; x += 8) {
                     dst[at - x] = scratch[x];
@@ -167,5 +159,64 @@ final class CameraYuv {
             }
             at += dy * n;
         }
+    }
+
+    static int exifRotationDegrees(int exifOrientation) {
+        switch (exifOrientation) {
+            case 6:
+            case 7:
+                return 90;
+            case 3:
+            case 4:
+                return 180;
+            case 8:
+            case 5:
+                return 270;
+            default:
+                return 0;
+        }
+    }
+
+    static boolean exifFlipHorizontal(int exifOrientation) {
+        return exifOrientation == 2 || exifOrientation == 4
+                || exifOrientation == 5 || exifOrientation == 7;
+    }
+
+    static void argbRowPairToNv12(int[] twoRows, int w, byte[] dst, int yOff, int uvOff) {
+        int yOff2 = yOff + w;
+        for (int x = 0; x < w; x += 2) {
+            int p00 = twoRows[x];
+            int p01 = twoRows[x + 1];
+            int p10 = twoRows[w + x];
+            int p11 = twoRows[w + x + 1];
+
+            int r00 = (p00 >> 16) & 0xff, g00 = (p00 >> 8) & 0xff, b00 = p00 & 0xff;
+            int r01 = (p01 >> 16) & 0xff, g01 = (p01 >> 8) & 0xff, b01 = p01 & 0xff;
+            int r10 = (p10 >> 16) & 0xff, g10 = (p10 >> 8) & 0xff, b10 = p10 & 0xff;
+            int r11 = (p11 >> 16) & 0xff, g11 = (p11 >> 8) & 0xff, b11 = p11 & 0xff;
+
+            dst[yOff + x] = (byte) luma(r00, g00, b00);
+            dst[yOff + x + 1] = (byte) luma(r01, g01, b01);
+            dst[yOff2 + x] = (byte) luma(r10, g10, b10);
+            dst[yOff2 + x + 1] = (byte) luma(r11, g11, b11);
+
+            int ra = (r00 + r01 + r10 + r11 + 2) >> 2;
+            int ga = (g00 + g01 + g10 + g11 + 2) >> 2;
+            int ba = (b00 + b01 + b10 + b11 + 2) >> 2;
+
+            int cb = ((-9714 * ra - 19070 * ga + 28784 * ba + 32768) >> 16) + 128;
+            int cr = ((28784 * ra - 24103 * ga - 4681 * ba + 32768) >> 16) + 128;
+
+            dst[uvOff + x] = (byte) clampRange(cb, 16, 240);
+            dst[uvOff + x + 1] = (byte) clampRange(cr, 16, 240);
+        }
+    }
+
+    private static int luma(int r, int g, int b) {
+        return clampRange(16 + ((16829 * r + 33039 * g + 6416 * b + 32768) >> 16), 16, 235);
+    }
+
+    private static int clampRange(int v, int lo, int hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
     }
 }

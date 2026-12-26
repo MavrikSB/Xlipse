@@ -1039,6 +1039,187 @@ needs intermediate iokit/input rework our tree lacks), #3139 shader
 pre-compilation and #3005/#3006 (need device-verified grafts onto
 the proven pins). Version 0.7-xlipse43 (550).
 
+## 0.11-xlipse44
+
+Upstream v0.11.0 merged: the 22 commits after `acd4dec5` (to
+`4dd8a9ad`), none Qualcomm-only, so all are in (SpringBoard managed
+preferences, rotation refit, camera LED, ultrawide zoom, CPU refresh,
+Liquid Glass clock, mic echo cancellation, auto-PiP, GPU texture and
+depth-stencil fixes, QoS nice mapping, Mach watch identity,
+`m_port_peek`, Night Shift/True Tone, camera presets, SIGILL and
+IOSurface diagnostics, shared anon remap export). Resolved
+Xclipse-first: no comments in our trees, display text renamed to
+Xlipse, driver choices limited to the system Vulkan driver, our
+`cpu_topo` kept with upstream's cluster helpers ported in, and the
+proven GPU series kept (December pin rebase stays a phone-measured
+step).
+
+The app gets back what earlier merges had dropped: the boot menu, the
+simple dialogs over the Idroid card style, the update center at
+`MavrikSB/Xlipse`, the top-pull and bottom-rim hold touch zones, and
+the Xclipse/Faster GPU paths switches (opt-in, off by default, with
+the boot trial and backboardd-refusal fallbacks), now also offered in
+setup. The splash hands off at iOS's first drawn frame and the boot
+chime plays 2 s later. Sileo is on by default, and turning it off
+removes `/var/jb` at the next boot. The privilege row says what is
+missing (Shizuku not running, permission not granted, no root) and
+Root is tried as soon as it is chosen. Version 0.11-xlipse44 (560):
+the base is now iDroid v0.11.0.
+
+## 0.12-xlipse45
+
+iDroid main merged to `648bf35b` (v0.12.0 and after it), with the December 21 GPU series.
+**Not yet run on a phone.**
+
+The December GPU series drew noise over glass and moving content on the S24. The earlier bisect
+tried iDroid's patches one at a time and not the 300 commits of `metal2vulkan` that came with the
+pin itself. Three of the driver's paths in it were new to the Xclipse, and none was measured there:
+
+| Change | Why |
+|---|---|
+| Pipelines are made whole, never linked from libraries | The pin links every pipeline from `VK_EXT_graphics_pipeline_library` parts. That froze the S24 in 0.5-xlipse13, and upstream lists AMD's drivers as hanging on it, but not Samsung's, which shares AMD's code. Samsung's is on the list now. |
+| A pipeline that can read its own picture is marked so when it is made | The pin sets this per draw (`VK_EXT_attachment_feedback_loop_dynamic_state`) and leaves out reads through argument buffers. The proven series marks the pipeline, reads through argument buffers included. |
+| A pass ends before such a read | The pin puts a barrier inside the pass instead (`VK_KHR_dynamic_rendering_local_read`). It is faster, so Faster GPU paths turns it on; off is the proven way. |
+
+Which of the three draws the noise is a reasoned guess until the S24 runs it. The device line in
+`gpu-host.log` says which form ran: `pipeline_libraries=false loop_static=true loop_restarts=true`
+is the safe one. `XLIPSE_STATIC_LOOP=0` in `files/gpu-host.args` (`--env`) goes back to the pin's
+per-draw form for a comparison.
+
+- Checked on an RTX 3050 with `XLIPSE_STATIC_LOOP=1`, Faster GPU paths off and on: the 91 drawing
+  tests that read their own pass draw what upstream's form draws. Ten of upstream's tests also
+  count barriers and enables and expect the pin's; those counts differ on purpose. This says the
+  recording is right, not how Samsung's driver takes it.
+- On Android the GPU library takes Samsung's Xclipse driver and no other.
+- Faster GPU paths did nothing on the December series: no code read it any more. It has a use again.
+- gpu-host is upstream's now. Xlipse's copy had fallen behind the kernel it talks to, and lacked
+  frame pacing, on-screen times and the hidden-display gate.
+- The Apple logo: the splash waited for frames of the CPU's panel link, and the S24's come over the
+  GPU's display link, so it stayed until iOS had finished starting. It now ends at the first frame
+  of either link, counted from the boot's own start.
+- The boot chime plays as the splash gives way to that frame, once a boot, on iOS, iPadOS, watchOS
+  and macOS.
+- The license line is back on the source files a clean-up had taken it from.
+- `gpu/patches` keeps upstream's file names and `series`; Xlipse's own patches are the last ones.
+- Guest parts still come from the v0.5, v0.7.1 and v0.9 APKs, so v0.12's SIM card status, screen
+  mirroring encoder and controller feedback, which need its APK's parts, do nothing yet.
+
+Version 0.12-xlipse45 (570).
+
+## 0.12-xlipse46
+
+45 ran on the S24: the Apple logo came with iOS's first frame, and the noise was still there.
+`gpu-host.log` said why: `feedback_loop=false loop_static=false`. None of 45's change to the loop
+had run.
+
+- The S24's driver (24.3.9) offers `VK_EXT_attachment_feedback_loop_layout`, and neither
+  `VK_EXT_attachment_feedback_loop_dynamic_state` nor `VK_KHR_dynamic_rendering_local_read`. The
+  December series wants all three before it uses the loop. Without them it draws every pass through
+  render pass objects with input attachments, a path the Xclipse had never run: the proven builds
+  log `feedback_loop=true`. This is true of every December build, the earlier test builds included.
+- On Samsung's driver the loop now needs its layout alone, which is all the form marked at the
+  pipeline's make uses. A test holds that decision to the S24's list of extensions. 45's checks ran
+  on an RTX 3050, which offers all three.
+- The barrier inside a pass needs local reads, so Faster GPU paths leaves passes as they are on a
+  driver without them, the S24's among them. There it only changes the priority of the threads that
+  compile pipelines and keeps unused surface shapes longer.
+- The boot chime plays 4 seconds after the Apple logo appears.
+
+Version 0.12-xlipse46 (580).
+
+## 0.12-xlipse47
+
+46 drew cleanly on the S24 and stalled while swiping. A 50 second recording of swipes and app
+openings, scanned frame by frame, and the touch-to-frame times were compared for each change on the
+S24 itself. Stills are not enough: a form that looked clean in four of them drew noise in the
+recording.
+
+- 46 gave every image the feedback loop usage, which takes the driver's compression away, so the
+  GPU moved far more memory. Passes on Samsung's driver now read their own pixels as input
+  attachments, and a colour image with its own memory leaves the loop usage out and stays
+  compressed. An image placed in a heap keeps the usage: with compression, Core Animation's heap
+  images, whose bytes meet, draw noise in the dock, icons and opening apps. That was the noise of
+  44 and 45. Naming every access in the barriers, copying by blit, or another layout for the copy
+  did not change it.
+- The device line in `gpu-host.log` is now `feedback_loop=true render_pass_inputs=true
+  pipeline_libraries=false loop_static=true`.
+- "Xclipse GPU paths (experimental)" is gone. It turned Core Animation's precompiled pipelines on;
+  one of them, `buffer_image_blit_frag_lph`, needs two dual-source attachments and the Xclipse has
+  one, so iOS restarted every time. The other half of the switch, SwiftUI's drawing on the GPU, has
+  been on without it.
+- Shizuku was never found: its provider still had the name `dev.idroid.panel.shizuku`, and Shizuku
+  looks for the app's package name. Direct Root was only accepted while the Wi-Fi link ran, and
+  Settings said "no root access" before root had been asked for. Both show as active on the S24
+  (Shizuku 14 and Magisk 30.7).
+- `IOSurfaceRoot` answers selector 58, which iOS calls about 12 times a frame and logs each refusal.
+- Checked on an RTX 3050 with `XLIPSE_STATIC_LOOP=1`: the drawing tests draw the same pictures. 12
+  of upstream's also count loop reads and copies, and those counts differ on purpose.
+
+Slow page drags on the S24, in GPU cycles a frame: 6.3 to 7.2 million with 46's form, 5.8 to 6.7
+with this one, so about a tenth less. Compare cycles and not frame rates: at thermal status 4 the
+S24 holds the GPU to between 250 and 800 of its 1095 MHz, and that alone moved the same drags
+between 26 and 92 frames a second. Going home holds gaps to 17 to 50 ms; opening Settings still
+has one of 75 to 242 ms while it moves, not explained yet. A gap about a second after a tap is only
+a still screen. In one of the first test builds iOS showed no picture for 77 seconds on the first
+start; five starts in a row of the final build, two of them after an install, did not repeat it.
+
+Version 0.12-xlipse47 (590).
+
+## 0.12-xlipse48
+
+iOS on the S24 was smooth when the phone was cool and got slower the longer it ran. This release
+merges iDroid's main branch to `3c04cea3` (285 commits after `648bf35b`) for the work aimed at that,
+and adds changes of its own.
+
+Ten minutes on the S24 without a break (nine apps in turn: open, scroll, home, four page flicks),
+from 34 °C skin, 47 against 48. Moving frames only: gaps of 150 ms and more, and the 100 ms steps of
+the Clock icon's second hand on a still screen, are left out.
+
+| | 47, minutes 0 to 3 | 47, 6 to 10 | 48, 0 to 3 | 48, 6 to 10 |
+| --- | --- | --- | --- | --- |
+| Page flicks | 58 fps | 36 | 67 | 66 |
+| Scrolling | 62 | 42 | 75 | 74 |
+| Opening an app | 63 | 43 | 64 | 63 |
+| Going home | 48 | 37 | 62 | 65 |
+| Hitches over 40 ms in a scroll | 6.5 | 13.6 | 2.5 | 2.9 |
+
+47 reached 44.5 °C in 90 seconds, was held to 315 MHz on the GPU for a while and to 1.25 GHz on the
+fast cores from the fifth minute, with 218 iOS processes and 201 s of memory stall
+(`/proc/pressure/memory`, some). 48 ended with 143 processes, 39 s of stall and 2.1 to 2.6 GHz.
+Dragging pages straight after it, at thermal status 4: 105 fps; at status 3, before it: 109 to 121.
+
+| Change | Source | Why |
+| --- | --- | --- |
+| A suspended app's threads really stop | #4655 | They kept running, so each app opened added load. |
+| Suspended apps are closed under swap pressure, the oldest first | #5129 | At swap over 40% of memory and under 35% free the three newest stay, once each has been suspended for a minute. An S24 that has run for a while is in that range. |
+| Idle daemons and extensions end | #5150, #5158, #5168 | Memory that nothing used. |
+| Path and dyld caches, ulock fast paths, launch boost, no eventfd call for an unwatched kqueue | #5179, #5192, #4964 | Busy kernel calls. |
+| `oom_score_adj` by kind of process: 0 for the core, 200 for the app in use, 300 daemons, 500 extensions, 600 suspended apps | part of open PR #4871 | Android's own killer took any of them. Its shedding is left out: #5129 does that. |
+| A write to a held page is tried again once, not for two seconds | open PR #5193 | A stall. |
+| An ended workqueue thread gives its place back, and the manager's flag with it | after open PR #5188 | The count only grew. The PR also frees the thread's record, which other threads may still wake; left out. |
+| Idle daemons are not shed under swap pressure while iOS is shown, on hosts under 9 GB (`swap_pressure_policy`, after #5129) | here | 7.4 GB with Samsung's own apps is always under 22% free with swap over 45%: the first build of 48 closed 147 daemons in four minutes, 40 of them two or three times, as launchd started them again. |
+| The four providers named `dev.idroid.panel.*` are `dev.xlipse.panel.*`, as is the package macOS's scrcpy command starts | here | Android refuses two apps with one provider name. `WatchSettings` asks for the package's own name and would have failed. |
+
+Left out: #5195 (core tiers; Xlipse has its own), #5019 (drains a process's locks before it is
+killed; it rewrites the lock every kernel call takes and has not run on a phone), #5185 (fewer
+framebuffer fetch restarts; made for a newer `metal2vulkan` pin and measured on an Adreno), #4927
+(LTPO votes), #5029 (inside iOS's parts). `gpu/patches` and `gpu/sources.lock` are 47's, so the
+driver is 47's file.
+
+Checked on the PC: 64 of the 68 Java tests pass, and the other four stop on Windows' file names and
+modes; the translations, the Go tests' build but for one that did not build in 47 either, and the
+host Python tests that need no Android device pass, except `test_link_numbers.py`, which looks for
+comments, and `test_network_transport.py`, which stops on Windows. The kernel's own tests compile but
+for two that 47 could not compile either; the other 110 (without the Vulkan adapter's) pass on the
+S24. The stress recording (1,156 frames) has no noise.
+
+Tried and left out: 60 Hz from thermal status "moderate" up (the S24 is there within a minute, and
+the owner wants 120), and `--rcv-spin` 0 and 40 in place of 200. A profile of backboardd in a swipe
+has 36% of its samples in `spin_for_change`, but without it frames were no faster and the whole
+phone used no less CPU (two runs each, at 45 °C).
+
+Version 0.12-xlipse48 (600).
+
 ## Build
 
 ```

@@ -1,6 +1,8 @@
 <!--
 Thank you for the pull request. An automated review reads this description, and
 the maintainer decides from it, so what is written here saves a round.
+Every pull request is read: @-mention the maintainer only for a disagreement,
+a decision or coordination, not to ask for a review or a merge.
 Delete the sections and comments that do not apply.
 -->
 
@@ -17,6 +19,10 @@ Say plainly what you could not test (a device or a guest you do not have).
 A change that only developers reach, a translation, or a refactor that keeps
 behaviour needs no device run.
 -->
+
+## AI assistance
+
+<!-- Harness and model, e.g. "Claude Code, Claude Opus 5.6"; "unknown" for what you cannot tell; "None" if no AI was used. -->
 
 ## Screenshots
 

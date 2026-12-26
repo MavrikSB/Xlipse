@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-
 <resources>
     <string name="panel_brightness">Xlipse 밝기</string>
     <string name="panel_brightness_follow">시스템 밝기 따르기</string>

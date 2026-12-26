@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "signals.h"
 #include "hostlink.h"
@@ -19,6 +19,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -33,11 +34,16 @@
 #include <vector>
 
 #include "battery.h"
+#include "cellular.h"
+#include "identity.h"
 #include "sensors.h"
 #include "log.h"
 #include "panel_reader.h"
+#include "pointer_pacer.h"
 #include "pidfd.h"
+#include "proc.h"
 #include "shm.h"
+#include "swap_warm.h"
 #include "torch.h"
 #include "wifi.h"
 
@@ -47,13 +53,14 @@ static pid_t g_audio_owner = 0;
 int g_port = kDefaultPort;
 const char* g_panel_socket = nullptr;
 const char* g_audio_socket = nullptr;
+DeviceInfo boot_keyboards[kKeyboards], boot_mice[kMice], boot_gamepads[kGamepads];
 int g_refresh_hz = 60;
+
+void ensure_brightness_watch();
+
 namespace {
 
-
 bool served() { return g_port > 0 || g_panel_socket; }
-
-
 
 bool peer_is_self(int fd) {
   ucred peer{};
@@ -71,14 +78,38 @@ constexpr uint32_t kTouchMagic = 0x43544449;
 constexpr uint32_t kTrackpadMagic = 0x50544449;
 constexpr uint32_t kPointerMagic = 0x54504449;
 constexpr uint32_t kKeyMagic = 0x594b4449;
+constexpr uint32_t kKeyboardKeyMagic = 0x4b4b4449;
+constexpr uint32_t kKeyboardLedMagic = 0x4c4b4449;
+struct KeyboardOutput {
+  int owner = -1;
+  uint32_t mask = 0;
+  bool pending = false;
+};
+KeyboardOutput g_keyboard_leds[kKeyboards];
 constexpr uint32_t kWheelMagic = 0x52434449;
 constexpr uint32_t kTimeMagic = 0x4d544449;
+constexpr uint32_t kTimeSampleMagic = 0x53544449;
 constexpr uint32_t kNoPicturesMagic = 0x504e4449;
 constexpr uint32_t kCursorOptInMagic = 0x55434449;
+constexpr uint32_t kColorMatrixMagic = 0x58434449;
+constexpr uint32_t kColorOptInMagic = 0x4f434449;
 constexpr uint32_t kSensorRateMagic = 0x52534449;
 constexpr uint32_t kSensorMagic = 0x4e534449;
 constexpr uint32_t kStylusAttrMagic = 0x41504449;
 constexpr uint32_t kStylusMagic = 0x4e504449;
+constexpr uint32_t kGamepadLightsMagic = 0x4c474449;
+constexpr uint32_t kGamepadMotorMagic = 0x56474449;
+constexpr uint32_t kPadSensorMagic = 0x53474449;
+constexpr uint32_t kPadColorMagic = 0x43474449;
+constexpr uint32_t kPadEnableMagic = 0x45474449;
+struct PadOutput {
+  int owner = -1;
+  uint32_t generation = 0;
+  uint32_t lights = 0, motors = 0, sent = 0;
+  uint8_t pulses[4] = {}, peaks[4] = {};
+  bool send_lights = false, send_motors = false;
+  int color = -1, motion = -1;
+} g_outputs[kGamepads];
 
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
@@ -88,21 +119,62 @@ std::atomic<bool (*)(Picture*)> g_scanout_lock{nullptr};
 std::atomic<void (*)()> g_scanout_unlock{nullptr};
 bool g_power = true;
 uint32_t g_brightness = 0;
+struct BrightnessShared {
+  std::atomic<uint32_t> value{0};
+  std::atomic<uint32_t> generation{0};
+};
+BrightnessShared* g_brightness_shm = nullptr;
+std::atomic<bool> g_brightness_watch_started{false};
 uint32_t g_sensor_us[kSensors + 1] = {};
+uint32_t g_sensor_set_mask = 0;
+struct SharedSensorRates {
+  std::atomic<uint32_t> us[kSensors + 1];
+  std::atomic<uint32_t> set_mask{0};
+  std::atomic<uint32_t> gen{0};
+};
+SharedSensorRates* g_shared_sensors = nullptr;
+
+uint32_t desired_sensor_us(int s) {
+  if (g_shared_sensors) return g_shared_sensors->us[s].load(std::memory_order_acquire);
+  return g_sensor_us[s];
+}
+
+void* sensor_watch_main(void*) {
+  if (!g_shared_sensors) return nullptr;
+  uint32_t seen = g_shared_sensors->gen.load(std::memory_order_acquire);
+  pthread_mutex_lock(&g_lock);
+  pthread_cond_broadcast(&g_cond);
+  pthread_mutex_unlock(&g_lock);
+  for (;;) {
+    shm::wait(&g_shared_sensors->gen, seen, -1);
+    seen = g_shared_sensors->gen.load(std::memory_order_acquire);
+    pthread_mutex_lock(&g_lock);
+    pthread_cond_broadcast(&g_cond);
+    pthread_mutex_unlock(&g_lock);
+  }
+  return nullptr;
+}
 uint32_t g_cursor_img_seq = 0;
 uint32_t g_cursor_w = 0, g_cursor_h = 0;
 std::vector<uint8_t> g_cursor_rgba;
 uint32_t g_cursor_pos_seq = 0;
+std::atomic<uint64_t> g_cursor_tick{0};
 uint32_t g_cursor_pos_hdr[3] = {};
-
+uint32_t g_color_seq = 0;
+float g_color_matrix[9] = {};
 struct PanelClient {
   int fd;
   bool gone = false;
+  bool sample_clock = false;
   bool host_shown = true;
   bool wants_cursor = false;
+  bool wants_color = false;
+  bool counted_visible = false;
 };
 std::atomic<InputSink> g_sink{nullptr};
 std::atomic<bool> g_started{false};
+bool panel_client_enter_locked();
+void start_panel_resume_warm();
 
 bool write_all(int fd, const void* p, size_t n) {
   const uint8_t* b = static_cast<const uint8_t*>(p);
@@ -116,6 +188,7 @@ bool write_all(int fd, const void* p, size_t n) {
   return true;
 }
 
+uint64_t now_us();
 
 void* touch_main(void* arg) {
   pthread_setname_np(pthread_self(), "panel-touch");
@@ -123,13 +196,41 @@ void* touch_main(void* arg) {
   PanelClient* client = static_cast<PanelClient*>(arg);
   const int fd = client->fd;
   PanelReader reader;
-  auto receive = [fd](uint8_t* p, size_t n) { return recv(fd, p, n, 0); };
+  static std::mutex input_lock;
+  static PointerPacer pointer(g_refresh_hz);
+  PointerPacer::Source source;
+  const bool mac = identity::mac();
+  auto emit = [](const Input& event) {
+    if (InputSink sink = g_sink.load()) sink(event);
+  };
+  auto receive = [&](uint8_t* p, size_t n) -> ssize_t {
+    uint64_t deadline = 0;
+    if (mac) {
+      std::lock_guard hold(input_lock);
+      deadline = pointer.deadline(fd);
+    }
+    if (deadline) {
+      const uint64_t now = now_us();
+      if (now < deadline) {
+        timespec wait{0, static_cast<long>((deadline - now) * 1000)};
+        pollfd input{fd, POLLIN, 0};
+        int ready = ppoll(&input, 1, &wait, nullptr);
+        if (ready < 0) return -1;
+        if (ready > 0) return recv(fd, p, n, 0);
+      }
+      std::lock_guard hold(input_lock);
+      if (pointer.deadline(fd)) pointer.flush(emit);
+    }
+    return recv(fd, p, n, 0);
+  };
   uint64_t at = 0;
   float pen_pressure = 0.f, pen_altitude = 0.f, pen_azimuth = 0.f;
+  bool skipped = false;
   while (const uint8_t* pkt = reader.next(receive)) {
     uint32_t magic, w[4];
     memcpy(&magic, pkt, 4);
     memcpy(w, pkt + 4, 16);
+    DeviceInfo device;
     Input in{};
     in.source = fd;
     if (magic == kTouchMagic || magic == kTrackpadMagic) {
@@ -139,6 +240,12 @@ void* touch_main(void* arg) {
       memcpy(&in.x, &w[2], 4);
       memcpy(&in.y, &w[3], 4);
       in.time_ns = at;
+    } else if (magic == kTimeSampleMagic) {
+      pthread_mutex_lock(&g_lock);
+      client->sample_clock = true;
+      pthread_cond_broadcast(&g_cond);
+      pthread_mutex_unlock(&g_lock);
+      continue;
     } else if (magic == kPointerMagic) {
       in.kind = Input::kPointer;
       in.a = w[0];
@@ -159,6 +266,56 @@ void* touch_main(void* arg) {
     } else if (magic == kDeviceMotionMagic) {
       in.kind = Input::kDeviceMotion;
       memcpy(in.motion, pkt + 4, 40);
+      in.time_ns = at;
+    } else if (magic == kCompassMotionMagic) {
+      in.kind = Input::kCompassMotion;
+      memcpy(in.motion, pkt + 4, 72);
+      memcpy(&in.b, pkt + 76, 4);
+      in.time_ns = at;
+    } else if (magic == kMouseMagic) {
+      if (w[0] >= kMice || w[1] > 255) break;
+      in.kind = Input::kMouse;
+      in.time_ns = at;
+      in.slot = w[0];
+      in.a = w[1];
+      memcpy(in.motion, pkt + 12, 16);
+    } else if (magic == kGamepadMagic) {
+      in.slot = w[0] >> 24;
+      if (in.slot >= kGamepads) break;
+      in.kind = Input::kGamepad;
+      in.time_ns = at;
+      in.a = w[0] & 0xffffff;
+      memcpy(in.motion, pkt + 8, 24);
+    } else if (magic == kPadSensorMagic || magic == kPadTouchMagic) {
+      in.slot = w[0] >> 24;
+      if (in.slot >= kGamepads) break;
+      in.kind = magic == kPadTouchMagic ? Input::kPadTouch : Input::kPadSensor;
+      in.time_ns = at;
+      in.a = w[0] & 0xffffff;
+      memcpy(in.motion, pkt + 8, magic == kPadTouchMagic ? 16 : 12);
+    } else if (magic == kKeyboardMagic || magic == kMouseDeviceMagic || magic == kGamepadDeviceMagic) {
+      if (magic == kGamepadDeviceMagic) {
+        in.a = w[0] >> 8;
+        w[0] &= 0xff;
+      }
+      if (w[0] >= (magic == kKeyboardMagic ? kKeyboards : magic == kMouseDeviceMagic ? kMice : kGamepads)) break;
+      device.vendor = w[1];
+      device.product = w[2];
+      device.flags = w[3];
+      static_assert(kDeviceRecordSize == 20 + sizeof device.uuid + sizeof device.name);
+      memcpy(device.uuid, pkt + 20, sizeof device.uuid);
+      memcpy(device.name, pkt + 20 + sizeof device.uuid, sizeof device.name);
+      device.uuid[sizeof device.uuid - 1] = device.name[sizeof device.name - 1] = 0;
+      in.kind = magic == kKeyboardMagic ? Input::kKeyboard :
+                magic == kMouseDeviceMagic ? Input::kMouseDevice : Input::kGamepadDevice;
+      in.slot = w[0];
+      in.device = &device;
+    } else if (magic == kKeyboardKeyMagic) {
+      if (w[0] >= kKeyboards || w[1] > 0xffff || w[2] > 0xffff || w[3] > 1) break;
+      in.kind = Input::kKeyboardKey;
+      in.slot = w[0];
+      in.a = w[1] << 16 | w[2];
+      in.b = w[3];
       in.time_ns = at;
     } else if (magic == kKeyMagic) {
       in.kind = Input::kKey;
@@ -189,20 +346,55 @@ void* touch_main(void* arg) {
       pthread_mutex_unlock(&g_lock);
       continue;
     } else if (magic == kCursorOptInMagic) {
+      bool should_warm = false;
       pthread_mutex_lock(&g_lock);
       client->wants_cursor = w[0] != 0;
+      if (w[0] != 0 && !client->counted_visible) {
+        client->counted_visible = true;
+        should_warm = panel_client_enter_locked();
+      }
       pthread_cond_broadcast(&g_cond);
       pthread_mutex_unlock(&g_lock);
+      if (should_warm) start_panel_resume_warm();
+      continue;
+    } else if (magic == kColorOptInMagic) {
+      bool should_warm = false;
+      pthread_mutex_lock(&g_lock);
+      client->wants_color = w[0] != 0;
+      if (w[0] != 0 && !client->counted_visible) {
+        client->counted_visible = true;
+        should_warm = panel_client_enter_locked();
+      }
+      pthread_cond_broadcast(&g_cond);
+      pthread_mutex_unlock(&g_lock);
+      if (should_warm) start_panel_resume_warm();
+      continue;
+    } else if (link_magic(magic)) {
+      if (!skipped) logf("ikernel: panel link: skipping records this ikernel does not know (%.4s)",
+                         reinterpret_cast<const char*>(pkt));
+      skipped = true;
       continue;
     } else {
       break;
     }
-    if (InputSink sink = g_sink.load()) sink(in);
+    if (!mac) {
+      emit(in);
+      continue;
+    }
+    const bool motion = in.kind == Input::kPointer || in.kind == Input::kTrackpad;
+    std::lock_guard hold(input_lock);
+    const uint64_t tick = in.kind == Input::kPointer ? g_cursor_tick.load(std::memory_order_relaxed) : 0;
+    pointer.submit(source, in, motion ? now_us() : 0, emit, tick);
   }
   Input ended{};
   ended.kind = Input::kDisconnected;
   ended.source = fd;
-  if (InputSink sink = g_sink.load()) sink(ended);
+  if (mac) {
+    std::lock_guard hold(input_lock);
+    pointer.submit(source, ended, 0, emit);
+  } else {
+    emit(ended);
+  }
   pthread_mutex_lock(&g_lock);
   client->gone = true;
   pthread_cond_broadcast(&g_cond);
@@ -210,11 +402,13 @@ void* touch_main(void* arg) {
   return nullptr;
 }
 
-uint64_t now_ms() {
+uint64_t now_us() {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  return static_cast<uint64_t>(ts.tv_sec) * 1000 + static_cast<uint64_t>(ts.tv_nsec) / 1000000;
+  return static_cast<uint64_t>(ts.tv_sec) * 1000000ULL + static_cast<uint64_t>(ts.tv_nsec) / 1000ULL;
 }
+
+uint64_t now_ms() { return now_us() / 1000ULL; }
 
 uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
   auto lock = g_scanout_lock.load();
@@ -285,31 +479,108 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
   return hash ? hash : 1;
 }
 
+uint32_t g_panel_clients = 0;
+uint64_t g_panel_idle_since_us = 0;
+uint64_t g_panel_last_warm_us = 0;
+std::atomic<bool> g_panel_warm_running{false};
+std::atomic<bool> g_panel_warm_cancel{false};
+
+void* panel_resume_warm_main(void*) {
+  (void)setpriority(PRIO_PROCESS, 0, 2);
+  const auto t0 = now_us();
+  idroid::swap_warm::Config cfg;
+  cfg.max_warm_bytes = 128ULL << 20;
+  const auto st = idroid::swap_warm::warm_swapped_pages(cfg, &g_panel_warm_cancel);
+  const bool cancelled = st.cancelled || g_panel_warm_cancel.load(std::memory_order_relaxed);
+  if (!cancelled) {
+    pthread_mutex_lock(&g_lock);
+    g_panel_last_warm_us = now_us();
+    pthread_mutex_unlock(&g_lock);
+  }
+  if (st.bytes_advised > 0) {
+    const uint64_t ms = (now_us() - t0) / 1000;
+    logf("ikernel: panel resume warm%s: %.1f MiB swap populated in %llu ms",
+         cancelled ? " (cancelled)" : "",
+         static_cast<double>(st.bytes_advised) / (1024.0 * 1024.0),
+         static_cast<unsigned long long>(ms));
+  }
+  g_panel_warm_running.store(false, std::memory_order_release);
+  return nullptr;
+}
+
+void start_panel_resume_warm() {
+  proc::notify_panel_resume(getpid());
+  pthread_t warm_t;
+  if (create_host_thread(&warm_t, nullptr, panel_resume_warm_main, nullptr) == 0) {
+    pthread_detach(warm_t);
+  } else {
+    g_panel_warm_running.store(false, std::memory_order_release);
+  }
+}
+
+bool panel_client_enter_locked() {
+  constexpr uint64_t kMinHiddenUs = 3000000ULL;
+  constexpr uint64_t kCooldownUs = 10000000ULL;
+  const uint64_t now = now_us();
+  const bool was_zero = (g_panel_clients == 0);
+  if (was_zero) proc::set_panel_visible(true);
+  if (g_panel_clients++ == 0 && g_panel_idle_since_us != 0 &&
+      now >= g_panel_idle_since_us && (now - g_panel_idle_since_us) >= kMinHiddenUs &&
+      (g_panel_last_warm_us == 0 || (now >= g_panel_last_warm_us && (now - g_panel_last_warm_us) >= kCooldownUs))) {
+    if (!g_panel_warm_running.exchange(true, std::memory_order_acq_rel)) {
+      g_panel_warm_cancel.store(false, std::memory_order_relaxed);
+      return true;
+    }
+  }
+  return false;
+}
+
+void panel_client_leave() {
+  if (g_panel_clients > 0 && --g_panel_clients == 0) {
+    g_panel_idle_since_us = now_us();
+    g_panel_warm_cancel.store(true, std::memory_order_relaxed);
+    proc::set_panel_visible(false);
+  }
+}
+
 void* serve_client(void* arg) {
   PanelClient client{static_cast<int>(reinterpret_cast<intptr_t>(arg))};
   const int fd = client.fd;
   pthread_mutex_lock(&g_lock);
   uint32_t seen = g_changes - 1;
   uint32_t seen_host = g_host_changes;
+  auto changed_pad = [&]() {
+    for (unsigned i = 0; i < kGamepads; ++i) {
+      const auto& p = g_outputs[i];
+      if (p.owner == fd && (p.send_lights || p.send_motors || p.color >= 0 || p.motion >= 0)) return i;
+    }
+    return kGamepads;
+  };
   pthread_mutex_unlock(&g_lock);
   pthread_t reader;
   const int err = create_host_thread(&reader, nullptr, touch_main, &client);
   if (err != 0) {
-
     logf("ikernel: panel link: cannot start input reader: errno %d", err);
     close(fd);
     return nullptr;
   }
   std::vector<uint8_t> out;
-  uint64_t sent_hash = 0, scanned_at = 0;
+  uint64_t sent_hash = 0;
+  ScanPacer pacer;
   int sent_power = -1;
   uint32_t sent_brightness = 0;
+  auto changed_led = [&]() {
+    for (unsigned i = 0; i < kKeyboards; ++i)
+      if (g_keyboard_leds[i].owner == fd && g_keyboard_leds[i].pending) return i;
+    return kKeyboards;
+  };
   uint32_t sent_sensor_us[kSensors + 1] = {};
   uint32_t sent_cursor_img = 0;
   uint32_t sent_cursor_pos = 0;
+  uint32_t sent_color = 0;
   auto sensor_changed = [&]() {
     for (int s = 1; s <= kSensors; ++s)
-      if (sent_sensor_us[s] != g_sensor_us[s]) return s;
+      if (sent_sensor_us[s] != desired_sensor_us(s)) return s;
     return 0;
   };
   while (true) {
@@ -320,6 +591,9 @@ void* serve_client(void* arg) {
     int sensor = 0;
     bool cursor_img = false;
     bool cursor_pos_changed = false;
+    bool color_changed = false;
+    float color[9];
+    int scan_cap_fps = kMaxFps;
 
     pthread_mutex_lock(&g_lock);
     while (true) {
@@ -330,7 +604,9 @@ void* serve_client(void* arg) {
                    g_cursor_img_seq != 0 && sent_cursor_img != g_cursor_img_seq;
       cursor_pos_changed = !gone && !power_changed && !sensor && !cursor_img &&
                            client.wants_cursor && sent_cursor_pos != g_cursor_pos_seq;
-      if (gone || power_changed || sensor || cursor_img || cursor_pos_changed) break;
+      color_changed = client.wants_color && sent_color != g_color_seq;
+      if (gone || power_changed || client.sample_clock || sensor || cursor_img || cursor_pos_changed ||
+          color_changed || changed_pad() != kGamepads || changed_led() != kKeyboards) break;
 
       if (g_changes == seen) {
         pthread_cond_wait(&g_cond, &g_lock);
@@ -341,17 +617,19 @@ void* serve_client(void* arg) {
         seen_host = g_host_changes;
         continue;
       }
-      const uint64_t now = now_ms();
-      const uint64_t gap = 1000 / kMaxFps;
-      if (now - scanned_at < gap) {
+      const uint64_t now = now_us();
+      const int cap_fps = g_refresh_hz > 0 && g_refresh_hz < kMaxFps ? g_refresh_hz : kMaxFps;
+      const uint64_t rem_us = pacer.wait_us(now, cap_fps);
+      if (rem_us > 0) {
         struct timespec until;
         clock_gettime(CLOCK_REALTIME, &until);
-        const uint64_t rem_ns = (gap - (now - scanned_at)) * 1000000ULL;
+        const uint64_t rem_ns = rem_us * 1000ULL;
         until.tv_sec += static_cast<time_t>((until.tv_nsec + rem_ns) / 1000000000ULL);
         until.tv_nsec = static_cast<long>((until.tv_nsec + rem_ns) % 1000000000ULL);
         pthread_cond_timedwait(&g_cond, &g_lock, &until);
         continue;
       }
+      scan_cap_fps = cap_fps;
       seen = g_changes;
       seen_host = g_host_changes;
       break;
@@ -362,11 +640,19 @@ void* serve_client(void* arg) {
       hdr[1] = g_power;
       hdr[2] = static_cast<uint32_t>(g_refresh_hz);
       hdr[3] = sent_brightness = g_brightness;
+    } else if (client.sample_clock) {
+      client.sample_clock = false;
+      timespec ts;
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      uint64_t ns = ts.tv_sec * 1000000000ull + ts.tv_nsec;
+      hdr[0] = kTimeSampleMagic;
+      memcpy(hdr + 1, &ns, sizeof ns);
     } else if (sensor) {
-      sent_sensor_us[sensor] = g_sensor_us[sensor];
+      const uint32_t target_us = desired_sensor_us(sensor);
+      sent_sensor_us[sensor] = target_us;
       hdr[0] = kSensorRateMagic;
       hdr[1] = static_cast<uint32_t>(sensor);
-      hdr[2] = g_sensor_us[sensor];
+      hdr[2] = target_us;
     } else if (cursor_img) {
       sent_cursor_img = g_cursor_img_seq;
       hdr[0] = kCursorImageMagic;
@@ -380,11 +666,53 @@ void* serve_client(void* arg) {
       hdr[1] = g_cursor_pos_hdr[0];
       hdr[2] = g_cursor_pos_hdr[1];
       hdr[3] = g_cursor_pos_hdr[2];
+    } else if (color_changed) {
+      sent_color = g_color_seq;
+      hdr[0] = kColorMatrixMagic;
+      hdr[1] = sent_color;
+      memcpy(color, g_color_matrix, sizeof color);
+    } else if (unsigned slot = changed_led(); slot < kKeyboards) {
+      hdr[0] = kKeyboardLedMagic;
+      hdr[1] = slot;
+      hdr[2] = g_keyboard_leds[slot].mask;
+      g_keyboard_leds[slot].pending = false;
+    } else if (unsigned pad = changed_pad(); pad < kGamepads) {
+      auto& p = g_outputs[pad];
+      hdr[3] = p.generation << 8 | pad;
+      if (p.motion >= 0) {
+        hdr[0] = kPadEnableMagic;
+        hdr[1] = p.motion;
+        p.motion = -1;
+      } else if (p.color >= 0) {
+        hdr[0] = kPadColorMagic;
+        hdr[1] = p.color;
+        p.color = -1;
+      } else if (p.send_motors) {
+        hdr[0] = kGamepadMotorMagic;
+        hdr[1] = p.motors;
+        p.send_motors = false;
+        for (unsigned i = 0; i < 4; ++i) {
+          if (!((p.sent | p.motors) & (255u << (i * 8)))) p.pulses[i] = std::max(p.pulses[i], p.peaks[i]);
+          p.peaks[i] = 0;
+          if (!p.pulses[i]) continue;
+          if (hdr[2]) p.send_motors = true;
+          else {
+            hdr[2] = p.pulses[i] | i << 8;
+            p.pulses[i] = 0;
+          }
+        }
+        p.sent = p.motors;
+      } else {
+        hdr[0] = kGamepadLightsMagic;
+        hdr[1] = p.lights;
+        p.send_lights = false;
+      }
     }
     pthread_mutex_unlock(&g_lock);
     if (gone) break;
-    if (power_changed || sensor || cursor_pos_changed) {
+    if (hdr[0] && hdr[0] != kCursorImageMagic) {
       if (!write_all(fd, hdr, sizeof hdr)) break;
+      if (hdr[0] == kColorMatrixMagic && !write_all(fd, color, sizeof color)) break;
       continue;
     }
     if (cursor_img) {
@@ -393,7 +721,7 @@ void* serve_client(void* arg) {
         break;
       continue;
     }
-    scanned_at = now_ms();
+    pacer.note_scan(now_us(), scan_cap_fps);
     uint32_t w = 0, h = 0;
     uint64_t hash = scan(&out, &w, &h);
     if (!hash || hash == sent_hash) continue;
@@ -406,6 +734,12 @@ void* serve_client(void* arg) {
   }
   shutdown(fd, SHUT_RDWR);
   pthread_join(reader, nullptr);
+  pthread_mutex_lock(&g_lock);
+  if (client.counted_visible) {
+    client.counted_visible = false;
+    panel_client_leave();
+  }
+  pthread_mutex_unlock(&g_lock);
   close(fd);
   return nullptr;
 }
@@ -444,8 +778,6 @@ int listen_tcp(int port, int backlog, const char* name, bool retry = false) {
   return ls;
 }
 
-
-
 int accept_link(int ls, bool unix_socket) {
   int fd = accept4(ls, nullptr, nullptr, SOCK_CLOEXEC);
   if (fd < 0) return -1;
@@ -467,9 +799,16 @@ void* listen_main(void*) {
   if (ls_unix >= 0) logf("ikernel: panel link on %s", g_panel_socket);
   const int ls_tcp = g_port > 0 ? listen_tcp(g_port, 4, "panel") : -1;
   if (ls_unix < 0 && ls_tcp < 0) return nullptr;
+  if (g_shared_sensors) {
+    pthread_t watcher;
+    if (create_host_thread(&watcher, nullptr, sensor_watch_main, nullptr) == 0)
+      pthread_detach(watcher);
+  }
   while (true) {
+    ensure_brightness_watch();
     pollfd fds[2] = {{ls_unix, POLLIN, 0}, {ls_tcp, POLLIN, 0}};
-    if (poll(fds, 2, -1) < 0) {
+    const int timeout = g_brightness_watch_started.load(std::memory_order_acquire) ? -1 : 1000;
+    if (poll(fds, 2, timeout) < 0) {
       if (errno == EINTR) continue;
       break;
     }
@@ -477,10 +816,10 @@ void* listen_main(void*) {
       if (!(fds[i].revents & POLLIN)) continue;
       int fd = accept_link(fds[i].fd, i == 0);
       if (fd < 0) {
-
         if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) usleep(100000);
         continue;
       }
+      ensure_brightness_watch();
       pthread_t thread;
       const int err = create_host_thread(&thread, nullptr, serve_client,
                                          reinterpret_cast<void*>(static_cast<intptr_t>(fd)));
@@ -535,8 +874,9 @@ void* battery_main(void*) {
     ucred peer{};
     socklen_t len = sizeof peer;
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.uid == uid) {
-      static_assert(sizeof(sensors::Report) >= sizeof(battery::Report));
-      uint8_t record[4 + sizeof(sensors::Report)];
+      static_assert(sizeof(cellular::Report) >= sizeof(sensors::Report));
+      static_assert(sizeof(cellular::Report) >= sizeof(battery::Report));
+      uint8_t record[4 + sizeof(cellular::Report)];
       size_t have = 0, need = 4;
       while (true) {
         ssize_t r = recv(fd, record + have, need - have, 0);
@@ -549,6 +889,7 @@ void* battery_main(void*) {
         if (need == 4) {
           if (magic == kBatteryMagic) need += sizeof(battery::Report);
           else if (magic == kLocationMagic) need += sizeof(sensors::Report);
+          else if (magic == cellular::kMagic) need += sizeof(cellular::Report);
           else break;
           continue;
         }
@@ -558,10 +899,14 @@ void* battery_main(void*) {
           battery::Report reading;
           memcpy(&reading, record + 4, sizeof reading);
           if (valid_battery_report(reading)) battery::report(reading);
-        } else {
+        } else if (magic == kLocationMagic) {
           sensors::Report report;
           memcpy(&report, record + 4, sizeof report);
           sensors::report_location(report);
+        } else {
+          cellular::Report report;
+          memcpy(&report, record + 4, sizeof report);
+          cellular::report(report);
         }
       }
     }
@@ -575,7 +920,6 @@ void* battery_main(void*) {
   return nullptr;
 }
 
-constexpr uint32_t kWifiMagic = 0x46574449;
 std::mutex g_wifi_fds_lock;
 int g_wifi_listener = -1;
 int g_wifi_client = -1;
@@ -848,8 +1192,6 @@ void* torch_main(void*) {
   return nullptr;
 }
 
-
-
 int listen_unix(const char* path, const char* name, int backlog) {
   sockaddr_un addr{};
   addr.sun_family = AF_UNIX;
@@ -878,7 +1220,11 @@ int listen_unix(const char* path, const char* name, int backlog) {
     return lstat(path, &now) == 0 && now.st_dev == st.st_dev && now.st_ino == st.st_ino;
   };
   char lock_path[sizeof addr.sun_path + 8];
-  snprintf(lock_path, sizeof lock_path, "%s.lock", path);
+  int llen = snprintf(lock_path, sizeof lock_path, "%s.lock", path);
+  if (llen < 0 || static_cast<size_t>(llen) >= sizeof lock_path) {
+    logf("ikernel: %s link: lock path is too long", name);
+    return -1;
+  }
   const int lock = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
   if (lock < 0 || flock(lock, LOCK_EX) != 0) {
     logf("ikernel: %s link: cannot lock %s: errno %d", name, lock_path, errno);
@@ -924,8 +1270,6 @@ void* audio_main(void* arg) {
     client = -1;
     out.clear();
   };
-
-
   auto queue_format = [&] {
     if (client < 0 || !format[0]) return;
     const uint8_t* f = reinterpret_cast<const uint8_t*>(format);
@@ -961,7 +1305,6 @@ void* audio_main(void* arg) {
       break;
     }
     if (fds[3].revents & (POLLIN | POLLHUP | POLLERR)) {
-
       uint8_t byte;
       ssize_t r = recv(client, &byte, 1, MSG_DONTWAIT);
       if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) drop_client();
@@ -1047,7 +1390,7 @@ void volume_after_fork(bool child) {
 void* volume_main(void* arg) {
   const int in = static_cast<int>(reinterpret_cast<intptr_t>(arg));
   int ls = -1;
-  if (g_volume_socket) {
+  if (g_volume_socket && strlen(g_volume_socket) < sizeof(sockaddr_un{}.sun_path)) {
     ls = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (ls >= 0) {
       std::lock_guard<std::mutex> hold(g_volume_fds_lock);
@@ -1128,8 +1471,6 @@ void* volume_main(void* arg) {
           have_pending = false;
           have_in = 0;
           fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-
-
           if (have_last) {
             uint8_t replay[8];
             memcpy(replay, &kVolumeReplayMagic, sizeof kVolumeReplayMagic);
@@ -1173,11 +1514,8 @@ void* volume_main(void* arg) {
         if (have_in == static_cast<int>(sizeof inrec)) {
           uint32_t magic;
           memcpy(&magic, inrec, 4);
-
           if (magic == kVolumeMagic) {
             send(in, inrec, sizeof inrec, MSG_DONTWAIT | MSG_NOSIGNAL);
-
-
             memcpy(last, inrec, sizeof last);
             have_last = true;
           }
@@ -1249,12 +1587,12 @@ int volume_open(bool cloexec) {
 
 void start() {
   if (!served() || g_started.exchange(true)) return;
-
   static uint64_t retry_at = 0;
   if (retry_at && now_ms() < retry_at) {
     g_started = false;
     return;
   }
+  ensure_brightness_watch();
   pthread_t t;
   pthread_attr_t attr;
   pthread_attr_init(&attr);
@@ -1330,6 +1668,7 @@ bool serve_wifi(const char* path) {
     unlink(path);
     return false;
   }
+  wifi::set_bind_socket_path(path);
   g_wifi_stop.store(false, std::memory_order_release);
   uint32_t start_seq = wifi::cmd_generation()
                            ? wifi::cmd_generation()->load(std::memory_order_acquire)
@@ -1586,13 +1925,68 @@ void torch_after_fork(bool child) {
 
 void set_input_sink(InputSink sink) { g_sink.store(sink); }
 
-void brightness(uint32_t slider) {
-  pthread_mutex_lock(&g_lock);
-  if (g_brightness != slider + 1) {
-    g_brightness = slider + 1;
-    pthread_cond_broadcast(&g_cond);
+void* brightness_watch(void*) {
+  BrightnessShared* s = g_brightness_shm;
+  if (!s) return nullptr;
+  uint32_t seen = 0;
+  while (true) {
+    const uint32_t now = s->generation.load(std::memory_order_acquire);
+    if (now == seen) {
+      shm::wait(&s->generation, seen, -1);
+      continue;
+    }
+    seen = now;
+    const uint32_t value = s->value.load(std::memory_order_acquire);
+    pthread_mutex_lock(&g_lock);
+    if (g_brightness != value) {
+      g_brightness = value;
+      pthread_cond_broadcast(&g_cond);
+      static int logged;
+      if ((logged++ % 20) == 0)
+        logf("ikernel: brightness: panel %.3f",
+             value ? (value - 1) / 65536.f : -1.f);
+    }
+    pthread_mutex_unlock(&g_lock);
   }
-  pthread_mutex_unlock(&g_lock);
+}
+
+void ensure_brightness_watch() {
+  if (!g_brightness_shm || g_brightness_watch_started.load(std::memory_order_acquire)) return;
+  static uint64_t retry_at = 0;
+  if (retry_at && now_ms() < retry_at) return;
+  if (g_brightness_watch_started.exchange(true)) return;
+  pthread_t wt;
+  const int err = create_host_thread(&wt, nullptr, brightness_watch, nullptr);
+  if (err != 0) {
+    retry_at = now_ms() + 1000;
+    g_brightness_watch_started.store(false, std::memory_order_release);
+    logf("ikernel: brightness: cannot start watcher: errno %d", err);
+    return;
+  }
+  pthread_detach(wt);
+}
+
+void init_brightness() {
+  if (g_brightness_shm) return;
+  g_brightness_shm = new (shm::alloc(sizeof(BrightnessShared))) BrightnessShared();
+}
+
+void brightness(uint32_t slider) {
+  const uint32_t value = slider + 1;
+  BrightnessShared* s = g_brightness_shm;
+  if (!s) {
+    pthread_mutex_lock(&g_lock);
+    if (g_brightness != value) {
+      g_brightness = value;
+      pthread_cond_broadcast(&g_cond);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return;
+  }
+  const uint32_t prev = s->value.exchange(value, std::memory_order_acq_rel);
+  if (prev == value) return;
+  s->generation.fetch_add(1, std::memory_order_release);
+  shm::futex_wake_all(&s->generation);
 }
 
 void power(bool on) {
@@ -1602,11 +1996,116 @@ void power(bool on) {
   pthread_mutex_unlock(&g_lock);
 }
 
-void sensor_interval(Sensor sensor, uint32_t us) {
+void keyboard_leds(unsigned slot, int source, uint32_t mask) {
   pthread_mutex_lock(&g_lock);
-  g_sensor_us[sensor] = us;
+  auto& output = g_keyboard_leds[slot];
+  if (output.owner != source || output.mask != mask) {
+    bool pending = source >= 0 && (output.owner == source || mask != 0);
+    output = {source, mask, pending};
+    if (pending) pthread_cond_broadcast(&g_cond);
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+void gamepad_owner(unsigned slot, int source, uint32_t generation) {
+  pthread_mutex_lock(&g_lock);
+  auto& p = g_outputs[slot];
+  uint32_t lights = source < 0 ? 0 : p.lights;
+  p = {source, generation, lights};
+  if (lights) {
+    p.send_lights = true;
+    pthread_cond_broadcast(&g_cond);
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+void gamepad_color(unsigned slot, uint32_t rgb) {
+  pthread_mutex_lock(&g_lock);
+  g_outputs[slot].color = rgb & 0xffffff;
   pthread_cond_broadcast(&g_cond);
   pthread_mutex_unlock(&g_lock);
+}
+
+void gamepad_motion(unsigned slot, bool enabled) {
+  pthread_mutex_lock(&g_lock);
+  g_outputs[slot].motion = enabled;
+  pthread_cond_broadcast(&g_cond);
+  pthread_mutex_unlock(&g_lock);
+}
+
+void gamepad_motor(unsigned slot, uint32_t report) {
+  unsigned index = (report >> 8) & 255, amplitude = report & 255;
+  if (index != 255 && index >= 4) return;
+  pthread_mutex_lock(&g_lock);
+  auto& p = g_outputs[slot];
+  if (index == 255) {
+    p.motors = 0;
+    std::fill_n(p.pulses, 4, 0);
+    std::fill_n(p.peaks, 4, 0);
+  } else if (report & 0x10000) {
+    p.pulses[index] = std::max<unsigned>(p.pulses[index], amplitude);
+  } else {
+    p.peaks[index] = std::max<unsigned>(p.peaks[index], amplitude);
+    p.motors = (p.motors & ~(255u << index * 8)) | amplitude << index * 8;
+  }
+  p.send_motors = true;
+  pthread_cond_broadcast(&g_cond);
+  pthread_mutex_unlock(&g_lock);
+}
+
+void player_light(unsigned slot, uint32_t mask, uint32_t value) {
+  pthread_mutex_lock(&g_lock);
+  auto& p = g_outputs[slot];
+  uint32_t lights = (p.lights & ~mask) | (value & mask);
+  if (lights != p.lights) {
+    p.lights = lights;
+    p.send_lights = true;
+    pthread_cond_broadcast(&g_cond);
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+void init() {
+  if (!g_shared_sensors) {
+    g_shared_sensors = new (shm::alloc(sizeof(SharedSensorRates))) SharedSensorRates();
+  }
+}
+
+void sensor_interval(Sensor sensor, uint32_t us) {
+  if (sensor < 1 || sensor > kSensors) return;
+  const uint32_t bit = 1u << sensor;
+  if (g_shared_sensors) {
+    uint32_t prev = g_shared_sensors->us[sensor].exchange(us, std::memory_order_acq_rel);
+    g_shared_sensors->set_mask.fetch_or(bit, std::memory_order_release);
+    if (prev != us) {
+      g_shared_sensors->gen.fetch_add(1, std::memory_order_release);
+      shm::futex_wake_all(&g_shared_sensors->gen);
+      pthread_mutex_lock(&g_lock);
+      pthread_cond_broadcast(&g_cond);
+      pthread_mutex_unlock(&g_lock);
+    }
+    return;
+  }
+  pthread_mutex_lock(&g_lock);
+  g_sensor_us[sensor] = us;
+  g_sensor_set_mask |= bit;
+  pthread_cond_broadcast(&g_cond);
+  pthread_mutex_unlock(&g_lock);
+}
+
+bool sensor_interval_of(Sensor sensor, uint32_t* out_us) {
+  if (sensor < 1 || sensor > kSensors) return false;
+  const uint32_t bit = 1u << sensor;
+  if (g_shared_sensors) {
+    if (!(g_shared_sensors->set_mask.load(std::memory_order_acquire) & bit)) return false;
+    if (out_us) *out_us = g_shared_sensors->us[sensor].load(std::memory_order_acquire);
+    return true;
+  }
+  pthread_mutex_lock(&g_lock);
+  bool set = (g_sensor_set_mask & bit) != 0;
+  if (set && out_us) *out_us = g_sensor_us[sensor];
+  pthread_mutex_unlock(&g_lock);
+  return set;
 }
 
 void set_scanout(bool (*lock)(Picture*), void (*unlock)()) {
@@ -1637,6 +2136,18 @@ void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba) {
   pthread_mutex_unlock(&g_lock);
 }
 
+void color_matrix(const float m[9]) {
+  if (!served()) return;
+  start();
+  pthread_mutex_lock(&g_lock);
+  if (g_color_seq == 0 || memcmp(g_color_matrix, m, sizeof g_color_matrix) != 0) {
+    memcpy(g_color_matrix, m, sizeof g_color_matrix);
+    if (++g_color_seq == 0) g_color_seq = 1;
+    pthread_cond_broadcast(&g_cond);
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
 void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w, uint32_t panel_h,
                 bool visible) {
   if (!served()) return;
@@ -1657,6 +2168,7 @@ void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w, 
     g_cursor_pos_hdr[1] = h1;
     g_cursor_pos_hdr[2] = h2;
     ++g_cursor_pos_seq;
+    g_cursor_tick.store(visible ? now_us() : 0, std::memory_order_relaxed);
     pthread_cond_broadcast(&g_cond);
   }
   pthread_mutex_unlock(&g_lock);

@@ -1,4 +1,4 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 package dev.idroid.panel;
 
@@ -11,22 +11,28 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 
 final class UpdateCheck {
-    static final String REPO = "MavrikSB/Xlipse";
+    static final String REPO = UpdateSite.REPO;
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/";
-    static final String BETA_TAG = "beta";
+    static final String BETA_TAG = UpdateSite.BETA_TAG;
     private static final String PREFS = "update", SKIPPED = "skipped", LATER = "later-version", LATER_UNTIL = "later-until",
             BETA = "beta";
     private static final long LATER_FOR = 24 * 3600 * 1000L;
@@ -55,7 +61,6 @@ final class UpdateCheck {
     private UpdateCheck() {}
 
     static void onLaunch(Activity a) {
-        if (a == null) return;
         showOn = new java.lang.ref.WeakReference<>(a);
         if (launched) {
             showPending();
@@ -96,32 +101,226 @@ final class UpdateCheck {
         new Thread(() -> {
             Release newer = null;
             String error = null;
-            if (!beta) {
+            boolean ofApi = false;
+            try {
+                newer = site(c, current, chinese, beta);
+            } catch (IOException | RuntimeException e) {
+                ofApi = true;
+                android.util.Log.w("iDroid", "update check: the site's answer is not read (" + e + "); the API is asked");
                 try {
-                    Release latest = fetch("latest", false, current, chinese);
-                    if (compare(latest.version, current) > 0) newer = latest;
-                } catch (Exception e) {
-                    error = reason(e);
+                    newer = api(current, chinese, beta);
+                } catch (Limited x) {
+                    error = c.getString(R.string.update_rate_limited);
+                } catch (Exception x) {
+                    error = reason(x);
                 }
-            } else {
-                int answered = 0;
-                for (boolean b : new boolean[]{false, true}) {
-                    try {
-                        Release r = fetch(b ? "tags/" + BETA_TAG : "latest", b, current, chinese);
-                        answered++;
-                        if (compareBuild(r.version, current) > 0 && (newer == null || compareBuild(r.version, newer.version) > 0))
-                            newer = r;
-                    } catch (Exception e) {
-                        if (error == null) error = reason(e);
-                    }
-                }
-                if (answered > 0) error = null;
             }
+            android.util.Log.i("iDroid", "update check: " + (newer == null ? "the latest" : newer.version + " is newer")
+                    + (ofApi ? " (asked of the API)" : " (asked of the site)"));
+            if (error != null) android.util.Log.w("iDroid", "update check: " + error);
             final Release n = newer;
             final String err = error;
             main.post(() -> result.done(n, err));
         }, "update-check").start();
     }
+
+    private static Release site(Context c, String current, boolean chinese, boolean beta) throws IOException {
+        String tag = UpdateSite.tagOf(redirect(UpdateSite.latest(), current));
+        String version = UpdateSite.versionOfTag(tag);
+        if (version == null || version.isEmpty()) throw new IOException("the latest release is not named");
+        Release newer = null;
+        if (compare(version, current) > 0) {
+            Cached cached = kept(c, tag);
+            UpdateFeed.Entry e = cached == null ? null : cached.entry;
+            if (e == null) {
+                FeedAnswer answer = feed(c, null, current);
+                e = answer == null ? null : answer.feed.of(tag);
+                if (e != null) keep(c, tag, e, answer.etag);
+            }
+            newer = release(version, e == null ? "" : UpdateFeed.notes(e.html, chinese), tag, false, current);
+        }
+        if (beta) {
+            Cached before = kept(c, BETA_TAG);
+            FeedAnswer answer = feed(c, before == null ? null : before.etag, current);
+            UpdateFeed.Entry e = answer != null ? answer.feed.of(BETA_TAG) : before == null ? null : before.entry;
+            if (answer == null && e == null) {
+                answer = feed(c, null, current);
+                e = answer == null ? null : answer.feed.of(BETA_TAG);
+            }
+            if (answer != null && e != null) keep(c, BETA_TAG, e, answer.etag);
+            Release build = e == null ? null : build(e, current, chinese);
+            if (build != null && compareBuild(build.version, current) > 0
+                    && (newer == null || compareBuild(build.version, newer.version) > 0)) newer = build;
+        }
+        if (newer != null) {
+            String apk = newer.download;
+            if (apk.endsWith(".apk") && !exists(apk, current)) newer = new Release(newer.version, newer.name, newer.notes, newer.page, newer.page, newer.beta);
+        }
+        return newer;
+    }
+
+    private static Release build(UpdateFeed.Entry e, String current, boolean chinese) throws IOException {
+        String version = UpdateSite.versionOfTitle(e.title);
+        if (version.isEmpty() || !Character.isDigit(version.charAt(0)))
+            throw new IOException("beta without a version: " + e.title);
+        return release(version, UpdateFeed.notes(e.html, chinese), BETA_TAG, true, current);
+    }
+
+    private static Release release(String version, String notes, String tag, boolean beta, String current) {
+        return new Release(version, "Xlipse " + version, notes, UpdateSite.asset(tag), UpdateSite.page(tag), beta);
+    }
+
+    private static boolean exists(String url, String current) {
+        try {
+            HttpURLConnection h = open(url, current);
+            h.setRequestMethod("HEAD");
+            try {
+                return h.getResponseCode() == 200;
+            } finally {
+                h.disconnect();
+            }
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static String redirect(String url, String current) throws IOException {
+        HttpURLConnection h = open(url, current);
+        h.setInstanceFollowRedirects(false);
+        try {
+            int code = h.getResponseCode();
+            if (code != 302 && code != 301 && code != 307) throw new IOException("HTTP " + code);
+            return h.getHeaderField("Location");
+        } finally {
+            h.disconnect();
+        }
+    }
+
+    private static final class FeedAnswer {
+        final UpdateFeed feed;
+        final String etag;
+
+        FeedAnswer(UpdateFeed feed, String etag) {
+            this.feed = feed;
+            this.etag = etag;
+        }
+    }
+
+    private static FeedAnswer feed(Context c, String etag, String current) throws IOException {
+        HttpURLConnection h = open(UpdateSite.feed(), current);
+        if (etag != null) h.setRequestProperty("If-None-Match", etag);
+        try {
+            int code = h.getResponseCode();
+            if (code == 304 && etag != null) return null;
+            if (code != 200) throw new IOException("HTTP " + code);
+            UpdateFeed feed;
+            try (InputStream in = h.getInputStream()) {
+                byte[] body = UpdateVersion.readBoundedBytes(in, UpdateVersion.MAX_RESPONSE_BYTES);
+                feed = UpdateFeed.read(new ByteArrayInputStream(body));
+            } catch (IOException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IOException("the feed is not read", e);
+            }
+            String answer = h.getHeaderField("ETag");
+            return new FeedAnswer(feed, answer);
+        } finally {
+            h.disconnect();
+        }
+    }
+
+    private static final Object cacheLock = new Object();
+
+    private static final class Cached {
+        final UpdateFeed.Entry entry;
+        final String etag;
+
+        Cached(UpdateFeed.Entry entry, String etag) {
+            this.entry = entry;
+            this.etag = etag;
+        }
+    }
+
+    private static Cached kept(Context c, String tag) throws IOException {
+        String name = UpdateVersion.cacheFileName(tag);
+        if (name == null) return null;
+        synchronized (cacheLock) {
+            Path p = new File(new File(Kernel.home(c), "update-feed"), name).toPath();
+            if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) return null;
+            if (Files.size(p) > UpdateVersion.MAX_CACHE_BYTES) return null;
+            String all;
+            try (InputStream in = Files.newInputStream(p, LinkOption.NOFOLLOW_LINKS)) {
+                all = UpdateVersion.readBounded(in, UpdateVersion.MAX_CACHE_BYTES);
+            } catch (UpdateVersion.TooLargeException ignored) {
+                return null;
+            }
+            int etag = all.indexOf('\n'), title = all.indexOf('\n', etag + 1), link = all.indexOf('\n', title + 1);
+            if (etag < 0 || title < 0 || link < 0) return null;
+            return new Cached(new UpdateFeed.Entry(all.substring(title + 1, link), all.substring(etag + 1, title), all.substring(link + 1)),
+                    all.substring(0, etag));
+        }
+    }
+
+    private static void keep(Context c, String tag, UpdateFeed.Entry e, String etag) throws IOException {
+        String name = UpdateVersion.cacheFileName(tag);
+        if (name == null) throw new IOException("invalid update tag");
+        synchronized (cacheLock) {
+            Path dir = new File(Kernel.home(c), "update-feed").toPath();
+            Files.createDirectories(dir);
+            Path target = dir.resolve(name);
+            String payload = UpdateVersion.singleLine(etag) + "\n"
+                    + UpdateVersion.singleLine(e.title) + "\n"
+                    + UpdateVersion.singleLine(e.link) + "\n"
+                    + (e.html == null ? "" : e.html);
+            byte[] bytes = payload.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (bytes.length > UpdateVersion.MAX_CACHE_BYTES) return;
+            Path next = Files.createTempFile(dir, name + ".", ".new");
+            boolean moved = false;
+            try {
+                Files.write(next, bytes);
+                try {
+                    Files.move(next, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException ignored) {
+                    Files.move(next, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+                moved = true;
+            } finally {
+                if (!moved) Files.deleteIfExists(next);
+            }
+        }
+    }
+
+    private static HttpURLConnection open(String url, String current) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+        h.setConnectTimeout(10_000);
+        h.setReadTimeout(15_000);
+        h.setRequestProperty("User-Agent", "iDroid/" + current);
+        return h;
+    }
+
+    private static Release api(String current, boolean chinese, boolean beta) throws Exception {
+        if (!beta) {
+            Release latest = fetch("latest", false, current, chinese);
+            return compare(latest.version, current) > 0 ? latest : null;
+        }
+        Release newer = null;
+        Exception failure = null;
+        int answered = 0;
+        for (boolean b : new boolean[] {false, true}) {
+            try {
+                Release r = fetch(b ? "tags/" + BETA_TAG : "latest", b, current, chinese);
+                answered++;
+                if (compareBuild(r.version, current) > 0 && (newer == null || compareBuild(r.version, newer.version) > 0))
+                    newer = r;
+            } catch (Exception e) {
+                if (failure == null) failure = e;
+            }
+        }
+        if (answered == 0 && failure != null) throw failure;
+        return newer;
+    }
+
+    private static final class Limited extends Exception { }
 
     private static String reason(Exception e) {
         return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
@@ -136,12 +335,9 @@ final class UpdateCheck {
         notes.setTextIsSelectable(true);
         int pad = (int) (24 * a.getResources().getDisplayMetrics().density);
         notes.setPadding(pad, pad / 3, pad, 0);
-        ScrollView scroll = new ScrollView(a);
-        scroll.addView(notes);
-
         AlertDialog.Builder b = Dialogs.builder(a)
                 .setTitle(a.getString(r.beta ? R.string.update_title_beta : R.string.update_title, r.version, currentVersion(a)))
-                .setView(scroll);
+                .setView(notes);
         if (atLaunch) {
             b.setPositiveButton(R.string.update_download, (d, w) -> {
                 pending = null;
@@ -197,9 +393,10 @@ final class UpdateCheck {
         h.setConnectTimeout(10_000);
         h.setReadTimeout(15_000);
         h.setRequestProperty("Accept", "application/vnd.github+json");
-        h.setRequestProperty("User-Agent", "Xlipse/" + current);
+        h.setRequestProperty("User-Agent", "iDroid/" + current);
         try {
             int code = h.getResponseCode();
+            if ((code == 403 || code == 429) && "0".equals(h.getHeaderField("X-RateLimit-Remaining"))) throw new Limited();
             if (code != 200) throw new java.io.IOException("HTTP " + code);
             JSONObject j = new JSONObject(read(h.getInputStream()));
             String tag = j.getString("tag_name");
@@ -231,10 +428,7 @@ final class UpdateCheck {
 
     private static String read(InputStream in) throws java.io.IOException {
         try (InputStream i = in) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            for (int n; (n = i.read(buf)) > 0; ) out.write(buf, 0, n);
-            return out.toString("UTF-8");
+            return UpdateVersion.readBounded(i, UpdateVersion.MAX_RESPONSE_BYTES);
         }
     }
 
@@ -270,27 +464,10 @@ final class UpdateCheck {
     }
 
     static int compare(String a, String b) {
-        String[] x = a.split("[^0-9]+"), y = b.split("[^0-9]+");
-        for (int i = 0; i < Math.max(x.length, y.length); i++) {
-            long p = i < x.length && !x[i].isEmpty() ? Long.parseLong(x[i]) : 0;
-            long q = i < y.length && !y[i].isEmpty() ? Long.parseLong(y[i]) : 0;
-            if (p != q) return p < q ? -1 : 1;
-        }
-        return 0;
-    }
-
-    private static String release(String version) {
-        int dash = version.indexOf('-');
-        return dash < 0 ? version : version.substring(0, dash);
+        return UpdateVersion.compare(a, b);
     }
 
     static int compareBuild(String a, String b) {
-        int c = compare(a, b);
-        return c != 0 ? c : Long.compare(commitsAfter(a), commitsAfter(b));
-    }
-
-    private static long commitsAfter(String version) {
-        String[] parts = version.split("-");
-        return parts.length > 1 && parts[1].matches("[0-9]{1,18}") ? Long.parseLong(parts[1]) : 0;
+        return UpdateVersion.compareBuild(a, b);
     }
 }

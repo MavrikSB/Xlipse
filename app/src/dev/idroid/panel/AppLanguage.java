@@ -15,8 +15,8 @@ final class AppLanguage {
     private static final String KEY = "language";
     private static final String GUEST_KEY = "guest-language";
 
-    static final String[] TAGS = {"", "en-US", "de-DE", "es-ES", "fr-FR", "id-ID", "it-IT", "ms-MY", "pt-BR", "tr-TR", "vi-VN", "ja-JP", "zh-CN", "th-TH", "hi-IN", "pl-PL", "uk-UA", "fil-PH", "nl-NL", "ro-RO", "cs-CZ", "bn-BD"};
-    private static final String[] NATIVE_NAMES = {null, "English", "Deutsch", "Español", "Français", "Bahasa Indonesia", "Italiano", "Bahasa Melayu", "Português (Brasil)", "Türkçe", "Tiếng Việt", "日本語", "简体中文", "ไทย", "हिन्दी", "Polski", "Українська", "Filipino", "Nederlands", "Română", "Čeština", "বাংলা"};
+    static final String[] TAGS = {"", "en-US", "de-DE", "es-ES", "fr-FR", "id-ID", "it-IT", "ms-MY", "pt-BR", "tr-TR", "vi-VN", "ja-JP", "zh-CN", "zh-Hant", "th-TH", "hi-IN", "pl-PL", "uk-UA", "fil-PH", "nl-NL", "ro-RO", "cs-CZ", "bn-BD"};
+    private static final String[] NATIVE_NAMES = {null, "English", "Deutsch", "Español", "Français", "Bahasa Indonesia", "Italiano", "Bahasa Melayu", "Português (Brasil)", "Türkçe", "Tiếng Việt", "日本語", "简体中文", "繁體中文", "ไทย", "हिन्दी", "Polski", "Українська", "Filipino", "Nederlands", "Română", "Čeština", "বাংলা"};
 
     private AppLanguage() { }
 

@@ -244,10 +244,10 @@ final class Gpu {
                         beforeOptions.run();
                         prepDone = true;
                     }
-                    if (device == Device.PHONE || device == Device.PAD) {
+                    if (device.iphone() || device == Device.PAD) {
                         try {
                             File root = new File(home, "root");
-                            if (device == Device.PHONE && (probe == Probe.SERVICES || probe == Probe.APPS))
+                            if (device.iphone() && (probe == Probe.SERVICES || probe == Probe.APPS))
                                 PosterCache.refresh(root);
                             else PosterCache.refreshEmpty(root);
                         } catch (IOException e) {
@@ -256,7 +256,7 @@ final class Gpu {
                     }
                     if (a.probe == Probe.SERVICES)
                         return new Launch(null, serviceOptions(home, socket, true,
-                                device == Device.PHONE && enableCamera), drawn);
+                                device.iphone() && enableCamera), drawn);
                     List<String> o = options(c, home, socket, device, a, enableCamera);
                     if (probe == Probe.APPS) Collections.addAll(o, "--gpu-not", "backboardd");
                     return new Launch(probe == Probe.APPS ? null : p, o, drawn);
@@ -376,7 +376,7 @@ final class Gpu {
         }
 
         Probe effectiveProbe(Device device, boolean appsOnly, File log, long from) {
-            boolean full = probe == Probe.APPS && adapt && device == Device.PHONE
+            boolean full = probe == Probe.APPS && adapt && device.iphone()
                     && !appsOnly
                     && says(log, from, "ordered attachment access bridged");
             return full ? Probe.YES : probe;
@@ -444,13 +444,13 @@ final class Gpu {
                 && drivers.indexOf(Driver.PANVK) < drivers.indexOf(Driver.SYSTEM);
         if (device != Device.WATCH) {
             for (Driver driver : drivers) {
-                if (driver == Driver.SYSTEM && (device == Device.PHONE || device == Device.PAD || device == Device.VISION))
+                if (driver == Driver.SYSTEM && (device.iphone() || device == Device.PAD || device == Device.VISION))
                     order.add(new Attempt(Driver.SYSTEM, true, false, appsOnly ? Probe.APPS : Probe.YES));
                 else if (driver == Driver.PANVK && panvkBeforeSystem)
                     order.add(new Attempt(driver, true, false, appsOnly ? Probe.APPS : Probe.EXPERIMENTAL));
             }
         }
-        if (shim && device == Device.PHONE)
+        if (shim && device.iphone())
             order.add(new Attempt(Driver.SYSTEM, true, true, Probe.APPS));
         for (Driver driver : drivers) {
             if (device == Device.WATCH)
@@ -458,10 +458,10 @@ final class Gpu {
             else if (driver == Driver.PANVK) {
                 if (!panvkBeforeSystem)
                     order.add(new Attempt(driver, true, false, appsOnly ? Probe.APPS : Probe.EXPERIMENTAL));
-            } else if (device == Device.PHONE && driver != Driver.SYSTEM)
+            } else if (device.iphone() && driver != Driver.SYSTEM)
                 order.add(new Attempt(driver, true, false, Probe.SERVICES));
         }
-        if (shim && device != Device.PHONE)
+        if (shim && !device.iphone())
             order.add(new Attempt(Driver.SYSTEM, true, true, device == Device.MAC ? Probe.YES : Probe.APPS));
         return order;
     }
@@ -816,7 +816,7 @@ final class Gpu {
 
     static boolean capsAutoRefreshTo60(Device device, Attempt a, long totalMemoryBytes,
                                        int shortSidePx, boolean midLowCpu) {
-        if (device != Device.PHONE) {
+        if (!device.iphone()) {
             return DeviceTier.preferLightDisplay(totalMemoryBytes, 0, a != null && a.small, false);
         }
         return DeviceTier.preferLightDisplay(totalMemoryBytes, shortSidePx,
@@ -833,7 +833,7 @@ final class Gpu {
     private static List<String> options(Context c, File home, String socket, Device device, Attempt a, boolean enableCamera) {
         List<String> o = serviceOptions(home, socket, false, enableCamera);
         addRenderingEnvironment(o, device, a);
-        boolean cap60 = device == Device.PHONE
+        boolean cap60 = device.iphone()
                 ? capsAutoRefreshTo60(device, a, Setup.totalMemory(c),
                         defaultDisplayShortSide(c), DeviceTier.isMidLowCpu())
                 : capsAutoRefreshTo60(device, a, Setup.totalMemory(c), 0, false);

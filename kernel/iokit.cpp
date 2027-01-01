@@ -3667,15 +3667,23 @@ void touches_note(uint64_t arrived, uint64_t stamped) {
   moves = 0;
 }
 
-void hid_enqueue(HidService& d, const void* data, uint32_t size) {
-  if (!d.queue || !d.notify_port) return;
-  data_queue_put(d.queue, kHidQueueSize, d.notify_port, data, size);
-}
-
 struct HidEventHeader {
   uint64_t timestamp, sender;
   uint32_t options, attribute_length, event_count;
 } __attribute__((packed));
+
+uint32_t hid_report_ios18(const void* data, uint32_t size, uint8_t* out, uint32_t room);
+
+void hid_enqueue(HidService& d, const void* data, uint32_t size) {
+  if (!d.queue || !d.notify_port) return;
+  uint8_t older[2048];
+  if (identity::older()) {
+    size = hid_report_ios18(data, size, older, sizeof older);
+    if (!size) return;
+    data = older;
+  }
+  data_queue_put(d.queue, kHidQueueSize, d.notify_port, data, size);
+}
 
 struct HidDigitizerEventData {
   uint32_t size, type, options;
@@ -3704,6 +3712,76 @@ struct HidPointerEventData {
   uint32_t button_mask, pad;
 };
 static_assert(sizeof(HidPointerEventData) == 48);
+
+struct HidDigitizerEventData18 {
+  uint32_t size, type, options;
+  uint8_t depth, reserved[3];
+  int32_t x, y, z;
+  uint32_t transducer_index, transducer_type, identity, event_mask, child_event_mask, button_mask;
+  int32_t tip_pressure, barrel_pressure, twist;
+  uint32_t orientation_type;
+  int32_t quality, density, irregularity, major_radius, minor_radius, accuracy;
+  uint32_t generation, will_update_mask, did_update_mask;
+};
+static_assert(sizeof(HidDigitizerEventData18) == 104);
+static_assert(offsetof(HidDigitizerEventData18, transducer_index) == 0x1c);
+static_assert(offsetof(HidDigitizerEventData18, orientation_type) == 0x40);
+
+struct HidPointerEventData18 {
+  uint32_t size, type, options;
+  uint8_t depth, reserved[3];
+  int32_t x, y, z;
+  uint32_t button_mask;
+};
+static_assert(sizeof(HidPointerEventData18) == 32);
+
+uint32_t hid_report_ios18(const void* data, uint32_t size, uint8_t* out, uint32_t room) {
+  const auto* in = static_cast<const uint8_t*>(data);
+  HidEventHeader h;
+  if (size < sizeof h || room < sizeof h) return 0;
+  memcpy(&h, in, sizeof h);
+  memcpy(out, in, sizeof h);
+  const auto fixed = [](double v) {
+    return std::isfinite(v) ? static_cast<int32_t>(std::clamp(v * 65536.0, -2147483648.0, 2147483647.0)) : 0;
+  };
+  uint32_t from = 0, to = sizeof h;
+  for (uint32_t k = 0; k < h.event_count; ++k) {
+    from += sizeof h;
+    uint32_t base[2];
+    if (from + sizeof base > size) return 0;
+    memcpy(base, in + from, sizeof base);
+    if (base[0] < sizeof base || base[0] > size - from) return 0;
+    union {
+      HidDigitizerEventData18 digitizer;
+      HidPointerEventData18 pointer;
+    } e{};
+    const void* event = in + from;
+    uint32_t length = base[0];
+    if (base[1] == 11 && length == sizeof(HidDigitizerEventData)) {
+      HidDigitizerEventData d;
+      memcpy(&d, event, sizeof d);
+      e.digitizer = {sizeof e.digitizer, d.type, d.options, d.depth, {}, fixed(d.x), fixed(d.y), fixed(d.z),
+                     d.transducer_index, d.transducer_type, d.identity, d.event_mask, d.child_event_mask,
+                     d.button_mask, fixed(d.tip_pressure), fixed(d.barrel_pressure), fixed(d.twist),
+                     d.orientation_type, fixed(d.quality), fixed(d.density), fixed(d.irregularity),
+                     fixed(d.major_radius), fixed(d.minor_radius), fixed(d.accuracy), d.generation,
+                     d.will_update_mask, d.did_update_mask};
+      event = &e.digitizer;
+      length = sizeof e.digitizer;
+    } else if (base[1] == 17 && length == sizeof(HidPointerEventData)) {
+      HidPointerEventData p;
+      memcpy(&p, event, sizeof p);
+      e.pointer = {sizeof e.pointer, p.type, p.options, p.depth, {}, fixed(p.x), fixed(p.y), fixed(p.z), p.button_mask};
+      event = &e.pointer;
+      length = sizeof e.pointer;
+    }
+    if (length > room - to) return 0;
+    memcpy(out + to, event, length);
+    to += length;
+    from += base[0];
+  }
+  return to;
+}
 
 struct HidButtonEventData {
   uint32_t size, type, options;
@@ -6318,6 +6396,17 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       const Value* v = node_properties(node, snapshot, &object_generation,
                                        nm == "PerformanceStatistics")
                            .get(nm.c_str());
+      Value keys;
+      if (nm == "IORegistryEntryPropertyKeys") {
+        keys.t = Value::kArray;
+        for (const auto& property : node_properties(node, snapshot, &object_generation).dict) {
+          Value name;
+          name.t = Value::kString;
+          name.s = property.first;
+          keys.arr.push_back(std::move(name));
+        }
+        v = &keys;
+      }
       if (options & 2) {
         for (int c = g_nodes[node].parent; c >= 0 && !v; c = g_nodes[c].parent)
           v = node_properties(c, snapshot, nullptr, nm == "PerformanceStatistics").get(nm.c_str());

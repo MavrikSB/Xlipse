@@ -4,10 +4,10 @@ import glob, hashlib, os, re, shutil, subprocess, sys, urllib.request, zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "build", "xlipse")
 STAGE = os.path.join(ROOT, "build", "apk")
-UPSTREAM_VERSION = "v0.15.1"
+UPSTREAM_VERSION = "v0.15.2"
 UPSTREAM_URL = "https://github.com/tiann/iDroid/releases/download/%s/iDroid-%s.apk" % (UPSTREAM_VERSION, UPSTREAM_VERSION)
 UPSTREAM = os.path.join(ROOT, "build", "upstream", "iDroid-%s.apk" % UPSTREAM_VERSION)
-UPSTREAM_SHA256 = "70450952af10d33b318b9e22bfb71b3aa67a6378235a6089bab0df44dbc9384d"
+UPSTREAM_SHA256 = "3d123f3dabefcaa2dd514305bf894dc46200836b91f527258bb9d42c387570ff"
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
 ADRENOTOOLS = os.path.join(ROOT, "work", "src", "libadrenotools")
 RADV = os.path.join(ROOT, "build", "radv")

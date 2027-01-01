@@ -51,7 +51,7 @@ class SettingsActivity : ScreenActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        model = Device.current(this).model
+        model = Device.current(this).key()
         val wanted = intent.getStringExtra(EXTRA_PAGE)
         entry = Pages.entries.find { it.name == wanted } ?: Pages.MAIN
         page = entry.make(this)
@@ -81,7 +81,7 @@ class SettingsActivity : ScreenActivity() {
         super.onResume()
         if (isFinishing) return
         WindowBrightness.apply(this)
-        if (Device.current(this).model != model) return if (entry == Pages.MAIN) recreate() else finish()
+        if (Device.current(this).key() != model) return if (entry == Pages.MAIN) recreate() else finish()
         inFront = true
         page.shown()
     }

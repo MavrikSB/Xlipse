@@ -41,12 +41,16 @@ final class BluetoothLink {
     private final BluetoothDiscovery offers = new BluetoothDiscovery();
 
     static File path(Context c) {
-        return new File(Device.PHONE.home(c), "discovery.sock");
+        return new File(Device.current(c).home(c), "discovery.sock");
     }
 
     static boolean supported(Context c) {
         return Build.VERSION.SDK_INT >= 31
                 && c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE);
+    }
+
+    static boolean guest(Device device) {
+        return device.iphone() && device.latest();
     }
 
     static boolean permitted(Context c) {
@@ -75,7 +79,7 @@ final class BluetoothLink {
     }
 
     static BluetoothLink open(Activity c, Runnable powerOn, Runnable reconcile, BluetoothPairing pairing) {
-        if (!supported(c) || Device.current(c) != Device.PHONE) return null;
+        if (!supported(c) || !guest(Device.current(c))) return null;
         try {
             return new BluetoothLink(c, powerOn, reconcile, pairing);
         } catch (ErrnoException | IOException | RuntimeException e) {

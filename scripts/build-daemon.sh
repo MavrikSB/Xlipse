@@ -48,6 +48,10 @@ IOS_BIN="$DERIVED_DATA/Build/Products/${CONFIGURATION}-iphoneos/idroid-daemon"
 TVOS_BIN="$DERIVED_DATA/Build/Products/${CONFIGURATION}-appletvos/idroid-daemon"
 
 for bin in "$IOS_BIN" "$TVOS_BIN"; do
+  if otool -l "$bin" | grep -B3 libswiftCompatibilitySpan | grep -q 'LC_LOAD_DYLIB$'; then
+    echo "build-daemon.sh: $bin does not start without libswiftCompatibilitySpan" >&2
+    exit 1
+  fi
   if nm -u "$bin" | grep -q '_swift_initBorrow'; then
     echo "build-daemon.sh: $bin requires _swift_initBorrow" >&2
     exit 1

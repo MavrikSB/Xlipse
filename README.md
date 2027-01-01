@@ -72,8 +72,9 @@ processor down and there are short hitches. How this was measured is in [XLIPSE.
   iOS"*. App Store downloads are encrypted and will not run.
 - **Tweaks.** The package environment is installed from iOS itself, through **Settings → Packages**,
   and is off until you choose it.
-- **Several systems.** iOS 27.2.1 (iPhone 14) is the default and the most complete. iPadOS, macOS
-  and watchOS are experimental. tvOS and HomeView come from iDroid and are not tested in Xlipse.
+- **Several systems.** iOS 27.2.1 (iPhone 14) is the default and the most complete. iOS 18.6.2 is a
+  second iPhone beside it, without Bluetooth, CarPlay, the Apple Watch link, AirDrop, packages,
+  the Dynamic Island and other screen sizes. iPadOS, macOS and watchOS are experimental. tvOS and HomeView come from iDroid and are not tested in Xlipse.
   They are installed side by side, and one runs at a time.
 
 ## How it works

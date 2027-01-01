@@ -103,8 +103,15 @@ jobs:
             build/gpu/bundle-watch/reims-graphics.bundle
             build/gpu/bundle-mac/reims-graphics.bundle
           key: bundle-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh') }}
+      - uses: actions/cache@v6
+        id: daemon
+        with:
+          path: |
+            build/guest-daemon/idroid-daemon
+            build/guest-daemon/idroid-daemon-tvos
+          key: daemon-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('guest/daemon/**', 'guest/cellular/**', 'guest/dns/**', 'guest/installer/**', 'guest/location/**', 'scripts/build-daemon.sh') }}
 
-      - name: Guest hooks, unified daemon, camera provider, mirroring encoder, speaker driver, and helpers
+      - name: Guest hooks, camera provider, mirroring encoder, speaker driver, and helpers
         run: |
           scripts/build-camera.sh
           scripts/build-airplay.sh
@@ -114,7 +121,9 @@ jobs:
           scripts/build-dns.sh
           scripts/build-location.sh
           scripts/build-hooks.sh
-          scripts/build-daemon.sh
+      - name: Unified daemon
+        if: steps.daemon.outputs.cache-hit != 'true'
+        run: scripts/build-daemon.sh
       - name: CarPlay display encoder tests
         run: scripts/test-ftvc.sh
       - name: Metal bundles
@@ -332,8 +341,39 @@ jobs:
             echo "::warning::no ANDROID_KEYSTORE secret: signed with a key made for this run"
           fi
 
+      - uses: actions/cache/restore@v6
+        id: gradle-deps
+        with:
+          path: |
+            ~/.gradle/caches/*
+            !~/.gradle/caches/build-cache-1
+          key: gradle-deps-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', 'app/build.gradle.kts', 'app/hidden-api/build.gradle.kts') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && 'gradle-deps-' || '' }}
+      - uses: actions/cache/restore@v6
+        id: gradle-build
+        if: github.event_name == 'pull_request'
+        with:
+          path: |
+            ~/.gradle/caches/build-cache-1
+            build/apk/version.properties
+          key: gradle-build-${{ github.sha }}
+          restore-keys: gradle-build-
+      - name: The version of main's newest build
+        if: steps.gradle-build.outputs.cache-matched-key != ''
+        run: |
+          NAME=$(sed -n 's/^name=//p' build/apk/version.properties)
+          CODE=$(sed -n 's/^code=//p' build/apk/version.properties)
+          RELEASE=$(git rev-list --count "$(git describe --tags --abbrev=0 --match 'v[0-9]*')")
+          if [ "$CODE" -ge "$RELEASE" ]; then
+            printf 'VERSION_NAME=%s\nVERSION_CODE=%s\n' "$NAME" "$CODE" | tee -a "$GITHUB_ENV"
+          else
+            echo "version code $CODE is older than the last release's, $RELEASE: not taken"
+          fi
+
       - name: APK
         id: apk
+        env:
+          GRADLE_OPTS: -Dorg.gradle.caching=true
         run: |
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
@@ -361,6 +401,24 @@ jobs:
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
           (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: End Gradle
+        if: github.ref == 'refs/heads/main'
+        run: ./gradlew --stop
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.gradle-deps.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches/*
+            !~/.gradle/caches/build-cache-1
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: |
+            ~/.gradle/caches/build-cache-1
+            build/apk/version.properties
+          key: gradle-build-${{ github.sha }}
 
       - name: Android HID tests
         run: |

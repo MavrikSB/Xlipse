@@ -146,7 +146,7 @@ const Entry* by_hw_optional_name(const char* n, size_t len) {
 
 const Entry kEntries[] = {
     {"kern.ostype", {1, 1}, [] { return str("Darwin"); }},
-    {"kern.osrelease", {1, 2}, [] { return str("27.2.0"); }},
+    {"kern.osrelease", {1, 2}, [] { return str(identity::os_release()); }},
     {"kern.osrevision", {1, 3}, [] { return i32(199506); }},
     {"kern.version", {1, 4}, [] { return str(loader::is_macos()
         ? "Darwin Kernel Version 27.2.0: Tue Oct 13 21:26:30 PDT 2026; root:xnu-13432.42.3~28/RELEASE_ARM64_T8103"
@@ -420,7 +420,7 @@ constexpr char kResolve4Name[] = "net.idroid.resolve4";
 constexpr char kGradeCpuTypeName[] = "kern.grade_cputype";
 constexpr int kGradeCpuType = 0x1ffc;
 
-bool grades_cputype() { return identity::get().cpu_subtype == 12; }
+bool grades_cputype() { return identity::get().cpu_subtype == 12 || identity::older(); }
 
 Sys grade_cputype(uint64_t oldp, uint64_t oldlenp, uint64_t newp, uint64_t newlen) {
   if (!newp || newlen < sizeof(int32_t) * 2) return Sys::fail(d::EINVAL_);
@@ -431,7 +431,7 @@ Sys grade_cputype(uint64_t oldp, uint64_t oldlenp, uint64_t newp, uint64_t newle
   if (pair[0] == 0x0100000C) {
     if (subtype == 0 || subtype == 1) grade = 1;
     else if (subtype == 2) grade = 2;
-    else if (subtype == 12) grade = 3;
+    else if (subtype == 12 && identity::get().cpu_subtype == 12) grade = 3;
   }
   if (!oldlenp) return oldp ? Sys::fail(d::EFAULT_) : Sys::ok();
   uint64_t cap = 0;

@@ -74,11 +74,11 @@ final class GuestFiles {
             registry(c, root, device);
             return;
         }
-        if (device == Device.PHONE) MicLink.prepare(c, root.getParentFile());
+        if (device.iphone()) MicLink.prepare(c, root.getParentFile());
         copyCached(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
         deleteRetiredDaemons(root, "idroid-installd", "idroid-dns", "idroid-location", "idroid-cellular");
-        if (device == Device.PHONE) {
+        if (device.iphone()) {
             new File(root, "private/var/mobile/Library/SpringBoard/StatusBarOverrides.archive").delete();
         }
         copyCached(c, "assets/hooks-ios/", new File(root, "usr/lib"));
@@ -91,7 +91,7 @@ final class GuestFiles {
         appCryptex(c, root, device);
         boolean jobsReady = daemonJobs(c, root, false,
                 device == Device.PHONE ? (islandFill ? "yes" : "no") : null,
-                device == Device.PHONE ? (lockScreen ? "yes" : "no") : null, device);
+                device.iphone() ? (lockScreen ? "yes" : "no") : null, device);
         if (!jobsReady && CarPlay.enabled(c)) {
             Log.w(TAG, "CarPlay disabled for this boot: the guest services could not be prepared");
             CarPlay.stop();

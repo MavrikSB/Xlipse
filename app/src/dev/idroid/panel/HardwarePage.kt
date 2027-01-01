@@ -14,14 +14,14 @@ internal class HardwarePage(a: SettingsActivity) : SettingsPage(a) {
     override val title = R.string.settings_cat_hardware
 
     override fun shown() {
-        if (device != Device.PHONE) return
+        if (!device.iphone()) return
         if (MicLink.optedIn(a) && !MicLink.enabled(a)) MicLink.toggle(a, false)
         if (CellularLink.optedIn(a) && !CellularLink.granted(a)) CellularLink.toggle(a, false)
     }
 
     override fun sections(): List<Section> = buildList {
         val device = device
-        if (device == Device.PHONE) phone()
+        if (device.iphone()) phone()
         if (device.ios()) {
             add(Section(
                 listOf(switch(

@@ -23,6 +23,19 @@ enum Device {
             new long[] {51588L, 8965061L, 2415919104L, 8388608000L},
             new long[] {14_487_942_246L, 6_388_701_698L, 10_000_000L, 10_000_000L, 300_000_000L},
             50_000_000_000L, 1170f / 2532f, 1170),
+    PHONE_18("iPhone14,7", "iPhone 14", "iPhone", "iOS", "18.6.2", "22G100", "phone18",
+            "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-20981/FB2735B0-A2A2-43AB-8483-331E776BF71F/"
+                    + "iPhone14,7_18.6.2_22G100_Restore.ipsw",
+            9178153651L,
+            new String[] {
+                    "Firmware/all_flash/DeviceTree.d27ap.im4p",
+                    "043-18958-102.dmg",
+                    "043-19195-102.dmg.aea",
+                    "043-19442-102.dmg.aea"
+            },
+            new long[] {50882L, 8216807L, 1677721600L, 6979321856L},
+            new long[] {11_800_000_000L, 4_350_000_000L, 10_000_000L, 10_000_000L, 300_000_000L},
+            39_000_000_000L, 1170f / 2532f, 1170),
     VISION("RealityDevice14,1", "Apple Vision Pro", "Apple Vision Pro", "visionOS", "27.2.1", "24N124", "vision",
             "https://updates.cdn-apple.com/2026FallFCS/6dde6100-c105-462d-81cc-99bdbd84de8b/"
                     + "Apple_Vision_Pro_27.2.1_24N124_Restore.ipsw",
@@ -113,6 +126,10 @@ enum Device {
         this.panelWidth = panelWidth;
     }
 
+    String key() {
+        return this == PHONE_18 ? model + "@" + version : model;
+    }
+
     long downloadTotal() {
         long n = 0;
         for (long s : sizes) n += s;
@@ -120,11 +137,19 @@ enum Device {
     }
 
     boolean ios() {
-        return this == PHONE || this == PAD;
+        return iphone() || this == PAD;
     }
 
     boolean iphone() {
-        return this == PHONE;
+        return this == PHONE || this == PHONE_18;
+    }
+
+    boolean latest() {
+        return this != PHONE_18;
+    }
+
+    String title() {
+        return latest() ? name : name + " (" + system + " " + version + ")";
     }
 
     boolean tvos() {
@@ -161,7 +186,7 @@ enum Device {
     }
 
     static Device[] listed() {
-        return new Device[] {PHONE, PAD, MAC, WATCH, TV, HOMEVIEW, VISION};
+        return new Device[] {PHONE, PAD, MAC, WATCH, PHONE_18, TV, HOMEVIEW, VISION};
     }
 
     boolean installed(Context c) {
@@ -183,6 +208,7 @@ enum Device {
     }
 
     static PhoneDisplay phoneDisplay(Context c, int points, int quality) {
+        if (!current(c).latest()) points = PhoneDisplay.IPHONE_14;
         android.hardware.display.DisplayManager dm = c.getSystemService(android.hardware.display.DisplayManager.class);
         android.view.Display d = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
         android.view.Display.Mode mode = d == null ? null : d.getMode();
@@ -366,7 +392,7 @@ enum Device {
     }
 
     CharSequence words(CharSequence text) {
-        if (this == PHONE || text == null) return text;
+        if (iphone() || text == null) return text;
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder(text);
         String[][] swaps = {{PHONE.name, name}, {PHONE.kind, kind}, {PHONE.system, system}, {"IPSW", ota() ? "OTA" : "IPSW"}};
         for (String[] swap : swaps)
@@ -393,7 +419,7 @@ enum Device {
         Device d = PHONE;
         try {
             String name = new String(Files.readAllBytes(choice(c).toPath()), StandardCharsets.UTF_8).trim();
-            for (Device x : values()) if (x.model.equals(name)) d = x;
+            for (Device x : values()) if (x.key().equals(name)) d = x;
         } catch (IOException e) {
         }
         return d;
@@ -402,7 +428,7 @@ enum Device {
     static void select(Context c, Device d) {
         try {
             if (d == PHONE) Files.deleteIfExists(choice(c).toPath());
-            else Files.write(choice(c).toPath(), d.model.getBytes(StandardCharsets.UTF_8));
+            else Files.write(choice(c).toPath(), d.key().getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             android.util.Log.w("iDroid", "cannot keep the choice of device", e);
             return;

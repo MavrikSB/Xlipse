@@ -186,15 +186,14 @@ PersonaTable* personas() {
     g_personas = static_cast<PersonaTable*>(proc::shared_slot("personas", sizeof(PersonaTable)));
     shm::Hold h(g_personas->lock);
     if (g_personas->n == 0 && !identity::tv()) {
-      persona_fill(g_personas->info[0], 1000, 5 , 501,
-                   "FEEDEEEE-DDDD-CCCC-BBBB-0000000001F5");
-      persona_fill(g_personas->info[1], kPresetProxyPersona, 6 , 0, "systemproxy");
-      g_personas->n = 2;
+      int& n = g_personas->n;
+      if (!identity::older())
+        persona_fill(g_personas->info[n++], 1000, 5 , 501,
+                     "FEEDEEEE-DDDD-CCCC-BBBB-0000000001F5");
+      persona_fill(g_personas->info[n++], kPresetProxyPersona, 6 , 0, "systemproxy");
       g_personas->next_id = 2;
-      if (identity::watch()) {
-        persona_fill(g_personas->info[2], kSystemPersona, 4 , 0, "system");
-        g_personas->n = 3;
-      }
+      if (identity::watch())
+        persona_fill(g_personas->info[n++], kSystemPersona, 4 , 0, "system");
     }
   }
   return g_personas;

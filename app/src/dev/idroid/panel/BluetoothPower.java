@@ -97,7 +97,7 @@ final class BluetoothPower {
 
     private void off() {
         if (link != null) link.accessResult(false);
-        if (Device.current(activity) == Device.PHONE)
+        if (Device.current(activity).iphone())
             Installer.quickAction(activity, (byte)'B');
     }
 
@@ -139,7 +139,7 @@ final class BluetoothPower {
     private boolean finish(int request) {
         if (pending != request) return false;
         pending = 0;
-        if (Kernel.generation() == boot && Device.current(activity) == Device.PHONE
+        if (Kernel.generation() == boot && Device.current(activity).iphone()
                 && !activity.isFinishing() && !activity.isDestroyed()) return true;
         if (link != null) link.accessResult(false);
         return false;

@@ -49,6 +49,7 @@ type firmwareSet struct {
 
 const (
 	phoneDevice  = "iPhone14,7"
+	phone18      = "iPhone14,7@18.6.2"
 	macDevice    = "MacBookAir10,1"
 	tvDevice     = "AppleTV14,1"
 	visionDevice = "RealityDevice14,1"
@@ -61,7 +62,9 @@ var firmwares = map[string]firmwareSet{
 		deviceTree: "DeviceTree.n301ap.im4p", deviceTreeSize: 47079,
 	},
 	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, appCryptexImage, appCryptexSize, deviceTree, deviceTreeSize, "", 0},
-	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "", 0, "DeviceTree.n207sap.im4p", 39613, "", 0},
+	phone18: {9178153651, "043-19442-102.dmg.aea", 6979321856, "043-19195-102.dmg.aea", 1677721600,
+		"043-18958-102.dmg", 16777216, deviceTree, 50862, "", 0},
+	"Watch7,1": {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "", 0, "DeviceTree.n207sap.im4p", 39613, "", 0},
 	macDevice: {25595954706, "141-12228-174.dmg.aea", 11274289152, "141-12293-176.dmg.aea", 2415919104, "141-12233-179.dmg", 54525952, "DeviceTree.j313ap.im4p", 43208, "", 0},
 	"iPad14,1": {11076975641, "141-10472-224.dmg.aea", 8053063680, "141-09336-234.dmg.aea", 2415919104, appCryptexImage, appCryptexSize, "DeviceTree.j310ap.im4p", 40079, "", 0},
 	"HomeAccessory17,1": {8534079936, "141-74088-081.dmg.aea", 7449083904, "", 0, "", 0, "DeviceTree.j490ap.im4p", 48817, "", 0},
@@ -109,11 +112,10 @@ func installEntries(system bool, cacheDir string) entryFilter {
 	}
 }
 
-func installOptions(dest string, system bool, cacheDir string) extractOptions {
+func installOptions(dest string, system bool, cacheDir string, host Options) extractOptions {
 	opts := extractOptions{filter: installEntries(system, cacheDir)}
 	if cacheDir != "" {
 		prefix := filepath.Join(dest, cacheDir) + "/"
-		host := HostOptions()
 		opts.afterWrite = func(path string) error {
 			if name, ok := strings.CutPrefix(path, prefix); ok && cacheFileName.MatchString(name) {
 				return prepareCacheFile(path, host, false)
@@ -176,13 +178,19 @@ func install(args []string) error {
 	socket := fl.String("local-ipsw-socket", "", "private Unix socket for IPSW descriptor")
 	keep := fl.Bool("keep", false, "keep the images afterwards")
 	device := fl.String("device", phoneDevice, "the device the firmware is for")
+	version := fl.String("version", "", "an older system of the device's (iPhone14,7: 18.6.2)")
+	host := optionFlags(fl)
 	fl.Parse(args)
 	if *firmware == "" || *root == "" || *ikernel == "" || fl.NArg() != 0 {
 		usage()
 	}
-	fw, ok := firmwares[*device]
+	key := *device
+	if *version != "" {
+		key += "@" + *version
+	}
+	fw, ok := firmwares[key]
 	if !ok {
-		return fmt.Errorf("no firmware known for %s", *device)
+		return fmt.Errorf("no firmware known for %s", key)
 	}
 	img := func(name string) string { return filepath.Join(*firmware, name) }
 	open := func(name string) (*image, error) { return openImage(img(name)) }
@@ -245,9 +253,9 @@ func install(args []string) error {
 		systemCache = iosCacheDir
 	}
 	if fw.ota != "" {
-		err = extractOTA(im, fw.deviceTree, treePath, *root, otaInstallOptions(*root), progressBytes)
+		err = extractOTA(im, fw.deviceTree, treePath, *root, otaInstallOptions(*root, *host), progressBytes)
 	} else {
-		err = extract(im, "", *root, installOptions(*root, true, systemCache), progressBytes)
+		err = extract(im, "", *root, installOptions(*root, true, systemCache, *host), progressBytes)
 	}
 	im.Close()
 	if err != nil {
@@ -268,7 +276,7 @@ func install(args []string) error {
 			cryptexCache = macCacheDir
 		}
 		if err = mkdirInRoot(*root, cryptexRoot); err == nil {
-			err = extract(im, "", cryptexRoot, installOptions(cryptexRoot, false, cryptexCache), progressBytes)
+			err = extract(im, "", cryptexRoot, installOptions(cryptexRoot, false, cryptexCache, *host), progressBytes)
 		}
 		im.Close()
 		if err != nil {
@@ -327,7 +335,7 @@ func install(args []string) error {
 	if err := patchCache(cacheDir); err != nil {
 		return fmt.Errorf("shared cache: %w", err)
 	}
-	if HostOptions().NoLse {
+	if host.NoLse {
 		if err := rewriteLse(cacheDir); err != nil {
 			return fmt.Errorf("shared cache: %w", err)
 		}

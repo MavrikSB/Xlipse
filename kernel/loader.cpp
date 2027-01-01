@@ -1162,9 +1162,10 @@ void map_shared_cache(const char* guest_dir) {
   map_lse_loops(d);
   g_cache_metal = needs_metal();
   if (g_cache_metal) {
-    if (identity::ios()) restore_metal_compositor();
+    if (identity::ios() && !identity::older()) restore_metal_compositor();
     else if (!identity::mac())
-      apply_cache_words(host, gpu::kept_from("backboardd") ? "idroid-restore-apps" : "idroid-restore");
+      apply_cache_words(host, gpu::kept_from("backboardd") && !identity::ios() ? "idroid-restore-apps"
+                                                                               : "idroid-restore");
   }
   if (identity::ios() && (!gpu::present() || gpu::kept_from("backboardd"))) {
     apply_cache_words(host, "idroid-cpu");

@@ -24,6 +24,7 @@
 
 #include "gpu.h"
 #include "gpu_link.h"
+#include "identity.h"
 #include "ipc.h"
 #include "log.h"
 #include "memobj.h"
@@ -52,8 +53,11 @@ constexpr uint64_t kState2 = 0x2000;
 
 constexpr uint64_t kStRegistryId = 0x0, kStSeed = 0xc, kStUseCount = 0x18,
                    kStAttachSeed = 0x20, kStAttachSize = 0x28, kStDisplayable = 0x2d,
-                   kStBulk = 0x34,
-                   kStMatrix = kStBulk + 58;
+                   kBulkMatrix = 58;
+struct BulkLayout { uint64_t state, size, request, have, changed, id; };
+constexpr BulkLayout kBulk27 = {0x34, kBulkAttachments, 0xa0, 0x88, 0x90, 0x98};
+constexpr BulkLayout kBulk18 = {0x30, 0x74, 0x90, 0x78, 0x80, 0x88};
+static const BulkLayout& bulk() { return identity::older() ? kBulk18 : kBulk27; }
 constexpr uint64_t kStCpuWritten = kStatePage - 16;
 constexpr uint64_t kStOnGpu = kStatePage - 8;
 
@@ -1451,14 +1455,14 @@ void set_bulk_attachments(uint8_t* at, const uint8_t* from, uint64_t have, uint6
 }
 
 static int32_t change_bulk_attachments(uint32_t id, const uint8_t* from, uint64_t have, uint64_t changed) {
-  if (have > kBulkAttachments) return kIOReturnBadArgument;
-  const bool seed_empty_dict = from && changed && have >= kBulkAttachments;
+  if (have > bulk().size) return kIOReturnBadArgument;
+  const bool seed_empty_dict = from && changed && have >= bulk().size;
   SurfacePin pin(id, Access::Read);
   if (!pin.state_addr) return kIOReturnNotFound;
   std::optional<shm::Hold> kh;
   if (seed_empty_dict) kh.emplace(kv_lock_for(id));
   shm::Hold h(g->lock);
-  set_bulk_attachments(reinterpret_cast<uint8_t*>(pin.state_addr + kStBulk), from, have, changed);
+  set_bulk_attachments(reinterpret_cast<uint8_t*>(pin.state_addr + bulk().state), from, have, changed);
   if (seed_empty_dict && word(pin.state_addr, kStAttachSize)->load() == 0) {
     word(pin.state_addr, kStAttachSize)->store(8);
     if (word(pin.state_addr, kStAttachSeed)->load() == 0) word(pin.state_addr, kStAttachSeed)->store(3);
@@ -1690,12 +1694,13 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       return 0;
     }
     case 27: {
-      if (struct_in.size() < 0xa0) return kIOReturnBadArgument;
+      const BulkLayout& at = bulk();
+      if (struct_in.size() < at.request) return kIOReturnBadArgument;
       uint64_t have, changed;
       uint32_t id;
-      memcpy(&have, struct_in.data() + 0x88, 8);
-      memcpy(&changed, struct_in.data() + 0x90, 8);
-      memcpy(&id, struct_in.data() + 0x98, 4);
+      memcpy(&have, struct_in.data() + at.have, 8);
+      memcpy(&changed, struct_in.data() + at.changed, 8);
+      memcpy(&id, struct_in.data() + at.id, 4);
       return change_bulk_attachments(id, reinterpret_cast<const uint8_t*>(struct_in.data()), have, changed);
     }
     case 58: {
@@ -1770,9 +1775,9 @@ uint64_t trap(uint32_t index, const uint64_t* p) {
       return 0;
     }
     case 8:
-      return static_cast<uint32_t>(change_bulk_attachments(id, nullptr, kBulkAttachments, 0xe0));
+      return static_cast<uint32_t>(change_bulk_attachments(id, nullptr, bulk().size, 0xe0));
     case 9:
-      return static_cast<uint32_t>(change_bulk_attachments(id, nullptr, kBulkAttachments, p[1]));
+      return static_cast<uint32_t>(change_bulk_attachments(id, nullptr, bulk().size, p[1]));
     default:
       ILOG(kMissing, "IOSurface trap %u", index);
       return static_cast<uint32_t>(kIOReturnUnsupported);
@@ -1796,7 +1801,7 @@ bool hold(uint32_t id, Props* layout_out, void** base) {
   if (!attach(id, p.alloc_size, false, &l, in_ram, ram_at)) { drop_global(id, true); return false; }
   {
     shm::Hold h(g->lock);
-    p.matrix = *reinterpret_cast<const uint8_t*>(l.addr + kStMatrix);
+    p.matrix = *reinterpret_cast<const uint8_t*>(l.addr + bulk().state + kBulkMatrix);
   }
   *layout_out = p;
   *base = reinterpret_cast<void*>(l.addr + kStatePage);

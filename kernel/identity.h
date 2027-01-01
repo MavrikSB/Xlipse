@@ -26,6 +26,7 @@ bool configure_display(const char* spec);
 unsigned display_scale();
 
 const Identity& get();
+const char* os_release();
 bool phone();
 bool watch();
 bool vision();
@@ -33,5 +34,6 @@ bool homeview();
 bool tv();
 bool mac();
 bool ios();
+bool older();
 
 }

@@ -115,6 +115,7 @@ static bool g_test_homeview = false;
 
 static identity::Identity g_test_identity;
 static bool g_test_model_overridden = false;
+static bool g_test_older = false;
 
 namespace identity {
 unsigned display_scale() { return 2; }
@@ -124,6 +125,7 @@ bool homeview() { return g_test_homeview; }
 bool tv() { return g_test_tv || homeview(); }
 bool phone() { return !g_test_mac && !tv(); }
 bool ios() { return !g_test_mac && !tv(); }
+bool older() { return g_test_older; }
 bool model_overridden() { return g_test_model_overridden; }
 const Identity& get() { return g_test_identity; }
 }
@@ -881,6 +883,13 @@ static void test_trackpad_scroll(const uint32_t* pointer) {
   hostlink::deliver_input({.kind = Input::kDisconnected, .source = 3});
   expect("side buttons preserve a drag, ignore unknown bits and release on unplug", mouse_masks({25, 17, 1, 0}), 1);
 
+  g_test_older = true;
+  const uint32_t* far = mouse + 3 + mouse[2] / 4;
+  hostlink::deliver_input({.kind = Input::kMouse, .slot = 1, .source = -1, .motion = {1e6f, -1e6f}});
+  expect("iOS 18 mouse's x at its limit", far[1 + 28 / 4 + 4], 0x7fffffff);
+  expect("iOS 18 mouse's y at its limit", far[1 + 28 / 4 + 5], 0x80000000);
+  g_test_older = false;
+
   auto* queue = const_cast<uint32_t*>(mouse);
   constexpr uint32_t capacity = 0x10000 - 12 - 28;
   uint32_t relative_mask = ~0u;
@@ -919,6 +928,44 @@ static void test_trackpad_scroll(const uint32_t* pointer) {
   expect("the pointer's report behind it arrives as its own", pen_hover, 1);
   hostlink::deliver_input({.kind = Input::kDisconnected, .source = 3});
   hostlink::deliver_input({.kind = Input::kDisconnected, .source = 5});
+}
+
+static void test_ios18_reports(const uint32_t* touch, const uint32_t* pointer) {
+  using Input = hostlink::Input;
+  auto send = [](Input::Kind kind, uint32_t phase, uint64_t time_ns) {
+    hostlink::deliver_input({.kind = kind, .source = kind == Input::kTouch ? 1 : 2, .a = 0, .b = phase,
+                             .x = .5f, .y = .25f, .time_ns = time_ns});
+  };
+  constexpr uint32_t kHeader = 28, kTouchData = 104, kPointerData = 32, kButtonData = 32;
+  g_test_older = true;
+  const uint32_t* e = touch + 3 + touch[2] / 4;
+  uint32_t tail = touch[2];
+  send(Input::kTouch, 0, 0);
+  expect("iOS 18 touch report's size", e[0], kHeader + 2 * kTouchData);
+  expect("iOS 18 touch report fills its entry", touch[2] - tail, 4 + kHeader + 2 * kTouchData);
+  expect("iOS 18 touch report counts both events", e[1 + 6], 2);
+  const uint32_t* hand = e + 1 + kHeader / 4;
+  const uint32_t* finger = hand + kTouchData / 4;
+  expect("iOS 18 hand's data size", hand[0], kTouchData);
+  expect("iOS 18 finger follows the hand", finger[0], kTouchData);
+  expect("iOS 18 finger is a digitizer event", finger[1], 11);
+  expect("iOS 18 finger x", finger[4], 0x8000);
+  expect("iOS 18 finger y", finger[5], 0x4000);
+  expect("iOS 18 finger index", finger[7], 1);
+  expect("iOS 18 finger identity", finger[9], 2);
+  expect("iOS 18 finger orientation type", finger[16], 2);
+  expect("iOS 18 finger quality", finger[17], 0x10000);
+  expect("iOS 18 finger major radius", finger[20], 5 << 16);
+  send(Input::kTouch, 2, 0);
+
+  e = pointer + 3 + pointer[2] / 4;
+  send(Input::kTrackpad, 0, 9'000'000'000);
+  send(Input::kTrackpad, 2, 9'050'000'000);
+  expect("iOS 18 click report's size", e[0], kHeader + kPointerData + kButtonData);
+  expect("iOS 18 pointer's data size", e[1 + kHeader / 4], kPointerData);
+  expect("iOS 18 pointer's button mask", e[1 + kHeader / 4 + 7], 1);
+  expect("iOS 18 button follows the pointer", e[1 + (kHeader + kPointerData) / 4 + 1], 2);
+  g_test_older = false;
 }
 
 static void test_touch_startup() {
@@ -1002,6 +1049,7 @@ static void test_touch_startup() {
            commpage::time_reads, trace ? 4 : 3);
   }
   g_log_mask = saved;
+  test_ios18_reports(touch, pointer);
 }
 
 static uint64_t ask_port(uint32_t id, mig::Kobj kind, uint64_t kobj_data, const std::string& data = {}) {
@@ -3846,6 +3894,18 @@ int main() {
   putCStr(miss, "Missing");
   put32(miss, 16);
   expect("get_property_bytes missing", ask(2812, 1, miss), kIOReturnNoResources);
+  {
+    std::string names, listed;
+    putCStr(names, "IORegistryEntryPropertyKeys");
+    expect("property names", ask(2805, 1, names, nullptr, mig::Kobj::kIoObject, nullptr, &listed), 0);
+    expect("property names are an array", listed.find("<array>") != std::string::npos, 1);
+    for (const char* own : {"display-scale", "Numeric", "Flag", "Text", "Blob"})
+      expect(own, listed.find("<string>" + std::string(own) + "</string>") != std::string::npos, 1);
+    expect("property names do not name themselves",
+           listed.find("IORegistryEntryPropertyKeys") == std::string::npos, 1);
+    put32(names, 4096);
+    expect("property names have no bytes", ask(2812, 1, names), kIOReturnNoResources);
+  }
   {
     std::string match;
     putCStr(match, "<dict><key>IONameMatch</key><string>product</string></dict>");

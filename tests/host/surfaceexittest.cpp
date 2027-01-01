@@ -17,6 +17,9 @@
 
 namespace idroid {
 char g_exe_path[1024] = "surfaceexittest";
+namespace identity {
+bool older() { return false; }
+}
 namespace path {
 static char g_dir[256];
 const char* shm_dir() { return g_dir; }

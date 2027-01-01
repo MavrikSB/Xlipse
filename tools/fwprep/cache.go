@@ -612,6 +612,13 @@ var watchCodePatches = []codePatch{
 	{addr: 0x1C3C03CFC, expect: []uint32{0xD503237F}, words: []uint32{0xD65F03C0}},
 }
 
+const phone18CacheUUID = "e8c275c2b8ac307592b611fa15d0b5c3"
+
+var phone18CodePatches = []codePatch{
+	{addr: 0x18476B7C4, expect: []uint32{0xD503237F}, words: []uint32{branch(0x18476B7C4, 0x1849CF1A0)}},
+	{addr: 0x18488CFE4, words: []uint32{0xD2800000, 0xD65F03C0}},
+}
+
 const macCacheUUID = "c208f2eb29b03d9eba5645fd90e37b16"
 const macNativeGlyphAddr = 0x18F2F57EC
 
@@ -675,10 +682,12 @@ var patchesByCache = map[string][]codePatch{
 	"ea61f97a47773ae1b13f1679d66c1aba": nil,
 	"5d2c3c24243038ad87c8de1e45cab89c": watchCodePatches,
 	macCacheUUID:                       macCodePatches,
+	phone18CacheUUID:                   phone18CodePatches,
 }
 
 var restoreForGPUByCache = map[string]bool{
 	"5d2c3c24243038ad87c8de1e45cab89c": true,
+	phone18CacheUUID:                   true,
 }
 
 func selectCodePatches(dir string) {
@@ -1736,16 +1745,21 @@ func cloneCache(src, dir string) error {
 	return nil
 }
 
-func cacheCmd(args []string) error {
-	fl := flag.NewFlagSet("cache", flag.ExitOnError)
-	from := fl.String("from", "", "the firmware's cache directory, copied into DIR first (DIR is otherwise prepared in place)")
-	patchOnly := fl.Bool("patch-only", false, "only the code patches, in a prepared DIR")
+func optionFlags(fl *flag.FlagSet) *Options {
 	o := HostOptions()
 	fl.BoolVar(&o.Ldar, "ldar", o.Ldar, "rewrite LDAPR to LDAR, for a device without RCpc (the default on such a device)")
 	fl.BoolVar(&o.SoftPacga, "softpacga", o.SoftPacga, "have ikernel compute PACGA, for a device whose cores do not agree on it (the default on such a device)")
 	fl.BoolVar(&o.NoPauth, "nopauth", o.NoPauth, "rewrite XPACI and the stubs' BRAA, for a device without PAuth (the default on such a device)")
 	fl.BoolVar(&o.NoLse2, "nolse2", o.NoLse2, "make objc_msgSend check for a method cache's entry read in halves, for a device without LSE2 (the default on such a device)")
 	fl.BoolVar(&o.NoLse, "nolse", o.NoLse, "give the atomics LL/SC loops, for a device without LSE (the default on such a device); also with -patch-only")
+	return &o
+}
+
+func cacheCmd(args []string) error {
+	fl := flag.NewFlagSet("cache", flag.ExitOnError)
+	from := fl.String("from", "", "the firmware's cache directory, copied into DIR first (DIR is otherwise prepared in place)")
+	patchOnly := fl.Bool("patch-only", false, "only the code patches, in a prepared DIR")
+	o := optionFlags(fl)
 	fl.Parse(args)
 	if fl.NArg() != 1 || (*from != "" && *patchOnly) {
 		usage()
@@ -1762,5 +1776,5 @@ func cacheCmd(args []string) error {
 			return err
 		}
 	}
-	return prepareCache(dir, o, func(done, total int) { fmt.Printf("progress %d %d\n", done, total) })
+	return prepareCache(dir, *o, func(done, total int) { fmt.Printf("progress %d %d\n", done, total) })
 }

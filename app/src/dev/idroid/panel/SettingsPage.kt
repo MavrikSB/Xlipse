@@ -122,7 +122,7 @@ internal abstract class SettingsPage(protected val a: SettingsActivity) {
 }
 
 internal fun Device.tile() = when (this) {
-    Device.PHONE -> Tile(Signs.Phone, Hue.Blue)
+    Device.PHONE, Device.PHONE_18 -> Tile(Signs.Phone, Hue.Blue)
     Device.PAD -> Tile(Signs.Tablet, Hue.Indigo)
     Device.MAC -> Tile(Signs.Laptop, Hue.Slate)
     Device.WATCH -> Tile(Signs.Watch, Hue.Orange)

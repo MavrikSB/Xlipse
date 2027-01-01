@@ -405,8 +405,7 @@ func (w *otaWriter) finish() error {
 	return nil
 }
 
-func otaInstallOptions(dest string) otaOptions {
-	host := HostOptions()
+func otaInstallOptions(dest string, host Options) otaOptions {
 	prefix := iosCacheDir + "/"
 	return otaOptions{
 		skip: func(rel string) bool {

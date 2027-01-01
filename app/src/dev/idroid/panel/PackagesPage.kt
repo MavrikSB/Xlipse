@@ -16,7 +16,7 @@ import kotlin.concurrent.thread
 
 internal class PackagesPage(a: SettingsActivity) : SettingsPage(a) {
     override val title = R.string.settings_bootstrap_section
-    override val available get() = (device.ios() || device == Device.TV) && device.installed(a)
+    override val available get() = (device.ios() || device == Device.TV) && device.latest() && device.installed(a)
 
     private val root = File(Kernel.home(a), "root")
     private var live: DaemonClient.BootstrapInfo? = null
@@ -72,7 +72,7 @@ internal class PackagesPage(a: SettingsActivity) : SettingsPage(a) {
     }
 
     private fun completed(now: DaemonClient.BootstrapInfo): List<Section> {
-        val tweaks = DaemonClient.TWEAKS_ENABLED + device.model
+        val tweaks = DaemonClient.TWEAKS_ENABLED + device.key()
         val pending = BootstrapAccounts.pending(root) && !BootstrapAccounts.usesDefaultPassword(root)
         return listOf(
             Section(
@@ -273,7 +273,7 @@ internal class PackagesPage(a: SettingsActivity) : SettingsPage(a) {
             }.show())
     }
 
-    private fun forgetTweaks() = panel.edit().putBoolean(DaemonClient.TWEAKS_ENABLED + device.model, false).apply()
+    private fun forgetTweaks() = panel.edit().putBoolean(DaemonClient.TWEAKS_ENABLED + device.key(), false).apply()
 
     private inner class Progress {
         private val status = TextView(a).apply { textSize = 15f; setText(R.string.settings_bootstrap_phase_preparing) }

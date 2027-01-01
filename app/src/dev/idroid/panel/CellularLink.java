@@ -86,7 +86,9 @@ final class CellularLink {
             this.id = id;
             manager = telephony.createForSubscriptionId(id);
             manager.listen(this, LISTEN_SERVICE_STATE | LISTEN_SIGNAL_STRENGTHS
-                    | (Build.VERSION.SDK_INT >= 30 ? LISTEN_DISPLAY_INFO_CHANGED : LISTEN_DATA_CONNECTION_STATE));
+                    | (Build.VERSION.SDK_INT >= 30
+                            ? LISTEN_DISPLAY_INFO_CHANGED | LISTEN_ACTIVE_DATA_SUBSCRIPTION_ID_CHANGE
+                            : LISTEN_DATA_CONNECTION_STATE));
         }
 
         @Override
@@ -113,6 +115,11 @@ final class CellularLink {
         public void onDataConnectionStateChanged(int state, int networkType) {
             type = CellularMapping.type(networkType, 0);
             changed();
+        }
+
+        @Override
+        public void onActiveDataSubscriptionIdChanged(int subId) {
+            if (running == CellularLink.this) changed();
         }
 
         int status() {
@@ -277,7 +284,11 @@ final class CellularLink {
     private void publish() {
         if (running != this || sims == null) return;
         ByteBuffer b = record();
-        int data = mobileData ? SubscriptionManager.getDefaultDataSubscriptionId() : -1;
+        int data = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+        if (mobileData) {
+            data = Build.VERSION.SDK_INT >= 30 ? SubscriptionManager.getActiveDataSubscriptionId()
+                    : SubscriptionManager.getDefaultDataSubscriptionId();
+        }
         for (Sim sim : sims) {
             if (sim.service == null) return;
             int status = sim.status();

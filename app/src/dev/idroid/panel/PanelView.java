@@ -1465,6 +1465,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (action != MotionEvent.ACTION_MOVE || e.getPointerCount() != 2) return true;
             syncTvHold();
         } else {
+            if (action == MotionEvent.ACTION_DOWN) zooming = false;
             if (!zooming) {
                 if (action != MotionEvent.ACTION_POINTER_DOWN || e.getPointerCount() < 2) return false;
                 cancelTouches(true);
@@ -2904,7 +2905,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     public boolean onTouchEvent(MotionEvent e) {
         if (vision != null) {
             if (!isMouseEvent(e)) {
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) zooming = false;
                 if (showsIos() && zoomTouch(e)) return true;
             }
             return visionEvent(e);

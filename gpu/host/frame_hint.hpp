@@ -161,6 +161,7 @@ class FrameHint {
     bool (*thread_ticks)(int32_t tid, uint64_t* ticks) = nullptr;
     bool (*thread_alive)(int32_t tid) = nullptr;
     bool (*guest_comm)(int32_t tid, char (&comm)[64]) = nullptr;
+    bool (*held_down)(int32_t tid) = nullptr;
     GuestWork::Read guest_runtime = nullptr;
     CreateSession create = nullptr;
     UpdateTarget update_target = nullptr;
@@ -342,6 +343,21 @@ class FrameHint {
     if (seams_.report(guest_session_, boost_ns) && seams_.guest_runtime) ++guest_errors_;
   }
 
+  struct SchedAttr {
+    uint32_t size, policy;
+    uint64_t flags;
+    int32_t nice;
+    uint32_t priority;
+    uint64_t runtime, deadline, period;
+    uint32_t util_min, util_max;
+  };
+
+  static bool thread_held_down(int32_t tid) {
+    SchedAttr attr = {};
+    return syscall(SYS_sched_getattr, tid, &attr, sizeof attr, 0) == 0 && attr.util_max > 0 &&
+           attr.util_max < 512;
+  }
+
  private:
   static constexpr int64_t kSecondNs = 1000000000;
   static constexpr int64_t kThreadRefreshNs = 2 * kSecondNs;
@@ -378,6 +394,7 @@ class FrameHint {
     if (proc_threads && !seams_.thread_ticks) seams_.thread_ticks = &FrameHint::proc_thread_ticks;
     if (live_proc_threads && !seams_.thread_alive) seams_.thread_alive = &FrameHint::proc_thread_alive;
     if (!seams_.guest_comm) seams_.guest_comm = &FrameHint::any_thread_comm;
+    if (!seams_.held_down) seams_.held_down = &FrameHint::thread_held_down;
   }
 
   static int64_t now_ns() {
@@ -855,20 +872,42 @@ class FrameHint {
     guest_work_.members(apps);
   }
 
+  bool guests_held_down(int64_t now) {
+    std::unordered_map<int32_t, int64_t> since;
+    bool lasting = false;
+    for (int32_t tid : guest_tids_) {
+      if (!seams_.held_down(tid)) continue;
+      const auto before = held_down_since_.find(tid);
+      const int64_t at = before == held_down_since_.end() ? now : before->second;
+      since.emplace(tid, at);
+      lasting |= now - at >= kThreadRefreshNs;
+    }
+    held_down_since_ = std::move(since);
+    return lasting;
+  }
+
+  void close_guest_session() {
+    if (guest_session_) seams_.close(guest_session_);
+    guest_session_ = nullptr;
+    guest_target_ns_ = 0;
+    guest_tids_.clear();
+  }
+
   void update_guests(int64_t now) {
     guests_changed_ = false;
     guests_at_ = now;
+    if (guests_given_up_) return;
+    if (guests_held_down(now)) {
+      guests_given_up_ = true;
+      close_guest_session();
+      say_("the frame hint: the service holds iOS's threads down: no session of them from now on");
+      return;
+    }
     prune_guests();
     std::vector<int32_t> ranked = ranked_guests(now);
     if (ranked == guest_asked_) return;
     guest_asked_ = ranked;
-    if (ranked.empty()) {
-      if (guest_session_) seams_.close(guest_session_);
-      guest_session_ = nullptr;
-      guest_target_ns_ = 0;
-      guest_tids_.clear();
-      return;
-    }
+    if (ranked.empty()) return close_guest_session();
     size_t n = std::min(ranked.size(), kMaxSessionThreads);
     if (try_guests(ranked, n)) return;
 
@@ -882,13 +921,7 @@ class FrameHint {
                       ranked.begin());
       ranked = std::move(fresh);
       guest_asked_ = ranked;
-      if (ranked.empty()) {
-        if (guest_session_) seams_.close(guest_session_);
-        guest_session_ = nullptr;
-        guest_target_ns_ = 0;
-        guest_tids_.clear();
-        return;
-      }
+      if (ranked.empty()) return close_guest_session();
       n = fresh_n;
       if (prefix_changed && try_guests(ranked, n)) return;
     }
@@ -958,6 +991,8 @@ class FrameHint {
   std::vector<Guest> guests_;
   bool guests_changed_ = false;
   int64_t guests_at_ = -1;
+  std::unordered_map<int32_t, int64_t> held_down_since_;
+  bool guests_given_up_ = false;
   void* guest_session_ = nullptr;
   std::vector<int32_t> guest_tids_;
   std::vector<int32_t> guest_asked_;

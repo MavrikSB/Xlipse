@@ -21,8 +21,9 @@ final class MouseState {
                 || (sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE;
     }
 
-    static boolean isMouseDevice(boolean virtual, boolean enabled, boolean external, int sources) {
-        return !virtual && enabled && external && mouseSource(sources);
+    static boolean isMouseDevice(boolean virtual, boolean enabled, boolean external, int sources, int sdk) {
+        boolean touchpad = sdk >= 37 && (sources & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD;
+        return !virtual && enabled && (external || touchpad) && mouseSource(sources);
     }
 
     static boolean mouseEventSource(int source) {

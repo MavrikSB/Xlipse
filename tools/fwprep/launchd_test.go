@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -5301,6 +5302,10 @@ func TestMacDeveloperGroupAndPasswordReset(t *testing.T) {
 	var userRec map[string]any
 	uRaw, _ := os.ReadFile(darwinPlist)
 	_, _ = plist.Unmarshal(uRaw, &userRec)
+	if !slices.Contains(macPlistStrings(userRec["authentication_authority"]), macDisabledSecureTokenAuth) {
+		t.Fatalf("macDefaultUserRecord missing %q: %#v", macDisabledSecureTokenAuth, userRec["authentication_authority"])
+	}
+	userRec["authentication_authority"] = []string{macShadowHashAuth}
 	userRec["ShadowHashData"] = [][]byte{customBlob}
 	if err := writePlist(darwinPlist, userRec); err != nil {
 		t.Fatal(err)
@@ -5314,6 +5319,10 @@ func TestMacDeveloperGroupAndPasswordReset(t *testing.T) {
 	if !macUserMatchesPassword(userRec, "custom123") {
 		t.Fatal("refreshMacDarwinShadowHash clobbered valid user-changed password")
 	}
+	wantAuth := []string{macShadowHashAuth, macDisabledSecureTokenAuth}
+	if gotAuth := macPlistStrings(userRec["authentication_authority"]); !reflect.DeepEqual(gotAuth, wantAuth) {
+		t.Fatalf("authentication_authority after refresh = %#v, want %#v", gotAuth, wantAuth)
+	}
 	if err := resetMacDarwinPassword(root); err != nil {
 		t.Fatal(err)
 	}
@@ -5322,6 +5331,9 @@ func TestMacDeveloperGroupAndPasswordReset(t *testing.T) {
 	_, _ = plist.Unmarshal(uRaw, &userRec)
 	if !macUserMatchesPassword(userRec, "darwin") {
 		t.Fatal("resetMacDarwinPassword did not restore password to darwin")
+	}
+	if gotAuth := macPlistStrings(userRec["authentication_authority"]); !reflect.DeepEqual(gotAuth, wantAuth) {
+		t.Fatalf("authentication_authority after reset = %#v, want %#v", gotAuth, wantAuth)
 	}
 
 	corruptBytes := []byte("not-a-valid-plist-payload")

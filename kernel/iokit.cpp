@@ -7162,28 +7162,75 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           return true;
         }
         memcpy(obytes.data(), &kRoles[idx], 2);
-      } else if (cls == "AppleAPFSContainer" && selector == 19 && inband.size() >= 4 && inband_out >= 2) {
-        uint32_t idx;
-        memcpy(&idx, inband.data(), 4);
-        const Node& cont = g_nodes[cn.node];
-        uint32_t vol_idx = 0;
-        bool found = false;
-        for (int child : cont.children) {
-          if (child < 0 || static_cast<size_t>(child) >= g_nodes.size()) continue;
-          if (g_nodes[child].cls != "AppleAPFSVolume") continue;
-          if (vol_idx == idx) {
-            found = true;
-            break;
+      } else if (cls == "AppleAPFSContainer" &&
+                 (selector == 19 || selector == 55 || selector == 14 || selector == 13)) {
+        auto has_volume = [&](uint32_t idx) {
+          const Node& cont = g_nodes[cn.node];
+          uint32_t vol_idx = 0;
+          for (int child : cont.children) {
+            if (child < 0 || static_cast<size_t>(child) >= g_nodes.size()) continue;
+            if (g_nodes[child].cls != "AppleAPFSVolume") continue;
+            if (vol_idx == idx) return true;
+            ++vol_idx;
           }
-          ++vol_idx;
-        }
-        if (!found) {
-          out.ret = kIOReturnNotFound;
+          return false;
+        };
+        if (selector == 19) {
+          if (inband.size() < 4 || inband_out < 2) {
+            out.ret = kIOReturnBadArgument;
+            return true;
+          }
+          uint32_t idx;
+          memcpy(&idx, inband.data(), 4);
+          if (!has_volume(idx)) {
+            out.ret = kIOReturnNotFound;
+            return true;
+          }
+          uint16_t state = 0;
+          memcpy(obytes.data(), &state, 2);
+          inband_out = 2;
+        } else if (selector == 55) {
+          if (inband.size() < 4 || inband_out < 8) {
+            out.ret = kIOReturnBadArgument;
+            return true;
+          }
+          uint32_t idx;
+          memcpy(&idx, inband.data(), 4);
+          if (!has_volume(idx)) {
+            out.ret = kIOReturnNotFound;
+            return true;
+          }
+          uint64_t count = 0;
+          memcpy(obytes.data(), &count, 8);
+          inband_out = 8;
+        } else if (selector == 14) {
+          if (inband.size() < 8 || inband_out < 8) {
+            out.ret = kIOReturnBadArgument;
+            return true;
+          }
+          uint32_t idx;
+          memcpy(&idx, inband.data(), 4);
+          if (!has_volume(idx)) {
+            out.ret = kIOReturnNotFound;
+            return true;
+          }
+          uint64_t count = 0;
+          memcpy(obytes.data(), &count, 8);
+          inband_out = 8;
+        } else {
+          if (inband.size() < 24) {
+            out.ret = kIOReturnBadArgument;
+            return true;
+          }
+          uint32_t idx;
+          memcpy(&idx, inband.data(), 4);
+          if (!has_volume(idx)) {
+            out.ret = kIOReturnNotFound;
+            return true;
+          }
+          out.ret = 0x0000c002;
           return true;
         }
-        uint16_t state = 0;
-        memcpy(obytes.data(), &state, 2);
-        inband_out = 2;
       } else if (cls == "AppleAPFSContainer" && selector == 44) {
         if (inband.size() < 17 || inband_out < 108) {
           out.ret = kIOReturnBadArgument;

@@ -26,6 +26,7 @@ import android.util.Log;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.UUID;
@@ -87,6 +88,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
                 close();
                 return;
             }
+            Discoverable.acquire(adapter);
             IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_ENCRYPTION_CHANGE);
             filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
             filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
@@ -245,6 +247,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
         main.removeCallbacks(timeout);
         if (registered) activity.unregisterReceiver(this);
         release(server);
+        Discoverable.release();
         release(incoming.replace(null));
         sizes.clear();
         Session live = activeSession;
@@ -253,6 +256,48 @@ final class BluetoothCarPlay extends BroadcastReceiver {
 
     private static void release(Closeable socket) {
         if (socket != null) try { socket.close(); } catch (IOException ignored) { }
+    }
+
+    static final class Discoverable {
+        private static final Object lock = new Object();
+        private static int holds;
+        private static BluetoothAdapter held;
+        private static int restore;
+
+        static void acquire(BluetoothAdapter adapter) {
+            synchronized (lock) {
+                if (holds++ > 0) return;
+                int mode = adapter.getScanMode();
+                if (mode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+                        || !setScanMode(adapter, BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE,
+                                BluetoothDiscovery.BondWindow.VISIBLE_SECONDS)) {
+                    holds = 0;
+                    return;
+                }
+                held = adapter;
+                restore = mode;
+            }
+        }
+
+        static void release() {
+            synchronized (lock) {
+                if (holds == 0 || --holds > 0) return;
+                BluetoothAdapter adapter = held;
+                held = null;
+                if (adapter != null) setScanMode(adapter, restore, 0);
+            }
+        }
+
+        private static boolean setScanMode(BluetoothAdapter adapter, int mode, int seconds) {
+            try {
+                Method method = BluetoothAdapter.class.getMethod("setScanMode", int.class, int.class);
+                if (Boolean.TRUE.equals(method.invoke(adapter, mode, seconds))) return true;
+                Log.w(TAG, "CarPlay scan mode " + mode + " refused");
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                Log.w(TAG, "CarPlay scan mode " + mode + " unavailable", unavailable);
+            }
+            return false;
+        }
     }
 
     static final class Session implements BluetoothRfcomm.Factory {

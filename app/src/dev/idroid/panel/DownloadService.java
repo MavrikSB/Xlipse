@@ -138,8 +138,7 @@ public final class DownloadService extends Service {
             } finally {
                 main.post(() -> {
                     main.removeCallbacks(update);
-                    running = null;
-                    installing = null;
+                    if (running == d) running = null;
                     localRun = false;
                     cleaning = false;
                     if (wake.isHeld()) wake.release();
@@ -159,6 +158,8 @@ public final class DownloadService extends Service {
         cancelled = true;
         FirmwareDownload download = running;
         FirmwareInstall install = installing;
+        running = null;
+        installing = null;
         main.removeCallbacks(update);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();

@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/MavrikSB/Xlipse/releases/latest">Download APK</a> ·
+  <a href="https://mavriksb.github.io/">Website</a> ·
   <a href="KNOWN-ISSUES.md">Known Issues</a> ·
   <a href="XLIPSE.md">What Changed in Each Release</a> ·
   <a href="https://github.com/MavrikSB/Xlipse/issues">Report a Bug</a>

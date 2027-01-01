@@ -545,7 +545,7 @@
     },
     safari: function (bd) {
       bd.innerHTML = '<div class="site"><img src="/idroid-logo.svg" alt=""><h4>' + T.web[0] + "</h4><p>" + T.web[1] + '</p><a href="#requirements">' + T.web[2] + " →</a></div>";
-      bd.parentNode.insertAdjacentHTML("beforeend", '<div class="sbar"><button class="gl" type="button" aria-label="Back">' + ic("back") + '</button><span class="url gl">' + ic("lock") + 'idroid.run</span><button class="gl" type="button" aria-label="More">' + ic("more") + "</button></div>");
+      bd.parentNode.insertAdjacentHTML("beforeend", '<div class="sbar"><button class="gl" type="button" aria-label="Back">' + ic("back") + '</button><span class="url gl">' + ic("lock") + 'mavriksb.github.io</span><button class="gl" type="button" aria-label="More">' + ic("more") + "</button></div>");
     },
     messages: function (bd) {
       var n = 0, pg = bd.parentNode;

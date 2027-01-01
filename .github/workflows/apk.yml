@@ -496,7 +496,7 @@ jobs:
             gh workflow run issues.yml --ref "${{ github.event.repository.default_branch }}" -f release_tag="$TAG" \
               || echo "::warning::could not start the Issues workflow for $TAG"
           fi
-          # idroid.run's download page and release notes (site.yml), now that the APK is there.
+          # mavriksb.github.io's download page and release notes (site.yml), now that the APK is there.
           gh workflow run site.yml --ref "${{ github.event.repository.default_branch }}" \
             || echo "::warning::could not start the Site workflow for $TAG"
 

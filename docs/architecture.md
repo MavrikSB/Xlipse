@@ -1025,7 +1025,7 @@ and malformed names. A standalone guest does not run the system daemons.
 | `tests/guest/` | self-checking test programs that run as iOS processes (built with the iOS SDK, `arm64e`) |
 | `tests/host/` | tests of `ikernel`'s own parts, run on the device |
 | `docs/` | developer documentation and GPU engineering notes |
-| `site/` | the website, [idroid.run](https://idroid.run/), published to GitHub Pages by `.github/workflows/site.yml` on pushes to `main` |
+| `site/` | the website, [mavriksb.github.io](https://mavriksb.github.io/), published to GitHub Pages by `.github/workflows/site.yml` on pushes to `main` |
 | `spikes/p0probe.c` | checks what a host allows (seccomp traps, PAuth keys, etc.) |
 | `work/` *(ignored)* | firmware, root file system, prepared cache; under `work/src`, Apple's open sources for reference (`kernel/gen/` was made from [xnu](https://github.com/apple-oss-distributions/xnu) at `xnu-12377.1.9`) and `reims-vgpu`/`metal2vulkan` working copies |
 | `build/` *(ignored)* | all build outputs |

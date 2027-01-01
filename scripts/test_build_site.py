@@ -62,11 +62,11 @@ class Languages(unittest.TestCase):
         self.assertEqual(site.zh_attributes(src, "zh"), '<a href="https://a/zh/">x</a>')
 
     def test_chinese_links_only_to_chinese_pages(self):
-        src = ('<a href="/devices/#gpu">a</a><a href="/releases/0.6/">b</a><a href="https://idroid.run/">c</a>'
+        src = ('<a href="/devices/#gpu">a</a><a href="/releases/0.6/">b</a><a href="https://mavriksb.github.io/">c</a>'
                '<a href="/devices/?tab=gpu#gpu">d</a>')
         out = site.own_links(src, "zh", {"/", "/devices/"})
         self.assertEqual(out, '<a href="/zh/devices/#gpu">a</a><a href="/releases/0.6/">b</a>'
-                              '<a href="https://idroid.run/">c</a>'
+                              '<a href="https://mavriksb.github.io/">c</a>'
                               '<a href="/zh/devices/?tab=gpu#gpu">d</a>')
         self.assertEqual(site.own_links(src, "en", {"/", "/devices/"}), src)
 
@@ -257,13 +257,13 @@ class SiteBuild(unittest.TestCase):
     def russian(self, out, apk_url):
         page = (out / "ru/download/index.html").read_text(encoding="utf-8")
         for part in ('<html lang="ru" data-lang="ru">', "<title>Скачать iDroid ", f'href="{apk_url}"',
-                     "17 декабря 2026 г.", '<link rel="canonical" href="https://idroid.run/ru/download/">',
+                     "17 декабря 2026 г.", '<link rel="canonical" href="https://mavriksb.github.io/ru/download/">',
                      'class="brand" href="/ru/"', 'href="/devices/"', 'href="/releases/0.10/"'):
             self.assertIn(part, page)
         for path in ("download", "zh/download", "ru/download"):
             page = (out / path / "index.html").read_text(encoding="utf-8")
             for tag, address in (("en", "/"), ("zh-Hans", "/zh/"), ("ru", "/ru/"), ("x-default", "/")):
-                self.assertIn(f'hreflang="{tag}" href="https://idroid.run{address}download/">', page, path)
+                self.assertIn(f'hreflang="{tag}" href="https://mavriksb.github.io{address}download/">', page, path)
         page = (out / "devices/index.html").read_text(encoding="utf-8")
         self.assertNotIn('hreflang="ru" href="https://', page)
         self.assertIn('<a href="/ru/" hreflang="ru" lang="ru" data-lang-to="ru">Русский</a>', page)

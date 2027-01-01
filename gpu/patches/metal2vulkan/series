@@ -127,3 +127,10 @@ Runtime-load-a-pass-that-reads-in-place-before-the-s.patch
 Runtime-probe-linear-RT-plane-layout-and-honor-verif.patch
 Runtime-import-Android-dma-heap-for-Shared-pool.patch
 Xclipse-whole-pipelines-a-loop-declared-at-the-make-.patch
+Ignore-stencil-state-when-the-render-pass-has-no-ste.patch
+Follow-freeze-in-pointer-aggregate-member-and-proven.patch
+Avoid-spurious-vertex-buffer-store-requirements.patch
+Runtime-cap-idle-pool-allocation-age-at-IDLE_MAX_AGE.patch
+Runtime-retry-a-pool-buffer-after-freeing-idle-memor.patch
+Read-a-two-plane-attachment-a-pass-renders-in-place.patch
+Each-render-record-s-shaders-preload-before-later-re.patch

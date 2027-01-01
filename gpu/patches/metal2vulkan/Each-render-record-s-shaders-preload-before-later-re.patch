@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iDroid <idroid@localhost>
+Date: Fri, 1 Jan 2027 12:50:02 +0200
+Subject: [PATCH] Each render record's shaders preload before later records
+
+From iDroid pull request #6224: https://github.com/tiann/iDroid/pull/6224
+---
+ crates/metal2vulkan-runtime/src/cache.rs | 6 +++---
+ crates/metal2vulkan/src/cache/mod.rs     | 2 +-
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/cache.rs b/crates/metal2vulkan-runtime/src/cache.rs
+index e0ea2d2d5aeceba9c3e38511b6bef1cf4a9cac94..14e17c568b01351660a8890239e5ef6dfdb5805c 100644
+--- a/crates/metal2vulkan-runtime/src/cache.rs
++++ b/crates/metal2vulkan-runtime/src/cache.rs
+@@ -2889,10 +2889,10 @@ impl Caches {
+         }
+         let work = {
+             let mut preload = lock(&self.preload);
+-            if let Some((content, extended)) = preload.records.pop_front() {
+-                Work::Record(content, extended)
+-            } else if let Some(key) = preload.translations.pop_front() {
++            if let Some(key) = preload.translations.pop_front() {
+                 Work::Translation(key)
++            } else if let Some((content, extended)) = preload.records.pop_front() {
++                Work::Record(content, extended)
+             } else {
+                 self.preload_pending.store(false, Relaxed);
+                 Work::Done
+diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
+index 57aa65deb0d167b30bd1d4e2a8b404f700c279e0..60931217990cc38b6a628b51b3ef01f7a3867633 100644
+--- a/crates/metal2vulkan/src/cache/mod.rs
++++ b/crates/metal2vulkan/src/cache/mod.rs
+@@ -90,7 +90,7 @@ pub const ARTIFACT_FORMAT_VERSION: u32 = 670;
+ /// changes no behaviour, and then updates that hash alone with the commit saying why, or changes
+ /// behaviour and also bumps this version. The commit that bumps it says what changed; this comment
+ /// keeps no history.
+-pub const RUNTIME_VERSION: u32 = 2755;
++pub const RUNTIME_VERSION: u32 = 2765;
+ 
+ /// Writes a digest as lowercase hex.
+ pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, name: &str, hash: &Hash256) -> fmt::Result {

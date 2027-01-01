@@ -81,7 +81,7 @@
     <string name="battery_on">Đang bật: Android có thể tắt tải xuống hoặc dừng iOS khi chạy nền</string>
     <string name="battery_allow">Cho phép chạy nền</string>
     <string name="battery_warn_title">Tối ưu hóa pin có thể gây giật</string>
-    <string name="battery_warn_body">Tối ưu hóa pin vẫn đang bật cho iDroid. Android có thể bóp hiệu năng, gây giật nặng khi bạn quay lại, làm iOS treo hoặc khởi động lại (mất các ứng dụng đang mở), hoặc làm gián đoạn tải firmware.</string>
+    <string name="battery_warn_body">Tối ưu hóa pin vẫn đang bật cho Xlipse. Android có thể bóp hiệu năng, gây giật nặng khi bạn quay lại, làm iOS treo hoặc khởi động lại (mất các ứng dụng đang mở), hoặc làm gián đoạn tải firmware.</string>
     <string name="battery_skip_confirm">Vẫn tiếp tục</string>
     <string name="battery_dont_ask">Đừng nhắc lại</string>
     <string name="battery_settings_banner_detail">Chạm để tắt tối ưu hóa pin, tránh giật, quay lại chậm hoặc iOS khởi động lại bất ngờ.</string>
@@ -304,7 +304,6 @@
     <string name="logs_collecting">Đang thu thập nhật ký…</string>
     <string name="logs_failed">Không thể thu thập nhật ký: %1$s</string>
     <string name="settings_licenses">Giấy phép</string>
-    <string name="about_site">Trang chủ</string>
     <string name="about_source">Mã nguồn</string>
     <string name="about_releases">Tất cả bản phát hành</string>
     <string name="about_firmware">Firmware iOS là phần mềm của Apple, được tải từ máy chủ Apple và dùng theo giấy phép của Apple; Xlipse không chứa firmware này. Xlipse không liên kết với Apple hay Google.</string>

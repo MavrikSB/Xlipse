@@ -291,7 +291,6 @@
     <string name="logs_collecting">Recopilando los registros…</string>
     <string name="logs_failed">No se pudieron recopilar los registros: %1$s</string>
     <string name="settings_licenses">Licencias</string>
-    <string name="about_site">Sitio web</string>
     <string name="about_source">Código fuente</string>
     <string name="about_releases">Todas las versiones</string>
     <string name="about_firmware">El firmware de iOS es software de Apple, se descarga de los servidores de Apple y se usa conforme a la licencia de Apple; Xlipse no contiene nada de él. Xlipse no está afiliado a Apple ni a Google.</string>
@@ -370,7 +369,7 @@
     <string name="battery_dont_ask">No volver a recordarlo</string>
     <string name="battery_settings_banner_detail">Toca para desactivar la optimización de batería y evitar tirones, reanudaciones lentas o reinicios inesperados de iOS.</string>
     <string name="battery_skip_confirm">Continuar de todos modos</string>
-    <string name="battery_warn_body">La optimización de batería sigue activa para iDroid. Android puede limitar el rendimiento, causar tirones fuertes al volver, congelar o reiniciar iOS (perdiendo las apps abiertas) o interrumpir descargas de firmware.</string>
+    <string name="battery_warn_body">La optimización de batería sigue activa para Xlipse. Android puede limitar el rendimiento, causar tirones fuertes al volver, congelar o reiniciar iOS (perdiendo las apps abiertas) o interrumpir descargas de firmware.</string>
     <string name="battery_warn_title">La optimización de batería puede causar lentitud</string>
     <string name="bluetooth_permission_off">Para descubrir dispositivos Bluetooth en iOS, permite Dispositivos cercanos en los permisos de Android para Xlipse y vuelve a activar Bluetooth en iOS.</string>
     <string name="device_memory_bad">%1$s: se necesitan al menos 6 GB. iOS no puede funcionar con menos.</string>

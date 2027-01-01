@@ -7,7 +7,7 @@ import tempfile
 
 PANEL = Path(__file__).resolve().parents[2] / "app/src/dev/idroid/panel"
 KEEP, = [s for s in (PANEL / "MainActivity.java").read_text(encoding="utf-8").splitlines() if "BackgroundService.keepAudio(" in s]
-SOURCES = ("AudioLink", "AudioCatchUp", "AudioIdlePolicy", "BackgroundService", "BootWait")
+SOURCES = ("AudioLink", "AudioCatchUp", "AudioIdlePolicy", "AudioReconnectPolicy", "BackgroundService", "BootWait")
 
 BUILDER = "public static class Builder {\n%s\n}\n"
 
@@ -23,10 +23,12 @@ STUBS = {
         public final java.util.Map<String, Boolean> flags = new java.util.concurrent.ConcurrentHashMap<>();
         public boolean getBoolean(String k, boolean d) { return flags.getOrDefault(k, d); }""",
     "android.content.Context": """
-        public static final int MODE_PRIVATE = 0;
+        public static final int MODE_PRIVATE = 0, RECEIVER_NOT_EXPORTED = 4;
         public static final String AUDIO_SERVICE = "audio";
         public static final SharedPreferences prefs = new SharedPreferences();
         public static final android.media.AudioManager audio = new android.media.AudioManager();
+        public static final java.util.Map<BroadcastReceiver, IntentFilter> receivers =
+                new java.util.concurrent.ConcurrentHashMap<>();
         public Context getApplicationContext() { return this; }
         public SharedPreferences getSharedPreferences(String n, int mode) { return prefs; }
         public Object getSystemService(String n) { return audio; }
@@ -36,7 +38,21 @@ STUBS = {
         }
         public String getString(int id) { return "text"; }
         public java.io.File getFilesDir() { return new java.io.File("files"); }
-        public void startForegroundService(Intent i) { }""",
+        public void startForegroundService(Intent i) { }
+        public Intent registerReceiver(BroadcastReceiver r, IntentFilter f) { receivers.put(r, f); return null; }
+        public Intent registerReceiver(BroadcastReceiver r, IntentFilter f, int flags) { return registerReceiver(r, f); }
+        public void unregisterReceiver(BroadcastReceiver r) {
+            if (receivers.remove(r) == null) throw new IllegalArgumentException("not registered");
+        }
+        public void broadcast(String action) {
+            new android.os.Handler(null).post(() -> receivers.forEach((r, f) -> {
+                if (f.action.equals(action)) r.onReceive(this, new Intent(action));
+            }));
+        }""",
+    "android.content.BroadcastReceiver": "public abstract void onReceive(Context c, Intent i);",
+    "android.content.IntentFilter": """
+        final String action;
+        public IntentFilter(String a) { action = a; }""",
     "android.content.Intent": """
         public static final int FLAG_ACTIVITY_NEW_TASK = 1;
         private final String action;
@@ -152,6 +168,7 @@ STUBS = {
             public AudioFocusRequest build() { return made; }
         }""",
     "android.media.AudioManager": """
+        public static final String ACTION_AUDIO_BECOMING_NOISY = "android.media.AUDIO_BECOMING_NOISY";
         public interface OnAudioFocusChangeListener { void onAudioFocusChange(int change); }
         public static final int AUDIOFOCUS_GAIN = 1, AUDIOFOCUS_LOSS = -1, AUDIOFOCUS_LOSS_TRANSIENT = -2,
                 AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK = -3, AUDIOFOCUS_REQUEST_FAILED = 0,
@@ -266,7 +283,8 @@ STUBS = {
     "dev.idroid.panel.Device": """
         static final Device PHONE = new Device();
         static Device current(android.content.Context c) { return PHONE; }
-        boolean ios() { return true; }
+        static volatile boolean ios = true;
+        boolean ios() { return ios; }
         java.io.File home(android.content.Context c) { return new java.io.File("home"); }
         CharSequence words(CharSequence s) { return s; }""",
     "dev.idroid.panel.Kernel": """
@@ -274,7 +292,8 @@ STUBS = {
         static java.io.File home(android.content.Context c) { return new java.io.File("home"); }
         static int generation() { return 1; }
         static boolean panelAnswers(android.content.Context c) { return true; }
-        static void restart(android.content.Context c) { }""",
+        static void restart(android.content.Context c) { }
+        static void shutdown(android.content.Context c) { }""",
     "dev.idroid.panel.GamepadAudio":
         "static android.media.AudioDeviceInfo headset(android.content.Context c) { return null; }",
     "dev.idroid.panel.MainActivity": """
@@ -355,6 +374,7 @@ STUBS = {
 }
 
 DECLARATIONS = {
+    "android.content.BroadcastReceiver": "public abstract class BroadcastReceiver",
     "android.app.Service": "public class Service extends android.content.Context",
     "android.os.IBinder": "public interface IBinder",
     "dev.idroid.panel.HostSocket": "final class HostSocket implements java.io.Closeable",

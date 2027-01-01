@@ -300,7 +300,6 @@
     <string name="logs_collecting">লগ সংগ্রহ করা হচ্ছে…</string>
     <string name="logs_failed">লগ সংগ্রহ করা যায়নি: %1$s</string>
     <string name="settings_licenses">লাইসেন্স</string>
-    <string name="about_site">ওয়েবসাইট</string>
     <string name="about_source">সোর্স কোড</string>
     <string name="about_releases">সকল রিলিজ</string>
     <string name="about_firmware">iOS ফার্মওয়্যার হলো Apple-এর সফটওয়্যার, যা Apple-এর সার্ভার থেকে ডাউনলোড করা হয় এবং Apple-এর লাইসেন্সের অধীনে ব্যবহৃত হয়; Xlipse-এ এর কিছুই অন্তর্ভুক্ত নেই। Xlipse Apple বা Google-এর সাথে সংযুক্ত নয়।</string>

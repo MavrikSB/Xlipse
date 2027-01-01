@@ -70,7 +70,8 @@ processor down and there are short hitches. How this was measured is in [XLIPSE.
 - **Internet access.** iOS apps share the phone's network connection.
 - **Install `.ipa` apps.** Share an unencrypted `.ipa` file to Xlipse, or open it with *"Install in
   iOS"*. App Store downloads are encrypted and will not run.
-- **Sileo.** A package manager for tweaks, which can be turned off in Settings.
+- **Tweaks.** The package environment is installed from iOS itself, through **Settings → Packages**,
+  and is off until you choose it.
 - **Several systems.** iOS 27.2.1 (iPhone 14) is the default and the most complete. iPadOS, macOS
   and watchOS are experimental. tvOS and HomeView come from iDroid and are not tested in Xlipse.
   They are installed side by side, and one runs at a time.
@@ -116,7 +117,7 @@ The setup guide in the app checks your phone.
 
 ### Getting back to Android
 
-Leave iDroid the way you leave any app, with the Android home gesture or the recents button, then long press the iDroid icon on your home screen, open Settings, and scroll to the bottom of the first page. **Shut down all instances** stops the running systems, the GPU host and the background service, then closes the app, and you are back on Android. Apps and data stay where they are.
+Leave Xlipse the way you leave any app, with the Android home gesture or the recents button, then long press the Xlipse icon on your home screen, open Settings, and scroll to the bottom of the first page. **Shut down all instances** stops the running systems, the GPU host and the background service, then closes the app, and you are back on Android. Apps and data stay where they are.
 
 The Android back button will not do it. On iPhone it sends the iOS home command, which keeps you inside.
 

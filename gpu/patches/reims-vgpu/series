@@ -76,3 +76,6 @@ Lower-CompilePool-worker-threads-reims-vgpu.graphics.patch
 Android-an-entry-keeps-16-unreferenced-shapes-for-tw.patch
 Android-XLIPSE_SBWC-0-leaves-the-driver-s-compressio.patch
 Compile-threads-are-always-nice-on-Android.patch
+Keep-bounded-draws-when-no-draw-uses-a-scissor-array.patch
+graphics-probe-hardware-sRGB-views-before-taking-dis.patch
+Android-report-device-loss-on-the-next-surface-prese.patch

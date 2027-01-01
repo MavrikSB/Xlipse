@@ -406,7 +406,7 @@ final class HostPrivilege {
             return;
         }
         synchronized (directRootLock) {
-            if (!wifiLinkActive || rootStarting
+            if ((!manual && !wifiLinkActive) || rootStarting
                     || (currentMode != Mode.ROOT && currentMode != Mode.AUTO)) {
                 return;
             }

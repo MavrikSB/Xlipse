@@ -292,7 +292,6 @@
     <string name="logs_collecting">Günlükler toplanıyor…</string>
     <string name="logs_failed">Günlükler toplanamadı: %1$s</string>
     <string name="settings_licenses">Lisanslar</string>
-    <string name="about_site">Web sitesi</string>
     <string name="about_source">Kaynak kodu</string>
     <string name="about_releases">Tüm sürümler</string>
     <string name="about_firmware">iOS aygıt yazılımı Apple\'ın yazılımıdır; Apple\'ın sunucularından indirilir ve Apple\'ın lisansı kapsamında kullanılır; Xlipse bunun hiçbirini içermez. Xlipse, Apple veya Google ile bağlantılı değildir.</string>

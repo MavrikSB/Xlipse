@@ -86,7 +86,7 @@
     <string name="battery_on">Masih aktif: iOS bisa patah-patah atau mulai ulang di latar belakang</string>
     <string name="battery_allow">Izinkan berjalan di latar belakang</string>
     <string name="battery_warn_title">Pengoptimalan baterai dapat menyebabkan lag</string>
-    <string name="battery_warn_body">Pengoptimalan baterai masih aktif untuk iDroid. Android bisa membatasi performa, membuat tampilan patah-patah parah saat Anda kembali ke aplikasi, membekukan atau memulai ulang iOS (menutup aplikasi yang sedang terbuka), serta memutus unduhan firmware.</string>
+    <string name="battery_warn_body">Pengoptimalan baterai masih aktif untuk Xlipse. Android bisa membatasi performa, membuat tampilan patah-patah parah saat Anda kembali ke aplikasi, membekukan atau memulai ulang iOS (menutup aplikasi yang sedang terbuka), serta memutus unduhan firmware.</string>
     <string name="battery_skip_confirm">Tetap lanjutkan</string>
     <string name="battery_dont_ask">Jangan ingatkan lagi</string>
     <string name="battery_settings_banner_detail">Ketuk untuk menonaktifkan pengoptimalan baterai agar iOS tidak patah-patah, lambat saat dibuka lagi, atau mulai ulang mendadak.</string>
@@ -320,7 +320,6 @@
     <string name="logs_collecting">Mengumpulkan log…</string>
     <string name="logs_failed">Tidak dapat mengumpulkan log: %1$s</string>
     <string name="settings_licenses">Lisensi</string>
-    <string name="about_site">Situs web</string>
     <string name="about_source">Kode sumber</string>
     <string name="about_releases">Semua rilis</string>
     <string name="about_firmware">Firmware iOS adalah perangkat lunak milik Apple yang diunduh dari server Apple dan digunakan sesuai lisensi Apple; Xlipse tidak menyertakan bagian apa pun darinya. Xlipse tidak berafiliasi dengan Apple maupun Google.</string>

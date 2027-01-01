@@ -294,7 +294,6 @@
     <string name="logs_collecting">Protokolle werden gesammelt…</string>
     <string name="logs_failed">Die Protokolle konnten nicht gesammelt werden: %1$s</string>
     <string name="settings_licenses">Lizenzen</string>
-    <string name="about_site">Website</string>
     <string name="about_source">Quellcode</string>
     <string name="about_releases">Alle Releases</string>
     <string name="about_firmware">Die iOS-Firmware ist Apples Software, heruntergeladen von Apples Servern und unter Apples Lizenz verwendet; Xlipse enthält nichts davon. Xlipse ist weder mit Apple noch mit Google verbunden.</string>

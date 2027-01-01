@@ -42,13 +42,16 @@ final class Gpu {
 
     static final String TURNIP = "libvulkan_freedreno.so";
     static final String PANVK = "libvulkan_panfrost.so";
+    static final String RADV = "libvulkan_radeon.so";
+    private static final String RADV_TRIAL = "ios-gpu-radv-trial";
     private static final String SHIM = "libidroid_vulkan.so";
     static final String DRIVER = "gpu-driver";
 
     enum Driver {
         SYSTEM("system", "the device's driver"),
         TURNIP("turnip", "Turnip"),
-        PANVK("panvk", "PanVK");
+        PANVK("panvk", "PanVK"),
+        RADV("radv", "RADV");
         final String id, label;
         Driver(String id, String label) { this.id = id; this.label = label; }
     }
@@ -57,6 +60,7 @@ final class Gpu {
         AUTO(R.string.settings_gpu_driver_auto),
         TURNIP(R.string.settings_gpu_driver_turnip),
         PANVK(R.string.settings_gpu_driver_panvk),
+        RADV(R.string.settings_gpu_driver_radv),
         SYSTEM(R.string.settings_gpu_driver_system);
 
         private static final String PREF = "gpu_driver_mode";
@@ -212,6 +216,7 @@ final class Gpu {
                         "--env", "IDROID_VISION_MONO=1");
                 cmd.addAll(hostFlags(home));
                 Collections.addAll(cmd, "--env", "XLIPSE_SBWC=" + (sbwc(c) ? "1" : "0"));
+                if (!sbwc(c)) Collections.addAll(cmd, "--env", "RADV_XCLIPSE_DCC=0");
                 if (device.ios() && fastPathsThisBoot(c)) {
                     Collections.addAll(cmd, "--env", "XLIPSE_GPU_FAST=1");
                 }
@@ -465,7 +470,7 @@ final class Gpu {
         if (drv == Driver.SYSTEM) return true;
         File libs = new File(c.getApplicationInfo().nativeLibraryDir);
         if (!new File(libs, SHIM).exists()) return false;
-        String lib = drv == Driver.PANVK ? PANVK : TURNIP;
+        String lib = drv == Driver.RADV ? RADV : drv == Driver.PANVK ? PANVK : TURNIP;
         return new File(libs, lib).exists();
     }
 
@@ -478,12 +483,13 @@ final class Gpu {
         modes.add(DriverMode.AUTO);
         if (hasDriver(c, Driver.TURNIP)) modes.add(DriverMode.TURNIP);
         if (hasDriver(c, Driver.PANVK)) modes.add(DriverMode.PANVK);
+        if (Device.current(c).ios() && hasDriver(c, Driver.RADV)) modes.add(DriverMode.RADV);
         modes.add(DriverMode.SYSTEM);
         return modes;
     }
 
     static boolean carriesBundledDriver(Context c) {
-        return hasDriver(c, Driver.TURNIP) || hasDriver(c, Driver.PANVK);
+        return driverModes(c).size() > 2;
     }
 
     private static final String SBWC = "gpu_sbwc";
@@ -526,7 +532,20 @@ final class Gpu {
         return true;
     }
 
+    private static boolean radvThisBoot(Context c) {
+        File trial = new File(c.getFilesDir(), RADV_TRIAL);
+        if (trial.exists()) {
+            Log.w(TAG, "the last boot on RADV never reached the Home Screen: back to Samsung's driver");
+            keep(trial, false);
+            DriverMode.AUTO.save(c);
+            return false;
+        }
+        keep(trial, true);
+        return true;
+    }
+
     static void fastBooted(Context c) {
+        keep(new File(c.getFilesDir(), RADV_TRIAL), false);
         File trial = new File(c.getFilesDir(), FAST_TRIAL);
         if (trial.exists()) keep(trial, false);
     }
@@ -547,6 +566,8 @@ final class Gpu {
         DriverMode pref = policy.driver;
         if (includePanvk(hasDriver(c, Driver.PANVK), hasMaliKbase(), pref))
             available.add(Driver.PANVK);
+        if (pref == DriverMode.RADV && policy.device.ios() && hasDriver(c, Driver.RADV) && radvThisBoot(c))
+            available.add(Driver.RADV);
         boolean preferTurnip = available.contains(Driver.TURNIP)
                 && preferTurnip(home, saved, currentStamp, policy.device, prefersTurnipSoc());
         return orderDrivers(available, pref, preferTurnip, saved, currentStamp);
@@ -561,6 +582,7 @@ final class Gpu {
         List<Driver> order = new ArrayList<>(available);
         if (pref == DriverMode.SYSTEM) return order;
         Driver chosen = pref == DriverMode.TURNIP ? Driver.TURNIP
+                : pref == DriverMode.RADV ? Driver.RADV
                 : pref == DriverMode.PANVK ? Driver.PANVK : null;
         if (chosen != null && order.remove(chosen)) {
             order.add(0, chosen);
@@ -616,6 +638,8 @@ final class Gpu {
                     "--env", "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1",
                     "--env", "MESA_VK_ENABLE_SUBMIT_THREAD=1",
                     "--driver", libs);
+        } else if (drv == Driver.RADV) {
+            Collections.addAll(o, "--env", "IDROID_VULKAN_DRIVER_NAME=" + RADV, "--driver", libs);
         } else {
             Collections.addAll(o, "--env", "IDROID_VULKAN_DRIVER_NAME=" + TURNIP);
             for (String env : turnip.env) Collections.addAll(o, "--env", env);

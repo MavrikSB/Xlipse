@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # visionOS on one display (experimental)
 
-Choose **visionOS** on iDroid's welcome screen or **Settings → Device →
+Choose **visionOS** on Xlipse's welcome screen or **Settings → Device →
 Apple Vision Pro**. The guest runs on one fixed 1920 × 1080 display. A phone
 or tablet's touchscreen or a mouse controls the guest. The iPhone remains
 the default. Each system has its own apps and data.
@@ -13,11 +13,11 @@ the default. Each system has its own apps and data.
   needs the Vulkan driver to draw the entire scene.
 * On the Nothing Phone (3a) Pro tested here (Android 16, SM7635, Adreno
   810), the system driver passed the probe but stalled on the first
-  layered frame. To reproduce the working configuration, open iDroid
+  layered frame. To reproduce the working configuration, open Xlipse
   **Settings → Display and graphics → GPU Driver**, select **Turnip**
   with **Safe (No UBWC)** and restart the guest. The driver preference
-  also applies to other guests. Auto uses iDroid's usual driver order.
-* Allow **45 GB free** for the download and installation. iDroid downloads
+  also applies to other guests. Auto uses Xlipse's usual driver order.
+* Allow **45 GB free** for the download and installation. Xlipse downloads
   about 12.3 GB from Apple's servers. With a matching restore image already
   on the phone, allow 32.7 GB free in addition to the IPSW.
 * The [normal build](building.md) includes the visionOS adapter when it

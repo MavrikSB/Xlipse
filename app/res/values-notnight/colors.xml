@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <!-- The light ones. ThemePrefs takes these for LIGHT whatever the system's theme is. -->
     <color name="bg">#FFF2F2F7</color>
     <color name="text_primary">#FF0B0B0F</color>
     <color name="text_secondary">#FF62626A</color>

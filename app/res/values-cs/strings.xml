@@ -300,7 +300,6 @@
     <string name="logs_collecting">Shromažďování protokolů…</string>
     <string name="logs_failed">Protokoly se nepodařilo shromáždit: %1$s</string>
     <string name="settings_licenses">Licence</string>
-    <string name="about_site">Webové stránky</string>
     <string name="about_source">Zdrojový kód</string>
     <string name="about_releases">Všechna vydání</string>
     <string name="about_firmware">Firmware iOS je software společnosti Apple stažený ze serverů Apple a používaný pod licencí Apple; Xlipse žádný neobsahuje. Xlipse není spojen se společností Apple ani Google.</string>
@@ -438,7 +437,7 @@
     <string name="settings_bootstrap_uninstalled">Bootstrap odstraněn. Host nebyl restartován.</string>
     <string name="settings_bootstrap_uninstall_failed">Bootstrap se nepodařilo odstranit.\n\n%1$s</string>
     <string name="settings_bootstrap_legacy_title">Odstranit staré prostředí /var/jb</string>
-    <string name="settings_bootstrap_legacy_detail">V /var/jb byl nalezen starší bootstrap iDroid. Před instalací nového bootstrapu jej smažte.</string>
+    <string name="settings_bootstrap_legacy_detail">V /var/jb byl nalezen starší bootstrap Xlipse. Před instalací nového bootstrapu jej smažte.</string>
     <string name="settings_bootstrap_legacy_confirm">Trvale smazat starý bootstrap v /var/jb a všechny v něm nainstalované balíčky?</string>
     <string name="settings_bootstrap_legacy_delete">Smazat</string>
     <string name="settings_bootstrap_legacy_deleting">Mazání starého prostředí /var/jb…</string>

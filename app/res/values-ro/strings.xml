@@ -306,7 +306,6 @@
     <string name="logs_collecting">Se colectează jurnalele…</string>
     <string name="logs_failed">Nu s-au putut colecta jurnalele: %1$s</string>
     <string name="settings_licenses">Licențe</string>
-    <string name="about_site">Site web</string>
     <string name="about_source">Cod sursă</string>
     <string name="about_releases">Toate versiunile</string>
     <string name="about_firmware">Firmware-ul iOS este software Apple, descărcat de pe serverele Apple și utilizat sub licența Apple; Xlipse nu conține nicio parte din el. Xlipse nu este afiliat cu Apple sau Google.</string>
@@ -386,7 +385,7 @@
     <string name="device_memory_bad">%1$s: este nevoie de cel puțin 6 GB. iOS nu rulează cu mai puțin.</string>
     <string name="device_supported_list">Vezi dispozitivele acceptate</string>
     <string name="battery_warn_title">Optimizarea bateriei poate provoca sacadări</string>
-    <string name="battery_warn_body">Optimizarea bateriei este încă activă pentru iDroid. Android poate limita performanța, poate provoca sacadări puternice când revii, poate îngheța sau reporni iOS (pierzând aplicațiile deschise) sau poate întrerupe descărcarea firmware-ului.</string>
+    <string name="battery_warn_body">Optimizarea bateriei este încă activă pentru Xlipse. Android poate limita performanța, poate provoca sacadări puternice când revii, poate îngheța sau reporni iOS (pierzând aplicațiile deschise) sau poate întrerupe descărcarea firmware-ului.</string>
     <string name="battery_skip_confirm">Continuă oricum</string>
     <string name="battery_dont_ask">Nu-mi mai aminti</string>
     <string name="battery_settings_banner_detail">Atinge pentru a opri optimizarea bateriei și a evita sacadările, reluările lente sau repornirile neașteptate ale iOS.</string>

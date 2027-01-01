@@ -300,7 +300,6 @@
     <string name="logs_collecting">Збір журналів…</string>
     <string name="logs_failed">Не вдалося зібрати журнали: %1$s</string>
     <string name="settings_licenses">Ліцензії</string>
-    <string name="about_site">Вебсайт</string>
     <string name="about_source">Вихідний код</string>
     <string name="about_releases">Усі випуски</string>
     <string name="about_firmware">Прошивка iOS є програмним забезпеченням Apple, завантажується із серверів Apple і використовується за ліцензією Apple; Xlipse не містить її. Xlipse не пов’язаний з Apple чи Google.</string>
@@ -449,7 +448,7 @@
 
 %1$s</string>
     <string name="settings_bootstrap_legacy_title">Видалити застаріле середовище /var/jb</string>
-    <string name="settings_bootstrap_legacy_detail">У /var/jb знайдено старіший бутстрап iDroid. Видаліть його перед установленням нового бутстрапа.</string>
+    <string name="settings_bootstrap_legacy_detail">У /var/jb знайдено старіший бутстрап Xlipse. Видаліть його перед установленням нового бутстрапа.</string>
     <string name="settings_bootstrap_legacy_confirm">Назавжди видалити застарілий бутстрап /var/jb і всі встановлені в ньому пакети?</string>
     <string name="settings_bootstrap_legacy_delete">Видалити</string>
     <string name="settings_bootstrap_legacy_deleting">Видалення застарілого середовища /var/jb…</string>

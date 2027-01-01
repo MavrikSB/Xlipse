@@ -300,7 +300,6 @@
     <string name="logs_collecting">Mengumpul log…</string>
     <string name="logs_failed">Tidak dapat mengumpul log: %1$s</string>
     <string name="settings_licenses">Lesen</string>
-    <string name="about_site">Laman web</string>
     <string name="about_source">Kod sumber</string>
     <string name="about_releases">Semua keluaran</string>
     <string name="about_firmware">Perisian tegar iOS ialah perisian Apple, dimuat turun dari pelayan Apple dan digunakan di bawah lesen Apple; Xlipse tidak mengandungi apa-apa daripadanya. Xlipse tidak bersekutu dengan Apple atau Google.</string>
@@ -387,7 +386,7 @@
     <string name="device_memory_bad">%1$s: sekurang-kurangnya 6 GB diperlukan. iOS tidak boleh berjalan dengan kurang.</string>
     <string name="device_supported_list">Lihat peranti yang disokong</string>
     <string name="battery_warn_title">Pengoptimuman bateri boleh menyebabkan ketinggalan</string>
-    <string name="battery_warn_body">Pengoptimuman bateri masih hidup untuk iDroid. Android mungkin memperlahankan prestasi, menyebabkan ketinggalan teruk apabila anda kembali, membeku atau memulakan semula iOS (kehilangan aplikasi yang terbuka), atau mengganggu muat turun perisian tegar.</string>
+    <string name="battery_warn_body">Pengoptimuman bateri masih hidup untuk Xlipse. Android mungkin memperlahankan prestasi, menyebabkan ketinggalan teruk apabila anda kembali, membeku atau memulakan semula iOS (kehilangan aplikasi yang terbuka), atau mengganggu muat turun perisian tegar.</string>
     <string name="battery_skip_confirm">Teruskan juga</string>
     <string name="battery_dont_ask">Jangan ingatkan saya</string>
     <string name="battery_settings_banner_detail">Ketik untuk mematikan pengoptimuman bateri supaya tiada ketinggalan, permulaan semula yang perlahan atau iOS dimulakan semula secara tiba-tiba.</string>

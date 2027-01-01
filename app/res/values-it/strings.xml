@@ -290,7 +290,6 @@
     <string name="logs_collecting">Raccolta dei log…</string>
     <string name="logs_failed">Impossibile raccogliere i log: %1$s</string>
     <string name="settings_licenses">Licenze</string>
-    <string name="about_site">Sito web</string>
     <string name="about_source">Codice sorgente</string>
     <string name="about_releases">Tutte le versioni</string>
     <string name="about_firmware">Il firmware di iOS è software di Apple, scaricato dai server di Apple e usato secondo la licenza di Apple; Xlipse non ne contiene nulla. Xlipse non è affiliato ad Apple né a Google.</string>
@@ -386,7 +385,7 @@
     <string name="device_memory_bad">%1$s: servono almeno 6 GB. iOS non può funzionare con meno.</string>
     <string name="device_supported_list">Vedi i dispositivi supportati</string>
     <string name="battery_warn_title">L’ottimizzazione della batteria può causare scatti</string>
-    <string name="battery_warn_body">L’ottimizzazione della batteria è ancora attiva per iDroid. Android può limitare le prestazioni, causare forti scatti quando torni nell’app, bloccare o riavviare iOS (chiudendo le app aperte) o interrompere il download del firmware.</string>
+    <string name="battery_warn_body">L’ottimizzazione della batteria è ancora attiva per Xlipse. Android può limitare le prestazioni, causare forti scatti quando torni nell’app, bloccare o riavviare iOS (chiudendo le app aperte) o interrompere il download del firmware.</string>
     <string name="battery_skip_confirm">Continua comunque</string>
     <string name="battery_dont_ask">Non ricordarmelo</string>
     <string name="battery_settings_banner_detail">Tocca per disattivare l’ottimizzazione della batteria ed evitare scatti, riprese lente o riavvii imprevisti di iOS.</string>

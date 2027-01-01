@@ -1,6 +1,6 @@
 # Layered architecture
 
-iDroid began as "iOS on Android", but the design underneath, an XNU personality in user
+Xlipse began as "iOS on Android", but the design underneath, an XNU personality in user
 space, does not depend on Android. Community forks already run it in other places:
 
 - on an Apple Silicon Mac, with `ikernel` inside a small Linux virtual machine (krun) and

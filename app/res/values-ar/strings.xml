@@ -289,7 +289,6 @@
     <string name="logs_collecting">جارٍ جمع السجلات…</string>
     <string name="logs_failed">تعذّر جمع السجلات: %1$s</string>
     <string name="settings_licenses">التراخيص</string>
-    <string name="about_site">الموقع الإلكتروني</string>
     <string name="about_source">الشيفرة المصدرية</string>
     <string name="about_releases">جميع الإصدارات</string>
     <string name="about_firmware">البرامج الثابتة لنظام iOS هي برمجيات Apple، تُنزَّل من خوادم Apple وتُستخدم وفق ترخيص Apple؛ ولا يحتوي Xlipse على أي جزء منها. لا يرتبط Xlipse بشركة Apple أو Google.</string>
@@ -368,7 +367,7 @@
     <string name="battery_dont_ask">لا تذكّرني</string>
     <string name="battery_settings_banner_detail">اضغط لإيقاف تحسين البطارية لتجنّب التقطيع أو العودة البطيئة أو إعادة تشغيل iOS غير المتوقعة.</string>
     <string name="battery_skip_confirm">المتابعة على أي حال</string>
-    <string name="battery_warn_body">تحسين البطارية لا يزال مُفعّلًا لتطبيق iDroid. قد يحدّ Android من الأداء، أو يسبب تقطيعًا شديدًا عند العودة، أو يجمّد iOS أو يعيد تشغيله (فتفقد التطبيقات المفتوحة)، أو يقطع تنزيلات البرنامج الثابت.</string>
+    <string name="battery_warn_body">تحسين البطارية لا يزال مُفعّلًا لتطبيق Xlipse. قد يحدّ Android من الأداء، أو يسبب تقطيعًا شديدًا عند العودة، أو يجمّد iOS أو يعيد تشغيله (فتفقد التطبيقات المفتوحة)، أو يقطع تنزيلات البرنامج الثابت.</string>
     <string name="battery_warn_title">قد يسبب تحسين البطارية بطئًا</string>
     <string name="device_memory_bad">%1$s: يلزم 6 غيغابايت على الأقل. لا يستطيع iOS العمل بأقل من ذلك.</string>
     <string name="device_supported_list">عرض الأجهزة المدعومة</string>
@@ -399,7 +398,7 @@
     <string name="settings_bootstrap_legacy_confirm">حذف الـbootstrap القديم في /var/jb وكل الحزم المثبّتة فيه نهائيًا؟</string>
     <string name="settings_bootstrap_legacy_delete">حذف</string>
     <string name="settings_bootstrap_legacy_deleting">جارٍ حذف بيئة /var/jb القديمة…</string>
-    <string name="settings_bootstrap_legacy_detail">وُجد bootstrap أقدم لـiDroid تحت /var/jb. احذفه قبل تثبيت bootstrap جديد.</string>
+    <string name="settings_bootstrap_legacy_detail">وُجد bootstrap أقدم لـXlipse تحت /var/jb. احذفه قبل تثبيت bootstrap جديد.</string>
     <string name="settings_bootstrap_legacy_failed">تعذّر حذف بيئة /var/jb القديمة.</string>
     <string name="settings_bootstrap_legacy_title">إزالة بيئة /var/jb القديمة</string>
     <string name="settings_bootstrap_not_running_message">شغّل iOS أولًا وانتظر انتهاء الإقلاع، ثم حاول مجددًا.</string>

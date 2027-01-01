@@ -9,6 +9,8 @@ UPSTREAM_URL = "https://github.com/tiann/iDroid/releases/download/%s/iDroid-%s.a
 UPSTREAM = os.path.join(ROOT, "build", "upstream", "iDroid-%s.apk" % UPSTREAM_VERSION)
 UPSTREAM_SHA256 = "70450952af10d33b318b9e22bfb71b3aa67a6378235a6089bab0df44dbc9384d"
 RVG = os.path.join(ROOT, "work", "src", "reims-vgpu")
+ADRENOTOOLS = os.path.join(ROOT, "work", "src", "libadrenotools")
+RADV = os.path.join(ROOT, "build", "radv")
 M2V = os.path.join(ROOT, "work", "src", "metal2vulkan")
 VERSION_NAME = os.environ.get("VERSION_NAME", "0.15-xlipse49")
 VERSION_CODE = os.environ.get("VERSION_CODE", "610")
@@ -65,6 +67,39 @@ def gpu_libraries(llvm, lib):
     strip = os.path.join(llvm, "llvm-strip" + EXE)
     run([strip, "-o", os.path.join(lib, "libreims_vgpu.so"), os.path.join(built, "libreims_vgpu_c.so")])
     run([strip, "-o", os.path.join(lib, "libreims_vgpu_compile.so"), os.path.join(built, "reims-vgpu-compile")])
+
+
+def radv(llvm, lib):
+    driver, notice = os.path.join(RADV, "libvulkan_radeon.so"), os.path.join(RADV, "NOTICE.txt")
+    if not os.path.exists(driver):
+        print("build-xlipse: no build/radv: the package carries Samsung's driver alone")
+        return ""
+    wrapper = lambda n: os.path.join(llvm, n + (".cmd" if os.name == "nt" else ""))
+    c, cxx = wrapper("aarch64-linux-android29-clang"), wrapper("aarch64-linux-android29-clang++")
+    o = os.path.join(OUT, "obj", "radv")
+    os.makedirs(o, exist_ok=True)
+    src = lambda *p: os.path.join(ADRENOTOOLS, *p)
+    host = lambda n: os.path.join(ROOT, "gpu", "host", n)
+    inc = ["-I", src("include"), "-I", src(), "-I", src("lib", "linkernsbypass")]
+    shared = ["-shared", "-s", "-fvisibility=hidden", "-Wl,-z,max-page-size=16384"]
+    bypass = [src("lib", "linkernsbypass", n) for n in ("android_linker_ns.cpp", "elf_soname_patcher.cpp")]
+    flags = ["-O2", "-fPIC", "-static-libstdc++"]
+    impl = os.path.join(lib, "libhook_impl.so")
+    run([cxx, *flags, *shared, *inc, "-Wl,-soname,libhook_impl.so", "-o", impl, src("src", "hook", "hook_impl.cpp"),
+         *bypass, "-landroid", "-ldl", "-llog"])
+    for hook in ("main_hook", "file_redirect_hook", "gsl_alloc_hook"):
+        run([c, "-O2", "-fPIC", *shared, *inc, "-Wl,-z,global", "-Wl,-soname,lib%s.so" % hook,
+             "-o", os.path.join(lib, "lib%s.so" % hook), src("src", "hook", hook + ".c"), impl])
+    objects = []
+    for n in ("vulkan_shim.c", "vulkan_adapt.c"):
+        objects.append(os.path.join(o, n + ".o"))
+        run([c, "-std=gnu11", "-O2", "-fPIC", *inc, "-c", host(n), "-o", objects[-1]])
+    run([cxx, *flags, *shared, *inc, "-Wl,-soname,libvulkan.so.1", "-Wl,--version-script," + host("vulkan_shim.map"),
+         "-o", os.path.join(lib, "libidroid_vulkan.so"), *objects, src("src", "driver.cpp"), src("src", "bcenabler.cpp"),
+         *bypass, "-landroid", "-ldl", "-llog"])
+    shutil.copy(driver, lib)
+    return "\n== RADV for Xclipse ==\n\n" + open(notice, encoding="utf-8").read() + \
+        "\n== libadrenotools ==\n\n" + open(src("LICENSE"), encoding="utf-8").read()
 
 
 def version_key(name):
@@ -188,6 +223,7 @@ def main():
             if "assets/%swire-version-%s" % (bundle, wire.group(1)) not in up.namelist():
                 sys.exit("build-xlipse: work/src/reims-vgpu's wire %s is not the %s's" % (wire.group(1), bundle))
     gpu_libraries(llvm, lib)
+    notices = radv(llvm, lib)
     host = os.path.join(OUT, "obj", "gpu-host")
     run([clangxx, "--target=aarch64-linux-android33", "-std=c++17", "-O2", "-g", "-Wall", "-Wextra", "-Werror",
          "-Wno-unused-parameter", "-I" + os.path.join(RVG, "crates", "reims-vgpu-c", "include"),
@@ -203,8 +239,8 @@ def main():
             if i.is_dir() or i.filename in OWN_ASSETS or not i.filename.startswith("assets/"):
                 continue
             data = up.read(i.filename)
-            if i.filename == "assets/NOTICES.txt" and b"\n== Mesa " in data:
-                data = data[:data.index(b"\n== Mesa ") + 1]
+            if i.filename == "assets/NOTICES.txt":
+                data = data.split(b"\n== Mesa ")[0] + notices.encode()
             to = os.path.join(STAGE, *i.filename.split("/"))
             os.makedirs(os.path.dirname(to), exist_ok=True)
             with open(to, "wb") as f:

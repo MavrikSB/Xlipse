@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AS-096 <82575215+AS-096@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 20:23:13 +0800
+Subject: [PATCH] Runtime: cap idle pool allocation age at IDLE_MAX_AGE_NANOS
+ (2 s)
+
+`idle_due_with()` previously waited indefinitely after `IDLE_AGE_NANOS` until
+`idle_events` (4096 default, 1024 on <= 6.5 GiB Android) accumulated. On a
+lightly active system (e.g. iOS Home Screen with a 1 Hz status-bar clock tick),
+`Pass::Quiet` is reset every second before `QUIET_NANOS` elapses, leaving
+post-burst idle pool allocations pinned indefinitely (640-1,046 MiB observed on
+MatePad Mini).
+
+Add `IDLE_MAX_AGE_NANOS = 2_000_000_000` (2 s) and replace `Due::After(events)`
+with `Due::AfterOrAt(events, max_at)` in `idle_due_with()` so `Wake::of()` sets
+both event and time deadlines and idle allocations are reclaimed within 2 s even
+without heavy event traffic. Preserves `PoolSizing::idle_events` and leaves
+`PRIVATE_ALLOCATION_LEN`, `PRIVATE_RESERVE_UNITS`, `IDLE_EVENTS`, and
+`QUIET_NANOS` unchanged.
+
+Upstream-Status: Pending
+Signed-off-by: AS-096 <82575215+AS-096@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/src/memory.rs     | 24 ++++++++----
+ .../metal2vulkan-runtime/src/tests/memory.rs  | 38 ++++++++++++++-----
+ 2 files changed, 45 insertions(+), 17 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
+index 710d0799018d9336eb1b3f25189403ca7cfa77cf..dd79f44d70c56a0e19497acc03fc9eb6dcd9d9c2 100644
+--- a/crates/metal2vulkan-runtime/src/memory.rs
++++ b/crates/metal2vulkan-runtime/src/memory.rs
+@@ -265,6 +265,12 @@ pub(crate) const IDLE_AGE_NANOS: u64 = 250_000_000;
+ /// device becomes quiet.
+ pub(crate) const IDLE_EVENTS: u64 = 4096;
+ 
++/// Upper bound on how long an idle allocation stays cached without enough device events
++/// ([`IDLE_EVENTS`]): 2 seconds. Prevents light steady ticks (e.g. a 1 Hz status-bar clock)
++/// from keeping post-burst idle pool allocations pinned indefinitely while `Pass::Quiet` is
++/// reset each second.
++pub(crate) const IDLE_MAX_AGE_NANOS: u64 = 2_000_000_000;
++
+ /// The quiet time, in nanoseconds of [`host_time`](crate::host_time): 10 seconds. Once the device
+ /// has had no command buffer in flight and no event ([`IDLE_EVENTS`]) for this long, it is quiet:
+ /// the block-maker thread frees everything it keeps idle, the further staging regions and the
+@@ -379,13 +385,14 @@ pub(crate) enum Due {
+     Now,
+     /// Not before this host time.
+     At(u64),
+-    /// Its idle age has passed; once the device's events reach this count.
+-    After(u64),
++    /// Its idle age has passed; once the device's events reach `.0` or the host time reaches `.1`.
++    AfterOrAt(u64, u64),
+ }
+ 
+ /// The idle rule's clock, the one clock for everything the runtime keeps idle: what became idle
+-/// at `since` and stayed idle is due at `now` once both [`IDLE_AGE_NANOS`] of host time and
+-/// [`IDLE_EVENTS`] of the device's events have passed since.
++/// at `since` and stayed idle is due at `now` once [`IDLE_AGE_NANOS`] of host time and
++/// [`IDLE_EVENTS`] of the device's events have passed since, or once [`IDLE_MAX_AGE_NANOS`] of
++/// host time has passed regardless of events.
+ pub(crate) fn idle_due(since: Stamp, now: Stamp) -> Due {
+     idle_due_with(since, now, IDLE_EVENTS)
+ }
+@@ -393,11 +400,12 @@ pub(crate) fn idle_due(since: Stamp, now: Stamp) -> Due {
+ /// Like [`idle_due`], with an explicit event threshold from [`PoolSizing::idle_events`].
+ pub(crate) fn idle_due_with(since: Stamp, now: Stamp, idle_events: u64) -> Due {
+     let at = since.at.saturating_add(IDLE_AGE_NANOS);
++    let max_at = since.at.saturating_add(IDLE_MAX_AGE_NANOS);
+     let events = since.events.saturating_add(idle_events);
+     if now.at < at {
+         Due::At(at)
+-    } else if now.events < events {
+-        Due::After(events)
++    } else if now.events < events && now.at < max_at {
++        Due::AfterOrAt(events, max_at)
+     } else {
+         Due::Now
+     }
+@@ -450,8 +458,8 @@ impl Wake {
+                 at: Some(at),
+                 events: None,
+             },
+-            Due::After(events) => Wake {
+-                at: None,
++            Due::AfterOrAt(events, at) => Wake {
++                at: Some(at),
+                 events: Some(events),
+             },
+         }
+diff --git a/crates/metal2vulkan-runtime/src/tests/memory.rs b/crates/metal2vulkan-runtime/src/tests/memory.rs
+index 7486c5800e4a32b1ac66ada94659e9ec6cf5db60..115a4b0a4354bfe9785c62f4853fe0b9e98e38d0 100644
+--- a/crates/metal2vulkan-runtime/src/tests/memory.rs
++++ b/crates/metal2vulkan-runtime/src/tests/memory.rs
+@@ -16,7 +16,9 @@
+ //! teardown frees everything with the gauges at zero.
+ 
+ use crate::fill::{plan, Plan};
+-use crate::memory::{base_align, idle_due, round, Due, Stamp, IDLE_AGE_NANOS, IDLE_EVENTS};
++use crate::memory::{
++    base_align, idle_due, round, Due, Stamp, IDLE_AGE_NANOS, IDLE_EVENTS, IDLE_MAX_AGE_NANOS,
++};
+ use crate::{Error, Limit};
+ 
+ #[test]
+@@ -100,24 +102,37 @@ fn a_block_starts_at_its_length_rounded_to_a_power_of_two_up_to_2_mib() {
+ }
+ 
+ /// The idle clock: what became idle is due once both the idle age and the idle events have
+-/// passed since; before the idle age it names the host time the age passes, however many events
+-/// came, and after it the count of events at which it is due.
++/// passed since, or once the max idle age has passed regardless of events; before the idle age
++/// it names the host time the age passes, however many events came, and between the two ages it
++/// names both the event count and the max idle age deadline.
+ #[test]
+ fn the_idle_clock_is_due_once_the_idle_age_and_the_idle_events_have_passed() {
+     let stamp = |at, events| Stamp { at, events };
+     let since = stamp(1_000, 5);
+-    let (at, events) = (since.at + IDLE_AGE_NANOS, since.events + IDLE_EVENTS);
++    let (at, max_at, events) = (
++        since.at + IDLE_AGE_NANOS,
++        since.at + IDLE_MAX_AGE_NANOS,
++        since.events + IDLE_EVENTS,
++    );
+     assert_eq!(idle_due(since, since), Due::At(at));
+     assert_eq!(
+         idle_due(since, stamp(at - 1, 4 * events)),
+         Due::At(at),
+         "more than the idle events within the idle age"
+     );
+-    assert_eq!(idle_due(since, stamp(at, events - 1)), Due::After(events));
+     assert_eq!(
+-        idle_due(since, stamp(u64::MAX, events - 1)),
+-        Due::After(events),
+-        "long past the idle age with fewer than the idle events"
++        idle_due(since, stamp(at, events - 1)),
++        Due::AfterOrAt(events, max_at)
++    );
++    assert_eq!(
++        idle_due(since, stamp(max_at - 1, events - 1)),
++        Due::AfterOrAt(events, max_at),
++        "before max idle age with fewer than the idle events"
++    );
++    assert_eq!(
++        idle_due(since, stamp(max_at, events - 1)),
++        Due::Now,
++        "at max idle age even with fewer than the idle events"
+     );
+     assert_eq!(idle_due(since, stamp(at, events)), Due::Now);
+     assert_eq!(idle_due(since, stamp(u64::MAX, u64::MAX)), Due::Now);
+@@ -129,7 +144,12 @@ fn the_idle_clock_is_due_once_the_idle_age_and_the_idle_events_have_passed() {
+     );
+     assert_eq!(
+         idle_due(stamp(0, u64::MAX), stamp(u64::MAX, 0)),
+-        Due::After(u64::MAX),
++        Due::Now,
++        "max idle age passes with no overflow"
++    );
++    assert_eq!(
++        idle_due(stamp(0, u64::MAX), stamp(IDLE_AGE_NANOS, 0)),
++        Due::AfterOrAt(u64::MAX, IDLE_MAX_AGE_NANOS),
+         "no overflow"
+     );
+ }

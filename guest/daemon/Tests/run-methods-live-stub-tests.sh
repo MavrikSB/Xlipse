@@ -12,7 +12,6 @@ token=tok-$RANDOM$RANDOM
 sentinel=SENTINEL-$RANDOM-$RANDOM-zq
 
 cat > "$stubdir/stub.py" <<'PY'
-# argv: scenario.json calllog portfile token
 import json, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 scn = json.load(open(sys.argv[1])); logp, portp, token = sys.argv[2], sys.argv[3], sys.argv[4]

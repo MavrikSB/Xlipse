@@ -85,7 +85,7 @@ Settings like any installed system.
 ## Installing apps and packages
 
 Decrypted tvOS `.ipa` and `.tipa` files (including unsigned ones) can be installed from
-**Settings → Apps and files → Install IPA** or by sharing/opening an `.ipa` file with iDroid. At boot,
+**Settings → Apps and files → Install IPA** or by sharing/opening an `.ipa` file with Xlipse. At boot,
 `GuestFiles` installs the native tvOS `idroid-daemon` (`build/guest-daemon/idroid-daemon-tvos`)
 and tvOS hooks (`launchdhook-idroid.dylib`, `SystemHook-idroid.dylib`), and `fwprep job`
 registers `dev.idroid.daemon` with `launchd`. The daemon ad-hoc signs unsigned Mach-O binaries

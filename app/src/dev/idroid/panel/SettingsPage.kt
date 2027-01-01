@@ -93,9 +93,15 @@ internal abstract class SettingsPage(protected val a: SettingsActivity) {
                 HostPrivilege.Tier.DIRECT_ROOT -> text(R.string.settings_priv_status_root)
                 HostPrivilege.Tier.SHIZUKU_ROOT -> text(R.string.settings_priv_status_shizuku_root)
                 HostPrivilege.Tier.SHIZUKU_ADB -> text(R.string.settings_priv_status_shizuku_adb)
-                HostPrivilege.Tier.NONE ->
-                    if (now == HostPrivilege.Mode.OFF) name(now)
-                    else a.getString(R.string.settings_priv_status_waiting, name(now))
+                HostPrivilege.Tier.NONE -> when {
+                    now == HostPrivilege.Mode.OFF -> name(now)
+                    now == HostPrivilege.Mode.ROOT && !HostPrivilege.hasSuBinary() -> text(R.string.settings_priv_root_off)
+                    now == HostPrivilege.Mode.ROOT -> a.getString(R.string.settings_priv_status_waiting, name(now))
+                    HostPrivilege.isShizukuRunning() && !HostPrivilege.isShizukuGranted() ->
+                        text(R.string.settings_priv_shizuku_denied)
+                    !HostPrivilege.isShizukuRunning() -> text(R.string.settings_priv_shizuku_off)
+                    else -> a.getString(R.string.settings_priv_status_waiting, name(now))
+                }
             },
             { modes.map { Option(name(it)) } }, now.ordinal,
             again = true,

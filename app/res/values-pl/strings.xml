@@ -300,7 +300,6 @@
     <string name="logs_collecting">Zbieranie dzienników…</string>
     <string name="logs_failed">Nie udało się zebrać dzienników: %1$s</string>
     <string name="settings_licenses">Licencje</string>
-    <string name="about_site">Strona internetowa</string>
     <string name="about_source">Kod źródłowy</string>
     <string name="about_releases">Wszystkie wydania</string>
     <string name="about_firmware">Oprogramowanie układowe iOS jest oprogramowaniem Apple, pobieranym z serwerów Apple i używanym na licencji Apple; Xlipse nie zawiera żadnej jego części. Xlipse nie jest powiązany z Apple ani Google.</string>
@@ -386,7 +385,7 @@
     <string name="device_memory_bad">%1$s: potrzebne jest co najmniej 6 GB. iOS nie uruchomi się z mniejszą ilością.</string>
     <string name="device_supported_list">Zobacz obsługiwane urządzenia</string>
     <string name="battery_warn_title">Optymalizacja baterii może powodować zacięcia</string>
-    <string name="battery_warn_body">Optymalizacja baterii jest nadal włączona dla iDroid. Android może ograniczać wydajność, powodować silne zacięcia po powrocie, zawiesić lub zrestartować iOS (tracąc otwarte aplikacje) albo przerwać pobieranie oprogramowania układowego.</string>
+    <string name="battery_warn_body">Optymalizacja baterii jest nadal włączona dla Xlipse. Android może ograniczać wydajność, powodować silne zacięcia po powrocie, zawiesić lub zrestartować iOS (tracąc otwarte aplikacje) albo przerwać pobieranie oprogramowania układowego.</string>
     <string name="battery_skip_confirm">Kontynuuj mimo to</string>
     <string name="battery_dont_ask">Nie przypominaj</string>
     <string name="battery_settings_banner_detail">Stuknij, aby wyłączyć optymalizację baterii i uniknąć zacięć, wolnego wznawiania lub nieoczekiwanych restartów iOS.</string>

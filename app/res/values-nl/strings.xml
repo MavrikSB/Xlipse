@@ -300,7 +300,6 @@
     <string name="logs_collecting">Logboeken verzamelen…</string>
     <string name="logs_failed">Kan de logboeken niet verzamelen: %1$s</string>
     <string name="settings_licenses">Licenties</string>
-    <string name="about_site">Website</string>
     <string name="about_source">Broncode</string>
     <string name="about_releases">Alle releases</string>
     <string name="about_firmware">De iOS-firmware is software van Apple, gedownload van de servers van Apple en gebruikt onder de licentie van Apple; Xlipse bevat niets daarvan. Xlipse is niet gelieerd aan Apple of Google.</string>
@@ -386,7 +385,7 @@
     <string name="device_memory_bad">%1$s: er is minstens 6 GB nodig. iOS kan niet met minder werken.</string>
     <string name="device_supported_list">Ondersteunde apparaten bekijken</string>
     <string name="battery_warn_title">Batterijoptimalisatie kan haperingen veroorzaken</string>
-    <string name="battery_warn_body">Batterijoptimalisatie staat nog aan voor iDroid. Android kan de prestaties beperken, flinke haperingen veroorzaken wanneer je terugkeert, iOS bevriezen of herstarten (open apps gaan verloren) of firmware-downloads onderbreken.</string>
+    <string name="battery_warn_body">Batterijoptimalisatie staat nog aan voor Xlipse. Android kan de prestaties beperken, flinke haperingen veroorzaken wanneer je terugkeert, iOS bevriezen of herstarten (open apps gaan verloren) of firmware-downloads onderbreken.</string>
     <string name="battery_skip_confirm">Toch doorgaan</string>
     <string name="battery_dont_ask">Niet meer vragen</string>
     <string name="battery_settings_banner_detail">Tik om batterijoptimalisatie uit te zetten en haperingen, trage hervattingen of onverwachte herstarts van iOS te voorkomen.</string>

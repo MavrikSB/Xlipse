@@ -18,9 +18,16 @@ moment. **Settings → Hardware and permissions** has a switch that turns the ca
 
 ## Faster GPU paths
 
-**Settings → Display and graphics → Faster GPU paths (experimental)** is off at first. It is not
-proven on every Xclipse phone. Turn it off if you see noise or wrong colors. If iOS does not reach
-the Home Screen with it on, Xlipse turns it off for the next start.
+**Settings → Display and graphics → Faster GPU paths (experimental)** is off at first. It allows
+barriers inside a rendering, which Samsung's driver has to support: the Galaxy S24's does not, and
+there the switch changes nothing. If iOS does not reach the Home Screen with it on, Xlipse turns it
+off for the next start.
+
+**GPU Driver → RADV (experimental)** in the same place runs iOS on
+[radv-xclipse](https://github.com/JimVulkan/radv-xclipse) in place of Samsung's driver. It is never
+chosen by itself and has not been proven with Xlipse: it can draw wrong, be slower, or freeze the
+phone until you hold the power button. If iOS does not reach the Home Screen with it, the next start
+goes back to Samsung's driver.
 
 ## Wine shared page on macOS
 
@@ -30,10 +37,10 @@ executable reserves the first 4 GiB with `__PAGEZERO`, which covers that address
 The [mapping test](tests/abi/vmfixed.c) gets `KERN_INVALID_ADDRESS` with this
 layout on native Apple silicon macOS too.
 
-iDroid supports fixed mappings in the gap left by a macOS executable with
+Xlipse supports fixed mappings in the gap left by a macOS executable with
 an explicit smaller `__PAGEZERO` and `__TEXT` at or above 4 GiB. This requires
 the host range from 1 GiB to 4 GiB to be free at startup. If it is occupied,
-iDroid keeps the 4 GiB minimum. Check `TASK_VM_INFO.min_address` in the
+Xlipse keeps the 4 GiB minimum. Check `TASK_VM_INFO.min_address` in the
 loader process. A successful mapping at another address cannot satisfy Wine.
 
 ## Bluetooth stays off in macOS

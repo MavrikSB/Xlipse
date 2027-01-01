@@ -282,6 +282,8 @@ final class AudioLink {
     void stop() { stopCalls++; }
     void reconnect() { reconnectCalls++; }
     boolean playing() { return playing; }
+    void left() {}
+    void returned() {}
 }
 """,
     "dev/idroid/panel/Device.java": """
@@ -320,6 +322,7 @@ final class Kernel {
     static int generation() { return 1; }
     static boolean panelAnswers(Context c) { return false; }
     static void restart(Context c) {}
+    static void shutdown(Context c) {}
 }
 """,
     "dev/idroid/panel/MainActivity.java": """
@@ -385,12 +388,12 @@ public class BackgroundServiceAudioHarness {
         AudioLink second = new AudioLink();
 
         // 1. Handing over first link attaches listener.
-        if (!BackgroundService.keepAudio(first)) throw new AssertionError("expected keepAudio(first) true");
+        if (!BackgroundService.keepAudio(first, false)) throw new AssertionError("expected keepAudio(first) true");
         AudioLink.Listener firstListener = first.listener;
         if (firstListener == null) throw new AssertionError("expected first listener attached");
 
         // 2. Handing over second link replaces first: detaches & stops first.
-        if (!BackgroundService.keepAudio(second)) throw new AssertionError("expected keepAudio(second) true");
+        if (!BackgroundService.keepAudio(second, false)) throw new AssertionError("expected keepAudio(second) true");
         if (first.listener != null) throw new AssertionError("expected first listener cleared on replacement");
         if (first.stopCalls != 1) throw new AssertionError("expected first.stop() called once, got " + first.stopCalls);
         if (second.stopCalls != 0) throw new AssertionError("unexpected second.stop()");
@@ -426,7 +429,7 @@ public class BackgroundServiceAudioHarness {
         }
 
         // 5. Re-handing the same link does not stop it.
-        if (!BackgroundService.keepAudio(second)) throw new AssertionError("expected keepAudio(second) true");
+        if (!BackgroundService.keepAudio(second, false)) throw new AssertionError("expected keepAudio(second) true");
         if (second.stopCalls != 0) throw new AssertionError("same link must not be stopped");
 
         // 6. onDestroy detaches listener before stopping held link.

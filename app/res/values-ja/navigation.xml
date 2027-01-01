@@ -31,7 +31,7 @@
     <string name="companion_switch">システムを切り替えるとiPhoneとApple Watchの両方が終了します。先に両方で作業内容を保存してください。ファームウェアがないシステムは先にダウンロードします。</string>
     <string name="companion_restart">iPhoneを再起動してApple Watchを終了しますか？先に両方で作業内容を保存してください。</string>
     <string name="companion_pip">フローティング</string>
-    <string name="companion_pip_failed">ピクチャ・イン・ピクチャを利用できません。AndroidでiDroidの権限を確認してください。</string>
+    <string name="companion_pip_failed">ピクチャ・イン・ピクチャを利用できません。AndroidでXlipseの権限を確認してください。</string>
     <string name="companion_alarms">新しいApple Watchのアラームを同期</string>
     <string name="companion_alarms_detail">両方が接続されている間、新しい単発アラームが同期されます。再起動後は、まずそれぞれでアラーム一覧を開いてください。鳴り始めて1分以内に片方を止めると、両方が止まることがあります。</string>
     <string name="nav_home_cores">ホーム画面のタッチブースト（試験的）</string>

@@ -32,7 +32,7 @@
     <string name="companion_switch">Menukar sistem akan mematikan kedua-dua iPhone dan Apple Watch. Simpan kerja anda pada kedua-dua peranti dahulu. Sistem tanpa perisian tegar akan memuat turunnya.</string>
     <string name="companion_restart">Mulakan semula iPhone dan matikan Apple Watch? Simpan kerja anda pada kedua-dua peranti dahulu.</string>
     <string name="companion_pip">Terapung</string>
-    <string name="companion_pip_failed">Gambar dalam gambar tidak tersedia. Semak kebenaran Android untuk iDroid.</string>
+    <string name="companion_pip_failed">Gambar dalam gambar tidak tersedia. Semak kebenaran Android untuk Xlipse.</string>
     <string name="companion_alarms">Segerakkan penggera Apple Watch baharu</string>
     <string name="companion_alarms_detail">Penggera sekali sahaja yang baharu kekal segerak selagi kedua-duanya bersambung. Selepas dimulakan semula, buka senarai penggera pada setiap satu dahulu. Menghentikan satu dalam minit pertamanya boleh menghentikan kedua-duanya.</string>
     <string name="nav_home_cores">Peningkatan sentuhan Skrin Utama (eksperimental)</string>

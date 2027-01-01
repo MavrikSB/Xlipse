@@ -31,7 +31,7 @@
     <string name="companion_switch">Przełączenie systemu wyłączy iPhone i Apple Watch. Najpierw zapisz pracę na obu urządzeniach. System bez oprogramowania układowego pobierze je sam.</string>
     <string name="companion_restart">Zrestartować iPhone i wyłączyć Apple Watch? Najpierw zapisz pracę na obu urządzeniach.</string>
     <string name="companion_pip">Pływające okno</string>
-    <string name="companion_pip_failed">Obraz w obrazie jest niedostępny. Sprawdź uprawnienie Androida dla iDroid.</string>
+    <string name="companion_pip_failed">Obraz w obrazie jest niedostępny. Sprawdź uprawnienie Androida dla Xlipse.</string>
     <string name="companion_alarms">Synchronizuj nowe alarmy Apple Watch</string>
     <string name="companion_alarms_detail">Nowe jednorazowe alarmy pozostają zsynchronizowane, dopóki oba są połączone. Po restarcie najpierw otwórz listę alarmów na każdym z nich. Zatrzymanie alarmu w pierwszej minucie może zatrzymać oba.</string>
     <string name="nav_home_cores">Przyspieszenie dotyku na ekranie początkowym (eksperymentalne)</string>

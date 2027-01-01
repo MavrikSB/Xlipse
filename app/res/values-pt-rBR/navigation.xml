@@ -31,7 +31,7 @@
     <string name="companion_switch">Trocar de sistema vai desligar o iPhone e o Apple Watch. Salve seu trabalho nos dois aparelhos primeiro. Um sistema sem firmware vai baixá-lo.</string>
     <string name="companion_restart">Reiniciar o iPhone e desligar o Apple Watch? Salve seu trabalho nos dois aparelhos primeiro.</string>
     <string name="companion_pip">Flutuar</string>
-    <string name="companion_pip_failed">A imagem em imagem não está disponível. Verifique a permissão do Android para o iDroid.</string>
+    <string name="companion_pip_failed">A imagem em imagem não está disponível. Verifique a permissão do Android para o Xlipse.</string>
     <string name="companion_alarms">Sincronizar novos alarmes do Apple Watch</string>
     <string name="companion_alarms_detail">Novos alarmes únicos ficam em sincronia enquanto os dois estiverem conectados. Depois de reiniciar, abra primeiro a lista de alarmes em cada um deles. Parar um alarme no primeiro minuto pode parar os dois.</string>
     <string name="nav_home_cores">Aceleração do toque na Tela de Início (experimental)</string>

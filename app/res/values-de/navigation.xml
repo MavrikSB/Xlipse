@@ -31,7 +31,7 @@
     <string name="companion_switch">Der Systemwechsel schaltet iPhone und Apple Watch aus. Speichere zuerst deine Arbeit auf beiden Geräten. Ein System ohne Firmware lädt sie herunter.</string>
     <string name="companion_restart">iPhone neu starten und Apple Watch ausschalten? Speichere zuerst deine Arbeit auf beiden Geräten.</string>
     <string name="companion_pip">Schweben</string>
-    <string name="companion_pip_failed">Bild-in-Bild ist nicht verfügbar. Prüfe die Android-Berechtigung für iDroid.</string>
+    <string name="companion_pip_failed">Bild-in-Bild ist nicht verfügbar. Prüfe die Android-Berechtigung für Xlipse.</string>
     <string name="companion_alarms">Neue Apple Watch-Alarme synchronisieren</string>
     <string name="companion_alarms_detail">Neue einmalige Alarme bleiben abgeglichen, solange beide verbunden sind. Öffne nach einem Neustart zuerst die Alarmliste auf beiden. Ein Alarm, der in der ersten Minute gestoppt wird, kann beide stoppen.</string>
     <string name="nav_home_cores">Touch-Boost für den Home-Bildschirm (experimentell)</string>

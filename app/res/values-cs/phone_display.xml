@@ -20,5 +20,5 @@
     <string name="phone_immersive">Pohlcující</string>
     <string name="phone_immersive_detail">Dává rozvržení iPhonu více svislého prostoru na telefonech delších než 21:9 (až 22.5:9), takže obraz zachová poměr stran a vyplní displej bez černých pruhů.</string>
     <string name="settings_lock_screen">Zamčená obrazovka</string>
-    <string name="settings_lock_screen_detail">Zamkne iOS při opuštění iDroidu nebo vypnutí obrazovky Androidu a po návratu jej probudí na vlastní zamčenou obrazovku. Host nemá kód, takže nejde o zabezpečení; chrání vás zámek Androidu.</string>
+    <string name="settings_lock_screen_detail">Zamkne iOS při opuštění Xlipse nebo vypnutí obrazovky Androidu a po návratu jej probudí na vlastní zamčenou obrazovku. Host nemá kód, takže nejde o zabezpečení; chrání vás zámek Androidu.</string>
 </resources>

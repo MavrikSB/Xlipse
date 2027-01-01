@@ -21,5 +21,5 @@
     <string name="phone_immersive">몰입 모드</string>
     <string name="phone_immersive_detail">21:9보다 긴 휴대전화(최대 22.5:9)에서 iPhone 레이아웃에 세로 공간을 더 주어 검은 여백 없이 비율을 유지하며 화면을 채웁니다.</string>
     <string name="settings_lock_screen">잠금 화면</string>
-    <string name="settings_lock_screen_detail">iDroid를 벗어나거나 Android 화면이 꺼지면 iOS를 잠그고, 돌아오면 iOS 자체 잠금 화면으로 깨웁니다. 게스트 암호는 없으므로 보안 기능이 아니며 Android 잠금이 보호합니다.</string>
+    <string name="settings_lock_screen_detail">Xlipse를 벗어나거나 Android 화면이 꺼지면 iOS를 잠그고, 돌아오면 iOS 자체 잠금 화면으로 깨웁니다. 게스트 암호는 없으므로 보안 기능이 아니며 Android 잠금이 보호합니다.</string>
 </resources>

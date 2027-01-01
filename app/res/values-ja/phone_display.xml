@@ -20,5 +20,5 @@
     <string name="settings_dynamic_island_activities">ライブアクティビティ中のみ</string>
     <string name="settings_dynamic_island_always">常に表示</string>
     <string name="settings_lock_screen">ロック画面</string>
-    <string name="settings_lock_screen_detail">iDroidを離れるかAndroidの画面がオフになるとiOSをロックします。パスコードはないためセキュリティ保護にはなりません。端末の保護にはAndroidの画面ロックを使用してください。</string>
+    <string name="settings_lock_screen_detail">Xlipseを離れるかAndroidの画面がオフになるとiOSをロックします。パスコードはないためセキュリティ保護にはなりません。端末の保護にはAndroidの画面ロックを使用してください。</string>
 </resources>

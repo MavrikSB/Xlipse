@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="mic_input">マイク</string>
-    <string name="mic_denied">Androidの設定でiDroidのマイク権限を許可してから、ここに戻ってマイクをオンにしてください。</string>
+    <string name="mic_denied">Androidの設定でXlipseのマイク権限を許可してから、ここに戻ってマイクをオンにしてください。</string>
 </resources>

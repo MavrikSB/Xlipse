@@ -32,7 +32,7 @@
     <string name="companion_switch">Перемикання систем вимкне і iPhone, і Apple Watch. Спершу збережіть роботу на обох пристроях. Система без прошивки завантажить її.</string>
     <string name="companion_restart">Перезапустити iPhone і вимкнути Apple Watch? Спершу збережіть роботу на обох пристроях.</string>
     <string name="companion_pip">В окремому вікні</string>
-    <string name="companion_pip_failed">Картинка в картинці недоступна. Перевірте дозвіл Android для iDroid.</string>
+    <string name="companion_pip_failed">Картинка в картинці недоступна. Перевірте дозвіл Android для Xlipse.</string>
     <string name="companion_alarms">Синхронізувати нові будильники Apple Watch</string>
     <string name="companion_alarms_detail">Нові одноразові будильники синхронізуються, поки підключено обидва пристрої. Після перезапуску спершу відкрийте список будильників на кожному з них. Зупинка будильника в першу хвилину може зупинити обидва.</string>
     <string name="nav_home_cores">Прискорення торкань на головному екрані (експериментально)</string>

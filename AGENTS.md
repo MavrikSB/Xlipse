@@ -164,7 +164,7 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
   `Xlipse-<VERSION_NAME>.apk`, so the owner can grab it without digging through `build/`. The script
   builds the kernel, fwprep, the native helpers, the GPU libraries and `gpu-host` from this tree,
   stages them in `build/apk` and runs Gradle (`GRADLE=` names a local one). Every part that runs
-  inside iOS, iPadOS, watchOS, tvOS and macOS comes from iDroid's v0.15.1 APK in `build/upstream/`
+  inside iOS, iPadOS, watchOS, tvOS and macOS comes from iDroid's v0.15.2 APK in `build/upstream/`
   (they need Xcode), and its wire version must match `reims-vgpu`'s. RADV goes in when
   `build/radv/libvulkan_radeon.so` exists.
 - **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.15-xlipse49`
@@ -351,7 +351,7 @@ Load only the document that matches your current task:
 
 ## Merging upstream since 48
 
-- The base is iDroid's `6f3c0a6f` (v0.15.1), on the branch `xlipse49`.
+- The base is iDroid's `416b5ad4` (v0.15.2), on the branch `xlipse49`.
 - Strip the comments from the old and the new upstream trees, bring blank lines in ours in line with
   the old one, then `git merge-tree --merge-base=OLD OURS NEW`: 185 conflicts became 20. The cgo
   preamble counts as a comment to a stripper, so upstream's changes there are lost, and a blank line

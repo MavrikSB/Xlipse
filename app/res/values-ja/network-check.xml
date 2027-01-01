@@ -10,7 +10,7 @@
     <string name="net_consent">ゲストのネットワークはまだ診断していません。%1$s内で診断を実行しますか？インターフェースの確認、example.comの名前解決、Cookie・認証情報・ファイルを含まないhttps://example.com/へのHTTPS HEADリクエストの送信を行います。接続先サイトからはパブリックIPアドレスが見えます。</string>
     <string name="net_run">診断を実行</string>
     <string name="net_not_running">ゲストは未診断です。選択中のシステムを起動してから再試行してください。</string>
-    <string name="net_unavailable">ゲストから結果を取得できませんでした。ゲスト側で最新版のiDroidヘルパーが動作しているか確認してください。</string>
+    <string name="net_unavailable">ゲストから結果を取得できませんでした。ゲスト側で最新版のXlipseヘルパーが動作しているか確認してください。</string>
     <string name="net_in_progress">%sを診断中…</string>
     <string name="net_busy">%sで前回の診断がまだ実行中です。しばらくしてから再試行してください。</string>
     <string name="net_previous">前回の診断\n\n%s</string>

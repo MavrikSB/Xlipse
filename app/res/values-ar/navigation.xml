@@ -31,7 +31,7 @@
     <string name="companion_switch">سيؤدي تبديل النظام إلى إيقاف تشغيل iPhone وApple Watch كليهما. احفظ عملك على الجهازين أولًا. وأي نظام بلا برامج ثابتة ستنزّل برامجه الثابتة عند التبديل.</string>
     <string name="companion_restart">إعادة تشغيل iPhone وإيقاف Apple Watch؟ احفظ عملك على الجهازين أولًا.</string>
     <string name="companion_pip">تعويم</string>
-    <string name="companion_pip_failed">الصورة داخل الصورة غير متاحة. تحقّق من إذن Android لـ iDroid.</string>
+    <string name="companion_pip_failed">الصورة داخل الصورة غير متاحة. تحقّق من إذن Android لـ Xlipse.</string>
     <string name="companion_alarms">مزامنة منبهات Apple Watch الجديدة</string>
     <string name="companion_alarms_detail">تبقى المنبهات الجديدة لمرة واحدة متزامنة ما دام الجهازان متصلين. بعد إعادة التشغيل، افتح قائمة المنبهات على كل منهما أولًا. وإيقاف منبّه في دقيقته الأولى قد يوقفهما معًا.</string>
     <string name="nav_home_cores">تعزيز استجابة الشاشة الرئيسية (تجريبي)</string>

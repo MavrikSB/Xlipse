@@ -31,7 +31,7 @@
     <string name="companion_switch">Cambiar de sistema apagará el iPhone y el Apple Watch. Guarda antes tu trabajo en los dos dispositivos. Un sistema sin firmware lo descargará.</string>
     <string name="companion_restart">¿Reiniciar el iPhone y apagar el Apple Watch? Guarda antes tu trabajo en los dos dispositivos.</string>
     <string name="companion_pip">Flotar</string>
-    <string name="companion_pip_failed">La imagen en imagen no está disponible. Comprueba el permiso de Android para iDroid.</string>
+    <string name="companion_pip_failed">La imagen en imagen no está disponible. Comprueba el permiso de Android para Xlipse.</string>
     <string name="companion_alarms">Sincronizar nuevas alarmas del Apple Watch</string>
     <string name="companion_alarms_detail">Las nuevas alarmas de una sola vez siguen sincronizadas mientras ambos estén conectados. Tras un reinicio, abre primero la lista de alarmas en cada uno. Detener una alarma en su primer minuto puede detener ambas.</string>
     <string name="nav_home_cores">Impulso táctil de la pantalla de inicio (experimental)</string>

@@ -31,7 +31,7 @@
     <string name="companion_switch">Přepnutí systému vypne iPhone i Apple Watch. Nejprve uložte práci na obou zařízeních. Systém bez firmwaru si jej stáhne.</string>
     <string name="companion_restart">Restartovat iPhone a vypnout Apple Watch? Nejprve uložte práci na obou zařízeních.</string>
     <string name="companion_pip">Plovoucí okno</string>
-    <string name="companion_pip_failed">Obraz v obraze není dostupný. Zkontrolujte oprávnění Androidu pro iDroid.</string>
+    <string name="companion_pip_failed">Obraz v obraze není dostupný. Zkontrolujte oprávnění Androidu pro Xlipse.</string>
     <string name="companion_alarms">Synchronizovat nové budíky Apple Watch</string>
     <string name="companion_alarms_detail">Nové jednorázové budíky zůstávají v souladu, dokud jsou oba připojené. Po restartu nejprve otevřete seznam budíků na obou z nich. Zastavení budíku v první minutě může zastavit oba.</string>
     <string name="nav_home_cores">Zrychlení dotyků na ploše (experimentální)</string>

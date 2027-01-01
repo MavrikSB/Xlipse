@@ -134,3 +134,5 @@ Runtime-cap-idle-pool-allocation-age-at-IDLE_MAX_AGE.patch
 Runtime-retry-a-pool-buffer-after-freeing-idle-memor.patch
 Read-a-two-plane-attachment-a-pass-renders-in-place.patch
 Each-render-record-s-shaders-preload-before-later-re.patch
+Library-load-MTLAIR-v1-executable-archives.patch
+AIR-accept-the-interpolation-key-on-output-attribute.patch

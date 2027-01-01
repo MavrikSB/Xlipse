@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +34,14 @@ volatile sig_atomic_t g_sig_pending = 0;
 ThreadHost g_fake_thread{};
 }
 
+static char g_last_log[512];
+void logf(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(g_last_log, sizeof g_last_log, fmt, ap);
+  va_end(ap);
+}
+
 bool thread_ending() { return g_thread_ending.load(std::memory_order_acquire); }
 ThreadHost* current_thread() { return &g_fake_thread; }
 bool guest_signal_has_pending(ThreadHost*) { return g_sig_pending != 0; }
@@ -46,8 +55,6 @@ static void test_leave(bool active) {
   if (active) ++g_blocking_exits;
 }
 }
-
-void logf(const char*, ...) {}
 
 namespace proc {
 int32_t guest_pid_of(pid_t host_pid) {
@@ -311,6 +318,112 @@ static void test_posix_fork_contention(const char* path) {
   close(fd);
 }
 
+static bool errno_named(int error, const char* want) {
+  const char* got = trap::errno_name(error);
+  return got != nullptr && strcmp(got, want) == 0;
+}
+
+static void test_errno_names() {
+  check(errno_named(d::EAGAIN_, "EAGAIN"), "Darwin EAGAIN (35) is named EAGAIN, not the host's 35");
+  check(errno_named(d::EDEADLK_, "EDEADLK"), "Darwin EDEADLK (11) is named EDEADLK");
+  check(errno_named(d::EINTR_, "EINTR"), "Darwin EINTR (4) is named EINTR");
+  check(errno_named(d::EBADF_, "EBADF"), "Darwin EBADF (9) is named EBADF");
+  check(errno_named(d::ETIMEDOUT_, "ETIMEDOUT"), "Darwin ETIMEDOUT (60) is named ETIMEDOUT, not the host's 60");
+  check(errno_named(d::ENOTSUP_, "ENOTSUP"), "Darwin ENOTSUP (45) is named ENOTSUP, not the host's 45");
+  check(errno_named(d::ENOLCK_, "ENOLCK"), "Darwin ENOLCK (77) is named ENOLCK, not the host's 77");
+  check(trap::errno_name(0) == nullptr, "errno 0 has no name");
+  check(trap::errno_name(9999) == nullptr, "errno 9999 has no name");
+  check(trap::errno_name(d::EIO_) == nullptr, "a Darwin errno the table does not name has no name");
+}
+
+static void test_log_names_the_guest_errno(const char* path) {
+  const int ofd_a = open(path, O_RDWR);
+  const int ofd_b = open(path, O_RDWR);
+  check(ofd_a >= 0 && ofd_b >= 0, "log test: opened two descriptors");
+  DFlock ofd_hold = {0, 64, 0, kWrLck, SEEK_SET};
+  check(trap::do_fcntl_lock(ofd_a, kCmdOfdSetLk, addr_of(&ofd_hold)).err == 0,
+        "log test: the first descriptor holds an OFD write lock");
+  DFlock ofd_clash = {0, 64, 0, kWrLck, SEEK_SET};
+  g_last_log[0] = 0;
+  check(trap::do_fcntl_lock(ofd_b, kCmdOfdSetLk, addr_of(&ofd_clash)).err == d::EAGAIN_,
+        "log test: the OFD conflict fails with the guest's EAGAIN");
+  check(strstr(g_last_log, "errno 35: EAGAIN") != nullptr,
+        "log test: the line names errno 35 EAGAIN, the value the guest is given");
+  check(strstr(g_last_log, "EDEADLK") == nullptr, "log test: the line does not call it EDEADLK");
+  check(strstr(g_last_log, "F_OFD_SETLK ") != nullptr, "log test: the line names F_OFD_SETLK");
+  close(ofd_a);
+  close(ofd_b);
+
+  const int fd = open(path, O_RDWR);
+  check(fd >= 0, "log test: opened a descriptor for the POSIX case");
+  int ready[2], done[2];
+  if (pipe(ready) != 0 || pipe(done) != 0) {
+    check(false, "log test: pipes for the child");
+    close(fd);
+    return;
+  }
+  const pid_t child = fork();
+  if (child == 0) {
+    close(ready[0]);
+    close(done[1]);
+    const int cfd = open(path, O_RDWR);
+    DFlock w = {0, 64, 0, kWrLck, SEEK_SET};
+    const bool took = cfd >= 0 && trap::do_fcntl_lock(cfd, kCmdSetLk, addr_of(&w)).err == 0;
+    const char byte = took ? 1 : 0;
+    (void)!write(ready[1], &byte, 1);
+    char sink = 0;
+    (void)!read(done[0], &sink, 1);
+    _exit(took ? 0 : 11);
+  }
+  close(ready[1]);
+  close(done[0]);
+  char byte = 0;
+  check(read(ready[0], &byte, 1) == 1 && byte == 1, "log test: the child holds the write lock");
+
+  DFlock clash = {0, 64, 0, kWrLck, SEEK_SET};
+  g_last_log[0] = 0;
+  check(trap::do_fcntl_lock(fd, kCmdSetLk, addr_of(&clash)).err == d::EAGAIN_,
+        "log test: the conflicting POSIX lock fails with EAGAIN");
+  check(strstr(g_last_log, "errno 35: EAGAIN") != nullptr,
+        "log test: the POSIX line names errno 35 EAGAIN");
+  check(strstr(g_last_log, "F_SETLK ") != nullptr, "log test: the POSIX line names F_SETLK");
+
+  DFlockTimeout expired = {{0, 64, 0, kWrLck, SEEK_SET}, {0, 0}};
+  g_last_log[0] = 0;
+  check(trap::do_fcntl_lock(fd, kCmdSetLkWTimeout, addr_of(&expired)).err == d::ETIMEDOUT_,
+        "log test: a timed wait on a held lock times out");
+  check(strstr(g_last_log, "errno 60: ETIMEDOUT") != nullptr,
+        "log test: the timeout line names ETIMEDOUT, the guest's value");
+  check(strstr(g_last_log, "F_SETLKWTIMEOUT ") != nullptr,
+        "log test: the timeout line names F_SETLKWTIMEOUT");
+
+  (void)!write(done[1], "x", 1);
+  close(done[1]);
+  close(ready[0]);
+  close(fd);
+  int status = 0;
+  waitpid(child, &status, 0);
+  check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "log test: the child held its lock and exited");
+}
+
+static void test_signal_wins_over_timeout(const char* path) {
+  const int held = open(path, O_RDWR);
+  const int waiter = open(path, O_RDWR);
+  check(held >= 0 && waiter >= 0, "signal test: opened two descriptors");
+  DFlock hold = {0, 64, 0, kWrLck, SEEK_SET};
+  check(trap::do_fcntl_lock(held, kCmdOfdSetLk, addr_of(&hold)).err == 0,
+        "signal test: the first descriptor holds an OFD write lock");
+  DFlockTimeout wait = {{0, 64, 0, kWrLck, SEEK_SET}, {0, 0}};
+  g_last_log[0] = 0;
+  g_sig_pending = 1;
+  check(trap::do_fcntl_lock(waiter, kCmdOfdSetLkWTimeout, addr_of(&wait)).err == d::EINTR_,
+        "signal test: a pending guest signal ends the wait as EINTR, not ETIMEDOUT");
+  g_sig_pending = 0;
+  check(g_last_log[0] == 0, "signal test: an interrupted wait writes no timeout line");
+  close(held);
+  close(waiter);
+}
+
 static volatile sig_atomic_t g_usr1_hits = 0;
 static volatile sig_atomic_t g_usr1_sets_guest_pending = 0;
 
@@ -411,9 +524,12 @@ int main() {
   test_invalid_types_and_faults(fd);
   close(fd);
 
+  test_errno_names();
+  test_log_names_the_guest_errno(path);
   test_timed_lock_xnu_semantics(path);
   test_ofd_lock_semantics(path);
   test_timed_lock_interruption(path);
+  test_signal_wins_over_timeout(path);
   test_posix_fork_contention(path);
 
   unlink(path);

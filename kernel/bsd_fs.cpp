@@ -28,6 +28,7 @@
 #include <string_view>
 #include <unordered_set>
 
+#include "bsd_lock.h"
 #include "cred.h"
 #include "commpage.h"
 #include "darwin.h"
@@ -3498,6 +3499,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       if (lock != LOCK_UN) note_description_lock(fd);
       threads::BlockingGuard bg(lock != LOCK_UN && !(op & LOCK_NB));
       *out = host(flock(fd, lock | (op & LOCK_NB)));
+      if (out->err) log_lock_failure(fd, "flock", lock | (op & LOCK_NB), out->err);
       return true;
     }
     case B_getdtablesize: *out = Sys::ok(1000); return true;

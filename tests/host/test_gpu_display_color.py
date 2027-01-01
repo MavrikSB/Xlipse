@@ -63,6 +63,7 @@ struct FakeDisplayOut {
   bool defers_color() const { return defers; }
   void note_presented(uint32_t swap, int64_t now_ns, const DisplayColorState& color) {
     presents.posted(swap, now_ns, 0, color);
+    presents.bind(swap, swap);
   }
 };
 

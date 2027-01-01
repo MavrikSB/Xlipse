@@ -118,15 +118,11 @@ class DisplayOut {
     if (swap) presents_.posted(swap, mono_ns(), not_before_ns, color);
   }
 
-  void forget_presented(uint32_t swap) {
-    std::lock_guard<std::mutex> hold(lock_);
-    if (swap) presents_.refused(swap);
+  void bind_present(uint32_t swap, uint64_t seqno) {
+    if (swap) presents_.bind(swap, seqno);
   }
-
-  void note_drawn(uint32_t swap) {
-    std::lock_guard<std::mutex> hold(lock_);
-    if (swap) presents_.drawn(swap, mono_ns());
-  }
+  void forget_presented(uint64_t seqno) { presents_.refused(seqno); }
+  void note_drawn(uint64_t seqno) { presents_.drawn(seqno, mono_ns()); }
 
   using Shown = idroid::gpulink::Shown;
 

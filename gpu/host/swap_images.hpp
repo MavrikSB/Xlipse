@@ -7,6 +7,7 @@
 #include <deque>
 #include <iterator>
 #include <map>
+#include <mutex>
 
 struct DisplayColorState {
   bool applied = false;
@@ -21,28 +22,41 @@ class SwapImages {
  public:
   void posted(uint32_t swap, int64_t now_ns, uint64_t not_before_ns,
               const DisplayColorState& color = {}) {
-    presents_.push_back({swap, now_ns, not_before_ns, 0, color});
+    std::lock_guard<std::mutex> hold(lock_);
+    presents_.push_back({swap, now_ns, not_before_ns, 0, color, 0});
     if (presents_.size() > kKept) {
       ++forgotten_;
       presents_.pop_front();
     }
   }
 
-  void refused(uint32_t swap) {
+  void bind(uint32_t swap, uint64_t seqno) {
+    std::lock_guard<std::mutex> hold(lock_);
+    if (!presents_.empty() && presents_.back().swap == swap && !presents_.back().seqno)
+      presents_.back().seqno = seqno;
+  }
+
+  void refused(uint64_t seqno) {
+    std::lock_guard<std::mutex> hold(lock_);
     for (auto it = presents_.begin(); it != presents_.end(); ++it)
-      if (it->swap == swap) {
+      if (it->seqno == seqno) {
         presents_.erase(it);
         break;
       }
   }
 
-  void drawn(uint32_t swap, int64_t now_ns) {
+  void drawn(uint64_t seqno, int64_t now_ns) {
+    std::lock_guard<std::mutex> hold(lock_);
     for (Present& present : presents_)
-      if (present.swap == swap) present.drawn_ns = now_ns;
+      if (present.seqno == seqno) {
+        present.drawn_ns = now_ns;
+        break;
+      }
   }
 
   uint32_t image(int64_t queued_ns, int64_t now_ns, uint64_t* not_before_ns, bool* sure,
                  DisplayColorState* out_color = nullptr) {
+    std::lock_guard<std::mutex> hold(lock_);
     *not_before_ns = 0;
     *sure = false;
     if (out_color) *out_color = {};
@@ -86,7 +100,10 @@ class SwapImages {
     return swap;
   }
 
-  size_t waiting() const { return presents_.size(); }
+  size_t waiting() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    return presents_.size();
+  }
 
  private:
   struct Present {
@@ -95,7 +112,9 @@ class SwapImages {
     uint64_t not_before_ns;
     int64_t drawn_ns;
     DisplayColorState color;
+    uint64_t seqno;
   };
+  mutable std::mutex lock_;
   static constexpr size_t kKept = 16;
   std::deque<Present> presents_;
   uint32_t forgotten_ = 0;

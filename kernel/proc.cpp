@@ -1506,8 +1506,8 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
   for (int i = 0; i < argc; ++i) argv[i] = strdup(argv_in[i]);
   for (int i = 0; i < nenv; ++i) envp[i] = strdup(envp_in[i]);
   diskimage::ExecRequest request;
-  const bool hdiutil = diskimage::plan_exec(path_buf, argv, request);
-  if (hdiutil) snprintf(path_buf, sizeof path_buf, "/bin/sh");
+  const bool disk_command = diskimage::plan_exec(path_buf, argv, request);
+  if (disk_command) snprintf(path_buf, sizeof path_buf, "/bin/sh");
 
   std::vector<std::string> shebang;
   if (read_shebang(path_buf, &shebang)) {
@@ -1836,7 +1836,7 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
 
   uint64_t lo, hi;
   auto stack = [&] { return loader::build_stack(exe, resolved, argc, argv, envp, &lo, &hi, th->thread_port); };
-  uint64_t sp = hdiutil ? 0 : stack();
+  uint64_t sp = disk_command ? 0 : stack();
   loader::Image dyld;
   if (int e = loader::map_dylinker("/usr/lib/dyld", &dyld)) {
     {
@@ -1880,7 +1880,7 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
     shm::wait(&self().suspend_seq, seq, -1);
   }
 
-  if (hdiutil) {
+  if (disk_command) {
     start_boost::end();
     char** reply = diskimage::run_exec(request);
     for (int i = 0; i < argc; ++i) free(argv[i]);

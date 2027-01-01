@@ -135,11 +135,11 @@ int add_volume(const char* on, const char* from, const char* name, uint32_t flag
 bool publish_volume(int32_t fsid);
 bool cancel_volume(int32_t fsid);
 struct AttachedVolume {
-  char on[256], image[1024];
+  char on[256], image[1024], name[256];
   int32_t fsid;
-  uint64_t size;
+  uint64_t size, generation;
 };
-int list_volumes(AttachedVolume* out, int cap);
+int list_volumes(AttachedVolume* out, int cap, bool settle_pending = true);
 bool remove_volume(const char* on);
 void hidden_folder_made();
 void hidden_folder_gone();
@@ -176,7 +176,7 @@ class VolumeAccess {
   bool allowed_ = true;
 };
 
-bool is_volume(const char* on);
+bool is_volume(const char* on, uint64_t generation = 0);
 bool volumes_attached();
 bool read_only_folders();
 bool on_attached_volume(const char* host_path);

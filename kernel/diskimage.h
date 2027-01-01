@@ -2,6 +2,7 @@
 
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 namespace idroid::diskimage {
@@ -65,11 +66,12 @@ extern const char* g_fwprep;
 int attach(const char* image, const char* mount_point, bool browse, char* on, size_t on_cap, char* error,
            size_t error_cap);
 
-int detach(const char* on, bool force);
+int detach(const char* on, bool force, uint64_t generation = 0);
 
 struct ExecRequest {
   const char *verb = nullptr, *target = nullptr, *mount_point = nullptr, *mount_root = nullptr;
-  bool attaching = false, plist = false, quiet = false, browse = true, force = false;
+  bool attaching = false, plist = false, quiet = false, browse = true, force = false, mount_random = false;
+  uint64_t diskutil_generation = 0;
 };
 bool plan_exec(const char* path, const char* const* argv, ExecRequest& request);
 char** run_exec(const ExecRequest& request);

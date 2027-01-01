@@ -69,6 +69,8 @@ It is newer here than iOS 27.2.1 and less complete:
 - Bluetooth, CarPlay, the Apple Watch link, AirDrop to Quick Share, packages and tweaks, the
   Dynamic Island and other screen sizes than the iPhone 14's are made for iOS 27.2.1 and not
   offered.
+- The brightness slider in Control Center does not change the screen. Use Xlipse's own setting or
+  Android's slider.
 - The Weather widget can stay at "Weather Unavailable".
 - iOS restarted itself once in iDroid's tests, minutes into a first boot, for a reason not found.
 
@@ -82,8 +84,6 @@ From iDroid, and still open:
   status bar, for display only.
 - **No network in some apps, or in all of iOS**: [#210](https://github.com/tiann/iDroid/issues/210).
 - **Photos draws a photo black at full size** (its thumbnail draws): [#193](https://github.com/tiann/iDroid/issues/193).
-- **AirDrop and the stopwatch link with the watch** need parts that run inside iOS and are not in
-  Xlipse's builds yet.
 - **tvOS and HomeView** are not tested in Xlipse.
 - **App Store downloads do not run.** They are encrypted. Unencrypted `.ipa` files do.
 

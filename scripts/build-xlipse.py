@@ -236,7 +236,8 @@ def main():
     taken = []
     with zipfile.ZipFile(UPSTREAM) as up:
         for i in up.infolist():
-            if i.is_dir() or i.filename in OWN_ASSETS or not i.filename.startswith("assets/"):
+            if i.is_dir() or i.filename in OWN_ASSETS or not i.filename.startswith("assets/") \
+                    or i.filename.startswith("assets/dexopt/"):
                 continue
             data = up.read(i.filename)
             if i.filename == "assets/NOTICES.txt":

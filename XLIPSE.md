@@ -1277,8 +1277,8 @@ and #6400 (MediaTek).
 Checked on the PC: the kernel, the app, the helpers and `gpu-host` compile. 64 of the driver's 67
 decision tests pass and the other three want a Vulkan validation layer. In the mode the S24 uses the
 picture is right in every test of reads from a pass's own target; the tests of the pass's path count
-differ there, as they should. 99 of 129 Java tests and 80 of 117 Python ones pass; compared with
-iDroid's own tree on the same PC the rest fail there too, for want of a real Android, of a Linux file
+differ there, as they should. 99 of 130 Java tests and 81 of 120 Python ones pass; compared with
+the tree before v0.15.2 the rest fail there too, for want of a real Android, of a Linux file
 system or of a module.
 
 Version 0.15-xlipse49 (610).

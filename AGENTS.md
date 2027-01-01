@@ -379,8 +379,15 @@ Load only the document that matches your current task:
 - `XLIPSE_GPU_FAST=1` only allows barriers inside a rendering, for drivers with
   `dynamic_rendering_local_read`: nothing on the S24. The mask (`XLIPSE_GPU_FAST_MASK`,
   `files/gpu-fast-mask`) is gone. `XLIPSE_STATIC_LOOP=0|1` still forces the loop's form.
-- SBWC: `XLIPSE_SBWC=0|1` from Settings. In `gpu-host.log`, `AHB usage query: compression=...` says
-  whether Samsung's driver gives a usage for compressed buffers.
+- SBWC: `XLIPSE_SBWC=0|1` from Settings. On the S24 (Android 15) `dumpsys SurfaceFlinger` shows
+  `compressed: false` with it on: the driver gives no usage for compressed buffers. The line
+  `AHB usage query: compression=...` needs `--env REIMS_VGPU_LOG=warn,reims_vgpu_vulkan::rt_ahb=info`
+  in `files/gpu-host.args`.
+- Black for one frame, whole screen: a present answered 3 (`INVALID_ARGUMENT`, no texture over the
+  surface) hid iOS's layer at once. `hide_host_layer` in `kernel/iokit.cpp` waits 100 ms of refusals.
+  Count black frames in a screen recording, and ask the owner: a recording can miss them.
+  `IDROID_PRESENT_RING=0` picks the older `AImageReader` path to compare with.
+- Long test runs heat the S24 to 44 °C and cut its CPU to 1.25 GHz: keep them short and off the charger.
 - RADV (`C:\xlipse-tools\radv`) is a driver choice for iOS, never automatic. The marker
   `files/ios-gpu-radv-trial` left from a start sends the next one back to Samsung's driver.
 - On a PC the tests' path counts differ in Samsung's mode (`safe` in `build/chk/rtx.py`) and many

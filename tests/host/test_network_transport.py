@@ -365,7 +365,8 @@ public class TransportReplay {
         expectLink(0x0727, ip, dns);
         p.routes = Collections.emptyList();
         cm.primary.onLinkPropertiesChanged(net, p);
-        expect(0x0726);
+        // An IPv4 address alone is the default route when the network lists no routes.
+        expect(0x07a7);
         p.routes = Collections.singletonList(v4);
         LinkAddress extra = new LinkAddress();
         LinkProperties mixed = new LinkProperties() {

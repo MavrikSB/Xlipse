@@ -1052,15 +1052,15 @@ public class MainActivity extends Activity {
                     ? insets.getInsets(WindowInsets.Type.navigationBars()) : android.graphics.Insets.NONE;
             int top = 0;
             if (leavesRoomAtTop()) {
-                top = Math.min(insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top,
-                        Math.round(28 * density));
-                if (top > 0) top += Math.round(4 * density);
+                top = EdgeRoom.top(insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top,
+                        Math.round(4 * density));
             }
             int bottom = nav.bottom;
             if (bottom == 0 && leavesRoomAtBottom()) {
-                int mandatory = insets.getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures()).bottom;
-                int cap = Math.round(24 * density);
-                bottom = mandatory > 0 ? Math.min(mandatory, cap) : Math.round(16 * density);
+                bottom = EdgeRoom.bottom(
+                        insets.getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures()).bottom,
+                        insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemGestures()).bottom,
+                        Math.round(16 * density));
             }
             panel.setAboveNavigationBar(nav.bottom > 0);
             v.setPadding(nav.left, top, nav.right, bottom);

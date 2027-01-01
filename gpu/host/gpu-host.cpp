@@ -4764,6 +4764,10 @@ class Host {
     std::lock_guard<std::mutex> hold(present_lock_);
     auto it = presents_.find(seqno);
     if (it == presents_.end()) return false;
+    if (status == RGFX_STATUS_LOST) {
+      say("the display: GPU device lost presenting surface %u, exiting", it->second);
+      _exit(1);
+    }
     if (status == RGFX_STATUS_OK) {
       refused_surface_ = 0;
     } else {

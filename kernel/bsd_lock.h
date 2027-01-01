@@ -9,4 +9,8 @@ namespace idroid::trap {
 
 Sys do_fcntl_lock(int fd, int cmd, uint64_t arg);
 
+void log_lock_failure(int fd, const char* call, int op, int error);
+
+const char* errno_name(int error);
+
 }

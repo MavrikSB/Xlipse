@@ -3,7 +3,6 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -31,6 +30,7 @@ import java.util.Locale;
 
 final class UpdateCheck {
     static final String REPO = UpdateSite.REPO;
+    static final String SOURCE = "https://github.com/" + REPO;
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/";
     static final String BETA_TAG = UpdateSite.BETA_TAG;
     private static final String PREFS = "update", SKIPPED = "skipped", LATER = "later-version", LATER_UNTIL = "later-until",
@@ -208,10 +208,10 @@ final class UpdateCheck {
 
     private static FeedAnswer feed(Context c, String etag, String current) throws IOException {
         HttpURLConnection h = open(UpdateSite.feed(), current);
-        if (etag != null) h.setRequestProperty("If-None-Match", etag);
+        if (etag != null && !etag.isEmpty()) h.setRequestProperty("If-None-Match", etag);
         try {
             int code = h.getResponseCode();
-            if (code == 304 && etag != null) return null;
+            if (code == 304 && etag != null && !etag.isEmpty()) return null;
             if (code != 200) throw new IOException("HTTP " + code);
             UpdateFeed feed;
             try (InputStream in = h.getInputStream()) {
@@ -256,8 +256,10 @@ final class UpdateCheck {
             }
             int etag = all.indexOf('\n'), title = all.indexOf('\n', etag + 1), link = all.indexOf('\n', title + 1);
             if (etag < 0 || title < 0 || link < 0) return null;
+            String savedEtag = all.substring(0, etag);
+            if (savedEtag.isEmpty() || "null".equals(savedEtag)) savedEtag = null;
             return new Cached(new UpdateFeed.Entry(all.substring(title + 1, link), all.substring(etag + 1, title), all.substring(link + 1)),
-                    all.substring(0, etag));
+                    savedEtag);
         }
     }
 
@@ -327,17 +329,9 @@ final class UpdateCheck {
     }
 
     static void offer(Activity a, Release r, boolean atLaunch) {
-        TextView notes = new TextView(a);
-        notes.setText(r.notes.isEmpty() ? a.getString(R.string.update_no_notes) : r.notes);
-        notes.setTextSize(14);
-        notes.setTextColor(a.getColor(R.color.dialog_message));
-        notes.setLineSpacing(0f, 1.4f);
-        notes.setTextIsSelectable(true);
-        int pad = (int) (24 * a.getResources().getDisplayMetrics().density);
-        notes.setPadding(pad, pad / 3, pad, 0);
-        AlertDialog.Builder b = Dialogs.builder(a)
+        Dialogs.Builder b = Dialogs.sheet(a)
                 .setTitle(a.getString(r.beta ? R.string.update_title_beta : R.string.update_title, r.version, currentVersion(a)))
-                .setView(notes);
+                .setMessage(r.notes.isEmpty() ? a.getString(R.string.update_no_notes) : r.notes);
         if (atLaunch) {
             b.setPositiveButton(R.string.update_download, (d, w) -> {
                 pending = null;
@@ -364,7 +358,7 @@ final class UpdateCheck {
             b.setNegativeButton(R.string.update_later, null);
             b.setNeutralButton(R.string.update_page, (d, w) -> open(a, r.page));
         }
-        b.show();
+        b.show().<TextView>findViewById(android.R.id.message).setTextIsSelectable(true);
     }
 
     static String currentVersion(Context c) {

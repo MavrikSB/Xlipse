@@ -163,5 +163,23 @@ int main(void) {
   churn(&current);
   retained(&initial);
   concurrent_readers(&current);
+
+  auditinfo_addr_t flags_info = current;
+  flags_info.ai_flags = 0x1122334455667788ULL;
+  assert(setaudit_addr(&flags_info, sizeof flags_info) == 0);
+  auditpinfo_addr_t pinfo;
+  memset(&pinfo, 0xaa, sizeof pinfo);
+  pinfo.ap_pid = getpid();
+  assert(auditon(A_GETPINFO_ADDR, &pinfo, 44) == -1 && errno == EINVAL);
+  assert(auditon(A_GETPINFO_ADDR, &pinfo, (int)sizeof pinfo - 1) == -1 && errno == EINVAL);
+  assert(auditon(A_GETPINFO_ADDR, &pinfo, (int)sizeof pinfo) == 0);
+  assert(pinfo.ap_pid == getpid());
+  assert(pinfo.ap_auid == flags_info.ai_auid && pinfo.ap_asid == flags_info.ai_asid);
+  assert(pinfo.ap_mask.am_success == flags_info.ai_mask.am_success);
+  assert(pinfo.ap_mask.am_failure == flags_info.ai_mask.am_failure);
+  assert(memcmp(&pinfo.ap_termid, &flags_info.ai_termid, sizeof pinfo.ap_termid) == 0);
+  assert(pinfo.ap_flags == flags_info.ai_flags);
+  const unsigned char zero_pad[4] = {0, 0, 0, 0};
+  assert(memcmp((const unsigned char*)&pinfo + 44, zero_pad, sizeof zero_pad) == 0);
   puts("done");
 }

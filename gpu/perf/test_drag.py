@@ -8,7 +8,6 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 
-
 class DragTest(unittest.TestCase):
     def drag(self, failure="", baseline="frames: 61 swaps/s\n", sample="frames: 55 swaps/s\n"):
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,7 +74,6 @@ adb() {
         result = self.drag(baseline="", sample="other log message\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("glass: 2 frames", result.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

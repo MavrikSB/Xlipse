@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cerrno>
 #include <cstdio>
 #include <initializer_list>
 #include <thread>
 
+#include "../../kernel/all_cpus.h"
 #include "../../kernel/cpu_topo.h"
 #include "../../kernel/home_cores.h"
 #include "../../kernel/launch_boost.h"
+#include "../../kernel/start_boost.h"
 
 namespace idroid {
 void logf(const char*, ...) {}
+namespace commpage { uint64_t host_frequency() { return 26000000; } }
 }
 
 namespace cpu_topo = idroid::cpu_topo;
@@ -21,6 +25,166 @@ static int failures;
 static void check(bool ok, const char* what) {
   printf("%s %s\n", ok ? "ok" : "FAIL", what);
   if (!ok) ++failures;
+}
+
+static void test_all_cpus() {
+  namespace ac = idroid::all_cpus;
+  static cpu_set_t mask, cpuset;
+  static int refuse;
+  auto cpus = [](int from, int to) {
+    cpu_set_t s;
+    CPU_ZERO(&s);
+    for (int c = from; c <= to; ++c) CPU_SET(c, &s);
+    return s;
+  };
+  constexpr ac::Affinity sys{
+      [](pid_t, size_t, cpu_set_t* out) { *out = mask; return 0; },
+      [](pid_t who, size_t, const cpu_set_t* want) {
+        if (refuse || who) {
+          errno = refuse;
+          return -1;
+        }
+        CPU_AND(&mask, want, &cpuset);
+        return 0;
+      }};
+  cpuset = cpus(0, 7), mask = cpus(4, 7);
+  ac::Taken t = ac::take(sys);
+  check(t.widened() && t.before == 4 && t.after == 8 && CPU_EQUAL(&mask, &cpuset),
+        "all CPUs: an inherited affinity ends");
+  t = ac::take(sys);
+  check(!t.widened() && !t.error && t.after == 8, "all CPUs: with every CPU there is nothing to say");
+  cpuset = mask = cpus(0, 3);
+  t = ac::take(sys);
+  check(!t.widened() && t.after == 4 && CPU_EQUAL(&mask, &cpuset), "all CPUs: a cpuset keeps its say");
+  cpuset = cpus(0, 7), mask = cpus(4, 7), refuse = EPERM;
+  t = ac::take(sys);
+  check(!t.widened() && t.error == EPERM && t.after == 4, "all CPUs: a refusal changes nothing");
+
+  std::thread([] {
+    cpu_set_t was, one, now, child;
+    for (cpu_set_t* s : {&was, &one, &now, &child}) CPU_ZERO(s);
+    if (sched_getaffinity(0, sizeof was, &was) || CPU_COUNT(&was) < 2) {
+      printf("skip all CPUs: on Linux, for want of a second CPU\n");
+      return;
+    }
+    for (int c = 0; c < CPU_SETSIZE && !CPU_COUNT(&one); ++c)
+      if (CPU_ISSET(c, &was)) CPU_SET(c, &one);
+    check(!sched_setaffinity(0, sizeof one, &one), "all CPUs: a thread is held to one");
+    const ac::Taken real = ac::take();
+    check(!sched_getaffinity(0, sizeof now, &now) && real.widened() && real.before == 1 &&
+              CPU_COUNT(&now) == real.after, "all CPUs: Linux gives them back");
+    int error = -1;
+    std::thread([&] { error = sched_getaffinity(0, sizeof child, &child); }).join();
+    check(!error && CPU_EQUAL(&child, &now), "all CPUs: and a thread started after it has them too");
+  }).join();
+}
+
+static void test_start_boost() {
+  namespace sb = idroid::start_boost;
+  static int64_t now;
+  static int calls;
+  static uint32_t clamp;
+  static long answer;
+  now = 1000, calls = 0, clamp = 0, answer = 0;
+  check(sb::sys_ticks(sb::kForkNs) == 1300000, "start boost: a window is in ticks of the measured rate");
+  sb::g_now = [] { return now; };
+  sb::g_ticks = [](int64_t ns) { return ns; };
+  sb::g_clamped = [] { return static_cast<long>(clamp); };
+  sb::g_clamp = [](uint32_t v) { ++calls; if (!answer) clamp = v; return answer; };
+  sb::begin(100);
+  sb::begin(50);
+  check(sb::active() && clamp == 1024 && calls == 1, "start boost: a second begin asks nothing more");
+  now += 99;
+  sb::tick();
+  check(sb::active(), "start boost: and does not shorten the window");
+  {
+    sb::ThreadGuard guard;
+    check(clamp == 0, "start boost: a new thread inherits no clamp");
+  }
+  check(clamp == 1024, "start boost: its creator has it back");
+  ++now;
+  sb::tick();
+  check(!sb::active() && clamp == 0, "start boost: the window ends");
+  sb::begin(100);
+  now += 100;
+  for (int i = 0; i < 4; ++i) sb::on_trap();
+  check(!sb::active() && clamp == 0, "start boost: at one of the next four traps");
+  calls = 0;
+  sb::tick();
+  { sb::ThreadGuard guard; }
+  check(calls == 0, "start boost: nothing is asked outside a window");
+  sb::begin(100);
+  sb::begin(100, sb::kFast);
+  check(sb::active() && clamp == sb::kFast, "start boost: after a fork the parent asks for less");
+  { sb::ThreadGuard guard; }
+  check(clamp == sb::kFast, "start boost: and still does after a new thread");
+  sb::begin(100);
+  check(clamp == sb::kFastest, "start boost: until it starts a program itself");
+  sb::end();
+  check(!clamp, "start boost: nothing of either stays");
+  clamp = 300;
+  sb::begin(100);
+  {
+    sb::ThreadGuard guard;
+    check(clamp == 300, "start boost: a new thread inherits the clamp there was");
+  }
+  check(clamp == 1024, "start boost: over another clamp");
+  sb::end();
+  check(clamp == 300, "start boost: which is put back");
+  sb::begin(100);
+  clamp = 512;
+  sb::end();
+  check(!sb::active() && clamp == 512, "start boost: one set meanwhile stays");
+  sb::begin(100);
+  clamp = 700;
+  calls = 0;
+  { sb::ThreadGuard guard; }
+  check(!sb::active() && clamp == 700 && !calls, "start boost: and ends the window at a new thread");
+  sb::begin(100, sb::kFast);
+  check(sb::active() && clamp == 700, "start boost: a stronger clamp is not lowered after a fork");
+  sb::begin(100);
+  check(clamp == sb::kFastest, "start boost: only raised");
+  sb::begin(100, sb::kFast);
+  check(clamp == 700, "start boost: and lowered to what it was");
+  sb::end();
+  check(clamp == 700, "start boost: which stays");
+  calls = 0;
+  answer = -1;
+  sb::begin(100);
+  sb::begin(100);
+  check(!sb::active() && calls == 1, "start boost: a host that refuses is asked once");
+}
+
+static void test_background() {
+  namespace sb = idroid::start_boost;
+  cpu_topo::init();
+  const auto& cpus = cpu_topo::g_info;
+  const auto mask = [] { cpu_set_t m; CPU_ZERO(&m); sched_getaffinity(0, sizeof m, &m); return m; };
+  const cpu_set_t before = mask();
+  sb::sys_set_background(0, false);
+  cpu_set_t now = mask();
+  check(CPU_EQUAL(&now, &before), "background: a thread that never was keeps its CPUs");
+  sb::sys_set_background(0, true);
+  if (!sb::sys_capped(0)) {
+    puts("skip background: no utilization clamps here");
+    return;
+  }
+  now = mask();
+  cpu_set_t outside;
+  CPU_XOR(&outside, &now, &cpus.e_mask);
+  CPU_AND(&outside, &outside, &now);
+  check(!cpus.heterogeneous || !CPU_COUNT(&outside), "background: on the small cores only");
+  sb::begin(sb::kExecNs);
+  check(!sb::active() && !sb::g_refused.load(), "background: starts a program without a boost, and others keep theirs");
+  sb::sys_set_background(0, false);
+  now = mask();
+  check(!sb::sys_capped(0) && CPU_EQUAL(&now, &before), "background: and back on all of them");
+  sb::begin(sb::kExecNs);
+  check(sb::active() && sb::sys_clamped() == sb::kFastest, "background: where it can be boosted");
+  sb::sys_set_background(0, true);
+  check(sb::sys_capped(0) && sb::sys_clamped() == 0, "background: which ends when it becomes background again");
+  sb::end();
+  check(sb::sys_capped(0), "background: the end of the window changes nothing");
 }
 
 static cpu_topo::Policy make_policy(long max_khz, const char* list) {
@@ -41,6 +205,9 @@ static bool has_exact_cpus(const cpu_set_t& set, std::initializer_list<int> want
 }
 
 int main() {
+  std::thread(test_background).join();
+  test_all_cpus();
+  test_start_boost();
   {
     check(!home_cores::before_clone().owns_lock(), "no placement lock without a watcher");
     home_cores::Placement state;
@@ -483,7 +650,26 @@ int main() {
     struct FakeAff {
       int64_t now = 1000000000LL;
       cpu_set_t mask{};
+      cpu_set_t online{};
+      cpu_set_t fallback{};
+      bool online_ok = true;
+      bool p_faster = true;
+      bool fail_next_set = false;
       int set_calls = 0;
+      void (*on_set)(FakeAff&) = nullptr;
+      void (*on_after_set)(FakeAff&) = nullptr;
+
+      cpu_set_t effective() const {
+        cpu_set_t eff{};
+        CPU_AND(&eff, &mask, &online);
+        return eff;
+      }
+
+      void set_online(const cpu_set_t& next_online) {
+        online = next_online;
+        cpu_set_t eff = effective();
+        if (CPU_COUNT(&eff) == 0) mask = fallback;
+      }
     };
     static FakeAff fake;
     auto set_mask = [](std::initializer_list<int> cpus) {
@@ -492,16 +678,47 @@ int main() {
       for (int c : cpus) CPU_SET(c, &s);
       return s;
     };
+    fake.fallback = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
     const launch_boost::Seams saved_seams = launch_boost::seams();
     launch_boost::seams().now_ns = []() { return fake.now; };
     launch_boost::seams().getaffinity = [](pid_t, size_t, cpu_set_t* m) {
-      *m = fake.mask;
+      *m = fake.effective();
       return 0;
     };
     launch_boost::seams().setaffinity = [](pid_t, size_t, const cpu_set_t* m) {
+      if (fake.on_set) {
+        auto hook = fake.on_set;
+        fake.on_set = nullptr;
+        hook(fake);
+      }
+      if (fake.fail_next_set) {
+        fake.fail_next_set = false;
+        errno = EPERM;
+        return -1;
+      }
+      cpu_set_t eff{};
+      CPU_AND(&eff, m, &fake.online);
+      if (CPU_COUNT(&eff) == 0) {
+        errno = EINVAL;
+        return -1;
+      }
       fake.mask = *m;
       ++fake.set_calls;
+      if (fake.on_after_set) {
+        auto hook = fake.on_after_set;
+        fake.on_after_set = nullptr;
+        hook(fake);
+      }
       return 0;
+    };
+    launch_boost::seams().read_online = [](cpu_set_t* m) {
+      if (!fake.online_ok) return false;
+      *m = fake.online;
+      return true;
+    };
+    launch_boost::seams().p_faster_now = [](const cpu_set_t&, const cpu_set_t&) {
+      return fake.p_faster;
     };
 
     const cpu_topo::Policy sm8850_p[] = {
@@ -586,30 +803,416 @@ int main() {
               has_exact_cpus(fake.mask, {0, 1, 2, 3}),
           "CloneGuard preserves intervening external affinity change and ends cleanly");
 
+    const cpu_topo::Policy p44[] = {
+        make_policy(1800000, "0-3"),
+        make_policy(3000000, "4-7"),
+    };
+    const cpu_topo::Info het44 = cpu_topo::classify(8, p44, 2);
+
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6}));
+    const int sets_before_offline = fake.set_calls;
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() &&
+              fake.set_calls == sets_before_offline,
+          "launch_boost skips pinning when only 1 P-core is online before begin_with");
+    check(launch_boost::begin_with(het44) && launch_boost::active() &&
+              has_exact_cpus(fake.effective(), {4, 5, 6}),
+          "launch_boost pins to 3 online P-cores on 4P+4E when cpu7 is already offline");
+    launch_boost::end();
+    check(!launch_boost::active() && has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6}),
+          "launch_boost restores original effective mask on 4P+4E");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.on_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c = 0; c <= 6; ++c) CPU_SET(c, &s);
+      f.set_online(s);
+    };
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}) &&
+              has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6}),
+          "begin_with aborts and restores saved mask when P-core offlines during setaffinity");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.on_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c = 0; c <= 5; ++c) CPU_SET(c, &s);
+      f.set_online(s);
+    };
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}) &&
+              has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5}),
+          "begin_with fails cleanly when all P-cores offline during setaffinity");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.on_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c = 0; c <= 6; ++c) CPU_SET(c, &s);
+      f.set_online(s);
+    };
+    check(launch_boost::begin_with(het44) && launch_boost::active() &&
+              has_exact_cpus(fake.mask, {4, 5, 6}) && has_exact_cpus(fake.effective(), {4, 5, 6}),
+          "begin_with tightens to remaining >= 2 online P-cores on 4P+4E hotplug race");
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+    launch_boost::end();
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "end restores full saved mask after tightened 4P+4E boost and cpu7 returning online");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.on_after_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c = 0; c <= 3; ++c) CPU_SET(c, &s);
+      f.mask = s;
+    };
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3}),
+          "begin_with preserves intervening external affinity change during post-set check");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.on_after_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      CPU_SET(6, &s);
+      f.mask = s;
+    };
+    const int sets_ext_single = fake.set_calls;
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() &&
+              fake.set_calls == sets_ext_single + 1 && has_exact_cpus(fake.mask, {6}),
+          "begin_with preserves external single-core subset when all CPUs remain online");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.on_after_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c = 4; c <= 6; ++c) CPU_SET(c, &s);
+      f.mask = s;
+    };
+    const int sets_ext_multi = fake.set_calls;
+    check(!launch_boost::begin_with(het44) && !launch_boost::active() &&
+              fake.set_calls == sets_ext_multi + 1 && has_exact_cpus(fake.mask, {4, 5, 6}),
+          "begin_with preserves external multi-core subset when all CPUs remain online");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.on_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c = 0; c <= 6; ++c) CPU_SET(c, &s);
+      f.set_online(s);
+    };
+    fake.on_after_set = [](FakeAff& f) { f.fail_next_set = true; };
+    check(!launch_boost::begin_with(het44) && !launch_boost::active() &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}) &&
+              has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6}),
+          "begin_with restores saved mask if tightening retry setaffinity fails while owned");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.on_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c = 0; c <= 6; ++c) CPU_SET(c, &s);
+      f.set_online(s);
+    };
+    fake.on_after_set = [](FakeAff& f) {
+      f.on_set = [](FakeAff& g) {
+        cpu_set_t s{};
+        CPU_ZERO(&s);
+        CPU_SET(4, &s);
+        g.mask = s;
+        g.fail_next_set = true;
+      };
+    };
+    check(!launch_boost::begin_with(het44) && !launch_boost::active() &&
+              has_exact_cpus(fake.mask, {4}),
+          "failed tightening retry preserves external mask if ownership was lost before retry");
+
+    fake.online = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850) && has_exact_cpus(fake.effective(), {6, 7}),
+          "launch_boost armed on 2P+6E before mid-launch hotplug");
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6}));
+    check(has_exact_cpus(fake.effective(), {6}), "cpu7 offlining shrinks effective mask to {6}");
+    launch_boost::end();
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}) &&
+              has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6}),
+          "launch_boost::end restores full saved mask when cpu7 offlined mid-launch");
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+    check(has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6, 7}),
+          "restored saved mask regains cpu7 automatically when cpu7 comes back online");
+
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850), "launch_boost armed before CloneGuard hotplug");
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6}));
+    {
+      launch_boost::CloneGuard guard;
+      check(has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}) &&
+                has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6}),
+            "CloneGuard restores saved mask for child after mid-launch hotplug");
+    }
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}) &&
+              has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6}),
+          "CloneGuard abandons boost instead of re-pinning to a single online P-core");
+
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850), "launch_boost armed before in-guard hotplug");
+    {
+      launch_boost::CloneGuard guard;
+      fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6}));
+    }
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}) &&
+              has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6}),
+          "~CloneGuard aborts boost and keeps saved mask if cpu7 offlines mid-clone");
+
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850), "launch_boost armed before all-P-offline test");
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5}));
+    const int sets_all_offline = fake.set_calls;
+    launch_boost::end();
+    check(!launch_boost::active() && fake.set_calls == sets_all_offline &&
+              has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5}),
+          "end leaves kernel fallback mask intact when all placed P-cores went offline");
+
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(het44) && has_exact_cpus(fake.effective(), {4, 5, 6, 7}),
+          "launch_boost armed on 4P+4E");
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6}));
+    {
+      launch_boost::CloneGuard guard;
+      check(has_exact_cpus(fake.effective(), {0, 1, 2, 3, 4, 5, 6}),
+            "4P+4E CloneGuard restores full mask for child after cpu7 offlines");
+    }
+    check(launch_boost::active() && has_exact_cpus(fake.mask, {4, 5, 6}) &&
+              has_exact_cpus(fake.effective(), {4, 5, 6}),
+          "4P+4E ~CloneGuard re-applies remaining 3 online P-cores");
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+    launch_boost::end();
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "4P+4E end restores full saved mask after cpu7 returns online");
+
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850), "launch_boost armed before external subset test");
+    fake.mask = set_mask({6});
+    const int sets_ext_sub_end = fake.set_calls;
+    launch_boost::end();
+    check(!launch_boost::active() && fake.set_calls == sets_ext_sub_end &&
+              has_exact_cpus(fake.mask, {6}),
+          "end preserves external single-core affinity when cpu7 is still online");
+
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850), "launch_boost re-armed for CloneGuard subset test");
+    fake.mask = set_mask({6});
+    const int sets_ext_sub_clone = fake.set_calls;
+    {
+      launch_boost::CloneGuard guard;
+    }
+    check(!launch_boost::active() && fake.set_calls == sets_ext_sub_clone &&
+              has_exact_cpus(fake.mask, {6}),
+          "CloneGuard preserves external single-core affinity when cpu7 is still online");
+
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850), "launch_boost armed before in-guard external test");
+    int sets_mid_clone = 0;
+    {
+      launch_boost::CloneGuard guard;
+      fake.mask = set_mask({0, 1, 2, 3});
+      sets_mid_clone = fake.set_calls;
+    }
+    check(!launch_boost::active() && fake.set_calls == sets_mid_clone &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3}),
+          "~CloneGuard preserves external affinity change that happened during clone");
+
+    fake.online_ok = false;
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    check(launch_boost::begin_with(sm8850) && has_exact_cpus(fake.effective(), {6, 7}),
+          "launch_boost works normally when /sys/devices/system/cpu/online is unreadable");
+    launch_boost::end();
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "launch_boost restores cleanly on unchanged mask when sysfs online is unreadable");
+
+    fake.on_set = [](FakeAff& f) {
+      cpu_set_t s{};
+      CPU_ZERO(&s);
+      for (int c = 0; c <= 6; ++c) CPU_SET(c, &s);
+      f.set_online(s);
+    };
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "begin_with still rejects 1-P-core TOCTOU race when sysfs online is unreadable");
+
+    fake.online_ok = true;
+    fake.set_online(set_mask({0, 1, 2, 3, 4, 5, 6, 7}));
+
+    fake.mask = set_mask({0, 1, 2, 3, 4, 5, 6, 7});
+    fake.p_faster = false;
+    const int sets_before_throttled = fake.set_calls;
+    check(!launch_boost::begin_with(sm8850) && !launch_boost::active() &&
+              fake.set_calls == sets_before_throttled &&
+              has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "begin_with skips pinning when live scaling_max_freq caps P cluster <= other CPUs");
+    fake.p_faster = true;
+    check(launch_boost::begin_with(sm8850) && launch_boost::active() &&
+              has_exact_cpus(fake.effective(), {6, 7}),
+          "begin_with activates again once P cluster live frequency exceeds other CPUs");
+    launch_boost::end();
+
+    {
+      home_cores::Placement home;
+      home.watcher = -1;
+      home_cores::Affinity sys{
+          [](pid_t tid, size_t, cpu_set_t* m) {
+            *m = tid == -1 ? fake.online : fake.effective();
+            return 0;
+          },
+          launch_boost::seams().setaffinity,
+          [](cpu_set_t* m) {
+            *m = fake.mask;
+            return true;
+          }};
+      const auto full = het44.all_mask;
+      const auto reduced = set_mask({0, 1, 2, 3, 4, 5, 6});
+      fake.mask = fake.online = full;
+      home.start(het44, sys);
+      fake.set_online(reduced);
+      home.restore(sys);
+      check(!home.placed && !home.partial && CPU_EQUAL(&fake.mask, &full),
+            "Home restores the original mask when hotplug only hides a CPU");
+
+      auto clip = [](FakeAff& f) { f.mask = f.effective(); };
+      home.start(het44, sys);
+      fake.on_after_set = clip;
+      home.restore(sys);
+      check(!home.placed && home.partial && CPU_EQUAL(&fake.mask, &reduced),
+            "Home releases the fast cluster immediately on a clipped restore");
+      int n = fake.set_calls;
+      home.restore(sys);
+      check(home.partial && fake.set_calls == n, "Home does not rewrite a still-clipped mask");
+      home.start(het44, sys);
+      fake.on_after_set = clip;
+      home.restore(sys);
+      fake.set_online(full);
+      home.restore(sys);
+      check(!home.partial && CPU_EQUAL(&fake.mask, &full),
+            "Home preserves the full target across another touch until the CPU returns");
+
+      home.start(het44, sys);
+      fake.mask = set_mask({4, 5, 6});
+      fake.set_online(reduced);
+      home.restore(sys);
+      check(!home.placed && !home.partial && has_exact_cpus(fake.mask, {4, 5, 6}),
+            "Home leaves an externally narrowed mask alone even during hotplug");
+
+      fake.mask = full;
+      home.start(het44, sys);
+      fake.mask = het44.p_mask;
+      home.restore(sys);
+      check(!home.placed && CPU_EQUAL(&fake.mask, &het44.p_mask),
+            "Home respects a change hidden from getaffinity");
+
+      fake.mask = fake.online = full;
+      fake.on_set = [](FakeAff& f) {
+        CPU_CLR(7, &f.online);
+        CPU_CLR(6, &f.online);
+        CPU_CLR(5, &f.online);
+      };
+      fake.on_after_set = clip;
+      home.start(het44, sys);
+      check(!home.placed && CPU_EQUAL(&fake.mask, &full),
+            "Home releases a placement clipped to one fast CPU during set");
+
+      fake.mask = fake.online = full;
+      home.start(het44, sys);
+      fake.set_online(reduced);
+      fake.on_after_set = clip;
+      home.restore(sys);
+      fake.mask = set_mask({0, 2, 4});
+      fake.set_online(full);
+      home.restore(sys);
+      check(!home.partial && has_exact_cpus(fake.mask, {0, 2, 4}),
+            "Home abandons a pending restore on an external change");
+
+      fake.mask = fake.online = full;
+      home.start(het44, sys);
+      fake.set_online(reduced);
+      fake.on_after_set = clip;
+      home.restore(sys);
+      fake.set_online(full);
+      auto unreadable = sys;
+      unreadable.stored = [](cpu_set_t*) { return false; };
+      n = fake.set_calls;
+      home.restore(unreadable);
+      check(home.partial && fake.set_calls == n && CPU_EQUAL(&fake.mask, &reduced),
+            "Home keeps a pending restore without writing when reading the stored mask fails");
+      home.restore(sys);
+      check(!home.partial && CPU_EQUAL(&fake.mask, &full),
+            "Home completes the pending restore once the stored mask is readable again");
+
+      fake.mask = set_mask({0, 1, 2, 3, 4, 6, 7});
+      fake.online = full;
+      fake.on_set = [](FakeAff& f) { CPU_CLR(6, &f.online); };
+      fake.on_after_set = clip;
+      home.start(het44, sys);
+      check(home.placed && has_exact_cpus(fake.mask, {4, 7}),
+            "Home observes a clipped fast request");
+      fake.set_online(full);
+      fake.mask = set_mask({4, 6, 7});
+      home.restore(sys);
+      check(!home.placed && !home.partial && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 6, 7}),
+            "Home releases the exact fast request when the kernel reinstates it");
+    }
     launch_boost::seams() = saved_seams;
 
     cpu_set_t orig{};
     cpu_set_t live_fast{};
     if (sched_getaffinity(0, sizeof orig, &orig) == 0 &&
         home_cores::choose(cpu_topo::info(), orig, &live_fast)) {
-      check(launch_boost::begin("/Applications/Preferences.app/Preferences", true),
-            "live launch_boost activates on heterogeneous host");
-      cpu_set_t cur{};
-      check(sched_getaffinity(0, sizeof cur, &cur) == 0 && CPU_EQUAL(&cur, &live_fast),
-            "live main thread affinity matches p_mask");
-      cpu_set_t child_mask{};
-      {
-        launch_boost::CloneGuard guard;
-        std::thread worker([&] { sched_getaffinity(0, sizeof child_mask, &child_mask); });
-        worker.join();
+      static bool observed_p_faster = false;
+      static int p_faster_calls = 0;
+      observed_p_faster = false;
+      p_faster_calls = 0;
+      auto& live_seams = launch_boost::seams();
+      live_seams.p_faster_now = [](const cpu_set_t& fast, const cpu_set_t& other) {
+        ++p_faster_calls;
+        observed_p_faster = launch_boost::sys_p_faster_now(fast, other);
+        return observed_p_faster;
+      };
+      const bool boosted = launch_boost::begin("/Applications/Preferences.app/Preferences", true);
+      live_seams = saved_seams;
+      check(p_faster_calls == 1 && boosted == observed_p_faster,
+            "live launch_boost activation matches the scaling_max_freq sample taken during begin");
+      if (boosted) {
+        cpu_set_t cur{};
+        check(sched_getaffinity(0, sizeof cur, &cur) == 0 && CPU_EQUAL(&cur, &live_fast),
+              "live main thread affinity matches p_mask");
+        cpu_set_t child_mask{};
+        {
+          launch_boost::CloneGuard guard;
+          std::thread worker([&] { sched_getaffinity(0, sizeof child_mask, &child_mask); });
+          worker.join();
+        }
+        check(CPU_EQUAL(&child_mask, &orig), "live spawned worker thread inherits full original mask");
+        check(sched_getaffinity(0, sizeof cur, &cur) == 0 && CPU_EQUAL(&cur, &live_fast),
+              "live main thread resumes p_mask after worker spawn");
+        launch_boost::end();
+        check(!launch_boost::active() && sched_getaffinity(0, sizeof cur, &cur) == 0 &&
+                  CPU_EQUAL(&cur, &orig),
+              "live launch_boost::end restores exact original affinity");
       }
-      check(CPU_EQUAL(&child_mask, &orig), "live spawned worker thread inherits full original mask");
-      check(sched_getaffinity(0, sizeof cur, &cur) == 0 && CPU_EQUAL(&cur, &live_fast),
-            "live main thread resumes p_mask after worker spawn");
-      launch_boost::end();
-      check(!launch_boost::active() && sched_getaffinity(0, sizeof cur, &cur) == 0 &&
-                CPU_EQUAL(&cur, &orig),
-            "live launch_boost::end restores exact original affinity");
     }
   }
 

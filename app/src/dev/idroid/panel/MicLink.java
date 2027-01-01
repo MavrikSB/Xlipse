@@ -27,6 +27,7 @@ final class MicLink {
     private static final String PCM = "mic-pcm.fifo";
     private static final String DEMAND = "mic-demand.fifo";
     private final MainActivity panel;
+    private final File home;
     private volatile Thread worker;
     private final Object gate = new Object();
     private FileDescriptor wakeWriter;
@@ -46,11 +47,17 @@ final class MicLink {
             return;
         }
         a.getSharedPreferences("panel", 0).edit().putBoolean(KEY, on).apply();
+        if (Device.current(a).iphone()) {
+            prepare(a, Device.current(a).home(a));
+        }
     }
 
-    MicLink(MainActivity panel) { this.panel = panel; }
+    MicLink(MainActivity panel) {
+        this.panel = panel;
+        home = Device.current(panel).home(panel);
+    }
 
-    static void prepare(Context c, File home) {
+    static synchronized void prepare(Context c, File home) {
         if (!enabled(c)) {
             removePipes(home);
             return;
@@ -69,7 +76,11 @@ final class MicLink {
         if (!prepared(home)) removePipes(home);
     }
 
-    private static void removePipes(File home) {
+    private static synchronized void removePipesIfDisabled(Context c, File home) {
+        if (!enabled(c)) removePipes(home);
+    }
+
+    private static synchronized void removePipes(File home) {
         for (String name : new String[]{PCM, DEMAND}) {
             String path = new File(home, name).getPath();
             try {
@@ -95,18 +106,23 @@ final class MicLink {
         }
     }
 
-    static boolean available(Context c) {
-        if (Device.current(c) != Device.PHONE) return false;
+    static synchronized boolean available(Context c) {
+        Device device = Device.current(c);
+        if (!device.iphone()) return false;
+        File home = device.home(c);
         if (!enabled(c)) {
-            removePipes(c.getFilesDir());
+            removePipes(home);
             return false;
         }
-        return prepared(c.getFilesDir());
+        if (!prepared(home)) {
+            prepare(c, home);
+        }
+        return prepared(home);
     }
 
     void focus(boolean focused) {
         synchronized (gate) {
-            if (!focused || !enabled(panel) || Device.current(panel) != Device.PHONE) {
+            if (!focused || !enabled(panel) || !Device.current(panel).iphone()) {
                 Thread old = worker;
                 worker = null;
                 if (old != null) old.interrupt();
@@ -124,7 +140,7 @@ final class MicLink {
     }
 
     private FileDescriptor pipe(String name) throws Exception {
-        File file = new File(panel.getFilesDir(), name);
+        File file = new File(home, name);
         FileDescriptor fd = Os.open(file.getPath(), OsConstants.O_RDWR | OsConstants.O_CLOEXEC |
                 OsConstants.O_NOFOLLOW | OsConstants.O_NONBLOCK, 0);
         try {
@@ -285,6 +301,7 @@ final class MicLink {
             close(demand);
             if (echo != null) echo.release();
             if (recorder != null) recorder.release();
+            removePipesIfDisabled(panel, home);
         }
     }
 }

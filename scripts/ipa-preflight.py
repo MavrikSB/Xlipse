@@ -18,15 +18,12 @@ FAT_MAGIC = 0xCAFEBABE
 LC_ENCRYPTION_INFO = 0x21
 LC_ENCRYPTION_INFO_64 = 0x2C
 
-
 def fail(message, code=1):
     print("error: " + message, file=sys.stderr)
     sys.exit(code)
 
-
 def is_directory(info):
     return info.is_dir() and not stat.S_ISLNK(info.external_attr >> 16)
-
 
 def read_bounded(archive, info, limit):
     if info.file_size > limit:
@@ -36,7 +33,6 @@ def read_bounded(archive, info, limit):
     if len(data) > limit:
         return None
     return data
-
 
 def resolve(archive, members, root, name):
     parts = root.rstrip("/").split("/")
@@ -74,7 +70,6 @@ def resolve(archive, members, root, name):
             parts.append(part)
     return "/".join(parts)
 
-
 def member(archive, members, root, name, code):
     path = resolve(archive, members, root, name)
     if path is None:
@@ -84,7 +79,6 @@ def member(archive, members, root, name, code):
         fail(f"missing {path}", code)
     return info
 
-
 def read_at(stream, offset, size, end):
     if offset + size > end:
         fail("truncated Mach-O executable")
@@ -93,7 +87,6 @@ def read_at(stream, offset, size, end):
     if len(data) != size:
         fail("truncated Mach-O executable")
     return data
-
 
 def check_slice(stream, offset, size):
     end = offset + size
@@ -119,7 +112,6 @@ def check_slice(stream, offset, size):
                 fail("this app is encrypted. Use an unencrypted build from its developer.", 2)
         offset += length
 
-
 def check_executable(stream, size):
     magic, count = struct.unpack(">II", read_at(stream, 0, 8, size))
     if magic != FAT_MAGIC:
@@ -142,7 +134,6 @@ def check_executable(stream, size):
             fail("overlapping arm64 slices")
         check_slice(stream, start, length)
         previous_end = start + length
-
 
 def check_raw_member_names(archive):
     fp = getattr(archive, "fp", None)
@@ -192,7 +183,6 @@ def check_raw_member_names(archive):
     finally:
         fp.seek(saved)
 
-
 def payload(archive):
     check_raw_member_names(archive)
     apps = set()
@@ -223,7 +213,6 @@ def payload(archive):
                 fail(f"app member below a non-directory: {path}")
             parent = posixpath.dirname(parent)
     return apps.pop(), members
-
 
 def extract(archive, members, root, out):
     if not os.path.isdir(out):
@@ -266,7 +255,6 @@ def extract(archive, members, root, out):
         shutil.rmtree(staged, ignore_errors=True)
         raise
 
-
 def preflight(archive, out=None):
     app, members = payload(archive)
     root = "Payload/" + app + "/"
@@ -294,7 +282,6 @@ def preflight(archive, out=None):
         extract(archive, members, root, out)
         print(app)
     print(f"preflight: {bundle} {version} [arm64] minos={minimum} cryptid=0", file=sys.stderr)
-
 
 USAGE = "usage: ipa-preflight.py IPA [--extract DIR]"
 

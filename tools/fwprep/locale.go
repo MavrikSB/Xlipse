@@ -87,9 +87,29 @@ func applyLocale(root string, want localeSettings) error {
 	}
 	next := last
 	v := filepath.Join(root, "private/var")
+	prefs := filepath.Join(v, "mobile/Library/Preferences")
+	globalPath := filepath.Join(prefs, ".GlobalPreferences.plist")
 	global := map[string]any{}
+	localeMigrated := false
 	if want.Locale != "" && want.Locale != last.Locale {
-		global["AppleLocale"] = want.Locale
+		if canonicalLocale(want.Locale) != canonicalLocale(last.Locale) {
+			global["AppleLocale"] = want.Locale
+		} else {
+			if want.Locale == canonicalLocale(want.Locale) {
+				if raw, err := os.ReadFile(globalPath); err == nil {
+					doc := map[string]any{}
+					if _, err := plist.Unmarshal(raw, &doc); err != nil {
+						return err
+					}
+					if cur, ok := doc["AppleLocale"].(string); ok && cur == last.Locale {
+						global["AppleLocale"] = want.Locale
+					}
+				} else if !os.IsNotExist(err) {
+					return err
+				}
+			}
+			localeMigrated = true
+		}
 		next.Locale = want.Locale
 	}
 	if len(want.Languages) > 0 && strings.Join(want.Languages, ",") != strings.Join(last.Languages, ",") {
@@ -105,8 +125,6 @@ func applyLocale(root string, want localeSettings) error {
 		global["AppleICUForce12HourTime"] = want.Hour24 == "no"
 		next.Hour24 = want.Hour24
 	}
-	prefs := filepath.Join(v, "mobile/Library/Preferences")
-	globalPath := filepath.Join(prefs, ".GlobalPreferences.plist")
 	keyboardsChanged := len(want.Keyboards) > 0 && strings.Join(want.Keyboards, ",") != strings.Join(last.Keyboards, ",")
 	if keyboardsChanged {
 		next.Keyboards = want.Keyboards
@@ -144,7 +162,7 @@ func applyLocale(root string, want localeSettings) error {
 			return err
 		}
 	}
-	if len(global) > 0 || keyboardsChanged {
+	if len(global) > 0 || keyboardsChanged || localeMigrated {
 		if err := writeLocaleStamp(root, next); err != nil {
 			return err
 		}
@@ -236,6 +254,24 @@ func writeLocaleStamp(root string, settings localeSettings) error {
 		return err
 	}
 	return writeFileAtomic(filepath.Join(root, localeStamp), raw)
+}
+
+func canonicalLocale(s string) string {
+	i := strings.IndexAny(s, "_-@")
+	lang, rest := s, ""
+	if i >= 0 {
+		lang, rest = s[:i], s[i:]
+	}
+	switch lang {
+	case "in":
+		return "id" + rest
+	case "iw":
+		return "he" + rest
+	case "ji":
+		return "yi" + rest
+	default:
+		return s
+	}
 }
 
 func ukLocale(locale string) bool {

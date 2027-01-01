@@ -64,6 +64,24 @@ int main(void) {
          b.st_mtimespec.tv_nsec != times[1].tv_usec * 1000;
   close(fd);
 
+  f = open("/tmp/clone-test/disk.img", O_CREAT | O_RDWR, 0644);
+  bad += f < 0 || pwrite(f, "first", 5, 0) != 5 || ftruncate(f, 1 << 20) != 0;
+  const off_t hole = lseek(f, 0, SEEK_HOLE);
+  const int holes = hole > 0 && hole < 1 << 20 && fstat(f, &a) == 0 && a.st_blocks < 1024;
+  const off_t unit = holes ? 1LL << 30 : 1 << 20, middle = unit + 12345, size = 3 * unit;
+  char back[7] = {0}, empty[7] = {0};
+  bad += pwrite(f, "middle", 6, middle) != 6 || ftruncate(f, size) != 0;
+  if (f >= 0) close(f);
+  r = clonefile("/tmp/clone-test/disk.img", "/tmp/clone-test/disk2.img", 0);
+  const int why = r ? errno : 0;
+  f = open("/tmp/clone-test/disk2.img", O_RDONLY);
+  rs = f < 0 || fstat(f, &b) != 0;
+  printf("sparse (holes %s): %d errno %d; size %lld, %lld blocks\n", holes ? "reported" : "not reported", r, why, rs ? -1LL : (long long)b.st_size, rs ? -1LL : (long long)b.st_blocks);
+  bad += r || rs || b.st_size != size || (holes && b.st_blocks > 2048) || pread(f, back, 5, 0) != 5 || strcmp(back, "first") ||
+         pread(f, back, 6, middle) != 6 || strcmp(back, "middle") || pread(f, back, 6, size - 6) != 6 || memcmp(back, empty, 6);
+  if (f >= 0) close(f);
+  unlink("/tmp/clone-test/disk2.img");
+
   const char* blob = "/tmp/clone-test/NetworkCache/Blobs/hash";
   const char* record = "/tmp/clone-test/NetworkCache/Records/key-blob";
   const char* second = "/tmp/clone-test/NetworkCache/Records/second-blob";

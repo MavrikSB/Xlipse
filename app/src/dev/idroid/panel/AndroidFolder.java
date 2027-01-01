@@ -2,7 +2,6 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -34,7 +33,6 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 
 final class AndroidFolder {
     private static final int PICK = 0x4644;
@@ -51,7 +49,7 @@ final class AndroidFolder {
 
     static void choose(Activity a, Device device) {
         String saved = prefs(a).getString(device.name(), null);
-        AlertDialog.Builder dialog = Dialogs.builder(a)
+        Dialogs.Builder dialog = Dialogs.builder(a)
                 .setTitle(R.string.folder_title)
                 .setMessage(saved == null ? R.string.folder_detail : R.string.folder_title)
                 .setPositiveButton(R.string.folder_choose, (d, i) -> {
@@ -64,7 +62,7 @@ final class AndroidFolder {
                     }
                 }).setNegativeButton(android.R.string.cancel, null);
         if (saved != null) dialog.setNeutralButton(R.string.folder_stop, (d, i) -> set(a, device, null));
-        AlertDialog shown = dialog.show();
+        Dialogs.Modal shown = dialog.show();
         if (saved != null) new Thread(() -> {
             Uri tree = Uri.parse(saved);
             Uri root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
@@ -158,6 +156,7 @@ final class AndroidFolder {
                     if (active.remove(device, socket)) Log.e("iDroid", "Android folder listener stopped", e);
                 }
             } finally {
+                try { server.close(); } catch (IOException e) { Log.w("iDroid", "Closing folder server", e); }
                 try { socket.close(); } catch (IOException e) { Log.w("iDroid", "Closing folder listener", e); }
             }
         }, "Android folder").start();
@@ -170,6 +169,7 @@ final class AndroidFolder {
 
     private static void serve(Context app, Device device, LocalSocket peer) {
         try (LocalSocket socket = peer) {
+            if (socket.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
             socket.setSoTimeout(5000);
             DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
@@ -227,20 +227,8 @@ final class AndroidFolder {
         try (InputStream source = resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))) {
             if (source == null) throw new FileNotFoundException();
             frame(out, result.toString().getBytes(StandardCharsets.UTF_8));
-            streamFile(source, out, () -> saved.equals(prefs(app).getString(device.name(), null)));
+            FolderStream.write(source, out, () -> saved.equals(prefs(app).getString(device.name(), null)));
         }
-    }
-
-    static void streamFile(InputStream source, DataOutputStream out, BooleanSupplier allowed)
-            throws IOException {
-        byte[] buffer = new byte[65536];
-        for (int n; (n = source.read(buffer)) != -1; ) {
-            if (!allowed.getAsBoolean()) throw new IOException("revoked");
-            if (n == 0) continue;
-            out.writeInt(n);
-            out.write(buffer, 0, n);
-        }
-        out.writeInt(0);
     }
 
     private static JSONArray children(ContentResolver resolver, Uri tree, String parent, String wanted)

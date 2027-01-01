@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Fri, 1 Jan 2027 08:06:00 +0200
+Subject: [PATCH] Android: XLIPSE_SBWC=0 leaves the driver's compression flags
+ off the screen's buffers
+
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ .../src/rt_platform/ahb_swapchain.rs            | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/ahb_swapchain.rs b/crates/reims-vgpu-vulkan/src/rt_platform/ahb_swapchain.rs
+index 4e9265b7148bc34802229d4034530196684e5f4a..a303504a948fb99f3966b2de8089bc9afb3b9944 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/ahb_swapchain.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/ahb_swapchain.rs
+@@ -438,7 +438,8 @@ impl RtAhbSwapchain {
+         if srgb_mutable && queried_mutable.is_none() && queried_plain.is_some() {
+             srgb_mutable = false;
+         }
+-        let extra_usage = if cpu_access {
++        let compressed = compress_screen(std::env::var_os("XLIPSE_SBWC").as_deref());
++        let extra_usage = if cpu_access || !compressed {
+             0
+         } else {
+             queried_mutable.or(queried_plain).unwrap_or(0)
+@@ -447,7 +448,8 @@ impl RtAhbSwapchain {
+         let mut alloc_usage = base_usage | extra_usage;
+         log::info!(
+             target: TARGET,
+-            "AHB usage query: sink={:#x} plain={:?} mutable={:?} final={:#x}",
++            "AHB usage query: compression={} sink={:#x} plain={:?} mutable={:?} final={:#x}",
++            compressed,
+             sink.usage,
+             queried_plain.map(|u| format!("{u:#x}")),
+             queried_mutable.map(|u| format!("{u:#x}")),
+@@ -1380,6 +1382,10 @@ fn retire_on_unscheduled_present(ring: &RingSync, held: &mut Option<usize>) -> P
+     Present::Unshown
+ }
+ 
++fn compress_screen(asked: Option<&std::ffi::OsStr>) -> bool {
++    asked.is_none_or(|v| v != "0")
++}
++
+ fn choose_memory_type(props: &vk::PhysicalDeviceMemoryProperties, type_bits: u32) -> Option<u32> {
+     if type_bits == 0 {
+         return None;
+@@ -1517,6 +1523,13 @@ mod tests {
+         assert_eq!(ring.state.lock().free.len(), 1);
+     }
+ 
++    #[test]
++    fn only_a_zero_turns_the_screens_compression_off() {
++        assert!(compress_screen(None));
++        assert!(compress_screen(Some("1".as_ref())));
++        assert!(!compress_screen(Some("0".as_ref())));
++    }
++
+     #[test]
+     fn poll_fd_signaled_distinguishes_signaled_timeout_and_error() {
+         let mut fds = [-1i32; 2];

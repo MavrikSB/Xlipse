@@ -8,11 +8,9 @@ from collections import Counter
 
 MAX_INT64 = (1 << 63) - 1
 
-
 def frames(lines):
     period, pairs = presentations(lines)
     return period, [shown for shown, _ in pairs]
-
 
 def presentations(lines):
     ready_at = {}
@@ -21,6 +19,8 @@ def presentations(lines):
     first = {}
     for number, line in enumerate(lines, 1):
         if not line.strip():
+            continue
+        if period is not None and line.strip() == "OPlusFrameTracker":
             continue
         try:
             fields = list(map(int, line.split()))
@@ -57,7 +57,6 @@ def presentations(lines):
         raise ValueError("fewer than two frames")
     return period, [(shown, ready_at[shown]) for shown in times]
 
-
 def report(period, times):
     gaps = sorted(b - a for a, b in zip(times, times[1:]))
     span = (times[-1] - times[0]) / 1e9
@@ -68,7 +67,6 @@ def report(period, times):
           f"p99 {p99 / 1e6:.2f}, max {gaps[-1] / 1e6:.2f}")
     print(f"gaps in refreshes of {period / 1e6:.3f} ms:",
           ", ".join(f"{k}x:{v}" for k, v in sorted(bins.items())))
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -82,7 +80,6 @@ def main(argv=None):
     except ValueError as error:
         sys.exit(f"glass: {args.capture!r}: {error}")
     report(period, times)
-
 
 if __name__ == "__main__":
     main()

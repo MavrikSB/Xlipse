@@ -21,18 +21,22 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.MessageQueue;
 import android.os.SystemClock;
+import android.util.Log;
 
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 final class BluetoothCarPlay extends BroadcastReceiver {
+    private static final String TAG = "iDroidCarPlay";
     private static final UUID DEVICE = UUID.fromString("00000000-deca-fade-deca-deafdecacafe");
     private static final long REATTACH_WINDOW_MS = 90_000L;
+    private static final long LISTENER_WINDOW_MS = 90_000L;
     private static final long PENDING_RETIRE_MS = 1_500L;
     private static volatile Session activeSession;
     private final Activity activity;
@@ -42,7 +46,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
     private final Runnable timeout = this::close;
     private final HashMap<BluetoothDevice, Integer> sizes = new HashMap<>();
     private final int generation = Kernel.generation();
-    private final long deadline = SystemClock.elapsedRealtime() + BluetoothDiscovery.BondWindow.VISIBLE_SECONDS * 1000L;
+    private volatile long deadline = SystemClock.elapsedRealtime() + LISTENER_WINDOW_MS;
     private volatile BluetoothServerSocket server;
     private final BluetoothDiscovery.Incoming<BluetoothSocket> incoming = new BluetoothDiscovery.Incoming<>();
     private volatile boolean closed;
@@ -67,6 +71,13 @@ final class BluetoothCarPlay extends BroadcastReceiver {
         return active() && incoming.pending() != null;
     }
 
+    void renew(long now) {
+        if (closed) return;
+        deadline = now + LISTENER_WINDOW_MS;
+        main.removeCallbacks(timeout);
+        main.postDelayed(timeout, LISTENER_WINDOW_MS);
+    }
+
     void listen() {
         try {
             Session live = activeSession;
@@ -81,18 +92,22 @@ final class BluetoothCarPlay extends BroadcastReceiver {
                     });
             BluetoothAdapter adapter = BluetoothLink.adapter(activity);
             if (adapter == null || !adapter.isEnabled()) {
+                Log.w(TAG, "CarPlay listener needs an enabled Bluetooth adapter");
                 close();
                 return;
             }
+            Discoverable.acquire(adapter);
             IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_ENCRYPTION_CHANGE);
             filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
             filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
             activity.registerReceiver(this, filter, Manifest.permission.BLUETOOTH_PRIVILEGED,
                     null, Context.RECEIVER_EXPORTED);
             registered = true;
-            main.postDelayed(timeout, BluetoothDiscovery.BondWindow.VISIBLE_SECONDS * 1000L);
+            main.postDelayed(timeout, LISTENER_WINDOW_MS);
+            Log.i(TAG, "CarPlay listening for Wireless iAP");
             new Thread(() -> accept(adapter), "bt-carplay-listen").start();
         } catch (RuntimeException unavailable) {
+            Log.w(TAG, "CarPlay listener unavailable", unavailable);
             close();
         }
     }
@@ -100,27 +115,60 @@ final class BluetoothCarPlay extends BroadcastReceiver {
     private void accept(BluetoothAdapter adapter) {
         try (BluetoothServerSocket listener = adapter.listenUsingRfcommWithServiceRecord("Wireless iAP", DEVICE)) {
             server = listener;
+            Log.i(TAG, "Wireless iAP RFCOMM listening");
             if (!active()) return;
             while (active()) {
                 BluetoothSocket incoming = listener.accept();
                 if (incoming == null) break;
+                Log.i(TAG, "Wireless iAP RFCOMM connection accepted");
                 if (!main.post(() -> offer(incoming))) release(incoming);
             }
         } catch (IOException | RuntimeException unavailable) {
-            if (active()) main.post(this::close);
+            if (active()) {
+                Log.w(TAG, "Wireless iAP RFCOMM listener failed", unavailable);
+                main.post(this::close);
+            }
         }
     }
 
     private static boolean bonded(BluetoothSocket s) {
+        return bondRefusal(s) == null;
+    }
+
+    static String bondRefusal(BluetoothSocket s) {
         BluetoothDevice peer = s.getRemoteDevice();
-        return s.isConnected() && s.getConnectionType() == BluetoothSocket.TYPE_RFCOMM
-                && peer != null && peer.getBondState() == BluetoothDevice.BOND_BONDED
-                && (Build.VERSION.SDK_INT < 37 || peer.getBondStatus(BluetoothDevice.TRANSPORT_BREDR) != null);
+        boolean connected = s.isConnected();
+        if (!connected) return "bond check failed (connected=false)";
+        int type = s.getConnectionType();
+        if (type != BluetoothSocket.TYPE_RFCOMM) {
+            return "bond check failed (connected=true type=" + type + ")";
+        }
+        if (peer == null) return "bond check failed (connected=true type=" + type + " bondState=no-device)";
+        int state = peer.getBondState();
+        if (state != BluetoothDevice.BOND_BONDED) {
+            return "bond check failed (connected=true type=" + type + " bondState=" + state + ")";
+        }
+        if (Build.VERSION.SDK_INT >= 37) {
+            Object bredr = peer.getBondStatus(BluetoothDevice.TRANSPORT_BREDR);
+            if (bredr == null) {
+                return "bond check failed (connected=true type=" + type + " bondState=" + state
+                        + " getBondStatus(BREDR)=null)";
+            }
+        }
+        return null;
     }
 
     private void offer(BluetoothSocket socket) {
         try {
-            if (active() && acceptAllowed.getAsBoolean() && BluetoothLink.permitted(activity) && bonded(socket)) {
+            String refusal = null;
+            if (!active()) refusal = "inquiry ended";
+            else if (!acceptAllowed.getAsBoolean()) refusal = "panel is not in front";
+            else if (!BluetoothLink.permitted(activity)) refusal = "Bluetooth permission not granted";
+            else {
+                String bondRefusal = bondRefusal(socket);
+                if (bondRefusal != null) refusal = bondRefusal;
+            }
+            if (refusal == null) {
                 Session live = activeSession;
                 BluetoothDevice peer = socket.getRemoteDevice();
                 if (live != null && peer != null && peer.equals(live.peer)) {
@@ -131,9 +179,13 @@ final class BluetoothCarPlay extends BroadcastReceiver {
                     }
                 }
                 release(incoming.replace(socket));
+                Log.i(TAG, "CarPlay accessory offered");
                 return;
             }
-        } catch (RuntimeException unavailable) { }
+            Log.i(TAG, "CarPlay connection refused: " + refusal);
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "CarPlay connection check failed", unavailable);
+        }
         release(socket);
     }
 
@@ -203,6 +255,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
         main.removeCallbacks(timeout);
         if (registered) activity.unregisterReceiver(this);
         release(server);
+        Discoverable.release();
         release(incoming.replace(null));
         sizes.clear();
         Session live = activeSession;
@@ -211,6 +264,48 @@ final class BluetoothCarPlay extends BroadcastReceiver {
 
     private static void release(Closeable socket) {
         if (socket != null) try { socket.close(); } catch (IOException ignored) { }
+    }
+
+    static final class Discoverable {
+        private static final Object lock = new Object();
+        private static int holds;
+        private static BluetoothAdapter held;
+        private static int restore;
+
+        static void acquire(BluetoothAdapter adapter) {
+            synchronized (lock) {
+                if (holds++ > 0) return;
+                int mode = adapter.getScanMode();
+                if (mode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+                        || !setScanMode(adapter, BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE,
+                                BluetoothDiscovery.BondWindow.VISIBLE_SECONDS)) {
+                    holds = 0;
+                    return;
+                }
+                held = adapter;
+                restore = mode;
+            }
+        }
+
+        static void release() {
+            synchronized (lock) {
+                if (holds == 0 || --holds > 0) return;
+                BluetoothAdapter adapter = held;
+                held = null;
+                if (adapter != null) setScanMode(adapter, restore, 0);
+            }
+        }
+
+        private static boolean setScanMode(BluetoothAdapter adapter, int mode, int seconds) {
+            try {
+                Method method = BluetoothAdapter.class.getMethod("setScanMode", int.class, int.class);
+                if (Boolean.TRUE.equals(method.invoke(adapter, mode, seconds))) return true;
+                Log.w(TAG, "CarPlay scan mode " + mode + " refused");
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                Log.w(TAG, "CarPlay scan mode " + mode + " unavailable", unavailable);
+            }
+            return false;
+        }
     }
 
     static final class Session implements BluetoothRfcomm.Factory {
@@ -252,7 +347,8 @@ final class BluetoothCarPlay extends BroadcastReceiver {
 
         private boolean isHandoffSpentLocked() {
             return handoffTarget != null && handoffTarget.requested() && !joining()
-                    && CarPlay.route() == null && CarPlay.requestSession() == 0;
+                    && (handoffTarget.requestSpent()
+                        || (CarPlay.route() == null && CarPlay.requestSession() == 0));
         }
 
         boolean isHandoffSpent() {
@@ -452,25 +548,29 @@ final class BluetoothCarPlay extends BroadcastReceiver {
             synchronized (stateLock) {
                 if (closed) return -1;
                 long now = SystemClock.elapsedRealtime();
+                boolean usePending;
                 if (reattachUntil > 0) {
                     if (peer == null || peer.getBondState() != BluetoothDevice.BOND_BONDED) return -1;
                     if (Build.VERSION.SDK_INT >= 37 && peer.getBondStatus(BluetoothDevice.TRANSPORT_BREDR) == null)
                         return -1;
-                    if (joining() || CarPlay.route() != null || CarPlay.requestSession() != 0) {
+                    boolean spent = isHandoffSpentLocked();
+                    if (joining() || (!spent
+                            && (CarPlay.route() != null || CarPlay.requestSession() != 0))) {
                         reattachUntil = now + REATTACH_WINDOW_MS;
-                    } else if (isHandoffSpentLocked() && socket == null && pendingSocket == null) {
+                    } else if (spent && socket == null && pendingSocket == null) {
                         return -1;
                     } else if (now >= reattachUntil) {
                         return -1;
                     }
                     return observedSize >= 7 && observedSize <= 16 ? observedSize : 0;
                 } else {
-                    BluetoothSocket active = pendingSocket != null && bonded(pendingSocket) ? pendingSocket : socket;
-                    if (active == null || (reader == null && active == socket && now >= openBy) || !bonded(active))
+                    usePending = pendingSocket != null && bonded(pendingSocket);
+                    BluetoothSocket active = usePending ? pendingSocket : socket;
+                    if (active == null || (reader == null && active == socket && now >= openBy)
+                            || (!usePending && !bonded(active)))
                         return -1;
                 }
-                int size = (pendingSocket != null && bonded(pendingSocket) && (socket == null || !bonded(socket)))
-                        ? pendingObservedSize : observedSize;
+                int size = usePending ? pendingObservedSize : observedSize;
                 if (Build.VERSION.SDK_INT >= 37) {
                     EncryptionStatus status = peer.getEncryptionStatus(BluetoothDevice.TRANSPORT_BREDR);
                     if (status == null || status.getAlgorithm() == BluetoothDevice.ENCRYPTION_ALGORITHM_NONE

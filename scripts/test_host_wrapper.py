@@ -11,7 +11,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEST_GUEST_SH = REPO_ROOT / "scripts" / "test-guest.sh"
 TEST_HOST_SH = REPO_ROOT / "scripts" / "test-host.sh"
@@ -31,40 +30,55 @@ EXPECTED_HOST_ORDER = [
     "rlimittest",
     "socktest",
     "netiftest",
+    "bsdifmibtest",
     "stattest",
+    "specialporttest",
     "bsdproctest",
     "procstatparsetest",
+    "backlighttest",
     "xattrtest",
     "pkgspawntest",
     "bundletest",
     "bluetoothtest",
     "bluetoothaudiotest",
     "audiolinktest",
+    "panelresendtest",
     "torchtest",
     "wifitest",
+    "wifibandtest",
     "fileporttest",
     "sensorstest",
     "batterytest",
     "cellulartest",
     "msgtest",
     "psettest",
+    "kcdatatest",
     "memobjtest",
     "memobjsparsetest",
     "memobjsnapshotpintest",
     "memobjsharedsnapshottest",
+    "protectedreadtest",
     "identitytest",
     "deviceidtest",
     "iokittest",
     "scalertest",
     "signtest",
     "sigpendingtest",
+    "personatest",
     "semtest",
+    "mutexslottest",
+    "chroottest",
+    "sysvmsgtest",
     "sysvsemtest",
     "sysvshmtest",
     "codesigntest",
+    "adhocsigntest",
+    "installchoicetest",
     "vmforktest",
+    "forklocktest",
     "knownfiletest",
     "sigwaittest",
+    "faultstatetest",
     "sysctltest",
     "framehinttest",
     "gpulocktest",
@@ -77,27 +91,37 @@ EXPECTED_HOST_ORDER = [
     "signalkevtest",
     "keventdeletetest",
     "keventservicetest",
+    "keventwaitingtest",
     "vulkanadapttest",
     "vulkanshimtest",
     "gpuperftest",
     "memwarmtest",
+    "cachewarmtest",
+    "readaheadtest",
     "cputopotest",
+    "startordertest",
+    "startorderexectest",
     "iosurfacetest",
     "surfaceexittest",
     "avcseektest",
     "avctest",
     "bsdlocktest",
+    "bsdflocklogtest",
+    "bsdmisctest",
     "carplaytouchtest",
     "videosurfacetest",
     "plainformtest",
     "isacompattest",
     "rcpc2test",
     "panelreadtest",
+    "panelclientstest",
     "logtest",
     "displaysockettest",
     "regiontest",
     "akstest",
+    "akscryptotest",
     "acmtest",
+    "amfitest",
     "commpagetest",
     "countertest",
     "aiotest",
@@ -110,12 +134,18 @@ EXPECTED_HOST_ORDER = [
     "inocachetest",
     "procpathtest",
     "fchmodexttest",
+    "clonecuttest",
     "semopentest",
+    "freadlinktest",
+    "fsynctest",
+    "mknodtest",
     "displayrefreshtest",
     "displaygatetest",
     "displayeventstest",
     "displaygeometrytest",
     "displayreleasetest",
+    "displayrelaytest",
+    "statusmemtest",
     "keygrabtest",
     "scalertransfertest",
     "clipboardrestoretest",
@@ -124,25 +154,31 @@ EXPECTED_HOST_ORDER = [
     "diskimagetest",
     "dirstatstest",
     "methodreplytest",
+    "mmapfixedtest",
     "mmaptailtest",
+    "workermasktest",
     "workqueue_pending",
     "sandboxtest",
     "owncontainertest",
     "keventactivetest",
+    "keventvnodetest",
     "fseventsidtest",
     "vmfixedclaimtest",
     "qosnicetest",
+    "pthreadcanceltest",
     "stacklayouttest",
+    "writenofollowtest",
+    "disknodeopentest",
+    "openbyidtest",
+    "taskporttest",
     "workqtest",
     "locktest",
 ]
-
 
 def write_executable(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     path.chmod(0o755)
-
 
 class HostWrapperTest(unittest.TestCase):
     def make_workspace(
@@ -225,7 +261,7 @@ class HostWrapperTest(unittest.TestCase):
         root, log_path = self.make_workspace()
         home = root / "home"
         sdk = root / "Android SDK"
-        pinned = Path("ndk/29.0.14206865")
+        pinned = Path("ndk/30.0.16248370")
         default = home / "dev/env/android-sdk" / pinned
         override = root / "custom NDK"
         bin_dir = Path("toolchains/llvm/prebuilt/test/bin")
@@ -261,7 +297,12 @@ class HostWrapperTest(unittest.TestCase):
 
     def test_missing_prebuilt_uses_native_fallback(self):
         root, log_path = self.make_workspace()
-        for name in ("memobjsparsetest", "tsdtest", "workqtest"):
+        script = TEST_HOST_SH.read_text(encoding="utf-8")
+        required = script.split('PREBUILT_TESTS="', 1)[1].split('"', 1)[0].split()
+        missing = set(EXPECTED_HOST_ORDER) - set(required)
+        self.assertIn("tsdtest", missing)
+        self.assertIn("mknodtest", missing)
+        for name in missing:
             (root / "build" / "host" / name).unlink()
         tmpdir = root / "Build Temp"
         tmpdir.mkdir()
@@ -391,7 +432,6 @@ class HostWrapperTest(unittest.TestCase):
                 res = self.run_guest_wrapper(root)
                 self.assertEqual(res.returncode, 1, res.stdout)
                 self.assertIn("FAILED  locktest (host)", res.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

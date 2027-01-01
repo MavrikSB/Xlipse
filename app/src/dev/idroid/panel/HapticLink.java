@@ -50,17 +50,23 @@ final class HapticLink implements Closeable {
         File path = new File(home, "haptic.sock");
         path.delete();
         bound = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
+        LocalServerSocket server = null;
+        DelayedSink delayed = null;
         try {
             bound.bind(new LocalSocketAddress(path.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
-            listener = new LocalServerSocket(bound.getFileDescriptor());
-        } catch (IOException e) {
-            bound.close();
+            server = new LocalServerSocket(bound.getFileDescriptor());
+            listener = server;
+            delayed = new DelayedSink(() -> Haptics.of(app), audioLatencyMs);
+            sink = delayed;
+            Thread t = new Thread(this::serve, "haptic-link");
+            t.setPriority(Thread.MAX_PRIORITY);
+            t.start();
+        } catch (IOException | RuntimeException e) {
+            if (delayed != null) delayed.close();
+            if (server != null) try { server.close(); } catch (IOException ignored) { }
+            try { bound.close(); } catch (IOException ignored) { }
             throw e;
         }
-        sink = new DelayedSink(() -> Haptics.of(app), audioLatencyMs);
-        Thread t = new Thread(this::serve, "haptic-link");
-        t.setPriority(Thread.MAX_PRIORITY);
-        t.start();
     }
 
     @Override
@@ -104,7 +110,7 @@ final class HapticLink implements Closeable {
 
     private void play(FileDescriptor fd) throws ErrnoException {
         HapticDetector detector = null;
-        long deadline = System.currentTimeMillis() + 30_000;
+        long deadline = SystemClock.uptimeMillis() + 30_000;
         byte[] record = new byte[1 << 14];
         StructPollfd poll = new StructPollfd();
         poll.fd = fd;
@@ -114,7 +120,7 @@ final class HapticLink implements Closeable {
                 if (detector == null) {
                     if (HomeReady.isSince(app, STARTED_MS))
                         detector = new HapticDetector(RATE, sink);
-                    else if (System.currentTimeMillis() > deadline) return;
+                    else if (SystemClock.uptimeMillis() > deadline) return;
                 }
                 int timeout = detector != null ? (detector.active() ? STOPPED_MS : -1) : 200;
                 if (detector != null && detector.awaitingAttack()) timeout = 16;

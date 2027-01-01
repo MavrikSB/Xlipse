@@ -14,6 +14,7 @@
 #include <ctime>
 #include <vector>
 
+#include "amfi.h"
 #include "bluetooth.h"
 #include "cellular.h"
 #include "commpage.h"
@@ -25,6 +26,7 @@
 #include "panel_clients.h"
 #include "loader.h"
 #include "log.h"
+#include "motion_socket.h"
 #include "path.h"
 #include "proc.h"
 #include "sensors.h"
@@ -144,7 +146,7 @@ const Entry* by_hw_optional_name(const char* n, size_t len) {
 
 const Entry kEntries[] = {
     {"kern.ostype", {1, 1}, [] { return str("Darwin"); }},
-    {"kern.osrelease", {1, 2}, [] { return str("27.2.0"); }},
+    {"kern.osrelease", {1, 2}, [] { return str(identity::os_release()); }},
     {"kern.osrevision", {1, 3}, [] { return i32(199506); }},
     {"kern.version", {1, 4}, [] { return str(loader::is_macos()
         ? "Darwin Kernel Version 27.2.0: Tue Oct 13 21:26:30 PDT 2026; root:xnu-13432.42.3~28/RELEASE_ARM64_T8103"
@@ -169,6 +171,8 @@ const Entry kEntries[] = {
     {"kern.osreleasetype", {0}, [] { return str("User"); }},
     {"kern.secure_kernel", {0}, [] { return i32(1); }},
     {"kern.hv_vmm_present", {0}, [] {
+      if (identity::vision())
+        return i32(strcmp(g_exe_path, "/sbin/launchd") && strcmp(g_exe_path, "/usr/libexec/backboardd"));
       return i32(identity::ios() && bluetooth::daemon(g_exe_path) && !bluetooth::socket_path);
     }},
     {"kern.willshutdown", {0}, [] { return i32(0); }},
@@ -179,6 +183,7 @@ const Entry kEntries[] = {
     {"kern.uuid", {0}, [] { return str("2E2AB47B-9C29-3D5B-9F11-2F6E6C2C1A27"); }},
     {"kern.bootsessionuuid", {0}, [] { return str(boot_session_uuid()); }},
     {"kern.bootuuid", {0}, [] { return str(iokit::boot_volume_uuid()); }},
+    {"vfs.generic.apfs.rosp", {0}, [] { return i32(2); }},
     {"kern.osvariant_status", {0}, [] { return i64(0); }},
     {"kern.dyld_system_flags", {0}, [] { return i64(0); }},
     {"kern.monotonicclock", {0}, [] { return i32(1); }},
@@ -193,7 +198,7 @@ const Entry kEntries[] = {
     {"kern.exclaves_relaxed_requirements", {0}, [] { return i32(1); }},
     {"kern.initproc_spawned", {0}, [] { return i32(1); }},
     {"kern.minimalboot", {0}, [] { return i32(0); }},
-    {"kern.bootargs", {0}, [] { return str(""); }},
+    {"kern.bootargs", {0}, [] { return str(identity::get().boot_args); }},
     {"kern.osbuildconfig", {0}, [] { return str("user"); }},
     {"kern.dyld_flags", {0}, [] { return i64(0); }},
     {"hw.osenvironment", {0}, [] { return str(""); }},
@@ -221,8 +226,9 @@ const Entry kEntries[] = {
     {"hw.physicalcpu_max", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu_max", {0}, [] { return i32(ncpu()); }},
+    {"hw.packages", {0}, [] { return i32(1); }},
     {"hw.cputype", {0}, [] { return i32(0x0100000C); }},
-    {"hw.cpusubtype", {0}, [] { return i32(2); }},
+    {"hw.cpusubtype", {0}, [] { return i32(static_cast<int32_t>(identity::get().cpu_subtype)); }},
     {"hw.cpu64bit_capable", {0}, [] { return i32(1); }},
     {"hw.cpufamily", {0}, [] { return i32(static_cast<int32_t>(loader::is_macos() ? 0x1b588bb3u : 0xda33d83du)); }},
     {"hw.cpusubfamily", {0}, [] { return i32(2); }},
@@ -276,17 +282,25 @@ const Entry kEntries[] = {
     {"vm.shared_region_pager_reclaimed", {0}, [] { return i32(0); }},
     {"vm.malloc_ranges", {0}, [] { return str("0x400000000:0x500000000 0x780000000:0xfc0000000"); }},
     {"machdep.cpu.brand_string", {0}, [] { return str(loader::is_macos() ? "Apple M1" : "Apple Silicon"); }},
+    {"machdep.cpu.features", {0}, [] { return str(""); }},
+    {"machdep.cpu.leaf7_features", {0}, [] { return str(""); }},
     {"machdep.wake_abstime", {0}, [] { return i64(0); }},
     {"machdep.wake_conttime", {0}, [] { return i64(0); }},
     {"security.mac.amfi.developer_mode_status", {0}, [] { return i32(1); }},
-    {"kern.idroid.packages", {0}, [] { return i32(proc::g_sileo_enabled); }},
+    {"security.codesigning.monitor", {0}, [] { return i32(amfi::boot_monitor(identity::ios()).type); }},
+    {"security.codesigning.config", {0}, [] { return i32(amfi::boot_monitor(identity::ios()).config); }},
+    {"security.codesigning.security_boot_mode_complete", {0}, [] { return i32(amfi::boot_mode_complete() ? 1 : 0); }},
+    {"kern.idroid.packages", {0}, [] { return i32(proc::g_packages_enabled); }},
+    {"kern.idroid.tweaks", {0}, [] { return i32(proc::g_tweaks_enabled && !proc::safe_mode_active()); }},
     {"kern.idroid.bluetooth", {0}, [] { return i32(bluetooth::socket_path != nullptr); }},
     {"security.mac.sandbox.sentinel", {0}, [] { return str(".sb-00000000"); }},
+    {"kern.nisdomainname", {1, 22}, [] { return str(""); }},
 };
 constexpr int kCount = sizeof kEntries / sizeof kEntries[0];
 constexpr int kSyntheticBase = 0x1000;
 
 bool entry_visible(const Entry& e) {
+  if (!loader::is_macos() && !strcmp(e.name, "vfs.generic.apfs.rosp")) return false;
   return cpu_topo::info().heterogeneous || strncmp(e.name, "hw.perflevel1.", 14) != 0;
 }
 
@@ -295,6 +309,29 @@ const Entry* by_name(const char* n, size_t len) {
   for (const auto& e : kEntries)
     if (strlen(e.name) == len && memcmp(e.name, n, len) == 0)
       return entry_visible(e) ? &e : nullptr;
+  return nullptr;
+}
+
+struct ArgName {
+  const char* name;
+  int oid[3];
+  unsigned count;
+};
+constexpr ArgName kArgNames[] = {
+    {"kern.proc", {1, 14}, 2},
+    {"kern.proc.all", {1, 14, 0}, 3},
+    {"kern.proc.pid", {1, 14, 1}, 3},
+    {"kern.proc.pgrp", {1, 14, 2}, 3},
+    {"kern.proc.tty", {1, 14, 4}, 3},
+    {"kern.proc.uid", {1, 14, 5}, 3},
+    {"kern.proc.ruid", {1, 14, 6}, 3},
+    {"kern.proc.lcid", {1, 14, 7}, 3},
+    {"kern.procargs2", {1, 49}, 2},
+};
+
+const ArgName* arg_name(const char* n, size_t len) {
+  for (const auto& e : kArgNames)
+    if (strlen(e.name) == len && memcmp(e.name, n, len) == 0) return &e;
   return nullptr;
 }
 
@@ -361,17 +398,52 @@ Sys read_value(const Entry& e, uint64_t oldp, uint64_t oldlenp) {
   return Sys::ok();
 }
 
+Sys access_entry(const Entry& e, const uint64_t* a) {
+  if (!a[4]) return read_value(e, a[2], a[3]);
+  if (!strcmp(e.name, "kern.nisdomainname")) return Sys::fail(d::EPERM_);
+  return Sys::ok();
+}
+
 struct Dyn { char name[96]; uint8_t val[256]; uint32_t len; bool set; };
 constexpr int kDynBase = 0x2000;
 constexpr char kIfCountName[] = "net.link.generic.system.ifcount";
 constexpr int kIfCountOid[] = {4, 18, 0, 1, 1};
 constexpr int kLocationDemandOid = 0x1ff7;
+constexpr int kCellularOid = 0x1ff8;
 constexpr int kLocationWaitOid = 0x1ff9;
 constexpr int kLocationOid = 0x1ffd;
 constexpr int kResolve4Oid = 0x1fff;
 constexpr int kProcCpuType = 0x1ffe;
+constexpr char kCellularName[] = "net.idroid.cellular";
 constexpr char kProcCpuTypeName[] = "sysctl.proc_cputype";
 constexpr char kResolve4Name[] = "net.idroid.resolve4";
+constexpr char kGradeCpuTypeName[] = "kern.grade_cputype";
+constexpr int kGradeCpuType = 0x1ffc;
+
+bool grades_cputype() { return identity::get().cpu_subtype == 12 || identity::older(); }
+
+Sys grade_cputype(uint64_t oldp, uint64_t oldlenp, uint64_t newp, uint64_t newlen) {
+  if (!newp || newlen < sizeof(int32_t) * 2) return Sys::fail(d::EINVAL_);
+  int32_t pair[2];
+  if (!copy_in(pair, newp, sizeof pair)) return Sys::fail(d::EFAULT_);
+  const uint32_t subtype = static_cast<uint32_t>(pair[1]) & 0x00ffffffu;
+  int32_t grade = 0;
+  if (pair[0] == 0x0100000C) {
+    if (subtype == 0 || subtype == 1) grade = 1;
+    else if (subtype == 2) grade = 2;
+    else if (subtype == 12 && identity::get().cpu_subtype == 12) grade = 3;
+  }
+  if (!oldlenp) return oldp ? Sys::fail(d::EFAULT_) : Sys::ok();
+  uint64_t cap = 0;
+  if (!copy_in(&cap, oldlenp, sizeof cap)) return Sys::fail(d::EFAULT_);
+  if (oldp) {
+    if (cap < sizeof grade) return Sys::fail(d::ENOMEM_);
+    if (!copy_out(oldp, &grade, sizeof grade)) return Sys::fail(d::EFAULT_);
+  }
+  const uint64_t l = sizeof grade;
+  if (!copy_out(oldlenp, &l, sizeof l)) return Sys::fail(d::EFAULT_);
+  return Sys::ok();
+}
 
 Sys read_proc_cputype(int32_t target, uint64_t oldp, uint64_t oldlenp, uint64_t newp) {
   if (newp) return Sys::fail(d::EPERM_);
@@ -387,6 +459,17 @@ constexpr char kDns4Name[] = "net.idroid.dns4";
 constexpr char kMotionName[] = "net.idroid.motion";
 constexpr int kMotionOid = 0x1ffb;
 
+constexpr bool distinct_oids() {
+  constexpr int oids[] = {kCellularOid, kLocationDemandOid, kLocationWaitOid, kLocationOid,
+                          kResolve4Oid, kProcCpuType,       kGradeCpuType,    kDns4Oid,
+                          kMotionOid};
+  for (size_t i = 0; i < sizeof(oids) / sizeof(oids[0]); ++i)
+    for (size_t j = i + 1; j < sizeof(oids) / sizeof(oids[0]); ++j)
+      if (oids[i] == oids[j]) return false;
+  return true;
+}
+static_assert(distinct_oids(), "two of iDroid's sysctl OIDs are the same");
+
 Sys motion_value(const uint64_t* a) {
   if (a[4] || !identity::phone() || !panel::motion_client(g_exe_path)) return Sys::fail(d::EPERM_);
   uint8_t sample[152];
@@ -401,20 +484,17 @@ Sys motion_value(const uint64_t* a) {
   const int len = snprintf(addr.sun_path + 1, sizeof addr.sun_path - 1, "idroid.motion.%u", getuid());
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return Sys::fail(d::EIO_);
-  timeval timeout{0, 100000};
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
   ucred peer{};
   socklen_t size = sizeof peer;
-  bool ok = connect(fd, reinterpret_cast<sockaddr*>(&addr), offsetof(sockaddr_un, sun_path) + 1 + len) == 0 &&
+  const int64_t deadline = motion_socket::deadline_us(100);
+  bool ok = deadline >= 0 &&
+            connect(fd, reinterpret_cast<sockaddr*>(&addr), offsetof(sockaddr_un, sun_path) + 1 + len) == 0 &&
             getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 && peer.uid == getuid() &&
-            recv(fd, sample, sizeof sample, MSG_WAITALL) == sizeof sample;
+            motion_socket::recv_all(fd, sample, sizeof sample, deadline);
   close(fd);
   if (!ok) return Sys::fail(d::EAGAIN_);
   return copy_out(a[2], sample, sizeof sample) ? Sys::ok() : Sys::fail(d::EFAULT_);
 }
-
-constexpr char kCellularName[] = "net.idroid.cellular";
-constexpr int kCellularOid = 0x1ff8;
 
 Sys cellular_value(const uint64_t* a) {
   struct {
@@ -520,16 +600,16 @@ Sys location_demand(const uint64_t* a) {
     if (a[5] != sizeof(uint32_t)) return Sys::fail(d::EINVAL_);
     uint32_t want = 0;
     if (!copy_in(&want, a[4], sizeof want)) return Sys::fail(d::EFAULT_);
-    uint32_t prev_us = 0;
-    const bool had_prev = hostlink::sensor_interval_of(hostlink::kLocation, &prev_us);
-    const uint32_t next_us = want ? 1000000u : 0u;
-    hostlink::sensor_interval(hostlink::kLocation, next_us);
-    if (!had_prev || (prev_us != 0) != (next_us != 0))
-      logf("ikernel: location: demand -> %u", want ? 1u : 0u);
+    uint32_t prev = 0;
+    const bool had_prev = hostlink::sensor_interval_of(hostlink::kLocation, &prev);
+    const uint32_t next = want > 2u ? 2u : want;
+    hostlink::sensor_interval(hostlink::kLocation, next);
+    if (!had_prev || prev != next)
+      logf("ikernel: location: demand -> %u", next);
   }
   if (!a[3]) return a[2] ? Sys::fail(d::EFAULT_) : Sys::ok();
-  uint32_t cur_us = 0;
-  uint32_t cur = hostlink::sensor_interval_of(hostlink::kLocation, &cur_us) && cur_us != 0 ? 1u : 0u;
+  uint32_t cur = 0;
+  if (!hostlink::sensor_interval_of(hostlink::kLocation, &cur)) cur = 0;
   if (!a[2]) {
     uint64_t sz = sizeof cur;
     return copy_out(a[3], &sz, sizeof sz) ? Sys::ok() : Sys::fail(d::EFAULT_);
@@ -722,7 +802,10 @@ Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) 
   size_t args = 0;
   if (!proc::exec_of(pid, data + 4, path::kMax, &kept, kept_args, sizeof kept_args, &args))
     return Sys::fail(d::EINVAL_);
-  const size_t at = 4 + ((strlen(data + 4) + 1 + 7) & ~size_t{7});
+  path::to_process_name(data + 4);
+  const size_t path_len = strlen(data + 4);
+  const size_t at = 4 + ((path_len + 1 + 7) & ~size_t{7});
+  memset(data + 4 + path_len, 0, at - 4 - path_len);
   memcpy(data + at, kept_args, args);
   int32_t argc = static_cast<int32_t>(kept);
   if (!args) {
@@ -730,6 +813,7 @@ Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) 
     memcpy(data + at, data + 4, args);
     argc = 1;
   }
+  data[at + args] = 0;
   memcpy(data, &argc, sizeof argc);
   uint64_t size = at + args + 1;
   if (!oldp) return copy_out(oldlenp, &size, sizeof size) ? Sys::ok() : Sys::fail(d::EFAULT_);
@@ -760,6 +844,9 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
     if (nl == sizeof(kProcCpuTypeName) - 1 && !memcmp(nm, kProcCpuTypeName, nl)) {
       return reply_oid(&kProcCpuType, sizeof kProcCpuType);
     }
+    if (grades_cputype() && nl == sizeof(kGradeCpuTypeName) - 1 && !memcmp(nm, kGradeCpuTypeName, nl)) {
+      return reply_oid(&kGradeCpuType, sizeof kGradeCpuType);
+    }
     if (nl == sizeof(kIfCountName) - 1 && !memcmp(nm, kIfCountName, nl)) {
       return reply_oid(kIfCountOid, sizeof kIfCountOid);
     }
@@ -787,6 +874,7 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
       int oid = kLocationDemandOid;
       return reply_oid(&oid, sizeof oid);
     }
+    if (const ArgName* v = arg_name(nm, nl)) return reply_oid(v->oid, v->count * sizeof(int));
     const Entry* e = by_name(nm, nl);
     ILOG(kTrap, "  name2oid %.*s", static_cast<int>(nl), nm);
     if (!e && nl < sizeof g_dyn[0].name) {
@@ -818,6 +906,7 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
     return oid_meta(name[1], name + 2, n - 2, a[2], a[3]);
   if (n == 1 && name[0] == kResolve4Oid) return resolve4(a);
   if (n == 1 && name[0] == kDns4Oid) return dns4(a);
+  if (n == 1 && name[0] == kGradeCpuType && grades_cputype()) return grade_cputype(a[2], a[3], a[4], a[5]);
   if ((n == 1 || n == 2) && name[0] == kProcCpuType)
     return read_proc_cputype(n == 2 ? name[1] : proc::self_pid(), a[2], a[3], a[4]);
   if (n == 1 && name[0] == kMotionOid) return motion_value(a);
@@ -859,8 +948,7 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
     ILOG(kMissing, "sysctl oid %d.%d (%u)", n > 0 ? name[0] : -1, n > 1 ? name[1] : -1, n);
     return Sys::fail(d::ENOENT_);
   }
-  if (a[4]) return Sys::ok();
-  return read_value(*e, a[2], a[3]);
+  return access_entry(*e, a);
 }
 
 Sys sysctlbyname(Ctx& c, const uint64_t* a) {
@@ -883,10 +971,16 @@ Sys sysctlbyname(Ctx& c, const uint64_t* a) {
     return location_value(a, true, c.th);
   if (a[1] == sizeof(kLocationDemandName) - 1 && !memcmp(nm, kLocationDemandName, a[1]))
     return location_demand(a);
+  if (grades_cputype() && a[1] == sizeof(kGradeCpuTypeName) - 1 && !memcmp(nm, kGradeCpuTypeName, a[1]))
+    return grade_cputype(a[2], a[3], a[4], a[5]);
   const Entry* e = by_name(nm, a[1]);
   if (!e) {
     Dyn* dv = dyn_find(nm, a[1]);
     if (a[4] && a[1] < sizeof g_dyn[0].name) {
+      if (!dv && g_ndyn == 64) {
+        ILOG(kMissing, "sysctlbyname %.*s set (table full)", static_cast<int>(a[1]), nm);
+        return Sys::ok();
+      }
       uint32_t dlen = static_cast<uint32_t>(a[5] < sizeof dv->val ? a[5] : sizeof dv->val);
       uint8_t tmp[sizeof dv->val];
       if (dlen && !copy_in(tmp, a[4], dlen)) return Sys::fail(d::EFAULT_);
@@ -907,8 +1001,7 @@ Sys sysctlbyname(Ctx& c, const uint64_t* a) {
     ILOG(kMissing, "sysctlbyname %.*s", static_cast<int>(a[1]), nm);
     return Sys::fail(d::ENOENT_);
   }
-  if (a[4]) return Sys::ok();
-  return read_value(*e, a[2], a[3]);
+  return access_entry(*e, a);
 }
 
 void init_boot_session() {

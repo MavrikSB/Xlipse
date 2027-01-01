@@ -26,7 +26,11 @@ test('classifyCache matches specific gpu-patches prefixes before legacy fallback
     assert.equal(classifyCache('gpu-linux-abcd')?.group, 'gpu-linux');
     assert.equal(classifyCache('gpu-dist-29-abcd')?.group, 'gpu-dist');
     assert.equal(classifyCache('ikernel-base-29-abcd')?.group, 'ikernel-base');
-    assert.equal(classifyCache('buildkit-blob-sha256:123'), null);
+    assert.equal(classifyCache('buildkit-blob-1-sha256:123')?.group, 'buildkit-blob');
+    assert.equal(classifyCache('gradle-deps-abcd')?.group, 'gradle-deps');
+    assert.equal(classifyCache('gradle-build-abcd')?.group, 'gradle-build');
+    assert.equal(classifyCache('daemon-xcode-27.2-abcd')?.group, 'daemon');
+    assert.equal(classifyCache('index-docker-arm64-1-abcd#1'), null);
     assert.equal(classifyCache('setup-go-Linux-x64-1.26'), null);
 });
 
@@ -38,11 +42,9 @@ test('keeps newest keepMain entries on main by created_at and respects grace win
         entry(4, 'gpu-linux-old2', 'refs/heads/main', 4 * H),
         entry(5, 'gpu-linux-just-now', 'refs/heads/main', 5 * M),
     ];
-    
     const { toDelete } = selectCachesToDelete(caches, { nowMs: NOW });
     assert.deepEqual(toDelete.map(x => x.cache.id).sort((a, b) => a - b), [2, 3, 4]);
 
-    
     const fresh = [
         entry(10, 'gpu-linux-a', 'refs/heads/main', 1 * M),
         entry(11, 'gpu-linux-b', 'refs/heads/main', 2 * M),
@@ -56,17 +58,14 @@ test('prunes legacy gpu-patches-* only when both split caches exist on main', ()
         entry(1, 'gpu-patches-oldhash1', 'refs/heads/main', 5 * H),
         entry(2, 'gpu-patches-oldhash2', 'refs/pull/10/merge', 5 * H),
     ];
-    
     assert.equal(selectCachesToDelete(legacy, { nowMs: NOW }).toDelete.length, 0);
 
-    
     const partial = [
         ...legacy,
         entry(3, 'gpu-patches-metal2vulkan-aaa', 'refs/heads/main', 1 * H),
     ];
     assert.equal(selectCachesToDelete(partial, { nowMs: NOW }).toDelete.length, 0);
 
-    
     const ready = [
         ...partial,
         entry(4, 'gpu-patches-reims-vgpu-bbb', 'refs/heads/main', 1 * H),
@@ -82,10 +81,21 @@ test('always prunes dead gpu2-* and prunes stale non-main caches by last_accesse
         entry(3, 'gpu-dist-stale-pr', 'refs/pull/41/merge', 20 * H, 13 * H),
         entry(4, 'ios-active-pr', 'refs/pull/43/merge', 60 * H, 24 * H),
         entry(5, 'ios-stale-pr', 'refs/pull/44/merge', 60 * H, 49 * H),
-        entry(6, 'buildkit-blob-keep', 'refs/heads/main', 200 * H),
+        entry(6, 'setup-go-keep', 'refs/heads/main', 200 * H),
     ];
     const { toDelete } = selectCachesToDelete(caches, { nowMs: NOW });
     assert.deepEqual(toDelete.map(x => x.cache.id).sort((a, b) => a - b), [1, 3, 5]);
+});
+
+test('prunes Docker layers by their last use, on main as well', () => {
+    const caches = [
+        entry(1, 'buildkit-blob-1-sha256:old-in-use', 'refs/heads/main', 500 * H, 2 * H),
+        entry(2, 'buildkit-blob-1-sha256:unused', 'refs/heads/main', 60 * H, 49 * H),
+        entry(3, 'buildkit-blob-1-sha256:unused-tag', 'refs/tags/v0.15', 60 * H),
+        entry(4, 'buildkit-blob-1-sha256:new', 'refs/heads/main', 1 * M),
+    ];
+    const { toDelete } = selectCachesToDelete(caches, { nowMs: NOW });
+    assert.deepEqual(toDelete.map(x => x.cache.id).sort((a, b) => a - b), [2, 3]);
 });
 
 test('pruneCaches deletes selected caches, ignores 404, and respects dryRun', async () => {
@@ -117,13 +127,11 @@ test('pruneCaches deletes selected caches, ignores 404, and respects dryRun', as
     const core = { info: m => logs.push(m), warning: m => warnings.push(m) };
     const context = { repo: { owner: 'tiann', repo: 'iDroid' }, payload: { repository: { default_branch: 'main' } } };
 
-    
     const dry = await pruneCaches({ github, context, core, dryRun: true });
     assert.equal(dry.deletedCount, 2);
     assert.deepEqual(deleted, []);
     assert.match(logs.at(-1), /- After: \*\*2\*\* caches \(\*\*20\.0 MiB\*\*\)/);
 
-    
     const res = await pruneCaches({ github, context, core, dryRun: false });
     assert.deepEqual(deleted, [3]);
     assert.equal(res.deletedCount, 1);

@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xlipse <xlipse@localhost>
+Date: Fri, 1 Jan 2027 08:05:59 +0200
+Subject: [PATCH] Android: an entry keeps 16 unreferenced shapes for two
+ minutes, not 4 for ten seconds: a return Home made every icon's image again
+
+Signed-off-by: Xlipse <xlipse@localhost>
+---
+ .../reims-vgpu/src/graphics/decode/surface_cache/shapes.rs   | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs b/crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs
+index 4a9596342b2955cbe75de21faeba26d5891433e9..90cc01edd0511eaa57c6339ad0c09805e7cd672b 100644
+--- a/crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs
++++ b/crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs
+@@ -498,11 +498,12 @@ use reims_vgpu_vulkan::gpu::no_texture::no_view;
+ /// 2026-11-19: referenced shapes and 4 more). It bounds what the age rule cannot: the
+ /// unreferenced shapes one entry gathers inside one period ([`UNREFERENCED_FOR`]), where each
+ /// texture over the surface at another offset, pitch, extent or texel size is a shape of its own.
+-pub(crate) const UNREFERENCED_KEPT: usize = 4;
++pub(crate) const UNREFERENCED_KEPT: usize = if cfg!(target_os = "android") { 16 } else { 4 };
+ 
+ /// How long an unreferenced shape is kept unused (the module doc, "The bound"), one period on
+ /// every host and GPU.
+-pub(crate) const UNREFERENCED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
++pub(crate) const UNREFERENCED_FOR: std::time::Duration =
++    std::time::Duration::from_secs(if cfg!(target_os = "android") { 120 } else { 10 });
+ 
+ /// The counts' code of a texture over a plain shape in a format that is neither the shape's nor
+ /// its sRGB sibling, a view of the plain image rt refuses, as Metal's validation refuses a view in

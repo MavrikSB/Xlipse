@@ -36,17 +36,22 @@ import java.util.List;
 
 final class BluetoothLink {
     private static final String TAG = "iDroidBluetooth";
+    private static final long CAR_WINDOW_MS = 90_000L;
     private static final BluetoothDiscovery discovery = new BluetoothDiscovery();
     private static final BluetoothDiscovery inquiry = new BluetoothDiscovery();
     private final BluetoothDiscovery offers = new BluetoothDiscovery();
 
     static File path(Context c) {
-        return new File(Device.PHONE.home(c), "discovery.sock");
+        return new File(Device.current(c).home(c), "discovery.sock");
     }
 
     static boolean supported(Context c) {
         return Build.VERSION.SDK_INT >= 31
                 && c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE);
+    }
+
+    static boolean guest(Device device) {
+        return device.iphone() && device.latest();
     }
 
     static boolean permitted(Context c) {
@@ -75,7 +80,7 @@ final class BluetoothLink {
     }
 
     static BluetoothLink open(Activity c, Runnable powerOn, Runnable reconcile, BluetoothPairing pairing) {
-        if (!supported(c) || Device.current(c) != Device.PHONE) return null;
+        if (!supported(c) || !guest(Device.current(c))) return null;
         try {
             return new BluetoothLink(c, powerOn, reconcile, pairing);
         } catch (ErrnoException | IOException | RuntimeException e) {
@@ -87,10 +92,11 @@ final class BluetoothLink {
     private final Activity activity;
     private final Runnable powerOn, reconcile;
     private final BluetoothPairing pairing;
-    private final LocalSocket bound = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
+    private final LocalSocket bound;
     private final LocalServerSocket listener;
     private volatile boolean closed;
     private LocalSocket current, le, classic, visibility, gatt;
+    private final CarPlayWindow car = new CarPlayWindow();
     private final BluetoothDiscovery.Peers<Peripheral> peers = new BluetoothDiscovery.Peers<>();
     private boolean awaitingAccess;
 
@@ -108,14 +114,19 @@ final class BluetoothLink {
         } catch (ErrnoException e) {
             if (e.errno != OsConstants.ENOENT) throw e;
         }
+        LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
+        LocalServerSocket server = null;
         try {
-            bound.bind(new LocalSocketAddress(path.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
-            listener = new LocalServerSocket(bound.getFileDescriptor());
-        } catch (IOException | RuntimeException e) {
-            bound.close();
+            socket.bind(new LocalSocketAddress(path.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
+            server = new LocalServerSocket(socket.getFileDescriptor());
+            bound = socket;
+            listener = server;
+            new Thread(this::serve, "bluetooth-discovery").start();
+        } catch (IOException | RuntimeException | Error e) {
+            if (server != null) try { server.close(); } catch (IOException ignored) { }
+            try { socket.close(); } catch (IOException ignored) { }
             throw e;
         }
-        new Thread(this::serve, "bluetooth-discovery").start();
     }
 
     static void shutdown(FileDescriptor fd) {
@@ -135,6 +146,7 @@ final class BluetoothLink {
         if (classic != null) shutdown(classic.getFileDescriptor());
         if (visibility != null) shutdown(visibility.getFileDescriptor());
         if (gatt != null) shutdown(gatt.getFileDescriptor());
+        car.close();
         peers.clear();
     }
 
@@ -238,9 +250,20 @@ final class BluetoothLink {
             if (length != 1) return false;
             if (msg[0] == 'J') {
                 synchronized (this) {
-                    if (closed || classic == null || !Kernel.carPlayBluetooth() || Os.poll(fds, 0) != 0)
+                    long at = SystemClock.elapsedRealtime();
+                    if (closed || !Kernel.carPlayBluetooth() || Os.poll(fds, 0) != 0) {
+                        Log.w(TAG, "CarPlay listener request ignored: closed=" + closed
+                                + " inquiry=" + (classic != null)
+                                + " carPlay=" + Kernel.carPlayBluetooth());
                         return false;
+                    }
+                    if (!car.open(at)) {
+                        Log.w(TAG, "CarPlay listener request ignored: no window open since the last inquiry");
+                        return false;
+                    }
+                    car.renew(at, CAR_WINDOW_MS);
                 }
+                Log.i(TAG, "CarPlay listener request accepted");
                 activity.runOnUiThread(() -> {
                     if (!closed) pairing.startCarInquiry(peer);
                     else try { peer.close(); } catch (IOException ignored) { }
@@ -261,6 +284,7 @@ final class BluetoothLink {
                     if (!closed) {
                         pairing.stopCarInquiry();
                         pairing.audio.clear();
+                        car.close();
                     }
                 });
                 if (scanner(activity) != null) return false;
@@ -276,7 +300,10 @@ final class BluetoothLink {
             if (closed) return false;
             if (explicit) {
                 if (!inquiry.consume(search) || classic != null) return false;
+                long at = SystemClock.elapsedRealtime();
                 classic = peer;
+                car.renew(at, CAR_WINDOW_MS);
+                pairing.renewCarInquiry(at);
             } else {
                 if (le != null || !discovery.reserve(request)) return false;
                 peers.begin(SystemClock.elapsedRealtime());

@@ -4,6 +4,9 @@ package dev.idroid.panel;
 
 import android.content.Context;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationAttributes;
 import android.util.Log;
 
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
@@ -17,11 +20,14 @@ import java.util.concurrent.ExecutorService;
 
 final class RichTapHaptics extends Haptics {
     private static final int HE_1_MIN_MAJOR = 0x16;
+    private static final int TAP_MS = 200;
 
     private final Method create, start, stop;
     private final Constructor<?> player;
-    private final ExecutorService worker;
     private final RichTapWorker guard;
+    private final Field attributes;
+    private final Handler handler = new Handler(Looper.myLooper());
+    private final Runnable tapEnd = this::endTap;
     private Object tapPlayer;
     private boolean failed;
 
@@ -45,8 +51,8 @@ final class RichTapHaptics extends Haptics {
         player = p.getConstructor(effect);
         start = p.getMethod("start", int.class, int.class, int.class);
         stop = p.getMethod("stop");
-        worker = workerOf(p);
-        guard = new RichTapWorker(worker, e -> Log.w(TAG, "RichTap worker call", e));
+        attributes = attributesOf(p);
+        guard = new RichTapWorker(workerOf(p), e -> Log.w(TAG, "RichTap worker call", e));
     }
 
     private static ExecutorService workerOf(Class<?> player) {
@@ -59,6 +65,20 @@ final class RichTapHaptics extends Haptics {
             }
         } catch (ReflectiveOperationException | RuntimeException e) {
             Log.w(TAG, "RichTap worker", e);
+        }
+        return null;
+    }
+
+    private static Field attributesOf(Class<?> player) {
+        if (Build.VERSION.SDK_INT < 30) return null;
+        try {
+            for (Field f : HiddenApiBypass.getInstanceFields(player)) {
+                if (f.getType() != VibrationAttributes.class) continue;
+                f.setAccessible(true);
+                return f;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "RichTap attributes", e);
         }
         return null;
     }
@@ -82,43 +102,82 @@ final class RichTapHaptics extends Haptics {
     public boolean separateAttacks() { return true; }
 
     private Object newPlayer(String event) throws ReflectiveOperationException {
-        return player.newInstance(create.invoke(null,
+        Object p = player.newInstance(create.invoke(null,
                 "{\"Metadata\":{\"Version\":1},\"Pattern\":[{\"Event\":" + event + "}]}"));
+        if (attributes != null) attributes.set(p, new VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK).build());
+        return p;
     }
 
     @Override
     public void tap(float strength, float hz) {
-        if (failed || guard.failed()) {
+        if (isUnavailable()) {
+            stopTap();
             super.tap(strength, hz);
             return;
         }
+        String event = String.format(Locale.ROOT, "{\"Type\":\"transient\",\"RelativeTime\":0,"
+                + "\"Parameters\":{\"Intensity\":%d,\"Frequency\":%d}}",
+                Math.max(1, Math.round(100 * (float) Math.sqrt(strength))), frequency(hz));
+        Object next;
         try {
-            tapPlayer = newPlayer(String.format(Locale.ROOT, "{\"Type\":\"transient\",\"RelativeTime\":0,"
-                    + "\"Parameters\":{\"Intensity\":%d,\"Frequency\":%d}}",
-                    Math.max(1, Math.round(100 * (float) Math.sqrt(strength))), frequency(hz)));
-            guard.arm();
-            start.invoke(tapPlayer, 1, 0, 255);
+            next = newPlayer(event);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             Log.w(TAG, "RichTap tap", e);
-            failed = true;
-            stopTap();
+            synchronized (this) {
+                failed = true;
+                stopTap();
+            }
             super.tap(strength, hz);
+            return;
         }
+        boolean started = false;
+        synchronized (this) {
+            stopTap();
+            if (!failed && !guard.failed()) {
+                try {
+                    tapPlayer = next;
+                    guard.arm();
+                    start.invoke(next, 1, 0, 255);
+                    handler.postDelayed(tapEnd, TAP_MS);
+                    started = true;
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                    Log.w(TAG, "RichTap tap", e);
+                    failed = true;
+                    stopTap();
+                }
+            }
+        }
+        if (!started) super.tap(strength, hz);
+    }
+
+    private synchronized boolean isUnavailable() {
+        return failed || guard.failed();
     }
 
     @Override
     public void sustain(float strength, float hz) {
-        if (stopTap() && worker != null) {
-            try {
-                worker.submit(() -> { }).get();
-            } catch (InterruptedException | ExecutionException e) {
-                Log.w(TAG, "RichTap stop wait", e);
-            }
-        }
+        endTap();
         super.sustain(strength, hz);
     }
 
-    private boolean stopTap() {
+    private void endTap() {
+        if (!stopTap()) return;
+        try {
+            guard.drain();
+        } catch (InterruptedException | ExecutionException e) {
+            Log.w(TAG, "RichTap stop wait", e);
+        }
+    }
+
+    @Override
+    public void sustainEnd() {
+        stopTap();
+        super.sustainEnd();
+    }
+
+    private synchronized boolean stopTap() {
+        handler.removeCallbacks(tapEnd);
         if (tapPlayer == null) return false;
         try {
             guard.arm();

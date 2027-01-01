@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="files_root_files">मेरे iPhone पर</string>
     <string name="files_mac_downloads">Mac डाउनलोड</string>

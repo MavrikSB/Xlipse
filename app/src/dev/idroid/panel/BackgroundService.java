@@ -59,14 +59,26 @@ public class BackgroundService extends Service {
                 && c.getSharedPreferences("panel", MODE_PRIVATE).getBoolean(BACKGROUND_AUDIO, false);
     }
 
-    static boolean keepAudio(AudioLink link) {
+    static boolean keepAudio(AudioLink link, boolean recreated) {
         BackgroundService s = running;
         if (s == null || !audioWanted(s)) return false;
+        AudioLink previous = s.audio;
+        if (previous != null && previous != link) {
+            previous.listen(null);
+            previous.stop();
+        }
         s.audio = link;
+        if (!recreated) link.left();
         link.listen(new AudioLink.Listener() {
-            @Override public void onPlaying() { s.main.post(s::audioChanged); }
+            @Override public void onPlaying() {
+                s.main.post(() -> {
+                    if (s.audio == link) s.audioChanged();
+                });
+            }
             @Override public void onFocusLost() {
-                s.main.post(() -> s.tap(PanelLink.USAGE_PAUSE));
+                s.main.post(() -> {
+                    if (s.audio == link) s.tap(PanelLink.USAGE_PAUSE);
+                });
             }
         });
         s.audioChanged();
@@ -75,7 +87,9 @@ public class BackgroundService extends Service {
 
     static AudioLink takeAudio() {
         BackgroundService s = running;
-        return s == null ? null : s.releaseAudio();
+        AudioLink link = s == null ? null : s.releaseAudio();
+        if (link != null) link.returned();
+        return link;
     }
 
     static void audioSettingsChanged() {
@@ -101,7 +115,10 @@ public class BackgroundService extends Service {
 
     private void endAudio() {
         AudioLink link = releaseAudio();
-        if (link != null) link.stop();
+        if (link != null) {
+            link.listen(null);
+            link.stop();
+        }
     }
 
     private void audioChanged() {
@@ -223,7 +240,10 @@ public class BackgroundService extends Service {
         AudioLink link = audio;
         audio = null;
         main.removeCallbacksAndMessages(null);
-        if (link != null) link.stop();
+        if (link != null) {
+            link.listen(null);
+            link.stop();
+        }
         if (session != null) session.release();
         super.onDestroy();
     }

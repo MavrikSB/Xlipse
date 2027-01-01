@@ -5,11 +5,113 @@
 #include <cstdint>
 #include <cstring>
 
+#include "aks_crypto.h"
+
 namespace idroid::acm {
 
 constexpr size_t kHeaderSize = 8;
 constexpr size_t kContextIdSize = 16;
 constexpr size_t kPrefixSize = kHeaderSize + kContextIdSize;
+
+constexpr size_t kSeedSize = 32;
+enum class DataReply { kOther, kInvalid, kMissing, kNoSpace, kRandomError, kOk };
+
+class SharedContexts {
+  struct Entry {
+    int32_t owner;
+    uint8_t id[kContextIdSize];
+    bool exported;
+    bool ready;
+    uint8_t empty_types;
+    uint8_t bytes[kSeedSize];
+  };
+  Entry slots[1024]{};
+
+  Entry* find(const void* id) {
+    for (auto& e : slots)
+      if (e.owner && !memcmp(e.id, id, kContextIdSize)) return &e;
+    return nullptr;
+  }
+  static void clear(Entry& e) {
+    aks::crypto::secure_zero(&e, sizeof e);
+  }
+
+ public:
+  bool create(const uint8_t* id, int32_t owner) {
+    static constexpr uint8_t zero[kContextIdSize]{};
+    if (owner <= 0 || !memcmp(id, zero, sizeof zero) || find(id)) return false;
+    for (auto& e : slots) {
+      if (e.owner) continue;
+      clear(e);
+      memcpy(e.id, id, kContextIdSize);
+      e.owner = owner;
+      return true;
+    }
+    return false;
+  }
+  void release(int32_t owner) {
+    for (auto& e : slots)
+      if (e.owner == owner) clear(e);
+  }
+  void remove(const char* request, size_t size, int32_t owner) {
+    if (size != kPrefixSize) return;
+    auto* e = find(request + kHeaderSize);
+    if (e && e->owner == owner) clear(*e);
+  }
+  bool export_id(const char* request, size_t size, int32_t owner) {
+    if (size != kPrefixSize) return false;
+    auto* e = find(request + kHeaderSize);
+    if (!e || e->owner != owner) return false;
+    e->exported = true;
+    return true;
+  }
+
+  DataReply set_empty(const char* request, size_t size, int32_t owner) {
+    if (size < kPrefixSize + 12) return DataReply::kInvalid;
+    uint32_t type, length, params;
+    memcpy(&type, request + kPrefixSize, 4);
+    memcpy(&length, request + kPrefixSize + 4, 4);
+    if (length > size - kPrefixSize - 12) return DataReply::kInvalid;
+    memcpy(&params, request + kPrefixSize + 8 + length, 4);
+    if ((type != 5 && type != 7) || length || params) return DataReply::kOther;
+    if (size != kPrefixSize + 12) return DataReply::kInvalid;
+    auto* e = find(request + kHeaderSize);
+    if (!e || e->owner != owner) return DataReply::kMissing;
+    e->empty_types |= 1u << type;
+    return DataReply::kOk;
+  }
+
+  DataReply read(const char* request, size_t size, uint8_t* out, uint32_t& capacity,
+                 bool (*random)(uint8_t*, size_t), int32_t reader) {
+    if (size == kHeaderSize) return DataReply::kOther;
+    if (size < kPrefixSize + 4) return DataReply::kInvalid;
+    uint32_t type;
+    memcpy(&type, request + kPrefixSize, 4);
+    if (type != 13 && type != 5 && type != 7) return DataReply::kOther;
+    if (size != kPrefixSize + 9 || static_cast<uint8_t>(request[kPrefixSize + 4]) > 1 ||
+        memcmp(request + kPrefixSize + 5, "\0\0\0\0", 4))
+      return DataReply::kInvalid;
+    auto* e = find(request + kHeaderSize);
+    if (!e || (e->owner != reader && !e->exported)) return DataReply::kMissing;
+    if (type != 13 && !(e->empty_types & (1u << type))) return DataReply::kMissing;
+    const uint32_t bytes = type == 13 ? static_cast<uint32_t>(kSeedSize) : 0;
+    const bool length = request[kPrefixSize + 4] != 0;
+    const uint32_t need = length ? 4 : bytes;
+    if (capacity < need) return DataReply::kNoSpace;
+    if (length) {
+      memcpy(out, &bytes, 4);
+    } else if (bytes) {
+      if (!e->ready && !random(e->bytes, kSeedSize)) {
+        aks::crypto::secure_zero(e->bytes, kSeedSize);
+        return DataReply::kRandomError;
+      }
+      e->ready = true;
+      memcpy(out, e->bytes, kSeedSize);
+    }
+    capacity = need;
+    return DataReply::kOk;
+  }
+};
 
 constexpr uint32_t kRatchetStateSize = 0x200;
 

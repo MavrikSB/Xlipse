@@ -14,6 +14,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <sched.h>
 #include <jni.h>
 #include <linux/sync_file.h>
@@ -83,6 +84,11 @@ static uint32_t g_generation;
 static int g_on_screen;
 static int g_layer_shown;
 static int g_hidden;
+static const float kIdentityColor[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+static int g_color_applied;
+static float g_baked_color[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+static int g_told_color_applied;
+static float g_told_baked_color[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 static uint32_t g_on_screen_seq;
 static uint32_t g_frame_width, g_frame_height;
 static int g_size_changed;
@@ -101,6 +107,28 @@ static JavaVM* g_vm;
 static jclass g_display_link;
 static jmethodID g_on_frame_size;
 static jmethodID g_on_layer_shown;
+static jmethodID g_on_color_applied;
+static jmethodID g_apply_with_color;
+typedef ASurfaceTransaction* (*TxFromJavaFn)(JNIEnv*, jobject);
+static TxFromJavaFn g_tx_from_java;
+
+static int effective_color_applied_locked(void) {
+  return g_layer != NULL && g_on_screen && !g_hidden && g_color_applied;
+}
+
+static int take_color_applied_change_locked(void) {
+  const int now = effective_color_applied_locked();
+  if (now != g_told_color_applied) {
+    g_told_color_applied = now;
+    if (now) memcpy(g_told_baked_color, g_baked_color, sizeof g_told_baked_color);
+    return 1;
+  }
+  if (now && memcmp(g_baked_color, g_told_baked_color, sizeof g_told_baked_color) != 0) {
+    memcpy(g_told_baked_color, g_baked_color, sizeof g_told_baked_color);
+    return 1;
+  }
+  return 0;
+}
 
 static int32_t transform_for_quarter_turns(int q) {
   switch (q & 3) {
@@ -221,7 +249,7 @@ static SetBufferWithRelease buffer_release_api(void) {
 static void send_showing(void) {
   if (g_client < 0) return;
   const uint32_t flags = ((!g_layer && !g_has_surface) ? kDisplayShowingHidden : 0u) | kDisplayTellsGlassTimes |
-                         kDisplayPacesFrames;
+                         kDisplayPacesFrames | kDisplayDefersColor;
   struct DisplayPacket p = {kDisplayShowing, g_layer != NULL, buffer_release_api() != NULL, kDisplayVersion, flags};
   ssize_t sent;
   do sent = send(g_client, &p, sizeof p, MSG_NOSIGNAL | MSG_DONTWAIT);
@@ -879,14 +907,30 @@ static void set_look(ASurfaceTransaction* t) {
   g_layer->told_any = 1;
 }
 
-static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int fence, uint32_t seq,
-                  uint32_t flags, int64_t not_before_ns) {
-  if (!g_layer) return;
-  ASurfaceTransaction* t = ASurfaceTransaction_create();
-  if (buffer) {
-    if (not_before_ns) ASurfaceTransaction_setDesiredPresentTime(t, not_before_ns);
+struct PendingTx {
+  AHardwareBuffer* buffer;
+  uint32_t width, height;
+  int fence;
+  uint32_t seq;
+  uint32_t flags;
+  int64_t not_before_ns;
+  const float* baked_color;
+  int clear_buffer;
+  int committed;
+};
+
+static void populate_and_apply_locked(ASurfaceTransaction* t, struct PendingTx* tx) {
+  if (tx->clear_buffer) {
+    if (g_on_screen) {
+      SetBufferWithRelease set = buffer_release_api();
+      if (set) set(t, g_layer->control, NULL, -1, NULL, on_buffer_release);
+    }
+    g_on_screen = 0;
+  }
+  if (tx->buffer) {
+    if (tx->not_before_ns) ASurfaceTransaction_setDesiredPresentTime(t, tx->not_before_ns);
     pthread_mutex_lock(&g_pace);
-    const int64_t now = g_pace_end && !not_before_ns ? mono_ns() : 0;
+    const int64_t now = g_pace_end && !tx->not_before_ns ? mono_ns() : 0;
     uintptr_t ticket = !g_retouch && now && now < g_pace_end ? ++g_ticket : 0;
     if (!g_retouch) {
       if (ticket) g_commit_deadline = now + g_wait_ns;
@@ -895,23 +939,23 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
     pthread_mutex_unlock(&g_pace);
     if (ticket) g_on_commit(t, (void*)ticket, on_commit);
     SetBufferWithRelease set = buffer_release_api();
-    const int timed = (flags & kDisplayGlassTime) != 0;
+    const int timed = (tx->flags & kDisplayGlassTime) != 0;
     struct Timing timing = {0};
-    if (timed && (flags & kDisplayTimeline)) timing = timeline_target(t, not_before_ns);
-    if (timed && (timing.period || (flags & kDisplayMeasure))) {
-      timing.acquire = fence >= 0 ? fcntl(fence, F_DUPFD_CLOEXEC, 0) : -1;
-      if (fence < 0 || timing.acquire >= 0) timing.submitted = mono_ns();
+    if (timed && (tx->flags & kDisplayTimeline)) timing = timeline_target(t, tx->not_before_ns);
+    if (timed && (timing.period || (tx->flags & kDisplayMeasure))) {
+      timing.acquire = tx->fence >= 0 ? fcntl(tx->fence, F_DUPFD_CLOEXEC, 0) : -1;
+      if (tx->fence < 0 || timing.acquire >= 0) timing.submitted = mono_ns();
     }
     if (set) {
       struct FrameRelease* frame = malloc(sizeof *frame);
-      *frame = (struct FrameRelease){.generation = g_generation, .seq = seq,
-                                     .forward_fence = (flags & kDisplayReleaseFences) != 0};
-      set(t, g_layer->control, buffer, fence, frame, on_buffer_release);
+      *frame = (struct FrameRelease){.generation = g_generation, .seq = tx->seq,
+                                     .forward_fence = (tx->flags & kDisplayReleaseFences) != 0};
+      set(t, g_layer->control, tx->buffer, tx->fence, frame, on_buffer_release);
       if (!g_on_screen || g_hidden || timed) {
         struct Shown* shown = calloc(1, sizeof *shown);
         if (shown) {
           shown->generation = g_generation;
-          shown->seq = seq;
+          shown->seq = tx->seq;
           shown->timing = timing;
           shown->timed = timed;
           shown->layer = g_layer;
@@ -920,13 +964,13 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
         } else if (timing.submitted && timing.acquire >= 0) close(timing.acquire);
       }
     } else {
-      ASurfaceTransaction_setBuffer(t, g_layer->control, buffer, fence);
+      ASurfaceTransaction_setBuffer(t, g_layer->control, tx->buffer, tx->fence);
       struct Shown* shown = calloc(1, sizeof *shown);
       shown->generation = g_generation;
       shown->timing = timing;
       shown->replaced = g_on_screen;
       shown->replaced_seq = g_on_screen_seq;
-      shown->seq = seq;
+      shown->seq = tx->seq;
       shown->timed = timed;
       shown->layer = g_layer;
       ++g_layer->holds;
@@ -934,16 +978,83 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
     }
     g_on_screen = 1;
     g_hidden = 0;
-    g_on_screen_seq = seq;
-    if (width != g_frame_width || height != g_frame_height) g_size_changed = 1;
-    g_frame_width = width, g_frame_height = height;
+    g_color_applied = (tx->flags & kDisplayColorApplied) != 0;
+    if (g_color_applied && tx->baked_color) {
+      memcpy(g_baked_color, tx->baked_color, sizeof g_baked_color);
+    } else {
+      memcpy(g_baked_color, kIdentityColor, sizeof g_baked_color);
+    }
+    g_on_screen_seq = tx->seq;
+    if (tx->width != g_frame_width || tx->height != g_frame_height) g_size_changed = 1;
+    g_frame_width = tx->width, g_frame_height = tx->height;
   }
   struct Look look;
   look_now(&look);
   if (!g_layer->told_any || memcmp(&look, &g_layer->told, sizeof look) != 0) set_look(t);
   set_rate(t);
   ASurfaceTransaction_apply(t);
+  tx->committed = 1;
+}
+
+static void call_apply_with_color_locked(const float* baked, struct PendingTx* tx) {
+  if (!g_vm || !g_display_link || !g_apply_with_color || !g_tx_from_java) return;
+  JNIEnv* env = NULL;
+  int attached = 0;
+  if ((*g_vm)->GetEnv(g_vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) {
+    if ((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK) return;
+    attached = 1;
+  }
+  jfloatArray arr = NULL;
+  if (baked) {
+    arr = (*env)->NewFloatArray(env, 9);
+    if (arr) (*env)->SetFloatArrayRegion(env, arr, 0, 9, baked);
+  }
+  if (!baked || arr) {
+    (*env)->CallStaticBooleanMethod(env, g_display_link, g_apply_with_color, arr, (jlong)(uintptr_t)tx);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+  }
+  if (arr) (*env)->DeleteLocalRef(env, arr);
+  if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int fence, uint32_t seq,
+                  uint32_t flags, int64_t not_before_ns, const float* baked_color, int clear_buffer,
+                  int* out_async_notify) {
+  if (out_async_notify) *out_async_notify = 0;
+  if (!g_layer) {
+    if (buffer && fence >= 0) close(fence);
+    if (out_async_notify) *out_async_notify = take_color_applied_change_locked();
+    return;
+  }
+  const int next_applied = buffer != NULL && (flags & kDisplayColorApplied) != 0;
+  const float* next_baked = (next_applied && baked_color) ? baked_color : kIdentityColor;
+  const int color_changed =
+      (next_applied != g_told_color_applied) ||
+      (next_applied && memcmp(next_baked, g_told_baked_color, sizeof g_told_baked_color) != 0);
+  if (color_changed) {
+    g_told_color_applied = next_applied;
+    if (next_applied) memcpy(g_told_baked_color, next_baked, sizeof g_told_baked_color);
+  }
+  struct PendingTx tx = {
+      .buffer = buffer,
+      .width = width,
+      .height = height,
+      .fence = fence,
+      .seq = seq,
+      .flags = flags,
+      .not_before_ns = not_before_ns,
+      .baked_color = baked_color,
+      .clear_buffer = clear_buffer,
+      .committed = 0,
+  };
+  if (color_changed && g_tx_from_java && g_apply_with_color) {
+    call_apply_with_color_locked(next_applied ? next_baked : NULL, &tx);
+    if (tx.committed) return;
+  }
+  ASurfaceTransaction* t = ASurfaceTransaction_create();
+  populate_and_apply_locked(t, &tx);
   ASurfaceTransaction_delete(t);
+  if (color_changed && out_async_notify) *out_async_notify = 1;
 }
 
 static void forget_buffers(void) {
@@ -966,16 +1077,26 @@ static void serve(int fd) {
   g_on_screen = 0;
   g_layer_shown = 0;
   g_hidden = 0;
+  g_color_applied = 0;
+  memcpy(g_baked_color, kIdentityColor, sizeof g_baked_color);
+  const int color_changed_start = take_color_applied_change_locked();
   send_showing();
   send_display_refresh();
   pthread_mutex_unlock(&g_lock);
+  if (color_changed_start) tell_java(g_on_color_applied);
   LOGI("display link: the host is here");
   uint32_t timed_seq = 0;
   int64_t timed_ns = 0;
+  float pending_color[9];
+  memcpy(pending_color, kIdentityColor, sizeof pending_color);
+  int have_pending_color = 0;
   for (;;) {
-    struct DisplayPacket p;
+    union {
+      struct DisplayPacket p;
+      struct DisplayColorPacket color;
+    } pkt;
     _Alignas(struct cmsghdr) char control[CMSG_SPACE(sizeof(int) * 4)];
-    struct iovec iov = {&p, sizeof p};
+    struct iovec iov = {&pkt, sizeof pkt};
     struct msghdr msg = {0};
     msg.msg_iov = &iov;
     msg.msg_iovlen = 1;
@@ -996,10 +1117,26 @@ static void serve(int fd) {
         if (fence < 0) fence = got; else close(got);
       }
     }
-    if (n != (ssize_t)sizeof p || (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) {
+    if (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) {
       if (fence >= 0) close(fence);
       break;
     }
+    if (n == (ssize_t)sizeof pkt.color && pkt.color.magic == kDisplayFrameColor) {
+      if (fence >= 0) close(fence);
+      if (descriptors != 0) break;
+      int valid = 1;
+      for (int i = 0; i < 9; ++i)
+        if (!isfinite(pkt.color.m[i])) valid = 0;
+      if (!valid) break;
+      memcpy(pending_color, pkt.color.m, sizeof pending_color);
+      have_pending_color = 1;
+      continue;
+    }
+    if (n != (ssize_t)sizeof pkt.p) {
+      if (fence >= 0) close(fence);
+      break;
+    }
+    const struct DisplayPacket p = pkt.p;
     uint64_t id = (uint64_t)p.b << 32 | p.a;
     if (p.magic == kDisplayBuffer) {
       if (fence >= 0) close(fence);
@@ -1034,8 +1171,12 @@ static void serve(int fd) {
         pthread_mutex_lock(&g_lock);
         g_hidden = 1;
         g_layer_shown = 0;
-        apply(NULL, 0, 0, -1, 0, 0, 0);
+        g_color_applied = 0;
+        memcpy(g_baked_color, kIdentityColor, sizeof g_baked_color);
+        int color_changed = 0;
+        apply(NULL, 0, 0, -1, 0, 0, 0, NULL, 0, &color_changed);
         pthread_mutex_unlock(&g_lock);
+        if (color_changed) tell_java(g_on_color_applied);
         continue;
       }
       int64_t t0 = mono_ns();
@@ -1049,10 +1190,12 @@ static void serve(int fd) {
       for (int i = 0; i < kBuffers; ++i)
         if (g_buffers[i].buffer && g_buffers[i].id == id) b = &g_buffers[i];
       int resized = 0;
+      int color_changed = 0;
       const int had_frame = b && g_layer;
       if (had_frame) ++g_frames;
       if (had_frame && !skip) {
-        apply(b->buffer, b->width, b->height, fence, p.c, p.d, not_before_ns);
+        apply(b->buffer, b->width, b->height, fence, p.c, p.d, not_before_ns,
+              have_pending_color ? pending_color : NULL, 0, &color_changed);
         resized = g_size_changed;
         g_size_changed = 0;
         pthread_mutex_unlock(&g_lock);
@@ -1082,6 +1225,7 @@ static void serve(int fd) {
         if (dt > 0) g_hint_report_work(g_hint_session, dt);
       }
       if (resized) tell_java(g_on_frame_size);
+      if (color_changed) tell_java(g_on_color_applied);
     } else {
       if (fence >= 0) close(fence);
       break;
@@ -1097,22 +1241,19 @@ static void serve(int fd) {
   shutdown(fd, SHUT_RDWR);
   pthread_mutex_unlock(&g_client_lock);
   pace(0, 0, 0);
-  if (g_layer && g_on_screen) {
-    SetBufferWithRelease set = buffer_release_api();
-    if (set) {
-      ASurfaceTransaction* t = ASurfaceTransaction_create();
-      set(t, g_layer->control, NULL, -1, NULL, on_buffer_release);
-      ASurfaceTransaction_apply(t);
-      ASurfaceTransaction_delete(t);
-    }
-  }
-  g_on_screen = 0;
+  const int had_buffer = g_layer != NULL && g_on_screen;
+  if (!had_buffer) g_on_screen = 0;
   g_layer_shown = 0;
   g_hidden = 0;
+  g_color_applied = 0;
+  memcpy(g_baked_color, kIdentityColor, sizeof g_baked_color);
   g_size_changed = 1;
   forget_buffers();
-  apply(NULL, 0, 0, -1, 0, 0, 0);
+  int color_changed_end = 0;
+  apply(NULL, 0, 0, -1, 0, 0, 0, NULL, had_buffer, &color_changed_end);
+  g_on_screen = 0;
   pthread_mutex_unlock(&g_lock);
+  if (color_changed_end) tell_java(g_on_color_applied);
   close(fd);
   LOGI("display link: the host is gone");
 }
@@ -1173,7 +1314,10 @@ static void pin_to_perf_cores(void) {
 }
 
 static void* listen_main(void* arg) {
-  const char* name = arg;
+  const int companion = (int)(intptr_t)arg;
+  char name[64];
+  const size_t n = idroid_display_socket_name(name, sizeof name, companion);
+  if (n == 0) return NULL;
   setpriority(PRIO_PROCESS, 0, -8);
   pin_to_perf_cores();
   pthread_mutex_lock(&g_lock);
@@ -1181,13 +1325,24 @@ static void* listen_main(void* arg) {
   pthread_mutex_unlock(&g_lock);
   struct sockaddr_un sa = {0};
   sa.sun_family = AF_UNIX;
-  const size_t n = strlen(name);
   memcpy(sa.sun_path + 1, name, n);
-  int ls = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-  if (ls < 0 || bind(ls, (struct sockaddr*)&sa, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n)) != 0 ||
-      listen(ls, 1) != 0) {
-    LOGI("display link: cannot listen: %s", strerror(errno));
-    if (ls >= 0) close(ls);
+  const socklen_t len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+  int ls = -1;
+  for (int tries = 0; tries < 25; ++tries) {
+    ls = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (ls < 0) break;
+    if (bind(ls, (struct sockaddr*)&sa, len) == 0 && listen(ls, 1) == 0) break;
+    int why = errno;
+    close(ls);
+    ls = -1;
+    if (why != EADDRINUSE) {
+      errno = why;
+      break;
+    }
+    usleep(200000);
+  }
+  if (ls < 0) {
+    LOGI("display link: cannot listen on @%s: %s", name, strerror(errno));
     return NULL;
   }
   for (;;) {
@@ -1196,10 +1351,11 @@ static void* listen_main(void* arg) {
       if (errno == EINTR) continue;
       break;
     }
-    if (strcmp(name, IDROID_COMPANION_DISPLAY_NAME) == 0) {
+    if (companion) {
       struct ucred peer;
-      socklen_t len = sizeof peer;
-      if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0 || len != sizeof peer || peer.uid != getuid()) {
+      socklen_t peer_len = sizeof peer;
+      if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) != 0 || peer_len != sizeof peer ||
+          peer.uid != getuid()) {
         close(fd);
         continue;
       }
@@ -1221,6 +1377,17 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
   if (g_on_layer_shown == NULL) {
     g_on_layer_shown = (*env)->GetStaticMethodID(env, cls, "onLayerShown", "()V");
     if (g_on_layer_shown == NULL) (*env)->ExceptionClear(env);
+  }
+  if (g_on_color_applied == NULL) {
+    g_on_color_applied = (*env)->GetStaticMethodID(env, cls, "onColorApplied", "()V");
+    if (g_on_color_applied == NULL) (*env)->ExceptionClear(env);
+  }
+  if (g_apply_with_color == NULL) {
+    g_apply_with_color = (*env)->GetStaticMethodID(env, cls, "applyWithColor", "([FJ)Z");
+    if (g_apply_with_color == NULL) (*env)->ExceptionClear(env);
+  }
+  if (g_tx_from_java == NULL) {
+    g_tx_from_java = (TxFromJavaFn)dlsym(RTLD_DEFAULT, "ASurfaceTransaction_fromJava");
   }
   pthread_mutex_lock(&g_lock);
   ANativeWindow* new_window = NULL;
@@ -1299,6 +1466,10 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     g_on_screen = 0;
     g_layer_shown = 0;
     g_hidden = 0;
+    g_color_applied = 0;
+    g_told_color_applied = 0;
+    memcpy(g_baked_color, kIdentityColor, sizeof g_baked_color);
+    memcpy(g_told_baked_color, kIdentityColor, sizeof g_told_baked_color);
     if (new_parent) {
       ASurfaceControl* control = ASurfaceControl_create(new_parent, "iDroid panel");
       if (control) {
@@ -1337,8 +1508,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_create(&t, &attr, listen_main,
-                   companion ? IDROID_COMPANION_DISPLAY_NAME : IDROID_DISPLAY_LINK_NAME);
+    pthread_create(&t, &attr, listen_main, (void*)(intptr_t)(companion ? 1 : 0));
     pthread_attr_destroy(&attr);
   }
   pthread_mutex_unlock(&g_lock);
@@ -1434,6 +1604,37 @@ JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_DisplayLink_onScreenNative(JNIE
   jboolean shown = g_layer_shown ? JNI_TRUE : JNI_FALSE;
   pthread_mutex_unlock(&g_lock);
   return shown;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_DisplayLink_commitNativeTx(JNIEnv* env, jclass cls,
+                                                                            jlong ctx_ptr, jobject jtx) {
+  (void)cls;
+  struct PendingTx* tx = (struct PendingTx*)(uintptr_t)ctx_ptr;
+  if (!tx || tx->committed || !g_layer) return JNI_FALSE;
+  if (jtx) {
+    ASurfaceTransaction* t = g_tx_from_java ? g_tx_from_java(env, jtx) : NULL;
+    if (!t) return JNI_FALSE;
+    populate_and_apply_locked(t, tx);
+    return JNI_TRUE;
+  }
+  ASurfaceTransaction* t = ASurfaceTransaction_create();
+  populate_and_apply_locked(t, tx);
+  ASurfaceTransaction_delete(t);
+  return JNI_TRUE;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_idroid_panel_DisplayLink_bakedColorNative(JNIEnv* env, jclass cls) {
+  (void)cls;
+  float m[9];
+  pthread_mutex_lock(&g_lock);
+  const int applied = effective_color_applied_locked();
+  if (applied) memcpy(m, g_baked_color, sizeof m);
+  pthread_mutex_unlock(&g_lock);
+  if (!applied) return NULL;
+  jfloatArray out = (*env)->NewFloatArray(env, 9);
+  if (!out) return NULL;
+  (*env)->SetFloatArrayRegion(env, out, 0, 9, m);
+  return out;
 }
 
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setCursorImage(

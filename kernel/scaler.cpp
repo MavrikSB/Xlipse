@@ -79,6 +79,7 @@ struct Image {
   Format f;
   Plane pl[2];
   int w, h;
+  uint8_t matrix;
   bool yuv() const { return f.kind == Kind::kYuv8 || f.kind == Kind::kYuv10; }
   bool ten() const { return f.kind == Kind::kYuv10; }
 };
@@ -115,7 +116,7 @@ namespace {
 Image image_of(const iosurface::Props& p, const uint8_t* base) {
   Image m{};
   m.f = format_of(p.pixel_format);
-  m.w = int(p.width), m.h = int(p.height);
+  m.w = int(p.width), m.h = int(p.height), m.matrix = p.matrix;
   uint8_t* b = const_cast<uint8_t*>(base);
   if (m.yuv()) {
     for (int i = 0; i < 2; ++i)
@@ -165,7 +166,15 @@ struct Csc {
 struct Matrix {
   double kr, kb;
 };
-Matrix matrix_for(const Image& m) { return m.h >= 720 || m.w >= 1280 ? Matrix{.2126, .0722} : Matrix{.299, .114}; }
+Matrix matrix_for(const Image& m) {
+  constexpr Matrix k601{.299, .114}, k709{.2126, .0722}, k2020{.2627, .0593};
+  switch (m.matrix) {
+    case 0: return m.h >= 720 || m.w >= 1280 ? k709 : k601;
+    case 1: case 7: return k709;
+    case 9: return k2020;
+    default: return k601;
+  }
+}
 
 struct Levels {
   double black, y_span, centre, c_span;
@@ -390,14 +399,14 @@ std::vector<Tap> taps(int64_t pos, int64_t step, int count, int size) {
   return result;
 }
 
-struct YuvEnlargement {
+struct YuvFilter {
   const PlaneCopy& plane;
   std::vector<Tap> x, y;
 };
 
 template <int channels, bool turn>
-void enlarge_yuv8_rows(void* ctx, int first, int last) {
-  const auto& job = *static_cast<const YuvEnlargement*>(ctx);
+void filter_yuv8_rows(void* ctx, int first, int last) {
+  const auto& job = *static_cast<const YuvFilter*>(ctx);
   const PlaneCopy& c = job.plane;
   const Plane& src = c.s->pl[c.plane];
   const Plane& dst = c.d->pl[c.plane];
@@ -446,7 +455,7 @@ void enlarge_yuv8_rows(void* ctx, int first, int last) {
   }
 }
 
-bool try_copy_or_enlarge_yuv8(const PlaneCopy& c, int rows, bool turn) {
+bool try_copy_or_filter_yuv8(const PlaneCopy& c, int rows, bool turn) {
   const Plane& src = c.s->pl[c.plane];
   const Plane& dst = c.d->pl[c.plane];
   const Walk& w = c.walk[c.plane];
@@ -460,11 +469,10 @@ bool try_copy_or_enlarge_yuv8(const PlaneCopy& c, int rows, bool turn) {
     return true;
   }
   const int64_t step = turn ? w.dxy : w.dyy;
-  if (std::abs(step) >= one) return false;
-  YuvEnlargement job{c, taps(w.x0, turn ? w.dyx : w.dxx, turn ? rows : width, src.w),
-                     taps(w.y0, step, turn ? width : rows, src.h)};
-  auto fn = turn ? (c.plane ? enlarge_yuv8_rows<2, true> : enlarge_yuv8_rows<1, true>)
-                 : (c.plane ? enlarge_yuv8_rows<2, false> : enlarge_yuv8_rows<1, false>);
+  YuvFilter job{c, taps(w.x0, turn ? w.dyx : w.dxx, turn ? rows : width, src.w),
+                taps(w.y0, step, turn ? width : rows, src.h)};
+  auto fn = turn ? (c.plane ? filter_yuv8_rows<2, true> : filter_yuv8_rows<1, true>)
+                 : (c.plane ? filter_yuv8_rows<2, false> : filter_yuv8_rows<1, false>);
   Pool::run(rows, fn, &job);
   return true;
 }
@@ -576,7 +584,7 @@ void copy(const iosurface::Props& sp, const uint8_t* sbase, Rect from, const ios
     }
     Pool::Fn rows = copy_rows;
     if (s.f.kind == Kind::kYuv8 && sp.pixel_format == dp.pixel_format) {
-      if (sbase != dbase && try_copy_or_enlarge_yuv8(c, y1 - c.y0, transform & kTurn)) continue;
+      if (sbase != dbase && try_copy_or_filter_yuv8(c, y1 - c.y0, transform & kTurn)) continue;
       rows = dpl ? copy_yuv8_rows<1> : copy_yuv8_rows<0>;
     }
     Pool::run(y1 - c.y0, rows, &c);

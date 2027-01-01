@@ -11,11 +11,9 @@ import zlib
 
 ROW = re.compile(r"\btag=(\d+)\s+y=([0-9a-f]{8})\s+uv=([0-9a-f]{8})\b", re.I)
 
-
 def probe(movie, entries):
     return json.loads(sp.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
                                       "-show_entries", entries, "-of", "json", movie]))
-
 
 def reference(movie):
     packets = probe(movie, "packet=pos,pts")["packets"]
@@ -49,10 +47,8 @@ def reference(movie):
             raise ValueError("FFmpeg frame count mismatch or decoder error")
     return expected
 
-
 def row(tag, pair):
     return f"tag={tag} y={pair[0]:08x} uv={pair[1]:08x}"
-
 
 def verify(expected, lines, ordered=False):
     seen = set()
@@ -76,7 +72,6 @@ def verify(expected, lines, ordered=False):
         raise ValueError(f"missing {len(missing)} frames, first missing tag={min(missing)}")
     return displaced
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("movie", type=Path)
@@ -94,7 +89,6 @@ def main():
         print(f"OK NV12 Y+UV matched={len(expected)}/{len(expected)} displaced={displaced}")
     except (ValueError, KeyError, OSError, sp.CalledProcessError) as e:
         parser.exit(1, f"FAIL: {e}\n")
-
 
 if __name__ == "__main__":
     main()

@@ -48,6 +48,7 @@ final class ExternalDisplay implements DisplayManager.DisplayListener {
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private boolean started;
+    private boolean listenerRegistered;
     private boolean enabled = true;
     private int lastActivityDisplayId;
     private ExternalPresentation presentation;
@@ -104,17 +105,26 @@ final class ExternalDisplay implements DisplayManager.DisplayListener {
 
     void start() {
         if (started) return;
+        if (displayManager != null) {
+            displayManager.registerDisplayListener(this, handler);
+            listenerRegistered = true;
+        }
         started = true;
-        if (displayManager != null) displayManager.registerDisplayListener(this, handler);
         sync();
     }
 
     void stop() {
         if (!started) return;
         started = false;
-        if (displayManager != null) displayManager.unregisterDisplayListener(this);
-        dismissPresentation();
-        notifyListener(false, false, "");
+        try {
+            if (listenerRegistered && displayManager != null) {
+                listenerRegistered = false;
+                displayManager.unregisterDisplayListener(this);
+            }
+        } finally {
+            dismissPresentation();
+            notifyListener(false, false, "");
+        }
     }
 
     void toggle() {
@@ -216,7 +226,7 @@ final class ExternalDisplay implements DisplayManager.DisplayListener {
         if (name != null) name = name.trim();
         if (name != null && !name.isEmpty() && !res.isEmpty()) return name + " (" + res + ")";
         if (!res.isEmpty()) return res;
-        return name != null ? name : "External";
+        return name != null && !name.isEmpty() ? name : "";
     }
 
     private final class ExternalPresentation extends Presentation implements SurfaceHolder.Callback {

@@ -11,11 +11,9 @@ import os
 import subprocess
 import unittest
 
-
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / 'gpu/host/gpu-host.cpp').read_text()
 OUT = ROOT / 'build/gpu-host-qa/event-signal-lifetime'
-
 
 def function(source, signature):
     start = source.index(signature)
@@ -25,7 +23,6 @@ def function(source, signature):
         depth += (source[end] == '{') - (source[end] == '}')
         end += 1
     return source[start:end]
-
 
 PREAMBLE = r'''
 #include <atomic>
@@ -44,7 +41,7 @@ PREAMBLE = r'''
 #include <thread>
 #include <vector>
 #include "reims_graphics_wire.h"
-#include "RgfxSharedEventPorts.hpp"
+#include "RgfxSharedEventNames.hpp"
 #include "gpu/host/display_events.hpp"
 using idroid::EventPort;
 using idroid::DisplayEvents;
@@ -301,7 +298,6 @@ int main(int argc, char** argv) {
 }
 '''
 
-
 def harness(source):
     methods = '\n'.join(function(source, signature) for signature in (
         'uint64_t display_event(', 'void event_unname(', 'int32_t display_signal('))
@@ -317,7 +313,6 @@ def harness(source):
                             'std::lock_guard<ObservedMutex> hold(lock_);')
     return result.replace('std::lock_guard<std::mutex> hold(h.lock_);',
                           'std::lock_guard<ObservedMutex> hold(h.lock_);')
-
 
 @unittest.skipUnless(os.environ.get('DISPLAY_SIGNAL_RVG'),
                      'requires prepared pinned GPU headers; run focused GPU Host QA')
@@ -398,7 +393,6 @@ class EventSignalLifetime(unittest.TestCase):
         self.run_harness(SOURCE.replace(early, '', 1), 'missing-host-only-return',
                          negative=True, mode='local-unname',
                          assertion='host-only removal must not wait for device publication')
-
 
 if __name__ == '__main__':
     unittest.main()

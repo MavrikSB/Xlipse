@@ -82,41 +82,50 @@ public class BootStatsTest {
             throw new AssertionError("effective panel override wins over portrait preference");
         slowBoot();
         carPlay(BootStats.CarPlayMode.DISPLAY, "", "");
-        carPlay(BootStats.CarPlayMode.DISPLAY, "--sileo --panel 1x1@1", "--sileo --panel 1x1@1");
-        carPlay(BootStats.CarPlayMode.DISPLAY, "--carplay --sileo --carplay", "--sileo");
+        carPlay(BootStats.CarPlayMode.DISPLAY, "--packages --panel 1x1@1", "--packages --panel 1x1@1");
+        carPlay(BootStats.CarPlayMode.DISPLAY, "--carplay --packages --carplay", "--packages");
         carPlay(BootStats.CarPlayMode.DISPLAY, "--carplay-bluetooth --carplay", "");
-        carPlay(BootStats.CarPlayMode.BLUETOOTH, "--sileo --carplay-bluetooth", "--sileo");
-        carPlay(BootStats.CarPlayMode.OFF, "--no-carplay --sileo", "--sileo");
+        carPlay(BootStats.CarPlayMode.BLUETOOTH, "--packages --carplay-bluetooth", "--packages");
+        carPlay(BootStats.CarPlayMode.OFF, "--no-carplay --packages", "--packages");
         carPlay(BootStats.CarPlayMode.OFF, "--carplay --no-carplay --carplay-bluetooth", "");
         carPlay(BootStats.CarPlayMode.DISPLAY, "--serial --no-carplay", "--serial --no-carplay");
         carPlay(BootStats.CarPlayMode.DISPLAY, "--serial --carplay-bluetooth --keyboard 0 1 2 3 4 --no-carplay",
                 "--serial --carplay-bluetooth --keyboard 0 1 2 3 4 --no-carplay");
         carPlay(BootStats.CarPlayMode.OFF, "/bin/test", "/bin/test");
-        carPlay(BootStats.CarPlayMode.OFF, "--carplay --sileo /bin/test --carplay", "--sileo /bin/test --carplay");
+        carPlay(BootStats.CarPlayMode.OFF, "--carplay --packages /bin/test --carplay", "--packages /bin/test --carplay");
         carPlay(BootStats.CarPlayMode.OFF, "--carplay-bluetooth -- --carplay", "-- --carplay");
         carPlay(BootStats.CarPlayMode.OFF, "--serial", "--serial");
+        java.util.List<String> cpus = new java.util.ArrayList<>(java.util.Arrays.asList(
+                "--only", "--all-cpus", "--all-cpus", "--refresh", "60", "/bin/example", "--all-cpus"));
+        BootStats.takeFlag(cpus, "--all-cpus");
+        if (!cpus.equals(java.util.Arrays.asList("--only", "--all-cpus", "--refresh", "60", "/bin/example", "--all-cpus")))
+            throw new AssertionError("the option for every CPU comes from the app alone: " + cpus);
         java.util.List<String> filtered = BootStats.withoutPhonePackageFlags(java.util.Arrays.asList(
-                "--sileo", "--guest-env", "VALUE=--tweaks", "--tweaks", "--gpu", "@host",
-                "/bin/example", "--sileo"));
+                "--packages", "--guest-env", "VALUE=--tweaks", "--tweaks", "--gpu", "@host",
+                "/bin/example", "--packages"));
         if (!filtered.equals(java.util.Arrays.asList("--guest-env", "VALUE=--tweaks",
-                "--gpu", "@host", "/bin/example", "--sileo")))
+                "--gpu", "@host", "/bin/example", "--packages")))
             throw new AssertionError("phone-only flags must not leak to iPad or consume option values");
         for (String flag : new String[]{"--avc-decoder", "--hevc-decoder", "--vp9-decoder", "--av1-decoder",
                 "--pacga-trap", "--home-cores"}) {
             filtered = BootStats.withoutPhonePackageFlags(java.util.Arrays.asList(
-                    flag, "--sileo", "--tweaks", "--gpu", "@host"));
+                    flag, "--packages", "--tweaks", "--gpu", "@host"));
             if (!filtered.equals(java.util.Arrays.asList(flag, "--gpu", "@host")))
                 throw new AssertionError("package flags after " + flag + " must be removed");
         }
+        filtered = BootStats.withoutPhonePackageFlags(java.util.Arrays.asList(
+                "--lan-listen-ports", "2222,8050", "--packages", "--tweaks", "--gpu", "@host"));
+        if (!filtered.equals(java.util.Arrays.asList("--lan-listen-ports", "2222,8050", "--gpu", "@host")))
+            throw new AssertionError("package flags after --lan-listen-ports must be removed");
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--root", "dir", "--gpu", "@host")))
             throw new AssertionError("GPU host");
-        if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--sileo", "--gpu", "@host")))
+        if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--packages", "--gpu", "@host")))
             throw new AssertionError("GPU after package flag");
-        if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--sileo", "--tweaks", "--gpu", "@host")))
+        if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--packages", "--tweaks", "--gpu", "@host")))
             throw new AssertionError("GPU after tweak flag");
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--dynamic-island", "always", "--gpu", "@host")))
             throw new AssertionError("GPU after the Dynamic Island's mode");
-        for (String flag : new String[]{"--no-qos-nice", "--pacga-trap", "--home-cores", "--adaptive-phase", "--no-frame-pace",
+        for (String flag : new String[]{"--no-qos-nice", "--pacga-trap", "--all-cpus", "--home-cores", "--adaptive-phase", "--no-frame-pace",
                 "--direct-lookup", "--carplay", "--no-carplay", "--carplay-bluetooth", "--avc-decoder", "--hevc-decoder", "--vp9-decoder", "--av1-decoder"}) {
             if (BootStats.optionWidth(flag) != 1) throw new AssertionError("expected width 1 for " + flag);
             if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", flag, "--gpu", "@host")))
@@ -181,7 +190,7 @@ public class BootStatsTest {
         checkPanelSpec(base, java.util.Arrays.asList("--panel", "5000x1080@160"), base);
         checkPanelSpec(base, java.util.Arrays.asList("--panel"), base);
         checkPanelSpec(base, java.util.Arrays.asList(
-                "--sileo", "--panel", "1920x1080@160"), "1920x1080@160");
+                "--packages", "--panel", "1920x1080@160"), "1920x1080@160");
         checkPanelSpec(base, java.util.Arrays.asList(
                 "--home-cores", "--panel", "1920x1080@160"), "1920x1080@160");
         checkPanelSpec(base, java.util.Arrays.asList(
@@ -208,7 +217,7 @@ public class BootStatsTest {
                     "ikernel", flag, "0", "1", "2", "3", "uuid", "name", "--gpu", "@host"));
             if (!BootStats.requestsGpu(cmd)) throw new AssertionError("GPU after " + flag);
             java.util.List<String> deviceFiltered = BootStats.withoutPhonePackageFlags(java.util.Arrays.asList(
-                    flag, "0", "1", "2", "3", "uuid", "name", "--sileo", "--tweaks", "--gpu", "@host"));
+                    flag, "0", "1", "2", "3", "uuid", "name", "--packages", "--tweaks", "--gpu", "@host"));
             if (!deviceFiltered.equals(java.util.Arrays.asList(
                     flag, "0", "1", "2", "3", "uuid", "name", "--gpu", "@host")))
                 throw new AssertionError("device args after " + flag + ": " + deviceFiltered);
@@ -234,6 +243,20 @@ public class BootStatsTest {
                 || BootStats.dynamicIslandOverride(java.util.Arrays.asList("--only", "--dynamic-island")) != null
                 || !"always".equals(BootStats.dynamicIslandOverride(java.util.Arrays.asList("--dynamic-island", "always"))))
             throw new AssertionError("dynamic island mode resolution");
+        if (BootStats.optionWidth("--lan-listen-ports") != 2
+                || !BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--lan-listen-ports", "2222,8050", "--gpu", "@host"))
+                || !"".equals(BootStats.parseLanListenPorts(null))
+                || !"".equals(BootStats.parseLanListenPorts("   "))
+                || !"2222".equals(BootStats.parseLanListenPorts("2222"))
+                || !"2222,8050".equals(BootStats.parseLanListenPorts("8050, 2222 8050"))
+                || !"2222, 8050".equals(BootStats.formatLanListenPorts("8050,2222"))
+                || BootStats.parseLanListenPorts("22") != null
+                || BootStats.parseLanListenPorts("0") != null
+                || BootStats.parseLanListenPorts("65536") != null
+                || BootStats.parseLanListenPorts("abc") != null
+                || BootStats.parseLanListenPorts("-1") != null
+                || BootStats.parseLanListenPorts("1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040") != null)
+            throw new AssertionError("lan listen ports validation");
         System.out.println("BootStats OK");
     }
 }

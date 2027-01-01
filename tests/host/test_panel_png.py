@@ -12,7 +12,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from panel import write_png
 
-
 class PanelPngTest(unittest.TestCase):
     def check_png(self, width, height, rgba):
         with tempfile.TemporaryDirectory() as tmp:
@@ -60,7 +59,6 @@ class PanelPngTest(unittest.TestCase):
         width, height = 128, 577
         rgba = random.Random(521).randbytes(width * height * 4)
         self.assertGreater(self.check_png(width, height, rgba), 1)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,6 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("boot-wait.sh")
 
-
 class BootWaitTest(unittest.TestCase):
     def boot(self, target, frames, ready_at=1, failure=0, boot_failure=0):
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +86,6 @@ dsh() (
                 self.assertEqual(result.returncode, status)
                 self.assertIn(f"boot status {status}", result.stdout)
                 self.assertEqual(events, [])
-
 
 if __name__ == "__main__":
     unittest.main()

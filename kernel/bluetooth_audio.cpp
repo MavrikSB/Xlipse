@@ -179,7 +179,10 @@ Sys Channel::sync(unsigned mode) {
         err = d::EFAULT_;
         break;
       }
-      ssize_t n = send(fd, packet, length, MSG_NOSIGNAL | MSG_DONTWAIT);
+      ssize_t n;
+      do {
+        n = send(fd, packet, length, MSG_NOSIGNAL | MSG_DONTWAIT);
+      } while (n < 0 && errno == EINTR);
       if (n < 0) {
         err = d::err(errno);
         break;
@@ -202,7 +205,10 @@ Sys Channel::sync(unsigned mode) {
     rx = head;
     int err = 0;
     while (next(tail) != rx) {
-      ssize_t n = recv(fd, packet, kBuffer, MSG_DONTWAIT | MSG_TRUNC);
+      ssize_t n;
+      do {
+        n = recv(fd, packet, kBuffer, MSG_DONTWAIT | MSG_TRUNC);
+      } while (n < 0 && errno == EINTR);
       if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
       if (n < 0) {
         err = d::err(errno);
@@ -228,6 +234,17 @@ Sys Channel::sync(unsigned mode) {
     return err ? Sys::fail(err) : Sys::ok();
   }
 }
+
+struct InFlightCloexecScope {
+  InFlightCloexecScope() {
+    if (trap::begin_in_flight_cloexec) trap::begin_in_flight_cloexec();
+  }
+  ~InFlightCloexecScope() {
+    if (trap::end_in_flight_cloexec) trap::end_in_flight_cloexec();
+  }
+  InFlightCloexecScope(const InFlightCloexecScope&) = delete;
+  InFlightCloexecScope& operator=(const InFlightCloexecScope&) = delete;
+};
 
 struct Open {
   uint32_t version, mode, ring;
@@ -256,6 +273,7 @@ Sys open_channel(bool server, const uint64_t* a) {
   int fd;
   if (server) {
     if (pipe->receiver) return Sys::fail(d::EBUSY_);
+    InFlightCloexecScope in_flight;
     int ends[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, ends))
       return Sys::fail(d::err(errno));
@@ -266,6 +284,7 @@ Sys open_channel(bool server, const uint64_t* a) {
       return Sys::fail(d::EIO_);
     }
     fd = ends[kServer];
+    if (trap::record_exec_cloexec) trap::record_exec_cloexec(fd);
   } else {
     if (!pipe->receiver) return Sys::fail(d::ENOENT_);
     fd = fileport::copy(pipe->receiver);
@@ -308,8 +327,10 @@ Sys run(bool server, int n, const uint64_t* a, uint64_t& release) {
     if (!entry) return Sys::fail(d::EMFILE_);
     if (getrandom(&init.guard, sizeof init.guard, 0) != sizeof init.guard) return Sys::fail(d::EIO_);
     if (!copy_out(a[0], &init, sizeof init)) return Sys::fail(d::EFAULT_);
+    InFlightCloexecScope in_flight;
     int ctl = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (ctl < 0) return Sys::fail(d::err(errno));
+    if (trap::record_exec_cloexec) trap::record_exec_cloexec(ctl);
     *entry = ctl;
     return Sys::ok(ctl);
   }
@@ -403,12 +424,18 @@ void closed(int fd) {
     if (fd == channel.fd) {
       channel.fd = -1;
       if (channel.address) vm::deallocate(std::exchange(channel.address, 0), kSize);
+      if (channel.port == kServer && channel.instance != Id{} &&
+          channel.instance == pipe->instance && pipe->receiver)
+        release = std::exchange(pipe->receiver, 0);
+      channel.instance = {};
+      channel.port = channel.tx = channel.rx = channel.tail = 0;
     }
     if (auto* entry = descriptor(fd)) *entry = -1;
     if (fd == controller) {
       controller = -1;
       provider = {};
-      release = retire();
+      const uint64_t retired = retire();
+      if (!release) release = retired;
     }
   }
   if (release) fileport::port_gone(release);

@@ -18,9 +18,30 @@ moment. **Settings → Hardware and permissions** has a switch that turns the ca
 
 ## Faster GPU paths
 
-**Settings → Display and graphics → Faster GPU paths (experimental)** is off at first. It is not
-proven on every Xclipse phone. Turn it off if you see noise or wrong colors. If iOS does not reach
-the Home Screen with it on, Xlipse turns it off for the next start.
+**Settings → Display and graphics → Faster GPU paths (experimental)** is off at first. It allows
+barriers inside a rendering, which Samsung's driver has to support: the Galaxy S24's does not, and
+there the switch changes nothing. If iOS does not reach the Home Screen with it on, Xlipse turns it
+off for the next start.
+
+**GPU Driver → RADV (experimental)** in the same place runs iOS on
+[radv-xclipse](https://github.com/JimVulkan/radv-xclipse) in place of Samsung's driver. It is never
+chosen by itself and has not been proven with Xlipse: it can draw wrong, be slower, or freeze the
+phone until you hold the power button. If iOS does not reach the Home Screen with it, the next start
+goes back to Samsung's driver.
+
+## Wine shared page on macOS
+
+Wine needs a fixed mapping at `0x7ffe0000` for its shared user data
+([#5390](https://github.com/tiann/iDroid/issues/5390)). An ordinary arm64
+executable reserves the first 4 GiB with `__PAGEZERO`, which covers that address.
+The [mapping test](tests/abi/vmfixed.c) gets `KERN_INVALID_ADDRESS` with this
+layout on native Apple silicon macOS too.
+
+Xlipse supports fixed mappings in the gap left by a macOS executable with
+an explicit smaller `__PAGEZERO` and `__TEXT` at or above 4 GiB. This requires
+the host range from 1 GiB to 4 GiB to be free at startup. If it is occupied,
+Xlipse keeps the 4 GiB minimum. Check `TASK_VM_INFO.min_address` in the
+loader process. A successful mapping at another address cannot satisfy Wine.
 
 ## Bluetooth stays off in macOS
 
@@ -41,6 +62,18 @@ can hide the network name and scan results.
 If macOS shows only the connected network even with permission granted, see
 [#3806](https://github.com/tiann/iDroid/issues/3806).
 
+## iOS 18.6.2
+
+It is newer here than iOS 27.2.1 and less complete:
+
+- Bluetooth, CarPlay, the Apple Watch link, AirDrop to Quick Share, packages and tweaks, the
+  Dynamic Island and other screen sizes than the iPhone 14's are made for iOS 27.2.1 and not
+  offered.
+- The brightness slider in Control Center does not change the screen. Use Xlipse's own setting or
+  Android's slider.
+- The Weather widget can stay at "Weather Unavailable".
+- iOS restarted itself once in iDroid's tests, minutes into a first boot, for a reason not found.
+
 ## Other open problems
 
 From iDroid, and still open:
@@ -51,8 +84,6 @@ From iDroid, and still open:
   status bar, for display only.
 - **No network in some apps, or in all of iOS**: [#210](https://github.com/tiann/iDroid/issues/210).
 - **Photos draws a photo black at full size** (its thumbnail draws): [#193](https://github.com/tiann/iDroid/issues/193).
-- **AirDrop and the stopwatch link with the watch** need parts that run inside iOS and are not in
-  Xlipse's builds yet.
 - **tvOS and HomeView** are not tested in Xlipse.
 - **App Store downloads do not run.** They are encrypted. Unencrypted `.ipa` files do.
 

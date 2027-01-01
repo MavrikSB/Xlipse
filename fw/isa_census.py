@@ -36,7 +36,6 @@ CLASSES = {
 }
 MRS_MASK, MRS_VAL = 0xFFF00000, 0xD5300000
 
-
 def mappings(path: Path):
     with path.open("rb") as f:
         hdr = f.read(0x200)
@@ -49,7 +48,6 @@ def mappings(path: Path):
             addr, size, foff, maxp, initp = struct.unpack("<QQQII", f.read(32))
             out.append((addr, size, foff, maxp, initp))
         return out
-
 
 def main(cache_dir: str) -> None:
     files = sorted(p for p in Path(cache_dir).glob("dyld_shared_cache_arm64e*")
@@ -80,7 +78,6 @@ def main(cache_dir: str) -> None:
     for r, c in sorted(sysregs.items(), key=lambda x: -x[1])[:25]:
         op1, crn, crm, op2 = (r >> 16) & 7, (r >> 12) & 15, (r >> 8) & 15, (r >> 5) & 7
         print(f"  S3_{op1}_C{crn}_C{crm}_{op2:<3} {c:>10,}")
-
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

@@ -6,6 +6,7 @@ final class PhoneDisplay {
     static final String PIXEL_PERFECT = "pixel-perfect", IMMERSIVE = "immersive";
     static final float TALL_MAX = 5f / 2;
     static final int AUTO = -1, IPHONE_14 = -2;
+    static final int DEFAULT_WIDTH = AUTO, DEFAULT_SCALE = AUTO;
     static final int[] WIDTHS = {320, 346, 360, 390, 406, 460, 520};
     private final int shortSide, longSide, usableHeight;
     private final boolean fillTall;
@@ -15,19 +16,19 @@ final class PhoneDisplay {
         this(requested, quality, false);
     }
 
-    PhoneDisplay(int requested, int quality, boolean saving) {
-        this(requested, quality, saving, 0, 0);
+    PhoneDisplay(int requested, int quality, boolean prefer2x) {
+        this(requested, quality, prefer2x, 0, 0);
     }
 
-    PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide) {
-        this(requested, quality, saving, shortSide, longSide, 0);
+    PhoneDisplay(int requested, int quality, boolean prefer2x, int shortSide, int longSide) {
+        this(requested, quality, prefer2x, shortSide, longSide, 0);
     }
 
-    PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide, int navigation) {
-        this(requested, quality, saving, shortSide, longSide, navigation, false);
+    PhoneDisplay(int requested, int quality, boolean prefer2x, int shortSide, int longSide, int navigation) {
+        this(requested, quality, prefer2x, shortSide, longSide, navigation, false);
     }
 
-    PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide,
+    PhoneDisplay(int requested, int quality, boolean prefer2x, int shortSide, int longSide,
                  int navigation, boolean fillTall) {
         this.shortSide = shortSide;
         this.longSide = longSide;
@@ -35,7 +36,7 @@ final class PhoneDisplay {
         usableHeight = navigationRoom(shortSide, longSide, navigation, fillTall)
                 ? longSide - navigation : longSide;
         this.quality = quality == AUTO || quality == 2 ? quality : 3;
-        scale = this.quality == AUTO ? (saving ? 2 : 3) : this.quality;
+        scale = this.quality == AUTO ? (prefer2x ? 2 : 3) : this.quality;
         if (requested == IPHONE_14) {
             requestedWidth = IPHONE_14;
             points = 390;
@@ -83,11 +84,20 @@ final class PhoneDisplay {
         return fillTall || ratio <= 21f / 9;
     }
 
+    private static final float MAX_CAMERA_CENTRE = 36f;
+
     static String cameraHole(int width, int height, int scale, int navigation, int turns,
             int panelWidth, int panelHeight, float left, float top, float right, float bottom) {
+        return cameraHole(width, height, scale, navigation, turns, panelWidth, panelHeight,
+                left, top, right, bottom, false);
+    }
+
+    static String cameraHole(int width, int height, int scale, int navigation, int turns,
+            int panelWidth, int panelHeight, float left, float top, float right, float bottom,
+            boolean rectangle) {
         if (turns > 0) {
             return cameraHole(width, height, scale, navigation, turns - 1, panelHeight, panelWidth,
-                    panelHeight - bottom, left, panelHeight - top, right);
+                    panelHeight - bottom, left, panelHeight - top, right, rectangle);
         }
         if (width <= 0 || height <= 0 || scale <= 0 || panelWidth <= 0 || panelHeight <= panelWidth) return null;
         int area = panelHeight - navigation;
@@ -96,12 +106,19 @@ final class PhoneDisplay {
         float point = scale * ratio;
         if (area - height * ratio > 2 * point || panelWidth - width * ratio > 2 * point) return null;
         float across = right - left;
-        if (top <= 0) top = Math.max(0, bottom - across);
-        if (across <= 0 || across > panelWidth * 0.3f || bottom <= top
+        if (across <= 0) return null;
+        boolean window = rectangle && (bottom >= 2 * across
+                || bottom - across / 2 > MAX_CAMERA_CENTRE * point);
+        float cameraTop = top > 0 ? top : (window ? (bottom - across) / 2 : bottom - across);
+        float cameraBottom = top > 0 ? bottom : cameraTop + across;
+        float centrePt = (cameraTop + cameraBottom) / 2 / point;
+        float heightPt = (cameraBottom - cameraTop) / point;
+        if (cameraTop <= 0 || cameraBottom <= cameraTop || across > panelWidth * 0.3f
+                || heightPt > 36.67f || Math.max(28f, heightPt + 4f) > 2f * (centrePt - 2f)
                 || bottom > panelHeight * 0.08f
                 || Math.abs((left + right) / 2 - panelWidth / 2f) > 2 * point) return null;
         return String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f",
-                (top + bottom) / 2 / point, across / point, (bottom - top) / point);
+                centrePt, across / point, heightPt);
     }
 
     String spec() { return mode() + "@" + scale; }
@@ -192,6 +209,8 @@ final class PhoneDisplay {
     }
 
     boolean standard() { return width == 1170 && height == 2532; }
+
+    boolean tall() { return shortSide > 0 && (float) longSide / shortSide > 21f / 9; }
 
     boolean nativeFit() { return shortSide > 0 && width == shortSide && height == usableHeight; }
 

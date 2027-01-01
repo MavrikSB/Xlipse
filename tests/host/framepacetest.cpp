@@ -100,15 +100,23 @@ int main() {
     check(!s.pace.later(), "two misses are not enough");
     s.frame(p / 2, p / 16, 1);
     check(s.pace.later() == 1, "three late presentations add one refresh");
-    for (int i = 0; i < 32; ++i) s.frame(p / 8, p / 16);
+    for (int i = 0; i < 32; ++i) s.frame(p / 16, p / 16);
     check(s.pace.later() == 1, "borderline earlier deadlines retain the step");
     for (int i = 0; i < 15; ++i) s.frame(p / 2, p / 16);
     check(s.pace.later() == 1, "do not drop a step prematurely");
     s.frame(p / 2, p / 16);
-    check(!s.pace.later(), "16 safe frames recover during motion");
+    check(s.pace.later() == 1, "back-to-back beats wait for a non-colliding gap to step down");
+    s.beat += p;
+    s.frame(p / 2, p / 16);
+    check(!s.pace.later(), "16 safe frames recover cleanly on the next 2-refresh beat gap");
     for (int i = 0; i < 40; ++i) s.frame(p / 4, p / 3);
-    check(s.pace.budget_ns() == p / 3 && s.pace.later() == 1,
-          "higher measured cost changes the predicted deadline");
+    check(s.pace.budget_ns() == p / 3 && !s.pace.later(),
+          "latch-unsignaled on-time GPU work after latch does not phantom step-up");
+    for (int i = 0; i < 6; ++i) s.frame(p / 2, p / 2 + kLead - p / 16);
+    check(s.pace.budget_ns() == p / 2 + kLead - p / 16 && !s.pace.later(),
+          "high on-time transit populates budget without false misses");
+    for (int i = 0; i < 6; ++i) s.frame(p / 8, p / 16);
+    check(s.pace.later() == 1, "later send with high transit budget predicts miss past target");
     for (int i = 0; i < 6; ++i) s.frame(3 * p / 4, p / 4);
     s.beat += 4 * p;
     s.issue();
@@ -118,6 +126,8 @@ int main() {
     for (int i = 0; i < 3; ++i) s.frame(p / 2, p / 16, 1, false);
     check(s.pace.later() == 1, "old host still reports late presentations");
     for (int i = 0; i < 18; ++i) s.frame(p / 2, p / 16, 0, false);
+    s.beat += p;
+    s.frame(p / 2, p / 16, 0, false);
     check(!s.pace.later(), "old host can recover with repeated early replies");
     for (int i = 0; i < 40; ++i) s.frame(p / 4, p / 8, 1);
     check(s.pace.later() == FramePace::most(p), "a sustained overload respects the cap");
@@ -131,9 +141,12 @@ int main() {
     check(s.pace.later() == 3, "120 Hz reaches three steps under persistent misses");
     s.frame(k120 / 2, k120 / 8);
     for (int i = 0; i < 15; ++i) s.frame(k120 / 2, k120 / 8);
-    check(s.pace.later() == 3, "a repeated glass timestamp cannot count toward recovery");
+    s.beat += k120;
     s.frame(k120 / 2, k120 / 8);
-    check(s.pace.later() == 2, "recover one step per window");
+    check(s.pace.later() == 3, "a repeated glass timestamp cannot count toward recovery");
+    s.beat += k120;
+    s.frame(k120 / 2, k120 / 8);
+    check(s.pace.later() == 2, "recover one step per window without colliding desiredPresentTime");
     s.period = k60;
     s.issue();
     check(!s.pace.budget_ns() && !s.pace.later(), "rate switch discards old samples");
@@ -153,7 +166,7 @@ int main() {
     check(s.pace.budget_ns() == kMs, "invalid timing order ignored");
     for (int i = 0; i < 3; ++i) {
       const auto target = s.issue() + k60 / 4;
-      s.pace.shown(s.swap, target, kLead + 3 * kMs, kMs, true, -1);
+      s.pace.shown(s.swap, target, kLead + 3 * kMs, kMs, true, -int64_t(kMs) - 1);
     }
     check(s.pace.later() == 1, "timeline deadlines also report sustained pressure");
   }
@@ -162,7 +175,7 @@ int main() {
     uint64_t targets[6];
     for (auto& t : targets) t = s.issue() + k120 / 4;
     for (unsigned i = 0; i < 6; ++i)
-      s.pace.shown(i + 1, targets[i], kLead + k120 / 2, k120 / 8, true, -1);
+      s.pace.shown(i + 1, targets[i], kLead + k120 / 2, k120 / 8, true, -int64_t(k120 / 8) - 1);
     check(s.pace.later() == 1, "in-flight feedback cannot force a second step");
     s.beat += 4 * k120;
     s.issue();
@@ -172,17 +185,187 @@ int main() {
     Stream s(k60);
     for (int i = 0; i < 9; ++i) {
       const auto glass = s.issue() + k60 / 4;
-      s.pace.shown(s.swap, glass, kLead + k60 / 2, k60 / 8, true, i % 4 ? kMs : -1);
+      s.pace.shown(s.swap, glass, kLead + k60 / 2, k60 / 8, true,
+                   i % 4 ? int64_t(kMs) : -int64_t(k60 / 8) - 1);
     }
     check(!s.pace.later(), "misses outside the last six frames expire");
     const auto glass = s.issue() + k60 / 4;
-    s.pace.shown(s.swap, glass, kLead + k60 / 2, k60 / 8, true, -1);
+    s.pace.shown(s.swap, glass, kLead + k60 / 2, k60 / 8, true, -int64_t(k60 / 8) - 1);
     check(s.pace.later() == 1, "three nonconsecutive misses in six frames raise depth");
   }
   {
     Stream s(1000000000ull / 30);
     for (int i = 0; i < 50; ++i) s.frame(kMs, 2 * kMs, 1);
     check(s.pace.later() == 0, "a slow screen never adds delay");
+  }
+  {
+    Stream s(k120);
+    for (int i = 0; i < 8; ++i) s.frame(k120 / 2, 2 * kMs);
+    check(!s.pace.later() && !s.pace.gpu_lead_ns(), "on-time frames keep gpu_lead at zero");
+    s.frame(k120 / 2, 7 * kMs, 1);
+    check(!s.pace.later() && !s.pace.gpu_lead_ns(), "single late frame does not raise gpu_lead");
+    for (int i = 0; i < 8; ++i) s.frame(k120 / 2, 2 * kMs);
+    for (int i = 0; i < 3; ++i) s.frame(k120 / 2, 7 * kMs, 1);
+    check(s.pace.later() == 1 && s.pace.gpu_lead_ns() >= 7 * kMs,
+          "sustained GPU-window misses learn gpu_lead at step-up");
+    for (int i = 0; i < 32; ++i) s.frame(k120 / 2, 7 * kMs);
+    check(s.pace.later() == 1, "learned gpu_lead prevents CLIENT-composition oscillation");
+    s.frame(k120 / 8, 16 * kMs);
+    check(s.pace.gpu_lead_ns() <= 4 * kMs, "on-time close-to-glass frame lowers gpu_lead");
+  }
+  {
+    Stream s(k120);
+    for (int i = 0; i < 8; ++i) s.frame(k120 / 2, 2 * kMs);
+    const uint64_t near_glass = k120 / 2 + kLead - kMs;
+    for (int i = 0; i < 3; ++i) s.frame(k120 / 2, near_glass, 1);
+    check(s.pace.later() == 1 && s.pace.gpu_lead_ns() > kMs,
+          "near-glass CLIENT misses step up and record initial lower bound");
+    for (int i = 0; i < 3; ++i) s.frame(k120 / 2, near_glass, 1);
+    check(s.pace.later() == 2 && s.pace.gpu_lead_ns() == kLead,
+          "subsequent CLIENT misses raise gpu_lead to kLead via max");
+    for (int i = 0; i < 32; ++i) s.frame(k120 / 2, near_glass);
+    s.beat += k120;
+    s.frame(k120 / 2, near_glass);
+    check(s.pace.later() == 2, "learned kLead prevents CLIENT oscillation even across a beat gap");
+  }
+  {
+    Stream s(k120);
+    for (int i = 0; i < 3; ++i) s.frame(k120 / 2, 7 * kMs, 1);
+    check(s.pace.later() == 1 && s.pace.gpu_lead_ns() >= 7 * kMs,
+          "cold-start CLIENT misses learn gpu_lead before P90 warms up");
+    for (int i = 0; i < 32; ++i) s.frame(k120 / 2, 7 * kMs);
+    s.beat += k120;
+    s.frame(k120 / 2, 7 * kMs);
+    check(s.pace.later() == 1, "cold-start learned gpu_lead holds depth across a beat gap");
+  }
+  {
+    Stream s(k120);
+    for (int i = 0; i < 8; ++i) s.frame(k120 / 2, 2 * kMs);
+    s.frame(k120 / 2, 7 * kMs, 1);
+    s.beat += k120;
+    s.frame(k120 / 2, 2 * kMs);
+    s.frame(k120 / 2, 2 * kMs);
+    s.frame(k120 / 2, 2 * kMs);
+    s.frame(k120 / 2, 2 * kMs, 1);
+    s.beat += k120;
+    s.frame(k120 / 2, 2 * kMs);
+    s.frame(k120 / 2, 2 * kMs, 1);
+    s.frame(k120 / 2, 2 * kMs, 1);
+    check(s.pace.later() == 1 && !s.pace.gpu_lead_ns(),
+          "expired GPU-window miss does not inflate gpu_lead on later step-up");
+  }
+  {
+    Stream s(k120);
+    for (int i = 0; i < 8; ++i) s.frame(k120 / 2, 2 * kMs);
+    s.frame(k120 / 2, 18 * kMs, 1);
+    s.issue();
+    s.pace.shown(s.swap, 0, 0, 0);
+    s.frame(k120 / 2, 7 * kMs, 1);
+    s.frame(k120 / 2, 2 * kMs, 1);
+    check(s.pace.later() == 1 && !s.pace.gpu_lead_ns(),
+          "unreported swap before a cascaded miss does not inflate gpu_lead");
+  }
+  {
+    Stream s(k120);
+    for (int i = 0; i < 8; ++i) s.frame(k120 / 2, 2 * kMs);
+    for (int i = 0; i < 3; ++i) s.frame(kMs, 5 * kMs, 1);
+    check(s.pace.later() == 1 && !s.pace.gpu_lead_ns(),
+          "near-latch CPU/IPC miss does not inflate gpu_lead");
+  }
+  {
+    FramePace pace;
+    uint64_t beat = 1000000000ull;
+    uint32_t swap = 0;
+    auto push = [&](uint64_t transit, unsigned late) {
+      beat += k120;
+      const uint64_t asked = beat + 14500000ull;
+      const uint64_t target = pace.not_before(++swap, asked, beat, kLead, k120) + k120 / 4;
+      const uint64_t sent = beat + 2500000ull;
+      const uint64_t glass = target + late * k120;
+      pace.returned(swap, sent + 200000ull);
+      pace.shown(swap, glass, glass - sent, transit);
+    };
+    for (int i = 0; i < 6; ++i) push(11 * kMs, 0);
+    check(pace.budget_ns() == 11 * kMs && !pace.later(),
+          "120 Hz latch-unsignaled 11 ms GPU transit stays sampled without phantom step-up");
+    for (int i = 0; i < 6; ++i) push(20 * kMs, 1);
+    check(pace.later() == 2 && pace.budget_ns() == 20 * kMs,
+          "heavy 20 ms 120 Hz GPU burst enters budget and raises depth");
+    for (int i = 0; i < 48; ++i) push(11 * kMs, 0);
+    check(pace.budget_ns() == 11 * kMs && pace.later() == 2,
+          "back-to-back 120 Hz beats hold depth until a non-colliding gap");
+    beat += k120;
+    push(11 * kMs, 0);
+    check(pace.later() == 1, "120 Hz latch-unsignaled stream recovers back to kept=1");
+  }
+  {
+    FramePace pace;
+    uint64_t beat = 1000000000ull;
+    uint32_t swap = 0;
+    constexpr uint64_t kDueLead = 12 * kMs;
+    auto push = [&](uint64_t send_delay, uint64_t transit, unsigned late) {
+      beat += k120;
+      const uint64_t asked = beat + 15 * kMs;
+      const uint64_t target = pace.not_before(++swap, asked, beat, kLead, k120) + k120 / 4;
+      const uint64_t sent = beat + send_delay;
+      const uint64_t glass = target + late * k120;
+      const uint64_t ready = sent + transit;
+      const int64_t due = int64_t(target - kDueLead);
+      int64_t slack = due - int64_t(ready);
+      if (late && slack > 0) slack = 0;
+      pace.returned(swap, sent + 200000ull);
+      pace.shown(swap, glass, glass - sent, transit, true, slack);
+    };
+    for (int i = 0; i < 8; ++i) push(2 * kMs, 11 * kMs, 0);
+    check(!pace.later(), "adaptive-phase latch-unsignaled GPU after deadline does not phantom step-up");
+    for (int i = 0; i < 6; ++i) push(2 * kMs, 20 * kMs, 1);
+    check(pace.later() == 2, "adaptive-phase heavy GPU burst still steps up");
+    for (int i = 0; i < 48; ++i) push(2 * kMs, 11 * kMs, 0);
+    beat += k120;
+    push(2 * kMs, 11 * kMs, 0);
+    check(pace.later() == 1, "adaptive-phase latch-unsignaled stream recovers despite low raw slack");
+  }
+  {
+    FramePace pace;
+    uint64_t beat = 1000000000ull;
+    uint32_t swap = 0;
+    constexpr uint64_t kDueLead = 12 * kMs;
+    auto push = [&](uint64_t send_delay, uint64_t transit) {
+      beat += k120;
+      const uint64_t asked = beat + 15 * kMs;
+      const uint64_t target = pace.not_before(++swap, asked, beat, kLead, k120) + k120 / 4;
+      const uint64_t sent = beat + send_delay;
+      const int64_t slack = int64_t(target - kDueLead) - int64_t(sent + transit);
+      pace.returned(swap, sent + 200000ull);
+      pace.shown(swap, target, transit ? target - sent : 0, transit, true, slack);
+    };
+    for (int i = 0; i < 8; ++i) push(2 * kMs, 2 * kMs);
+    check(!pace.later(), "light adaptive-phase stream stays at kept=0");
+    for (int i = 0; i < 3; ++i) push(3500000ull, 2 * kMs);
+    check(pace.later() == 1, "adaptive-phase CPU send missing Android deadline steps up in isolation");
+    for (int i = 0; i < 3; ++i) push(13 * kMs, 0);
+    check(pace.later() == 2, "adaptive-phase unsampled raw slack fallback still steps up");
+  }
+  {
+    Stream s(k120);
+    constexpr uint64_t kDueLead = 12 * kMs;
+    auto push = [&](uint64_t transit, unsigned late) {
+      const uint64_t target = s.issue() + k120 / 4;
+      const uint64_t sent = s.beat + k120 / 2;
+      const uint64_t glass = target + late * k120;
+      int64_t slack = int64_t(target - kDueLead) - int64_t(sent + transit);
+      if (late && slack > 0) slack = 0;
+      s.pace.returned(s.swap, sent + transit);
+      s.pace.shown(s.swap, glass, glass - sent, transit, true, slack);
+    };
+    for (int i = 0; i < 8; ++i) push(2 * kMs, 0);
+    for (int i = 0; i < 3; ++i) push(7 * kMs, 1);
+    check(s.pace.later() == 1 && s.pace.gpu_lead_ns() >= 7 * kMs,
+          "adaptive-phase CLIENT stream learns gpu_lead from late frames");
+    for (int i = 0; i < 32; ++i) push(7 * kMs, 0);
+    s.beat += k120;
+    push(7 * kMs, 0);
+    check(s.pace.later() == 1, "adaptive-phase CLIENT stream holds depth across a beat gap");
   }
 
   for (uint64_t period : {k60, k120}) {

@@ -29,6 +29,8 @@ final class BluetoothHandoff {
 
         default boolean requested() { return false; }
 
+        default boolean requestSpent() { return false; }
+
         default void cancelDeferred() {}
 
         default void cancel() {}

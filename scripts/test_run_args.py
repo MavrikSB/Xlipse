@@ -6,7 +6,6 @@ import subprocess
 import tempfile
 import unittest
 
-
 DEVICE = """\
 D=stage
 DEV=$D
@@ -31,7 +30,6 @@ adb() {
 }
 resolve_island_fill() { :; }
 """
-
 
 class RunArgsTest(unittest.TestCase):
     def setUp(self):
@@ -103,7 +101,6 @@ printf '%s\\0' "$@"
         script.chmod(0o755)
         self.assertEqual(self.invoke("shell", [], prepare="only"), [])
         self.assertTrue((self.root / "prepared").exists())
-
 
 if __name__ == "__main__":
     unittest.main()

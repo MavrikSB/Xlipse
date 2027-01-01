@@ -5,7 +5,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-
 def bsd(xnu: Path):
     out = {}
     for line in (xnu / "bsd/kern/syscalls.master").read_text().splitlines():
@@ -24,7 +23,6 @@ def bsd(xnu: Path):
         out.setdefault(num, (name, nargs))
     return out
 
-
 def mach(xnu: Path):
     out = {}
     for line in (xnu / "osfmk/kern/syscall_sw.c").read_text().splitlines():
@@ -32,7 +30,6 @@ def mach(xnu: Path):
         if m and m.group(2) != "kern_invalid":
             out[int(m.group(1))] = (m.group(2), int(m.group(3)))
     return out
-
 
 def main(xnu_dir: str) -> None:
     xnu = Path(xnu_dir)
@@ -67,8 +64,7 @@ def main(xnu_dir: str) -> None:
     dst.write_text("\n".join(lines))
     print(f"{dst}: {len(b)} BSD, {len(m)} Mach")
 
-
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit(__doc__)
+        sys.exit("usage: gen_trap_names.py DIRECTORY")
     main(sys.argv[1])

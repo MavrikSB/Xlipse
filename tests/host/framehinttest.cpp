@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <pthread.h>
+#include <sys/wait.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -54,6 +56,7 @@ struct Fake {
   int guest_reads = 0;
   std::map<int32_t, uint64_t> runtime;
   std::vector<int32_t> runtime_reads;
+  std::set<int32_t> held_down;
 };
 
 Fake* g;
@@ -126,6 +129,7 @@ int seam_set_threads(void*, const pid_t* tids, size_t size) {
   return size > g->refuse_above ? -1 : 0;
 }
 int seam_max_threads(void*) { return g->cap; }
+bool seam_held_down(int32_t tid) { return g->held_down.count(tid) != 0; }
 int seam_notify_workload_increase(void*, bool cpu, bool gpu, const char* name) {
   g->workload_increases.push_back({cpu, gpu, name ? name : ""});
   return 0;
@@ -153,6 +157,7 @@ FrameHint::Seams test_seams() {
   seams.report = seam_report;
   seams.close = seam_close;
   seams.set_threads = seam_set_threads;
+  seams.held_down = seam_held_down;
   seams.max_threads = seam_max_threads;
   seams.notify_workload_increase = seam_notify_workload_increase;
   seams.preferred_rate = seam_preferred_rate;
@@ -551,6 +556,71 @@ void test_workload_increase_on_idle_resume() {
         "without API 36 workload increase, idle resume still keeps boosted duration fallback");
 }
 
+void test_guests_held_down() {
+  Fake fake;
+  g = &fake;
+  fake.threads = {101, 102};
+  fake.guests = {{201, "backboardd"}, {202, "SpringBoard"}, {203, "Preferences"}, {204, "Maps"}};
+  FrameHint hint(seam_say, test_seams(), &fake);
+  auto frame = [&] {
+    fake.now += 2000000000;
+    hint.report(3000000, 8000000);
+  };
+  auto said = [&] {
+    return std::count_if(fake.log.begin(), fake.log.end(), [](const std::string& line) {
+      return line.find("threads down") != std::string::npos;
+    });
+  };
+  fake.refuse_above = 2;
+  hint.add_guest(201, true);
+  hint.add_guest(203);
+  hint.add_guest(202);
+  hint.report(3000000, 8000000);
+  fake.held_down = {101, 203};
+  frame();
+  frame();
+  check(fake.closes == 0, "a thread of the host's or one the session does not take does not count");
+  fake.held_down = {202};
+  frame();
+  fake.held_down.clear();
+  frame();
+  fake.held_down = {202};
+  frame();
+  check(fake.closes == 0 && said() == 0, "nor does one held down for less than two seconds");
+  fake.held_down = {201};
+  frame();
+  fake.held_down = {202};
+  frame();
+  check(fake.closes == 0 && said() == 0, "nor do two that are held down in turn");
+  frame();
+  check(fake.closes == 1 && said() == 1, "one held down for two seconds closes the session, which is said");
+
+  fake.held_down.clear();
+  const auto creates = fake.creates;
+  const auto reports = fake.reports.size();
+  hint.add_guest(203);
+  frame();
+  hint.add_guest(204, false, true);
+  frame();
+  check(fake.creates == creates && fake.closes == 1 && said() == 1, "no thread named later brings it back");
+  check(fake.reports.size() == reports + 2, "the host's own session still gets each frame, and it alone");
+}
+
+void test_reads_what_holds_a_thread_down() {
+  std::thread([] {
+    const auto tid = static_cast<int32_t>(syscall(SYS_gettid));
+    check(!FrameHint::thread_held_down(tid), "a thread without a limit is not held down");
+    FrameHint::SchedAttr attr = {};
+    attr.size = sizeof attr;
+    attr.flags = 0x08 | 0x10 | 0x40;
+    attr.util_max = 300;
+    if (syscall(SYS_sched_setattr, tid, &attr, 0) == 0)
+      check(FrameHint::thread_held_down(tid), "a thread's limit is read");
+    else
+      printf("skip a thread's limit is read: none can be set (errno %d)\n", errno);
+  }).join();
+}
+
 void test_decoder_name() {
   Fake fake;
   g = &fake;
@@ -919,6 +989,54 @@ void test_guest_resume_and_refusal() {
   check(fake.workload_increases.size() == 2, "idle resume notifies both sessions");
 }
 
+void test_guest_busy_app_at_session_limit() {
+  Fake fake;
+  g = &fake;
+  fake.threads = {101};
+  fake.self = 101;
+  auto seams = test_seams();
+  seams.guest_runtime = seam_runtime;
+  FrameHint hint(seam_say, seams, &fake);
+  fake.guests[400] = "WindowServer";
+  hint.add_guest(400, true);
+  for (int tid = 500; tid < 530; ++tid) {
+    fake.guests[tid] = "App";
+    fake.runtime[tid] = 0;
+    hint.add_guest(tid);
+  }
+  constexpr int64_t period = 8333333;
+  auto draw = [&] {
+    fake.now += period;
+    fake.runtime[500] += 6000000;
+    hint.report(2000000, period);
+  };
+  for (int i = 0; i < 100; ++i) draw();
+  check(fake.reports.back() == 6000000, "older busy app supplies the measured guest work");
+
+  fake.guests[530] = "Helper";
+  fake.runtime[530] = 0;
+  hint.add_guest(530, false, true);
+  auto holds = [&](int tid) {
+    return !fake.set_to.empty() && std::binary_search(fake.set_to.back().begin(), fake.set_to.back().end(), tid);
+  };
+  check(holds(400) && holds(500) && holds(530) && !holds(501) && fake.set_to.back().size() == 31,
+        "at the cap keep the compositor, the busy app and the new launch");
+  fake.now += period;
+  fake.guests[531] = "Helper2";
+  fake.runtime[531] = 0;
+  hint.add_guest(531, false, true);
+  check(holds(400) && holds(500) && holds(530) && holds(531) && !holds(502),
+        "a burst of helpers keeps the measured guest thread");
+
+  for (int i = 0; i < 16; ++i) draw();
+  check(fake.reports.back() == 6000000, "busy app still bounds guest work after the launch boost");
+
+  fake.now += 2100000000;
+  hint.report(2000000, period);
+  check(holds(400) && holds(502) && holds(530) && holds(531) && !holds(500),
+        "a stale CPU sample no longer reserves a guest slot");
+}
+
 void test_guest_capped_session_follows() {
   Fake fake;
   g = &fake;
@@ -1123,6 +1241,10 @@ void test_guest_compositor_stays() {
 }
 
 void test_driver_and_display_reader_classification() {
+  for (const char* comm : {"m2v-submit", "m2v-complete", "gpu-service", "display-link",
+                           "display-panvk", "display-panvk\n"}) {
+    check(FrameHint::classify_comm(comm) == FrameHint::ThreadKind::kFrame, comm);
+  }
   for (const char* comm :
        {"mali-event-hand", "mali-event-hand\n", "ImageReader-117", "ImageReader-117\n"}) {
     check(FrameHint::classify_comm(comm) == FrameHint::ThreadKind::kVgpu, comm);
@@ -1261,9 +1383,62 @@ void test_parse_proc_stat() {
   for (const char* bad : {static_cast<const char*>(nullptr), "10 no-parens S 1 1 1 0 -1 0 0 0 0 0 1 2\n",
                           "10 )flipped( S 1 1 1 0 -1 0 0 0 0 0 1 2\n", "10 (nospace)S 1 1 1 0 -1 0 0 0 0 0 1 2\n",
                           "10 (short) S 1 1 1 0 -1 0 0 0 0 0 1\n", "10 (short) S 1 1 1 0 -1\r\n18 7\n",
-                          "10 (neg) S 1 1 1 0 -1 0 0 0 0 0 -1 2\n", "10 (ws) S 1 1 1 0 -1 0 0 0 0 0 \v1 2\n"})
+                          "10 (neg) S 1 1 1 0 -1 0 0 0 0 0 -1 2\n", "10 (ws) S 1 1 1 0 -1 0 0 0 0 0 \v1 2\n",
+                          "10 (zombie) Z 1 1 1 0 -1 0 0 0 0 0 5 3\n", "10 (dead) X 1 1 1 0 -1 0 0 0 0 0 5 3\n",
+                          "10 (dead2) x 1 1 1 0 -1 0 0 0 0 0 5 3\n"})
     accepted_bad |= FrameHint::parse_proc_stat(bad, &comm, &ticks);
-  check(!accepted_bad, "proc stat rejects malformed lines");
+  check(!accepted_bad, "proc stat rejects malformed and zombie/dead ('Z'/'X'/'x') lines");
+  check(FrameHint::parse_proc_stat("4203 (worker) Z) S 1 1 1 0 -1 0 0 0 0 0 3 4 0 0\n", &comm, &ticks) &&
+            comm == "worker) Z" && ticks == 7,
+        "proc stat accepts 'Z' inside comm when task state is live ('S')");
+
+  int pipe_fds[2] = {-1, -1};
+  if (pipe(pipe_fds) == 0) {
+    const pid_t child = fork();
+    if (child == 0) {
+      close(pipe_fds[1]);
+      char c = 0;
+      const ssize_t r = read(pipe_fds[0], &c, 1);
+      (void)r;
+      close(pipe_fds[0]);
+      _exit(0);
+    }
+    close(pipe_fds[0]);
+    if (child > 0) {
+      char live_comm[64] = {};
+      check(FrameHint::any_thread_comm(static_cast<int32_t>(child), live_comm) && live_comm[0] != '\0',
+            "any_thread_comm succeeds for a live child process");
+      close(pipe_fds[1]);
+      char stat_path[48];
+      snprintf(stat_path, sizeof stat_path, "/proc/%d/stat", static_cast<int>(child));
+      bool reached_zombie = false;
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+      while (std::chrono::steady_clock::now() < deadline) {
+        const int fd = open(stat_path, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+          char buf[512];
+          const ssize_t n = read(fd, buf, sizeof buf - 1);
+          close(fd);
+          if (n > 0) {
+            buf[n] = '\0';
+            const char* rp = strrchr(buf, ')');
+            if (rp && (rp[1] == ' ' || rp[1] == '\t') && rp[2] == 'Z') {
+              reached_zombie = true;
+              break;
+            }
+          }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      char zombie_comm[64] = {};
+      check(reached_zombie && !FrameHint::any_thread_comm(static_cast<int32_t>(child), zombie_comm),
+            "any_thread_comm rejects an unreaped Linux zombie child before waitpid");
+      int status = 0;
+      (void)waitpid(child, &status, 0);
+    } else {
+      close(pipe_fds[1]);
+    }
+  }
   check(FrameHint::classify_vgpu_role("rvg-control") == FrameHint::VgpuRole::kControl &&
             FrameHint::classify_vgpu_role("rvg-refresh") == FrameHint::VgpuRole::kControl &&
             FrameHint::classify_vgpu_role("rvg-ring0-2") == FrameHint::VgpuRole::kControl &&
@@ -1673,7 +1848,6 @@ void test_guest_prioritizes_springboard_without_starving_apps() {
   check(std::binary_search(after.begin(), after.end(), 501),
         "newest SpringBoard stays protected past 128-guest roster limit");
 }
-
 
 void test_session_creates_with_panel_target() {
   Fake fake;
@@ -2305,6 +2479,88 @@ void test_guest_cold_launch_boost() {
   }
 }
 
+void test_active_gpu_client_outranks_sleeping_queues() {
+  check(FrameHint::classify_comm("gpu-client-4") == FrameHint::ThreadKind::kVgpu,
+        "gpu-client-4 classifies as kVgpu");
+  check(FrameHint::classify_vgpu_role("gpu-client-4") == FrameHint::VgpuRole::kClient,
+        "gpu-client-4 has VgpuRole::kClient");
+  check(FrameHint::classify_comm("gpu-client-x") == FrameHint::ThreadKind::kHost,
+        "non-indexed gpu-client-x stays kHost");
+
+  Fake fake;
+  g = &fake;
+  fake.self = 100;
+  fake.threads = {100, 101, 102, 103, 104, 200, 201, 202};
+  fake.window = {101};
+  fake.frame = {102, 103, 104};
+  fake.vgpu = {200, 201, 202};
+  fake.cap = fake.refuse_above = 6;
+  std::vector<FrameHint::Thread> snap = {
+      {100, "display-link-rx", 0},
+      {101, "reims-vgpu.wind", 0},
+      {102, "m2v-submit", 0},
+      {103, "m2v-complete", 0},
+      {104, "gpu-service", 0},
+      {200, "rvg-queue-0x100", 10},
+      {201, "gpu-client-4", 10},
+      {202, "gpu-client-5", 10},
+  };
+  FrameHint hint(seam_say, test_seams(), &fake);
+  auto step = [&]() {
+    fake.now += 2000000000LL;
+    hint.offer_threads(snap);
+    hint.report(4000000, 8333333, true, true);
+  };
+  step();
+  step();
+  check(!fake.made.empty() && fake.made.back().size() == 6 &&
+            std::find(fake.made.back().begin(), fake.made.back().end(), 200) != fake.made.back().end() &&
+            std::find(fake.made.back().begin(), fake.made.back().end(), 201) == fake.made.back().end(),
+        "when idle, rvg-queue outranks gpu-client under cap 6");
+
+  for (FrameHint::Thread& t : snap)
+    if (t.tid == 201) t.ticks += 5;
+  step();
+  check(!fake.set_to.empty() && fake.set_to.back().size() == 6 &&
+            std::find(fake.set_to.back().begin(), fake.set_to.back().end(), 201) != fake.set_to.back().end() &&
+            std::find(fake.set_to.back().begin(), fake.set_to.back().end(), 104) != fake.set_to.back().end(),
+        "active gpu-client-4 displaces sleeping rvg-queue without displacing core kFrame threads");
+}
+
+void test_pineboard_and_needs_snapshot() {
+  Fake fake;
+  g = &fake;
+  fake.self = 10;
+  fake.threads = {10, 11};
+  fake.guests[200] = "backboardd";
+  fake.guests[201] = "PineBoard";
+  for (int32_t tid = 202; tid < 240; ++tid) fake.guests[tid] = "App";
+  FrameHint hint(seam_say, test_seams(), &fake);
+  hint.add_guest(200, true);
+  hint.add_guest(201, false);
+  for (int32_t tid = 202; tid < 240; ++tid) hint.add_guest(tid, false);
+  hint.report(4000000, 16666666, true, true);
+  const auto& gmade = fake.made.back();
+  check(std::find(gmade.begin(), gmade.end(), 200) != gmade.end() &&
+            std::find(gmade.begin(), gmade.end(), 201) != gmade.end(),
+        "capped guest session keeps compositor and PineBoard");
+  check(!hint.needs_snapshot(2000000), "needs_snapshot is false before kThreadRefreshNs");
+  fake.now += 2000000000;
+  check(hint.needs_snapshot(2000000), "needs_snapshot asks for a fresh placement scan once overdue");
+  check(!hint.needs_snapshot(2000000), "needs_snapshot throttles duplicate requests within kThreadRefreshNs");
+  hint.offer_threads({{10, "reporter"}, {11, "worker"}});
+  bool idle_requested = false;
+  for (int i = 0; i < 25; ++i) {
+    fake.now += 100000000;
+    if (hint.needs_snapshot(2000000)) idle_requested = true;
+    hint.report(2000000, 16666666, true, true);
+  }
+  check(!idle_requested, "needs_snapshot stays suppressed during >2s of cheap 10 Hz idle frames");
+  fake.now += 16000000;
+  check(hint.needs_snapshot(2000000), "needs_snapshot re-triggers when active rendering resumes");
+  check(!hint.needs_snapshot(2000000), "needs_snapshot throttles immediately after resumed trigger");
+}
+
 int main() {
   test_frame_policy();
   test_timeout_samples();
@@ -2323,6 +2579,8 @@ int main() {
   test_frame_threads_prioritized();
   test_workload_increase_on_idle_resume();
   test_sparse_resume();
+  test_guests_held_down();
+  test_reads_what_holds_a_thread_down();
   test_vgpu_threads_above_host_and_workers();
   test_decoder_name();
   test_library_threads_excluded_at_all_counts();
@@ -2333,6 +2591,7 @@ int main() {
   test_guest_session();
   test_guest_with_placement_scans();
   test_guest_resume_and_refusal();
+  test_guest_busy_app_at_session_limit();
   test_guest_capped_session_follows();
   test_guest_no_retry_while_threads_stand();
   test_guest_compositor_stays();
@@ -2351,6 +2610,8 @@ int main() {
   test_live_proc_drops_vanished_host_tid();
   test_no_import_workers_and_fresh_other_priority();
   test_guest_cold_launch_boost();
+  test_active_gpu_client_outranks_sleeping_queues();
+  test_pineboard_and_needs_snapshot();
   if (failures) {
     fprintf(stderr, "%d failed\n", failures);
     return 1;

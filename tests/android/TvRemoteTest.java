@@ -352,6 +352,14 @@ public final class TvRemoteTest {
         check(keys.get(3).key, 0x70050);
         checkBool(keys.get(3).down, false);
         keys.clear();
+        phys.onKey(3, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0, true, keySink);
+        phys.onKey(3, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, 0, true, keySink);
+        check(keys.size(), 1);
+        phys.releaseDevice(3, keySink);
+        check(keys.size(), 2);
+        check(keys.get(1).key, TvRemote.SELECT);
+        checkBool(keys.get(1).down, false);
+        keys.clear();
         phys.onKey(1, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.ACTION_DOWN, 0, true, keySink);
         phys.clear();
         phys.releaseAll(keySink);

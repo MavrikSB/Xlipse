@@ -80,16 +80,27 @@ class DisplayPace {
     const auto period = std::chrono::nanoseconds(live_period_ns_);
     if (pending_.empty() &&
         (last_release_ == Clock::time_point{} || now - last_release_ >= period)) {
+      ++idle_waiters_;
       changed_.wait(hold, [this] { return in_flight_ == 0; });
+      --idle_waiters_;
       if (closing_.count(name) || (admit_fn_ && !admit_fn_(release_ctx_, name))) return false;
-      if (pending_.empty()) {
-        const auto after = Clock::now();
-        if (last_release_ == Clock::time_point{} || after - last_release_ >= period * 2) {
-          last_release_ = after;
-        } else {
-          last_release_ += period;
-        }
+      if (stop_ || !release_fn_ || !active_ ||
+          !is_throttled(guest_ns, live_period_ns_)) {
+        last_release_ = {};
+        flush_all_locked(hold);
         return false;
+      }
+      if (pending_.empty()) {
+        const auto live_period = std::chrono::nanoseconds(live_period_ns_);
+        const auto after = Clock::now();
+        if (last_release_ == Clock::time_point{} || after - last_release_ >= live_period) {
+          if (last_release_ == Clock::time_point{} || after - last_release_ >= live_period * 2) {
+            last_release_ = after;
+          } else {
+            last_release_ += live_period;
+          }
+          return false;
+        }
       }
     }
     pending_.push_back({guest_ns, name, value});
@@ -119,6 +130,16 @@ class DisplayPace {
   void end_unname(uint64_t name) {
     std::lock_guard<std::mutex> hold(lock_);
     closing_.erase(name);
+  }
+
+  bool is_stopped() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    return stop_;
+  }
+
+  bool has_idle_waiter() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    return idle_waiters_ > 0;
   }
 
   void stop() {
@@ -221,7 +242,7 @@ class DisplayPace {
     }
   }
 
-  std::mutex lock_;
+  mutable std::mutex lock_;
   std::condition_variable changed_;
   ReleaseFn release_fn_ = nullptr;
   void* release_ctx_ = nullptr;
@@ -230,6 +251,7 @@ class DisplayPace {
   bool active_ = false;
   bool stop_ = false;
   int in_flight_ = 0;
+  size_t idle_waiters_ = 0;
   std::vector<uint64_t> in_flight_names_;
   std::set<uint64_t> closing_;
   Clock::time_point last_release_{};

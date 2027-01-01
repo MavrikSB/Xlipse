@@ -68,6 +68,10 @@ final class DisplayLink {
         return LOADED && view == owner && onScreenNative();
     }
 
+    static synchronized float[] bakedColor(PanelView view) {
+        return LOADED && view == owner ? bakedColorNative() : null;
+    }
+
     static void displayRefreshRate(int displayId, float modeHz, float liveHz, boolean capped) {
         if (LOADED && (modeHz > 0f || liveHz > 0f)) setDisplayRefreshRate(displayId, modeHz, liveHz, capped);
     }
@@ -81,6 +85,19 @@ final class DisplayLink {
         PanelView view = owner;
         if (view != null) view.post(view::onLayerShown);
     }
+
+    private static void onColorApplied() {
+        PanelView view = owner;
+        if (view != null) view.post(view::syncColorTransform);
+    }
+
+    private static boolean applyWithColor(float[] baked, long nativeCtx) {
+        PanelView view = owner;
+        if (view == null) return false;
+        return view.applyWithColor(baked, nativeCtx);
+    }
+
+    static native boolean commitNativeTx(long nativeCtx, SurfaceControl.Transaction tx);
 
     static synchronized void frameRate(PanelView view, float hz) {
         if (view == owner) setFrameRate(hz);
@@ -121,6 +138,8 @@ final class DisplayLink {
     private static native long frameSizeNative();
 
     private static native boolean onScreenNative();
+
+    private static native float[] bakedColorNative();
 
     private static native boolean listeningNative(String path);
 

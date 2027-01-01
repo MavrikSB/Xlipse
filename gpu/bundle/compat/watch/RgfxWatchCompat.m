@@ -3,4 +3,3 @@
 #import <Foundation/Foundation.h>
 
 NSErrorDomain const MTLIOErrorDomain = @"MTLIOError";
-NSErrorDomain const MTLTensorDomain = @"MTLTensorDomain";

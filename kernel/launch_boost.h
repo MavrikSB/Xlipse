@@ -2,8 +2,10 @@
 
 #pragma once
 
+#include <fcntl.h>
 #include <sched.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <cstdint>
@@ -23,6 +25,8 @@ struct Seams {
   int64_t (*now_ns)() = nullptr;
   int (*getaffinity)(pid_t pid, size_t size, cpu_set_t* mask) = nullptr;
   int (*setaffinity)(pid_t pid, size_t size, const cpu_set_t* mask) = nullptr;
+  bool (*read_online)(cpu_set_t* mask) = nullptr;
+  bool (*p_faster_now)(const cpu_set_t& fast, const cpu_set_t& other) = nullptr;
 };
 
 inline int64_t monotonic_ns() {
@@ -39,8 +43,74 @@ inline int sys_setaffinity(pid_t pid, size_t size, const cpu_set_t* mask) {
   return sched_setaffinity(pid, size, mask);
 }
 
+inline bool sys_read_online(cpu_set_t* mask) {
+  const int fd = open("/sys/devices/system/cpu/online", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  char buf[256];
+  size_t len = 0;
+  while (len < sizeof buf - 1) {
+    const ssize_t n = read(fd, buf + len, sizeof buf - 1 - len);
+    if (n > 0) {
+      len += static_cast<size_t>(n);
+    } else if (n == 0) {
+      break;
+    } else if (errno != EINTR) {
+      close(fd);
+      return false;
+    }
+  }
+  close(fd);
+  if (len == 0) return false;
+  buf[len] = '\0';
+  CPU_ZERO(mask);
+  int count = 0;
+  cpu_topo::parse_cpu_list(buf, mask, &count);
+  return count > 0;
+}
+
+inline long sys_read_cpu_scaling_max_khz(int cpu) {
+  char path[96];
+  snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", cpu);
+  const int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return 0;
+  char buf[32];
+  size_t len = 0;
+  while (len < sizeof buf - 1) {
+    const ssize_t n = read(fd, buf + len, sizeof buf - 1 - len);
+    if (n > 0) {
+      len += static_cast<size_t>(n);
+    } else if (n == 0) {
+      break;
+    } else if (errno != EINTR) {
+      close(fd);
+      return 0;
+    }
+  }
+  close(fd);
+  if (len == 0) return 0;
+  buf[len] = '\0';
+  char* end = nullptr;
+  const long khz = strtol(buf, &end, 10);
+  return (end != buf && khz > 0) ? khz : 0;
+}
+
+inline bool sys_p_faster_now(const cpu_set_t& fast, const cpu_set_t& other) {
+  long fast_max = 0, other_max = 0;
+  for (int c = 0; c < CPU_SETSIZE; ++c) {
+    const bool in_fast = CPU_ISSET(c, &fast);
+    const bool in_other = CPU_ISSET(c, &other);
+    if (!in_fast && !in_other) continue;
+    const long khz = sys_read_cpu_scaling_max_khz(c);
+    if (khz <= 0) continue;
+    if (in_fast && khz > fast_max) fast_max = khz;
+    if (in_other && khz > other_max) other_max = khz;
+  }
+  return !(fast_max > 0 && other_max > 0 && fast_max <= other_max);
+}
+
 inline Seams& seams() {
-  static Seams s{&monotonic_ns, &sys_getaffinity, &sys_setaffinity};
+  static Seams s{&monotonic_ns, &sys_getaffinity, &sys_setaffinity, &sys_read_online,
+                 &sys_p_faster_now};
   return s;
 }
 
@@ -79,11 +149,76 @@ inline thread_local State tls_state;
 
 inline bool active() { return tls_state.active; }
 
+inline bool is_subset(const cpu_set_t& sub, const cpu_set_t& sup) {
+  cpu_set_t both{};
+  CPU_AND(&both, &sub, &sup);
+  return CPU_EQUAL(&both, &sub);
+}
+
+enum class Ownership { kOwned, kExternal, kUnknown };
+
+inline Ownership check_ownership(const cpu_set_t& current, const cpu_set_t& expected_mask,
+                                 const Seams& s) {
+  if (CPU_EQUAL(&current, &expected_mask)) return Ownership::kOwned;
+  if (!s.read_online) return Ownership::kUnknown;
+  cpu_set_t online{};
+  if (!s.read_online(&online)) return Ownership::kUnknown;
+  cpu_set_t expected{};
+  CPU_AND(&expected, &expected_mask, &online);
+  return (CPU_COUNT(&expected) > 0 && CPU_EQUAL(&current, &expected)) ? Ownership::kOwned
+                                                                      : Ownership::kExternal;
+}
+
+inline bool still_our_placement(const cpu_set_t& current, const cpu_set_t& expected_mask,
+                                const Seams& s) {
+  return check_ownership(current, expected_mask, s) == Ownership::kOwned;
+}
+
+inline bool apply_placement(cpu_set_t requested, const cpu_set_t& saved, const Seams& s,
+                            cpu_set_t* applied) {
+  cpu_set_t installed{};
+  bool has_installed = false;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (s.setaffinity(0, sizeof requested, &requested) != 0) {
+      if (has_installed) {
+        cpu_set_t cur{};
+        const bool have_cur = s.getaffinity(0, sizeof cur, &cur) == 0;
+        if (!have_cur || (is_subset(cur, installed) &&
+                          check_ownership(cur, installed, s) != Ownership::kExternal)) {
+          s.setaffinity(0, sizeof saved, &saved);
+        }
+      }
+      return false;
+    }
+    installed = requested;
+    has_installed = true;
+    cpu_set_t effective{};
+    if (s.getaffinity(0, sizeof effective, &effective) != 0) {
+      s.setaffinity(0, sizeof saved, &saved);
+      return false;
+    }
+    if (!is_subset(effective, requested)) return false;
+    if (check_ownership(effective, requested, s) == Ownership::kExternal) return false;
+    if (CPU_COUNT(&effective) < 2) {
+      s.setaffinity(0, sizeof saved, &saved);
+      return false;
+    }
+    if (CPU_EQUAL(&effective, &requested)) {
+      *applied = effective;
+      return true;
+    }
+    requested = effective;
+  }
+  s.setaffinity(0, sizeof saved, &saved);
+  return false;
+}
+
 inline void restore_mask(State& st, bool log_error) {
   if (!st.placed) return;
   const Seams& s = seams();
   cpu_set_t current{};
-  if (s.getaffinity(0, sizeof current, &current) != 0 || CPU_EQUAL(&current, &st.fast)) {
+  if (s.getaffinity(0, sizeof current, &current) != 0 ||
+      still_our_placement(current, st.fast, s)) {
     if (s.setaffinity(0, sizeof st.saved, &st.saved) != 0 && log_error)
       logf("launch-boost: cannot restore affinity (errno %d)", errno);
   }
@@ -102,9 +237,13 @@ inline bool begin_with(const cpu_topo::Info& topo, int64_t limit_ns = kLimitNs) 
   if (s.getaffinity(0, sizeof allowed, &allowed) != 0) return false;
   cpu_set_t fast{};
   if (!home_cores::choose(topo, allowed, &fast)) return false;
-  if (s.setaffinity(0, sizeof fast, &fast) != 0) return false;
+  cpu_set_t other{};
+  CPU_XOR(&other, &allowed, &fast);
+  if (s.p_faster_now && !s.p_faster_now(fast, other)) return false;
+  cpu_set_t applied{};
+  if (!apply_placement(fast, allowed, s, &applied)) return false;
   st.saved = allowed;
-  st.fast = fast;
+  st.fast = applied;
   st.deadline_ns = s.now_ns() + limit_ns;
   st.active = true;
   st.placed = true;
@@ -137,7 +276,8 @@ class CloneGuard {
     if (!st.active || !st.placed) return;
     const Seams& s = seams();
     cpu_set_t current{};
-    if (s.getaffinity(0, sizeof current, &current) == 0 && !CPU_EQUAL(&current, &st.fast)) {
+    const bool have_current = s.getaffinity(0, sizeof current, &current) == 0;
+    if (have_current && !still_our_placement(current, st.fast, s)) {
       st.placed = false;
       st.active = false;
       st.deadline_ns = 0;
@@ -145,7 +285,12 @@ class CloneGuard {
     }
     if (s.setaffinity(0, sizeof st.saved, &st.saved) == 0) {
       st.placed = false;
-      reapply_ = true;
+      if (!have_current || CPU_COUNT(&current) >= 2) {
+        reapply_ = true;
+      } else {
+        st.active = false;
+        st.deadline_ns = 0;
+      }
     }
   }
 
@@ -170,7 +315,16 @@ class CloneGuard {
       st.deadline_ns = 0;
       return;
     }
-    if (s.setaffinity(0, sizeof st.fast, &st.fast) == 0) {
+    cpu_set_t current{};
+    if (s.getaffinity(0, sizeof current, &current) == 0 &&
+        !still_our_placement(current, st.saved, s)) {
+      st.active = false;
+      st.deadline_ns = 0;
+      return;
+    }
+    cpu_set_t applied{};
+    if (apply_placement(st.fast, st.saved, s, &applied)) {
+      st.fast = applied;
       st.placed = true;
     } else {
       st.active = false;

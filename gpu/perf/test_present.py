@@ -16,8 +16,18 @@ SCRIPT = Path(__file__).with_name("present.py")
 CAPTURE = ("10000000\n1 10000000 1\n2 20000000 2\n"
            "10000000\n2 20000000 2\n3 40000000 3\n4 9223372036854775807 4\n")
 
-
 class PresentTest(unittest.TestCase):
+    def test_oplus_frame_tracker_footer(self):
+        windows = ("10000000\n1 10000000 1\n2 20000000 2\nOPlusFrameTracker\n\n"
+                   "10000000\n2 20000000 2\n3 40000000 3\nOPlusFrameTracker\n")
+        self.assertEqual(frames(windows.splitlines()), (10000000, [10000000, 20000000, 40000000]))
+        with self.assertRaisesRegex(ValueError, "line 4: expected integer timings"):
+            frames(windows.replace("OPlusFrameTracker", "OPlusFrameTracker error").splitlines())
+        with self.assertRaisesRegex(ValueError, "line 1: expected integer timings"):
+            frames(["OPlusFrameTracker", *windows.splitlines()])
+        with self.assertRaisesRegex(ValueError, "non-overlapping windows"):
+            frames(windows.replace("2 20000000 2", "0 0 0").splitlines())
+
     def test_overlap_repeats_and_long_gap(self):
         period, times = frames("""
             8333333
@@ -63,7 +73,6 @@ class PresentTest(unittest.TestCase):
             report(10000000, [10000000, 20000000, 210000000])
         self.assertIn("0.200 s, 10.00/s", out.getvalue())
         self.assertIn("19x:1", out.getvalue())
-
 
 class PresentCliTest(unittest.TestCase):
     def setUp(self):
@@ -132,7 +141,6 @@ class PresentCliTest(unittest.TestCase):
         self.assertEqual(result.stdout, "glass: 3 frames, first to last 0.030 s, 66.67/s\n"
                          "gaps (ms): median 15.00, p95 20.00, p99 20.00, max 20.00\n"
                          "gaps in refreshes of 10.000 ms: 1x:1, 2x:1\n")
-
 
 if __name__ == "__main__":
     unittest.main()

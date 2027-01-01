@@ -34,6 +34,7 @@ uint64_t user_client_trap(const uint64_t* a);
 void init();
 
 void reset_after_fork();
+void forget_credentials();
 
 void init_panel_power();
 

@@ -8,7 +8,6 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("app-drag.sh")
 
-
 class AppDragTest(unittest.TestCase):
     def measure(self, after, before="", layer="iDroid panel#42"):
         with tempfile.TemporaryDirectory() as tmp:
@@ -85,7 +84,6 @@ fi""",
 
     def test_missing_layer(self):
         self.assertNotIn("SurfaceFlinger", self.measure("", layer=""))
-
 
 if __name__ == "__main__":
     unittest.main()

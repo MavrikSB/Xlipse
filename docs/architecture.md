@@ -28,7 +28,8 @@ app and links are structured, and where everything lives in the repository.
   CPUs with PAuth need Linux 5.13+ or a kernel with PAC key control backported, such as
   Android 5.10 GKI. The minimum without PAuth is Linux 4.19. Where a processor lacks
   Armv8.3 features (RCpc, JSCVT, PAuth), authenticated branches and loads
-  are rewritten to plain forms (and `LDAPR` to `LDAR` when RCpc is absent); remaining
+  are rewritten to plain forms (and `LDAPR` to `LDAR` when RCpc is absent, atomics to
+  branches to LL/SC loops when LSE is); remaining
   unsupported instructions trap and are handled in software by `ikernel` (`isa_compat.cpp`,
   experimental). A shared-cache `pacga` that traps is rewritten to a branch into a stub
   that computes the same keyed code without a signal ([pacga.md](pacga.md)).
@@ -72,7 +73,10 @@ preparation step, compiled both as `libfwprep.so` for the Android app and as a h
    at slide 0 and rewrites thread-pointer accesses and ISA compatibility instructions
    (`-ldar`, `-nopauth`, `-nolse2`) as soon as it finishes writing that file. This avoids reading
    several GB back from storage. The cache step then uses the main file's UUID to select
-   and apply the patches defined in `tools/fwprep/cache.go`. The standalone `fwprep cache`
+   and apply the patches defined in `tools/fwprep/cache.go`. Where the processor has no LSE
+   (`-nolse`), it then turns the cache's atomics into branches to LL/SC loops
+   (`tools/fwprep/lse.go`), which lie in an `idroid-lse-<address>` file for each executable
+   mapping and which ikernel maps at that address. The standalone `fwprep cache`
    still does all of this on an extracted directory. Each executable mapping's
    `idroid-tsd-<address>` file identifies the original `TPIDRRO_EL0` reads by address
    and destination register. At load time ikernel redirects those reads to the current
@@ -186,6 +190,22 @@ The watch's panel is drawn a whole number of times its
 own pixels inside a case (`WatchCase`), whose Digital Crown turns under a finger: the panel
 link's `IDCR` message, which ikernel hands on as a scroll event.
 
+### An older iOS: 18.6.2
+
+`fwprep install -version 18.6.2` makes a root out of iOS 18.6.2 (22G100) for the same
+iPhone. It skips activation by the fuse state in the device tree, as 27.2.1 does; its
+MobileGestalt finds that state through `IORegistryEntryPropertyKeys`. The root's identity
+file gives `ikernel` the version, and `identity::older()` selects what differs:
+`kern.grade_cputype`, and HID reports with one header and 16.16 numbers (`hid_report_ios18`
+in `kernel/iokit.cpp`). Of the shared cache's code patches, only the two for a boot without
+a GPU are ported.
+
+In the app it is a `Device` of its own, `PHONE_18` (`files/phone18/`), beside the iPhone with
+27.2.1 and its data. Both have the same model, so `files/device` and kept settings name it by
+`Device.key()`. `Device.iphone()` takes both; `Device.latest()` leaves it out where Xlipse works
+inside 27's own programs: Bluetooth, CarPlay, the watch's link, AirDrop, packages and tweaks,
+the Dynamic Island, and screen sizes other than the iPhone 14's.
+
 ### A third device: iPad (experimental)
 
 `fwprep install -device iPad14,1` makes a root out of iPadOS 27.2.1 (24B156) for an iPad mini
@@ -241,8 +261,37 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
 
 ## The Android app (`app/`)
 
-`app/` (package `dev.idroid.panel`, plain Java + JNI, built without Gradle via
+`app/` (package `dev.idroid.panel`, Java and Kotlin + JNI, built with Gradle by
 `scripts/build-apk.sh`):
+
+- **The app's own screens (`ui/`, `ScreenActivity.kt`).** The setup guide (`SetupActivity.kt`) and
+  the settings (`SettingsActivity.kt`) are Compose. `ui/` is the kit: `Theme.kt` (colours, Inter, text
+  sizes), `Page.kt` (a scrolling page under a glass header), `Guide.kt` (the pages of a guide),
+  `Settings.kt` (the rows), `Overlay.kt` (menus and alerts), `Controls.kt`, `Signs.kt` and
+  `Glass.kt`. A page says what is on it, as `Section`s of `SwitchItem`, `ChoiceItem`, `RowItem`,
+  `NoteItem` and `CustomItem`; the kit decides how they look. Only what floats over a page is glass, in
+  three grades (`GlassTier`): blurred and bent at the edge from Android 13, blurred on Android
+  12, solid before it and where the user turned blurs off or saves power.
+  `Dialogs.kt` is the same alert made of views, in a window of its own, so that it can also stand
+  over a running iOS.
+- **What stands over a running system.** Views and not Compose, whose start would cost the picture
+  below it frames; `Views.kt` has their part of the kit. `GuestQuickActions.kt` is the quick panel,
+  which the floating `QuickButton.java` (on unless turned off; once tapped, it rests as a bar at the
+  edge) and the settings open, `BootHelp.java` the button of a slow boot,
+  `MacControls.java`, `TvControls.java` and `VisionKeyboard.java` what those systems need besides
+  touch. Buttons that float are dark in both themes (`Floating`).
+- **The setup guide (`SetupActivity.kt`, `Setup.java`).** Five pages: which system, the check of
+  the device and its GPU, Android's limits, the firmware, the first start. Each is made from one
+  snapshot of the state (`Seen`), read anew twice a second, and `settle` moves on from a page
+  that has nothing left to do: while a download runs it is the firmware's, and once the firmware
+  is installed the last one.
+- **The settings (`SettingsActivity.kt`, `SettingsPage.kt`, a class for each page).** A page tells
+  what is on it now as data (`sections()`), made anew at every change. The activity draws that,
+  and the search on the first page (`SettingsSearch.kt`) reads the same from every page. What
+  shuts systems down or deletes them is in `SystemActions.kt`.
+- **Settings that wait for a boot (`BootedSettings.java`).** `Kernel.boot` keeps what the settings
+  that iOS takes only as it boots were; the settings count those that differ now and offer the
+  restart. A new setting of that kind goes into `BootedSettings.now`.
 
 - **Display & input (`PanelView.java`, `DisplayLink.java`, `PanelLink.java`, `OrientationLockSync.java`).** Shows the
   panel full-screen under Android's hidden system bars and around camera cutouts (sized as
@@ -255,7 +304,9 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   tablet's lock is lifted first and set once SpringBoard faces the panel's way, after iOS
   confirmed the lift and, when it is not upright, the panel has re-sent its orientation (again
   if it went while the lock held), and iPadOS's own lock is put back
-  so after a respring and for an app process that finds iOS running), and with no lock screen the side
+  so after a respring and for an app process that finds iOS running; Android's turn of the
+  window is cut, not animated, `ROTATION_ANIMATION_JUMPCUT`, the picture turned back in it at
+  once, so iOS's own rotation is the one animation), and with no lock screen the side
   button does not lock (tapping wakes the panel if iOS turns it off). Edge swipes forward
   directly to iOS (Home, Control Center); Android briefly overlays system bars when a swipe
   starts at an edge.
@@ -275,8 +326,10 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   slide both to scroll. This mode works with apps that wait for mouse events, such
   as the zoom button's window menu on 26B131. A short press on the pointer button
   switches between **Trackpad** and the last direct mode without rebooting.
-  When macOS is shown on an external display, the device running the app acts as a trackpad
-  regardless of this setting.
+  When macOS is shown on an external display, the phone remains a trackpad regardless of this
+  setting. A touchscreen on that display is a separate device: its contacts reach macOS directly
+  as native touchscreen input (`ExternalTouch.java`), so the phone trackpad and the monitor's
+  touchscreen can be used at the same time.
 - **Mac menus (`MacMenuBar.java`).** In either direct mode tap a menu title, then tap
   an item. In full screen, tap the top edge once to reveal the menu bar first. The Aqua
   agent checks the on-screen menu bar bounds on demand. Only a short tap on a visible
@@ -295,6 +348,21 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   Release modifiers before committing composed text.
   Closing the keyboard restores the previous layout. A manual layout change or loss of
   focus cancels pending text. The regular keyboard remains available without the agent.
+- **Desktop windows (Samsung DeX, Android's desktop on a monitor; `DesktopWindow.java`,
+  `DesktopShape.java`, `DesktopReshape.java`).** A desktop window is any window, not
+  picture-in-picture, on a display not the device's own (DeX or Android's desktop on a
+  monitor), split screen there included; on the device's own screen, split screen and a
+  phone's pop-up windows are not. A free-form window on the device's own screen (a tablet's
+  or a Googlebook's desktop windowing) is not one yet: Android has no public call for a
+  window's mode, and it has not been tried on such a device. Such a window opens in the
+  device's shape (an iPhone portrait; a Mac its panel's, the running Mac's or else the one
+  its next boot takes on that monitor, 16:9 when neither is known) unless the person resized
+  it before: an app may not resize its own window, but it may say where a new one opens, so
+  the first window is opened again shaped, through `DesktopReshape`'s task. Each device
+  keeps its own size (full screen, the size a window opened or arrived at, and the app's own
+  shape are not taken for one), and a switch to another system from Settings opens a new
+  window in that system's shape where the old one was. iOS stays upright in it: the panel
+  does not turn with the monitor.
 - **Mac shortcuts.** Tap **⌘** to show editing actions such as Select All, Copy, Undo
   and Save. **Full Screen** sends **⌃⌘F** to enter or leave full screen in supported apps.
   These use the foreground Mac app's keyboard shortcuts and its own clipboard.
@@ -340,8 +408,13 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   into touches; iOS handles the pointer and clicks.
 - **Stylus.** What an Android stylus means is decided in one place, `PenState` (plain Java,
   `tests/android/PenStateTest.java`); `PanelView` feeds it the pen's samples and carries out
-  what it says. Nothing in it is particular to one brand of pen: it reads Android's stylus
-  tool types, buttons and axes. On the iPad the pen is an Apple Pencil: `PanelLink.stylus`
+  what it says. It reads Android's stylus tool types, buttons (including Android 14+
+  `KEYCODE_STYLUS_BUTTON_*` key events) and axes, and on the iPad `MainActivity` also listens
+  while foregrounded for OPLUS/OnePlus `com.oplus.ipemanager` click broadcasts
+  (`PENCIL_DOUBLE_CLICK` / `PENCIL_SINGLE_CLICK`, gated by the normal-level
+  `com.oplus.ipemanager.permission.receiver.DOUBLE_CLICK` permission) because OnePlus Stylo
+  side buttons are not delivered as standard Android `MotionEvent` or `KeyEvent` button events.
+  On the iPad the pen is an Apple Pencil: `PanelLink.stylus`
   samples (pressure, tilt, azimuth, hovering, eraser) become the panel's stylus digitizer
   events, and a click of the pen's button is the Pencil's double-tap: stylus phase 7, which
   ikernel sends from the Pencil's service as a generic gesture tap (`pencil_tap_from_host`,
@@ -391,13 +464,22 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   as XYZ, and `ikernel` reports them as ambient light events in colour space 1. True Tone
   follows them; without a colour sensor the light is taken for daylight and True Tone leaves
   the screen as it is.
-- **Display colour (`ColorTransform.java`).** The matrix CoreBrightness gives the display
-  for Night Shift and True Tone (`IOMobileFramebufferSetMatrix`, the framebuffer client's
-  selector 55) goes to clients of the panel link that ask for it ('IDCO', then 'IDCX'), and the
-  app sets it as SurfaceFlinger's colour transform on the panel's SurfaceView, which the GPU's
-  layer inherits. Some hardware composers take a layer's colour transform without applying
-  it, so while the matrix is not neutral the layer has a 1 px rounded corner, which has
-  SurfaceFlinger compose it itself.
+- **Display colour (`ColorTransform.java`, `gpu-host`).** The matrix CoreBrightness gives
+  the display for Night Shift and True Tone (`IOMobileFramebufferSetMatrix`, the framebuffer
+  client's selector 55) goes both to the GPU host (`kDisplayColor`) and to clients of the
+  panel link that ask for it ('IDCO', then 'IDCX'). When hardware rendering is active and the
+  app advertises `kDisplayDefersColor`, `gpu-host` stages the matrix on linear RGB inside
+  `reims-vgpu`'s display present pass (`RGFX_CMD_DISPLAY_COLOR`) for the next guest frame,
+  reports the baked matrix over the display link (`IDFC`), and tags frames with
+  `kDisplayColorApplied`. While the on-screen GPU frame matches the latest `IDCX` target,
+  `ColorTransform.java` stays neutral with zero corner radius so SurfaceFlinger keeps the GPU
+  layer on HWC hardware overlay; if `IDCX` changes while the screen is static (no new GPU
+  frame within 50 ms), `ColorTransform.java` applies the relative correction
+  ($M_{\text{target}} \cdot M_{\text{baked}}^{-1}$) on SurfaceFlinger until the next GPU frame
+  catches up. On CPU fallback (or older GPU hosts), `ColorTransform.java` sets SurfaceFlinger's
+  colour transform directly on the panel's SurfaceView with a 1 px rounded corner so hardware
+  composers that ignore layer colour transforms still show the tint via SurfaceFlinger
+  composition.
 - **Mac files (`IosFiles.java`).** Android's Files app and system file picker list **Mac Downloads**
   for an installed Mac. Open or save files there to work with the same files as Finder's
   **Downloads** folder, even when the Mac is off. Refresh or reopen a folder after changes
@@ -406,20 +488,21 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   fused (or GPS and network) provider's fixes go over the battery link, each with the time
   Android made it. `ikernel` keeps the latest in the shared arena and serves it as
   `net.idroid.location` only to a program signed with `dev.idroid.location.read`:
-  `idroid-location` (`guest/location`), which hands it to `locationd` as its simulated
+  `idroid-daemon` (`guest/daemon/`, embedding `guest/location/` on iOS/iPadOS; standalone
+  `idroid-location` on macOS), which hands it to `locationd` as its simulated
   location (CoreLocation's `CLSimulationManager`) and switches Location Services on once per
-  root. While a GPS accessory is connected, `idroid-location` stops its simulation so
+  root. While a GPS accessory is connected, the location bridge stops its simulation so
   `locationd` can use the receiver. It resumes from the latest Android fix two seconds after
   the last receiver disconnects, allowing a short reconnect. Apps still ask `locationd`,
   which answers as the user allowed each of them.
 - **Mobile signal (`CellularLink.java`).** iOS has no baseband here. Where the user turns this on,
   the phone's SIM cards (signal bars, carrier, network type) go over the battery link while
-  Xlipse is in front, and `idroid-cellular` (`guest/cellular`) waits for each report in
+  Xlipse is in front, and `idroid-daemon` (embedding `guest/cellular/`) waits for each report in
   `net.idroid.cellular` and publishes it as an override of iOS's status bar data
   (SystemStatus's `STStatusBarOverridesStatusDomainPublisher`). Only the status bar and Control
   Center's header change: CoreTelephony still reports no SIM card. SpringBoard keeps the
   overrides in `StatusBarOverrides.archive` over a restart, so `GuestFiles` deletes that before
-  each boot, and installs the daemon only while the setting is on.
+  each boot.
 - **Audio (`AudioLink.java`).** Plays speaker audio from the audio link through an Android
   `AudioTrack` while the app is on screen. iOS controls its own volume with the volume keys,
   and Android's media volume scales on top.
@@ -448,9 +531,25 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   processes launchd left behind end, and the panel says that iOS did not start or, where it had
   come up, that it stopped, with the log's last word on it. A companion watch goes on. Coming
   back to Xlipse boots iOS.
+- **Unified guest daemon & bootstrap (`guest/daemon/`, `guest/hooks/`, `DaemonClient.java`).**
+  On iOS, iPadOS, and tvOS, a single root daemon `/usr/libexec/idroid-daemon` (`dev.idroid.daemon`,
+  aligned with `vphoned` + `IcliKit`) replaces the four legacy daemons (`idroid-installd`,
+  `idroid-dns`, `idroid-location`, `idroid-cellular`). It listens on
+  `/private/var/idroid/daemon.sock` (HTTP/WebSocket API), manages RootHide (default on
+  iOS/iPadOS/tvOS) and Rootless (deprecated, iOS/iPadOS) bootstraps in-place without
+  synthetic `launchd.plist` keys, loads bootstrap `Library/LaunchDaemons/*.plist` by real path,
+  and embeds the DNS, location, cellular, IPA inbox, Home Screen readiness, and orientation
+  lock bridges. Process-tree hook injection runs through `/usr/lib/launchdhook-idroid.dylib`
+  (loaded into PID 1 by `ikernel`) and `/usr/lib/SystemHook-idroid.dylib`.
+  RootHide's root and mobile come with a default password, and so does rootless's mobile (its
+  root is locked). The app looks for it in the bootstrap's `etc/master.passwd`
+  (`BootstrapAccounts.java`), warns before it starts such a system, and writes another one there;
+  the daemon makes the account databases again from that file as it starts, or at once on
+  `bootstrap.accounts`. A database has the time of the file it was made from. While one is older
+  than the file, the change is not in effect: Settings says so, and the daemon does not start SSH.
 - **IPA installer (`InstallActivity.java`, `Installer.java`, `guest/installer/`).** Sharing
   or opening an `.ipa` with Xlipse ("Install in iOS") unpacks the `.app` into an inbox in
-  the root; the guest daemon `dev.idroid.installd` (`guest/installer/idroid-installd.m`)
+  the root; `idroid-daemon` (embedding `guest/installer/idroid-installd.m`)
   creates its containers, moves it in, and triggers an app database rebuild so it appears on
   the last Home Screen page. Only unencrypted apps run (App Store downloads are encrypted).
 
@@ -706,10 +805,10 @@ responder chooses its source per datagram.
 
 The app also restores the phone's CarPlay launch jobs through
 `fwprep job -carplay`. If that fails, CarPlay stays off for that boot. The display's encoder does not depend on it: on any
-iPhone boot the kernel exposes `/dev/idroid-carplay-encoder` to `airplayd`
+iPhone or iPad boot the kernel exposes `/dev/idroid-carplay-encoder` to `airplayd`
 and the `H264H7.videoencoder` plug-in registers `ftvc` there, which screen
-mirroring uses too when `airplayd` encodes H.264 itself. The phone's separate
-HEVC mirroring and camera paths continue to use their existing devices.
+mirroring uses too when `airplayd` encodes H.264 itself. The iPhone's separate
+HEVC mirroring and the camera paths continue to use their existing devices.
 
 #### Low energy discovery
 
@@ -757,7 +856,8 @@ The panel maps the advertised services to a small ATT table on LE handle
 2, separate from the temporary Classic pairing handle. The socket carries
 one ATT packet per message. The bearer uses MTU 23 and supports reads,
 writes with response and notifications (up to 20 bytes per write or
-notification). Characteristic values come from Android GATT callbacks.
+notification). A value of 22 bytes or more is read in parts (Read Blob), all
+from one read of the peripheral. Characteristic values come from Android GATT callbacks.
 After a reconnect, cached accesses to reassigned handles and repeated
 service/characteristic UUID pairs require fresh discovery.
 The panel drops the client on loss of focus, disconnect, reset, a stalled
@@ -820,7 +920,10 @@ the app's network access:
   synthetic service and `idroid-dns` removes the global key. A failed read or invalid
   service order leaves the previous value in place. The daemon's entitlement allows
   writes to all three keys. With a gateway, configd can select the primary service. On a
-  direct route, the daemon publishes a supplemental resolver matching the root domain. It
+  direct default route (cellular, 464XLAT CLAT, full-tunnel VPN) or an NECP-routed
+  split-exclusion VPN, the daemon publishes `en0`'s own IPv4 address as `Router` so
+  configd still elects `dev.idroid.en0` primary and builds a default DNS configuration;
+  it falls back to a supplemental root-domain resolver only when no route is present. It
   checks the link, IPv4, DNS and proxy keys every 10 seconds, including after a configd
   restart. Proxy publication is independent of IPv4/DNS publication. The macOS daemon
   leaves proxy management to macOS.
@@ -895,14 +998,16 @@ and malformed names. A standalone guest does not run the system daemons.
 | `kernel/threads.cpp`, `kevent.cpp` | pthreads, the workqueue, semaphores; `kqueue`, `kevent`, workloops |
 | `kernel/proc.cpp`, `shm.cpp`, `vm.cpp`, `memobj.cpp` | processes; the shared arena and its locks; the guest address space; memory entries |
 | `kernel/iokit.cpp`, `iosurface.cpp`, `hostlink.cpp` | IOKit registry and user clients (framebuffer, HID, keybag); IOSurface; the panel link and the audio link |
-| `kernel/isa_compat.cpp`, `pacga.cpp`, `codesign.cpp`, `gpu.cpp` | software fallbacks for missing Armv8.3 instructions (and the stubs that replace a trapping `pacga`); code-signing stubs; GPU IOKit transport |
-| `kernel/gen/` | trap and MIG routine names, generated from XNU's tables (`tools/gen_*_names.py`) |
+| `kernel/isa_compat.cpp`, `pacga.cpp`, `codesign.cpp`, `gpu.cpp` | software fallbacks for instructions the processor lacks (and the stubs that replace a trapping `pacga`); code-signing stubs; GPU IOKit transport |
+| `kernel/gen/` | trap and MIG routine names, generated from XNU's tables (`tools/gen_*_names.py`); the Unicode data path lookup respells names by (`tools/gen_unicode_names.py`) |
 | `fw/` | `isa_census.py` (which instructions the firmware's cache uses) |
 | `tools/fwprep/` | firmware preparation (Go), on device and host alike: AEA/APFS extraction, shared cache (`cache.go`), IOKit registry (`registry.go`), Data volume (`data.go`), launchd job cache (`launchd.go`); built by `scripts/build-fwprep.sh` |
-| `tools/` | `panel.py` (panel and audio link client), `display-relay.c`, `gen_logo.py`, `gen_mig_names.py`, `gen_trap_names.py` |
+| `tools/` | `panel.py` (panel and audio link client), `display-relay.c`, `gen_logo.py`, `gen_mig_names.py`, `gen_trap_names.py`, `gen_unicode_names.py` |
 | `guest/airplay/` | VideoToolbox encoder plug-in (`H264H7.videoencoder`) for AirPlay HEVC mirroring and `ftvc` (H.264, AirPlay and CarPlay) ([guest/airplay/README.md](../guest/airplay/README.md), `scripts/build-airplay.sh`) |
 | `guest/audio/` | speaker and actuator driver loaded by iOS's audio server (built with the iOS SDK, `arm64e`) |
-| `guest/dns/` | IPv4 DNS bridge (`idroid-dns`) for libc and `Network.framework` (`scripts/build-dns.sh`) |
+| `guest/daemon/` | unified root guest daemon (`idroid-daemon`) for iOS, iPadOS, and tvOS: HTTP/WebSocket RPC API, Irisin RootHide/Rootless bootstrap management, and embedded DNS/location/cellular/installer bridges (`scripts/build-daemon.sh`) |
+| `guest/hooks/` | `launchdhook-idroid.dylib` and `SystemHook-idroid.dylib` for PID 1 / process-tree hook injection, RootHide loader links, and `kern.idroid.tweaks`-gated tweak loading (`scripts/build-hooks.sh`) |
+| `guest/dns/` | IPv4 DNS bridge (`idroid-dns-mac` standalone on macOS, embedded in `idroid-daemon` on iOS/tvOS; `scripts/build-dns.sh`) |
 | `guest/gamepad/` | GameController HID feedback plugin (haptics, lights, sensors) (`scripts/build-gamepad.sh`) |
 | `guest/installer/` | IPA installer daemon inside iOS (`scripts/build-installer.sh`) |
 | `guest/carplay/` | [Wireless CarPlay](../guest/carplay/README.md) `ftvc` display encoder helpers (built into `H264H7.videoencoder` by `scripts/build-airplay.sh`) |
@@ -912,10 +1017,10 @@ and malformed names. A standalone guest does not run the system daemons.
 | `guest/location/` | location daemon: the host's fixes to `locationd` as a simulated location (`scripts/build-location.sh`) |
 | `guest/airdrop/` | AirDrop window adapter: collects what the share sheet shares and hands it to Android's Quick Share through `GuestAirDrop` (`scripts/build-installer.sh`) |
 | `guest/maps/` | Maps widget snapshot adapter: MapKit draws in-process so Home Screen widgets are not a black surface (`scripts/build-installer.sh`) |
-| `guest/panel/` | Core Motion plugin that publishes Android sensor samples to iOS (`idroid-sensors.dylib`), and what SpringBoard draws on a screen that no iPhone has: the status bar and Dynamic Island in line with the camera hole, the Home Screen's layout and icon editing (`idroid-status-bar.dylib`) (`scripts/build-installer.sh`) |
+| `guest/panel/` | Core Motion plugin that publishes Android sensor samples to iOS (`idroid-sensors.dylib`), and what SpringBoard draws on a screen that no iPhone has: the status bar and Dynamic Island in line with the camera hole, the Home Screen's layout, icon editing, and the icon and widget views it keeps while its pages move (`idroid-status-bar.dylib`) (`scripts/build-installer.sh`) |
 | `guest/share/` | IPA share sheet, Install app, and read-only Android folder in Files (`scripts/build-installer.sh`) |
 | `gpu/` | hardware rendering: `gpu-host`, patches to `reims-vgpu` and `metal2vulkan`, Metal bundle compat stubs, device records, tests & perf scripts ([gpu/README.md](../gpu/README.md)) |
-| `app/` | the Android app (`dev.idroid.panel`, plain Java + JNI) |
+| `app/` | the Android app (`dev.idroid.panel`, Java and Kotlin + JNI) |
 | `scripts/` | build, run, boot, demo, test, and symbolication scripts; `device.sh` defines `IDROID_TARGET` (`shell`, `app` or `local`) |
 | `tests/guest/` | self-checking test programs that run as iOS processes (built with the iOS SDK, `arm64e`) |
 | `tests/host/` | tests of `ikernel`'s own parts, run on the device |

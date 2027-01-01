@@ -3,7 +3,6 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -103,17 +102,16 @@ final class ExitReport {
             id = p.getString(KEY, null);
             text = id != null && storedFailure(p.getInt("code", 0)) ? format(a, p) : null;
         }
-        AlertDialog.Builder dialog = Dialogs.builder(a).setTitle(R.string.exit_title)
-                .setNegativeButton(android.R.string.cancel, null);
-        if (text == null) dialog.setMessage(R.string.exit_empty);
-        else dialog.setMessage(text)
+        Dialogs.Builder dialog = Dialogs.builder(a).setTitle(R.string.exit_title);
+        if (text == null) dialog.setMessage(R.string.exit_empty).setPositiveButton(android.R.string.ok, null);
+        else dialog.setMessage(text).setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.exit_share, (d, w) -> LogShare.shareSummary(a, text))
                 .setNeutralButton(R.string.exit_clear, (d, w) -> {
                     synchronized (ExitReport.class) {
                         if (id.equals(prefs(a).getString(KEY, null))) prefs(a).edit().clear().apply();
                     }
                 });
-        AlertDialog shown = dialog.show();
-        Dialogs.tint(shown, android.content.DialogInterface.BUTTON_NEUTRAL, R.color.error);
+        Dialogs.Modal shown = dialog.show();
+        Dialogs.danger(shown, android.content.DialogInterface.BUTTON_NEUTRAL);
     }
 }

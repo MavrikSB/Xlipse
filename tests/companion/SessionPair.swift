@@ -8,7 +8,6 @@ import WatchConnectivity
 final class Peer: NSObject, WCSessionDelegate, ObservableObject {
   @Published var lines = [String]()
   #if HEALTH_STATUS
-    // Check the prompt requirement only. No authorization request or sample query.
     private lazy var health = HKHealthStore()
     private func checkHealth() {
       guard HKHealthStore.isHealthDataAvailable() else {

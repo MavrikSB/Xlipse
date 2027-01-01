@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include "../../kernel/bluetooth_audio.h"
 #include "../../kernel/darwin.h"
@@ -37,6 +42,21 @@ void fd_gone(int) {}
 }
 namespace iosurface { void port_gone(uint32_t) {} }
 namespace trap {
+struct RecordedCloexec {
+  int fd;
+  int flags;
+  int in_flight_depth;
+};
+static int g_in_flight_cloexec = 0;
+static std::vector<RecordedCloexec> g_recorded_cloexec;
+void begin_in_flight_cloexec() { ++g_in_flight_cloexec; }
+void end_in_flight_cloexec() {
+  assert(g_in_flight_cloexec > 0);
+  --g_in_flight_cloexec;
+}
+void record_exec_cloexec(int fd) {
+  g_recorded_cloexec.push_back({fd, fcntl(fd, F_GETFD), g_in_flight_cloexec});
+}
 void necp_duplicated(int, int, bool, bool) {}
 void net_fd_closed(int fd) { bluetooth::audio::closed(fd); }
 bool copy_in(void* to, uint64_t from, size_t size) {
@@ -67,6 +87,31 @@ namespace d = idroid::darwin;
 using Id = std::array<uint8_t, 16>;
 constexpr const char* server = "/usr/sbin/bluetoothd";
 constexpr const char* client = "/usr/libexec/audiomxd";
+
+static std::atomic<int> g_inject_send_eintr{0};
+static std::atomic<int> g_inject_recv_eintr{0};
+static std::atomic<int> g_send_eintr_hits{0};
+static std::atomic<int> g_recv_eintr_hits{0};
+
+extern "C" ssize_t send(int fd, const void* buf, size_t len, int flags) {
+  int left = g_inject_send_eintr.load(std::memory_order_acquire);
+  if (left > 0 && g_inject_send_eintr.fetch_sub(1, std::memory_order_acq_rel) > 0) {
+    g_send_eintr_hits.fetch_add(1, std::memory_order_acq_rel);
+    errno = EINTR;
+    return -1;
+  }
+  return syscall(SYS_sendto, fd, buf, len, flags, nullptr, 0);
+}
+
+extern "C" ssize_t recv(int fd, void* buf, size_t len, int flags) {
+  int left = g_inject_recv_eintr.load(std::memory_order_acquire);
+  if (left > 0 && g_inject_recv_eintr.fetch_sub(1, std::memory_order_acq_rel) > 0) {
+    g_recv_eintr_hits.fetch_add(1, std::memory_order_acq_rel);
+    errno = EINTR;
+    return -1;
+  }
+  return syscall(SYS_recvfrom, fd, buf, len, flags, nullptr, 0);
+}
 
 static uint64_t ptr(void* p) { return reinterpret_cast<uint64_t>(p); }
 
@@ -163,8 +208,15 @@ static Id round_trip(int controller, Id provider, Id previous, int pid) {
   assert(connect(client, 0, instance, keys[1]) == -d::EACCES_);
   assert(connect(client, 1, instance, keys[1]) == -d::ENOTSUP_);
 
+  trap::g_recorded_cloexec.clear();
   int fd = connect(server, 1, instance, keys[1]);
   assert(fd >= 0);
+  assert(fcntl(fd, F_GETFD) == FD_CLOEXEC);
+  assert(trap::g_in_flight_cloexec == 0);
+  assert(trap::g_recorded_cloexec.size() == 1 &&
+         trap::g_recorded_cloexec[0].fd == fd &&
+         trap::g_recorded_cloexec[0].flags == FD_CLOEXEC &&
+         trap::g_recorded_cloexec[0].in_flight_depth > 0);
   uint8_t* mem = rings(server, fd);
   assert(invoke(server, B___channel_sync, fd, 3) == -d::EINVAL_);
   int task = ipc::task_create_for_spawn(pid, ipc::current_task());
@@ -180,8 +232,13 @@ static Id round_trip(int controller, Id provider, Id previous, int pid) {
     drop(fd);
     drop(controller);
     ipc::become_task(task);
+    trap::g_recorded_cloexec.clear();
     fd = connect(client, 0, instance, keys[0]);
     assert(fd >= 0);
+    assert(fcntl(fd, F_GETFD) == FD_CLOEXEC);
+    assert(trap::g_recorded_cloexec.size() == 1 &&
+           trap::g_recorded_cloexec[0].fd == fd &&
+           trap::g_recorded_cloexec[0].flags == FD_CLOEXEC);
     mem = rings(client, fd);
     for (unsigned i = 1; i <= 24; ++i) {
       transfer(client, fd, mem, true, i);
@@ -195,6 +252,32 @@ static Id round_trip(int controller, Id provider, Id previous, int pid) {
     transfer(server, fd, mem, true, i + 42);
   }
   int status = 0;
+  assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  drop(fd);
+  assert(connect(client, 0, instance, keys[0]) == -d::ENOENT_);
+  fd = connect(server, 1, instance, keys[1]);
+  assert(fd >= 0);
+  mem = rings(server, fd);
+  task = ipc::task_create_for_spawn(pid + 10, ipc::current_task());
+  assert(task >= 0);
+  fileport::before_fork();
+  child = fork();
+  if (!child) audio::reset_after_fork();
+  fileport::after_fork(child == 0);
+  assert(child >= 0);
+  if (!child) {
+    drop(fd);
+    drop(controller);
+    ipc::become_task(task);
+    fd = connect(client, 0, instance, keys[0]);
+    assert(fd >= 0);
+    mem = rings(client, fd);
+    transfer(client, fd, mem, true, 99);
+    drop(fd);
+    _exit(0);
+  }
+  transfer(server, fd, mem, false, 99);
+  status = 0;
   assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
   drop(fd);
   assert(invoke(server, B___nexus_destroy, controller, ptr(&instance), 16) == 0);
@@ -374,6 +457,68 @@ static void check_partial_sync(int controller, Id provider, Id previous, int pid
   assert(invoke(server, B___nexus_destroy, controller, ptr(&instance), 16) == 0);
 }
 
+static void check_eintr_retry(int controller, Id provider, const Id& previous, int pid) {
+  Id instance{};
+  assert(invoke(server, B___nexus_create, controller, ptr(&provider), 16, ptr(&instance), 16) == 0);
+  assert(instance != Id{} && instance != previous);
+  Id keys[2]{};
+  for (unsigned port = 0; port < 2; ++port) {
+    keys[port][0] = static_cast<uint8_t>(port + 21);
+    uint8_t binding[56]{};
+    put(binding, 0, instance);
+    put(binding, 16, uint16_t(port));
+    put(binding, 20, 4u);
+    put(binding, 40, ptr(&keys[port]));
+    put(binding, 48, 16u);
+    assert(invoke(server, B___nexus_set_opt, controller, 21, ptr(binding), 56) == 0);
+  }
+  int sfd = connect(server, 1, instance, keys[1]);
+  assert(sfd >= 0);
+  uint8_t* smem = rings(server, sfd);
+  int task = ipc::task_create_for_spawn(pid, ipc::current_task());
+  assert(task >= 0);
+  fileport::before_fork();
+  pid_t child = fork();
+  if (!child) audio::reset_after_fork();
+  fileport::after_fork(child == 0);
+  assert(child >= 0);
+  if (!child) {
+    drop(sfd);
+    drop(controller);
+    ipc::become_task(task);
+    int cfd = connect(client, 0, instance, keys[0]);
+    assert(cfd >= 0);
+    uint8_t* cmem = rings(client, cfd);
+    auto* tx = cmem + get<uint64_t>(cmem, 368);
+    stage_tx(cmem, 0, 4u, 0xE1770001u);
+    put(tx, 0, 1u);
+    g_send_eintr_hits.store(0, std::memory_order_release);
+    g_inject_send_eintr.store(2, std::memory_order_release);
+    assert(invoke(client, B___channel_sync, cfd, 0) == 0);
+    assert(g_send_eintr_hits.load(std::memory_order_acquire) == 2);
+    assert(get<unsigned>(tx, 4) == 0u && get<unsigned>(tx, 8) == 1u);
+    drop(cfd);
+    _exit(0);
+  }
+  pollfd p{sfd, POLLIN, 0};
+  assert(poll(&p, 1, 3000) == 1 && (p.revents & POLLIN));
+  auto* srx = smem + get<uint64_t>(smem, 384);
+  g_recv_eintr_hits.store(0, std::memory_order_release);
+  g_inject_recv_eintr.store(2, std::memory_order_release);
+  assert(invoke(server, B___channel_sync, sfd, 1) == 0);
+  assert(g_recv_eintr_hits.load(std::memory_order_acquire) == 2);
+  assert(get<unsigned>(srx, 4) == 1u && get<unsigned>(srx, 8) == 0u);
+  auto* sdesc = srx + get<uint64_t>(srx, 56);
+  unsigned idx = get<unsigned>(sdesc, 0);
+  auto* smd = srx + get<uint64_t>(srx, 48) + idx * get<uint16_t>(srx, 24);
+  auto* sbuf = srx + get<uint64_t>(srx, 32) + get<unsigned>(smd, 68) * get<unsigned>(srx, 16);
+  assert(get<unsigned>(smd, 32) == 4u && get<unsigned>(sbuf, 0) == 0xE1770001u);
+  int status = 0;
+  assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  drop(sfd);
+  assert(invoke(server, B___nexus_destroy, controller, ptr(&instance), 16) == 0);
+}
+
 int main() {
   rlimit was, now;
   assert(fileport::raise_open_files(was, now));
@@ -387,9 +532,17 @@ int main() {
   audio::init();
   assert(!audio::call("/tmp/bluetoothd", B___nexus_open, none, &result));
   uint32_t init[4] = {1};
+  trap::g_recorded_cloexec.clear();
   assert(invoke(server, B___nexus_open, ptr(init), 8) == -d::EINVAL_);
+  assert(trap::g_in_flight_cloexec == 0 && trap::g_recorded_cloexec.empty());
   int controller = invoke(server, B___nexus_open, ptr(init), sizeof init);
   assert(controller >= 0);
+  assert(fcntl(controller, F_GETFD) == FD_CLOEXEC);
+  assert(trap::g_in_flight_cloexec == 0);
+  assert(trap::g_recorded_cloexec.size() == 1 &&
+         trap::g_recorded_cloexec[0].fd == controller &&
+         trap::g_recorded_cloexec[0].flags == FD_CLOEXEC &&
+         trap::g_recorded_cloexec[0].in_flight_depth > 0);
   uint32_t reg[64] = {1, 0x41f};
   reg[38] = reg[39] = 1;
   reg[40] = reg[41] = 8;
@@ -402,6 +555,7 @@ int main() {
   Id first = round_trip(controller, provider, {}, 101);
   Id second = round_trip(controller, provider, first, 102);
   check_partial_sync(controller, provider, second, 103);
+  check_eintr_retry(controller, provider, second, 104);
   assert(invoke(server, B___nexus_deregister, controller, ptr(&provider), 16) == 0);
   drop(controller);
   assert(invoke(server, B___nexus_register, controller, ptr(reg), sizeof reg, ptr(&provider), 16)

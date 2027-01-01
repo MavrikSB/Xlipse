@@ -81,7 +81,6 @@ final class BatteryLink {
 
     private void begin() {
         if (started) return;
-        started = true;
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -93,9 +92,21 @@ final class BatteryLink {
             app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         else
             app.registerReceiver(receiver, filter);
-        Intent now = app.registerReceiver(null, filter);
-        if (now != null) publish(now);
-        new Thread(this::run, "battery-link").start();
+        boolean ok = false;
+        try {
+            Intent now = app.registerReceiver(null, filter);
+            if (now != null) publish(now);
+            new Thread(this::run, "battery-link").start();
+            started = true;
+            ok = true;
+        } finally {
+            if (!ok) {
+                try {
+                    app.unregisterReceiver(receiver);
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
     }
 
     static boolean watchOnCharger(Context c) {
@@ -131,10 +142,10 @@ final class BatteryLink {
         int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
         int plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
         BatteryManager bm = app.getSystemService(BatteryManager.class);
-        int microamps = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+        int microamps = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) : Integer.MIN_VALUE;
         int current = microamps == Integer.MIN_VALUE ? 0 : Math.abs(microamps / 1000);
         if (status != BatteryManager.BATTERY_STATUS_CHARGING) current = -current;
-        int microampHours = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+        int microampHours = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) : Integer.MIN_VALUE;
         int charge = microampHours == Integer.MIN_VALUE || microampHours <= 0 ? -1 : microampHours / 1000;
         int cycles = Build.VERSION.SDK_INT >= 34 ? i.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1) : -1;
         ByteBuffer b = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
@@ -169,21 +180,33 @@ final class BatteryLink {
                 seenPoke = pokeGen;
                 s = socket;
                 if (s == null) device = Device.current(app);
-                boolean ios = device.ios() && Device.current(app).ios();
-                for (java.util.Map.Entry<Integer, byte[]> e : last.entrySet()) {
-                    if (!fresh.contains(e.getKey())) continue;
-                    if (e.getKey() != MAGIC && !ios) continue;
-                    byte[] record = e.getValue();
-                    if (e.getKey() == MAGIC && device == Device.WATCH && !watchOnCharger(app)) {
-                        record = record.clone();
-                        ByteBuffer b = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN);
+                Device current = Device.current(app);
+                boolean ios = device.ios() && current.ios();
+                boolean locationOk = ios || (device == Device.MAC && current == Device.MAC);
+                byte[] battery = fresh.contains(MAGIC) ? last.get(MAGIC) : null;
+                if (battery != null) {
+                    if (device == Device.WATCH && !watchOnCharger(app)) {
+                        battery = battery.clone();
+                        ByteBuffer b = ByteBuffer.wrap(battery).order(ByteOrder.LITTLE_ENDIAN);
                         b.putInt(8, BatteryManager.BATTERY_STATUS_DISCHARGING);
                         b.putInt(12, 0);
                         b.putInt(28, -Math.abs(b.getInt(28)));
                     }
+                    reports.write(battery, 0, battery.length);
+                }
+                for (java.util.Map.Entry<Integer, byte[]> e : last.entrySet()) {
+                    int key = e.getKey();
+                    if (key == MAGIC || !fresh.contains(key)) continue;
+                    if (key == LocationLink.MAGIC) {
+                        if (!locationOk) continue;
+                    } else if (!ios) {
+                        continue;
+                    }
+                    byte[] record = e.getValue();
                     reports.write(record, 0, record.length);
                 }
                 fresh.clear();
+                if (reports.size() == 0) continue;
             }
             try {
                 if (s == null) s = connect(device);

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">История установки IPA</string>
-    <string name="ipa_history_detail">Прогресс, регистрация и результаты отката</string>
     <string name="ipa_status_error">Не удалось сохранить статус установки.</string>
     <string name="ipa_none">В этой среде пока нет установок.</string>
     <string name="ipa_note">Регистрация не проверяет первый запуск. Вы можете закрыть эту панель, пока установка продолжается.</string>

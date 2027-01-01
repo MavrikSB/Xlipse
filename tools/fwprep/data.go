@@ -21,6 +21,12 @@ import (
 )
 
 func prepareData(root, ikernel string, lockscreen bool, islandFill string) error {
+	vision := isVision(root)
+	if vision {
+		if err := checkVisionRoot(root); err != nil {
+			return err
+		}
+	}
 	v := filepath.Join(root, "private/var")
 	devID, err := ensureDeviceIdentity(root)
 	if err != nil {
@@ -84,34 +90,52 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 				map[string]any{"WatchListButtonEnabled": false}); err != nil {
 				return err
 			}
+			if err := ensureTVNoAutoSleep(root); err != nil {
+				return err
+			}
 		}
 		if err := disableTVEnhanceDialogue(root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot disable TV EnhanceDialogue DSP: %v\n", err)
 		}
+	} else if vision {
+		if err := seedVisionHome(v); err != nil {
+			return fmt.Errorf("visionOS Home: %w", err)
+		}
 	} else if !isWatch(root) {
 		seedScreenRecording(root)
+		if err := preparePadSpeakerAudio(root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot prepare iPad speaker audio: %v\n", err)
+		}
 	}
 	managed := filepath.Join(v, "Managed Preferences/mobile")
 	if err := os.MkdirAll(managed, 0o755); err != nil {
 		return err
 	}
-	disableHomeDoublePress := !isWatch(root) && !isTV(root)
-	if islandFill == "keep" {
-		if _, err := os.Lstat(filepath.Join(root, springBoardManagedRelPath)); !os.IsNotExist(err) {
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "fwprep: cannot stat SpringBoard managed preferences: %v\n", err)
+	if !vision {
+		disableHomeDoublePress := !isWatch(root) && !isTV(root)
+		if islandFill == "keep" {
+			if _, err := os.Lstat(filepath.Join(root, springBoardManagedRelPath)); !os.IsNotExist(err) {
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "fwprep: cannot stat SpringBoard managed preferences: %v\n", err)
+				}
+			} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(false), disableHomeDoublePress); err != nil {
+				fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 			}
-		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(false), disableHomeDoublePress); err != nil {
+		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(islandFill == "yes" && !isWatch(root)), disableHomeDoublePress); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 		}
-	} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(islandFill == "yes" && !isWatch(root)), disableHomeDoublePress); err != nil {
-		fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 	}
 	if err := seedManagedGlobalPrefs(root, isWatch(root)); err != nil {
 		if !errors.Is(err, errMalformedManagedGlobalPrefs) {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "fwprep: keeping damaged managed global preferences: %v\n", err)
+	}
+	if err := seedManagedCoreAnimationPrefs(root); err != nil {
+		if !errors.Is(err, errMalformedManagedCoreAnimationPrefs) {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "fwprep: keeping damaged managed Core Animation preferences: %v\n", err)
 	}
 	if err := stageSystemApps(root); err != nil {
 		if !errors.Is(err, errLaunchIndex) {
@@ -122,13 +146,16 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 	if err := markMigrated(root, v); err != nil {
 		return err
 	}
+	if vision {
+		return prepareVisionServices(root)
+	}
 	if err := pruneLaunchdCache(root); err != nil {
 		return err
 	}
 	if err := ensureOwnJobs(root); err != nil {
 		return err
 	}
-	return disableDaemons(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root))
+	return disableSystemDaemons(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root), isTV(root), false, nil)
 }
 
 const (
@@ -136,7 +163,26 @@ const (
 	arkitPlaneMLKey    = "com.apple.arkit.planeEstimation.mlOnANEDevices"
 )
 
-var errMalformedManagedGlobalPrefs = errors.New("malformed managed global preferences")
+var (
+	errMalformedManagedGlobalPrefs        = errors.New("malformed managed global preferences")
+	errMalformedManagedCoreAnimationPrefs = errors.New("malformed managed Core Animation preferences")
+)
+
+func seedManagedCoreAnimationPrefs(root string) error {
+	path := filepath.Join(root, "private/var/Managed Preferences/mobile/com.apple.coreanimation.plist")
+	if raw, err := os.ReadFile(path); err == nil {
+		var doc any
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			return fmt.Errorf("%w: %s: %v", errMalformedManagedCoreAnimationPrefs, path, err)
+		}
+		if _, ok := doc.(map[string]any); !ok {
+			return fmt.Errorf("%w: %s: not a dictionary", errMalformedManagedCoreAnimationPrefs, path)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return mergePlist(path, map[string]any{"CAEnableMedina": false})
+}
 
 func seedManagedGlobalPrefs(root string, watch bool) error {
 	path := filepath.Join(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist")
@@ -551,6 +597,10 @@ func checkDiskHeader(image string) error {
 func disableDaemons(dir string, watch bool) error { return disableDaemonsBut(dir, watch, nil) }
 
 func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
+	return disableSystemDaemons(dir, watch, false, false, restored)
+}
+
+func disableSystemDaemons(dir string, watch, tv, vision bool, restored map[string]bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -568,10 +618,13 @@ func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
 	for _, label := range launchdReenabledLabels {
 		delete(disabled, label)
 	}
+	if vision {
+		delete(disabled, "com.apple.polarisd")
+	}
 	if watch {
 		delete(disabled, "com.apple.healthlited")
 	}
-	for _, label := range disabledLabels(watch) {
+	for _, label := range systemDisabledLabels(watch, tv, vision) {
 		if restored[label] {
 			delete(disabled, label)
 			continue
@@ -807,6 +860,64 @@ func dataCmd(args []string) error {
 	}
 	clearSetAside(*root)
 	return nil
+}
+
+func ensureTVNoAutoSleep(root string) error {
+	if _, err := os.Stat(filepath.Join(root, "System/Library/CoreServices/BreadBoard.app")); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	path := filepath.Join(root, "private/var/mobile/Library/Preferences/com.apple.PineBoard.plist")
+	doc := map[string]any{}
+	var info os.FileInfo
+	var xattrs map[string][]byte
+	linfo, lerr := os.Lstat(path)
+	if lerr == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink at %s", path)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		info, err = f.Stat()
+		if err != nil {
+			f.Close()
+			return err
+		}
+		xattrs = readGuestMetaXattrs(int(f.Fd()))
+		raw, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: skipping malformed %s: %v\n", path, err)
+			return nil
+		}
+		if doc == nil {
+			fmt.Fprintf(os.Stderr, "fwprep: skipping non-dictionary %s\n", path)
+			return nil
+		}
+		if _, exists := doc["SleepTimeoutInSeconds"]; exists {
+			return nil
+		}
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		return lerr
+	}
+	doc["SleepTimeoutInSeconds"] = -1
+	data, err := plist.Marshal(doc, plist.BinaryFormat)
+	if err != nil {
+		return err
+	}
+	if info != nil {
+		return writeFileAtomicWithXattrs(path, data, info.Mode().Perm(), xattrs)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
 }
 
 func seedScreenRecording(root string) {

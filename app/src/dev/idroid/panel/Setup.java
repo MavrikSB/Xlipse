@@ -16,6 +16,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 
 import java.io.BufferedReader;
+import java.io.Closeable;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
@@ -23,11 +24,12 @@ import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 final class Setup {
     private static final String PREFS = "setup";
     private static final String DONE = "done", PHANTOM_ADB = "phantom-adb",
-            BATTERY_PROMPT_DISMISSED = "battery-prompt-dismissed";
+            VISION_WARNING_SEEN = "vision-warning-seen", BATTERY_PROMPT_DISMISSED = "battery-prompt-dismissed";
 
     static long storageNeededWhole(Context c) {
         return Device.current(c).storageNeeded;
@@ -54,6 +56,11 @@ final class Setup {
         return Device.current(c) == Device.MAC && Kernel.hasFirmware(c) && !macGuideSeenFile(c).exists();
     }
 
+    static boolean needsVisionGuide(Context c) {
+        return Device.current(c) == Device.VISION && Kernel.hasFirmware(c)
+                && !prefs(c).getBoolean(VISION_WARNING_SEEN, false);
+    }
+
     static boolean needed(Context c) {
         if (!Kernel.hasFirmware(c)) return true;
         if (new File(Kernel.home(c), "setup-by-script").exists()) return false;
@@ -61,8 +68,10 @@ final class Setup {
         return !prefs(c).getBoolean(DONE, false) || phantom(c) == Phantom.ON;
     }
 
-    static void markDone(Context c) {
-        prefs(c).edit().putBoolean(DONE, true).apply();
+    static void markDone(Context c, Device shown) {
+        SharedPreferences.Editor edit = prefs(c).edit().putBoolean(DONE, true);
+        if (shown == Device.VISION) edit.putBoolean(VISION_WARNING_SEEN, true);
+        edit.apply();
         if (Device.current(c) == Device.MAC) {
             try {
                 macGuideSeenFile(c).createNewFile();
@@ -197,6 +206,14 @@ final class Setup {
         return storageNeededWhole(c) - have;
     }
 
+    static int buttonAfterPause(Context c) {
+        return FirmwareDownload.hasDownload(c) ? R.string.firmware_resume : R.string.firmware_download;
+    }
+
+    static String waitingForWifi(Context c) {
+        return c.getString(R.string.firmware_waiting_wifi, c.getString(buttonAfterPause(c)));
+    }
+
     static boolean storageOk(Context c) {
         return storageOk(c, storageNeeded(c));
     }
@@ -302,29 +319,63 @@ final class Setup {
         prefs(c).edit().putBoolean(BATTERY_PROMPT_DISMISSED, true).apply();
     }
 
+    private static final long PROPERTY_GRACE_MS = 100L;
+    private static final long PROPERTY_WAIT_MS = 1000L;
+
     private static String property(String name) {
         try {
             Process p = new ProcessBuilder("/system/bin/getprop", name).redirectErrorStream(true).start();
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                String line = r.readLine();
-                return line == null ? null : line.trim();
-            } finally {
-                p.destroy();
-            }
+            return readProperty(p, PROPERTY_WAIT_MS);
         } catch (IOException e) {
             return null;
         }
     }
 
+    static String readProperty(Process p, long waitMs) {
+        boolean failed = false;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+            String line = r.readLine();
+            return line == null ? null : line.trim();
+        } catch (IOException e) {
+            failed = true;
+            return null;
+        } finally {
+            closeQuietly(p.getOutputStream());
+            closeQuietly(p.getInputStream());
+            closeQuietly(p.getErrorStream());
+            if (failed) p.destroyForcibly();
+            else p.destroy();
+            try {
+                long graceMs = Math.min(waitMs, PROPERTY_GRACE_MS);
+                if (!p.waitFor(graceMs, TimeUnit.MILLISECONDS)) {
+                    p.destroyForcibly();
+                    p.waitFor(waitMs, TimeUnit.MILLISECONDS);
+                }
+            } catch (InterruptedException e) {
+                p.destroyForcibly();
+                try {
+                    p.waitFor(waitMs, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static void closeQuietly(Closeable c) {
+        if (c == null) return;
+        try {
+            c.close();
+        } catch (IOException ignored) {
+        }
+    }
+
     static String bytes(long n) {
-        if (n >= 1_000_000_000L) return String.format(Locale.ROOT, "%.1f GB", n / 1e9);
-        if (n >= 1_000_000L) return String.format(Locale.ROOT, "%.0f MB", n / 1e6);
-        return String.format(Locale.ROOT, "%.0f KB", n / 1e3);
+        return ByteSize.bytes(n);
     }
 
     static String duration(Context c, long seconds) {
-        if (seconds < 60) return c.getString(R.string.seconds);
-        long minutes = (seconds + 59) / 60;
+        long minutes = Math.max(1, (seconds + 59) / 60);
         if (minutes < 60) return c.getString(R.string.minutes, (int) minutes);
         return c.getString(R.string.hours_minutes, (int) (minutes / 60), (int) (minutes % 60));
     }

@@ -331,10 +331,15 @@ static int sockopts_and_close_reuse(void) {
   socklen_t len = sizeof got;
   if (getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &got, &len) != 0 || len != sizeof got ||
       got.tv_sec != 1 || got.tv_usec < 250000 || got.tv_usec >= 260000) return 1;
-  int nosig = 0;
+  int nosig = -1;
   len = sizeof nosig;
+  if (getsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, &len) != 0 || nosig != 0) return 1;
+  nosig = 1;
   if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof nosig) != 0 ||
       getsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, &len) != 0 || nosig != 1) return 1;
+  nosig = 0;
+  if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof nosig) != 0 ||
+      getsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, &len) != 0 || nosig != 0) return 1;
   struct linger lg = {.l_onoff = 1, .l_linger = 200};
   if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg) != 0) return 1;
   struct linger lg_out = {0, 0};

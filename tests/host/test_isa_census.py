@@ -14,7 +14,6 @@ except ImportError:
 
 CENSUS = Path(__file__).resolve().parents[2] / "fw" / "isa_census.py"
 
-
 class IsaCensusTest(unittest.TestCase):
     def run_census(self, *args):
         return subprocess.run([sys.executable, str(CENSUS), *args],
@@ -49,7 +48,6 @@ class IsaCensusTest(unittest.TestCase):
         self.assertIn("executable words scanned: 8 ", result.stdout)
         self.assertRegex(result.stdout, r"fp16 scalar \(approx\)\s+1\s")
         self.assertRegex(result.stdout, r"sdot/udot vector\s+4\s")
-
 
 if __name__ == "__main__":
     unittest.main()

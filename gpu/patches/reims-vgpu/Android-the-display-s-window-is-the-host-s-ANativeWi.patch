@@ -18,32 +18,33 @@ iDroid: c4c9bb0
 Upstream-Status: Pending
 Signed-off-by: weishu <twsxtd@gmail.com>
 ---
- crates/reims-vgpu-c/include/reims_vgpu.h      |  32 ++
+ crates/reims-vgpu-c/include/reims_vgpu.h      |  39 ++
  crates/reims-vgpu-c/src/window.rs             |  52 +++
- crates/reims-vgpu-vulkan/src/os.rs            |   4 +-
- crates/reims-vgpu-vulkan/src/os/linux.rs      |  14 +-
+ crates/reims-vgpu-vulkan/src/os.rs            |   5 +-
+ crates/reims-vgpu-vulkan/src/os/linux.rs      |   8 +
  crates/reims-vgpu-vulkan/src/os/wsi.rs        |  21 +-
- .../src/rt_platform/swapchain.rs              |  63 +--
- .../src/rt_platform/texture.rs                |  30 +-
- crates/reims-vgpu-vulkan/src/swapchain.rs     | 104 ++++-
- crates/reims-vgpu-window/src/lib.rs           |  21 +-
- crates/reims-vgpu-window/src/native.rs        |  11 +
- .../reims-vgpu-window/src/native/android.rs   | 358 ++++++++++++++++++
+ .../src/rt_platform/swapchain.rs              |  11 +-
+ .../src/rt_platform/texture.rs                |   1 +
+ crates/reims-vgpu-vulkan/src/swapchain.rs     |  62 ++-
+ crates/reims-vgpu-window/src/lib.rs           |  15 +-
+ crates/reims-vgpu-window/src/native.rs        |  12 +
+ .../reims-vgpu-window/src/native/android.rs   | 385 ++++++++++++++++++
  crates/reims-vgpu-window/src/present.rs       |   4 +-
- crates/reims-vgpu-window/src/told.rs          |   5 +-
+ crates/reims-vgpu-window/src/surface.rs       |   5 +-
  crates/reims-vgpu/src/lib.rs                  |   5 +
- docs/api.md                                   |   3 +-
- 15 files changed, 660 insertions(+), 67 deletions(-)
+ docs/api.md                                   |   2 +
+ 15 files changed, 607 insertions(+), 20 deletions(-)
  create mode 100644 crates/reims-vgpu-window/src/native/android.rs
 
 diff --git a/crates/reims-vgpu-c/include/reims_vgpu.h b/crates/reims-vgpu-c/include/reims_vgpu.h
-index a01eedb310ee1567e19bf1408b97329448faae06..dd4999cb25182bfbb6ee89dd58f86578eb0f2254 100644
+index bcfa76b63fdae4336149b2d79900485b232740f7..3d870a9cbf915712ee31f4ce33c6242f3b7ef616 100644
 --- a/crates/reims-vgpu-c/include/reims_vgpu.h
 +++ b/crates/reims-vgpu-c/include/reims_vgpu.h
-@@ -1007,6 +1007,38 @@ extern "C" {
- // library does not define. Any thread, inside any callback.
- const char *rvg_status_message(RvgStatus status);
- 
+@@ -1032,6 +1032,45 @@ size_t rvg_awdl_receive(RvgAwdl *awdl, uint8_t *buf, size_t cap);
+ // A new Bluetooth device, as the controller comes out of power-on. Refusals:
+ // RVG_ERR_INVALID_ARGUMENT (no config or out-pointer, an address of all zeros, an identity that
+ // is neither all zeros nor a static random address). Calls back: never.
++
 +// On Android, gives the library the window the device's display is drawn into: `a_native_window`,
 +// an ANativeWindow* (android/native_window.h: an AImageReader's, whose images then reach the host
 +// as AHardwareBuffers, or a Surface's), or NULL for none. Android has no window system the library
@@ -76,11 +77,17 @@ index a01eedb310ee1567e19bf1408b97329448faae06..dd4999cb25182bfbb6ee89dd58f86578
 +// `a_native_window` is NULL or a live ANativeWindow.
 +void rvg_android_set_native_window(void *a_native_window);
 +
- // A new Bluetooth device, as the controller comes out of power-on, linked to the Bluetooth
- // sharing arbiter where the host gives bytes_waiting and the arbiter runs. Its config and
- // callbacks are read before the table is the library's: a struct_size refusal runs no destroy,
++// A new Bluetooth device, as the controller comes out of power-on, linked to the Bluetooth
++// sharing arbiter where the host gives bytes_waiting and the arbiter runs. Its config and
++// callbacks are read before the table is the library's: a struct_size refusal runs no destroy,
++// and a later refusal runs it. Refusals: RVG_ERR_INVALID_ARGUMENT (no config or out-pointer,
++// an address of all zeros, an identity that is neither all zeros nor a static random address),
++// RVG_ERR_UNSUPPORTED. Calls back: never, but a refusal's destroy.
+ //
+ // # Safety
+ // `config` is NULL or a live config; `device` is NULL or writable.
 diff --git a/crates/reims-vgpu-c/src/window.rs b/crates/reims-vgpu-c/src/window.rs
-index b742bb5c5a39e78eccedb737bd9b3eae957a2de1..34b1a7ca69b4831949b7fd379b87b2ff240f3f3b 100644
+index 9fbd52703e1bf931be01d257eb1937378e577bcc..5eb254caae0924f44a179a4743c4c1dafa1f74de 100644
 --- a/crates/reims-vgpu-c/src/window.rs
 +++ b/crates/reims-vgpu-c/src/window.rs
 @@ -4,6 +4,9 @@
@@ -93,7 +100,7 @@ index b742bb5c5a39e78eccedb737bd9b3eae957a2de1..34b1a7ca69b4831949b7fd379b87b2ff
  
  use std::ffi::c_void;
  use std::sync::Arc;
-@@ -345,5 +348,54 @@ pub(crate) fn window_callbacks(t: &Arc<Table>, c: &RvgWindowCallbacks) -> Window
+@@ -329,5 +332,54 @@ pub(crate) fn window_callbacks(c: &RvgWindowCallbacks) -> WindowCallbacks {
      }
  }
  
@@ -149,38 +156,26 @@ index b742bb5c5a39e78eccedb737bd9b3eae957a2de1..34b1a7ca69b4831949b7fd379b87b2ff
  #[cfg(test)]
  mod tests;
 diff --git a/crates/reims-vgpu-vulkan/src/os.rs b/crates/reims-vgpu-vulkan/src/os.rs
-index c36c234e116fa0fbedce16303d70d0217fe44f3a..1bd32e2ae79f348b58f20016c0d310d7b0ba7e5f 100644
+index a5021c47a8d8ac339574e311a06ccca1d334eb90..1ec23653a05e23ef05434b105fd73a9ebd428126 100644
 --- a/crates/reims-vgpu-vulkan/src/os.rs
 +++ b/crates/reims-vgpu-vulkan/src/os.rs
-@@ -135,7 +135,9 @@ pub use macos::msg;
+@@ -227,7 +227,10 @@ pub use macos::msg;
  pub(crate) use wsi::seen;
  /// The window system's extensions of the rt platform's instance and device
  /// (`crate::rt_platform::device`).
--pub(crate) use wsi::{rt_instance_extensions, rt_present_fences};
+-pub(crate) use wsi::{PRESENT_WAIT, rt_instance_extensions, rt_present_fences};
 +pub(crate) use wsi::{
-+    WINDOW_SPARE_IMAGES, WINDOW_TAKES_MAILBOX, rt_instance_extensions, rt_present_fences,
++    PRESENT_WAIT, WINDOW_SPARE_IMAGES, WINDOW_TAKES_MAILBOX, rt_instance_extensions,
++    rt_present_fences,
 +};
  
  /// The rt platform's instance with `extensions`: on macOS with the Vulkan driver the platform
  /// runs there, Mesa's KosmicKrisp, which the process loads (`os/macos/rt_driver.rs`); elsewhere
 diff --git a/crates/reims-vgpu-vulkan/src/os/linux.rs b/crates/reims-vgpu-vulkan/src/os/linux.rs
-index ef32d82c4337b55c6873aecf1d32c0a97d78128a..095723f4b9f33d4b8c881f63e47b1004b6d058e2 100644
+index c64949a4f1bb8eb6d862a19988f844f0d780bfb4..23f024a1ad884cf223aaf08e1661a3140aff0097 100644
 --- a/crates/reims-vgpu-vulkan/src/os/linux.rs
 +++ b/crates/reims-vgpu-vulkan/src/os/linux.rs
-@@ -2,9 +2,9 @@
- //! calls over `mmap` ([`LinuxVm`]), whose views of the guest's pages map the files the backing
- //! table names (`files`), dma-bufs of host memory lent to the device (`device_lend`), what
- //! the window system's Vulkan extensions take here (`crate::os`'s `wsi`: the surface
--//! extensions), and, with glibc, the heap a heavy pipeline make left free handed back to Linux
--//! (`heap_trim`). No Objective-C runs here: core pushes no autorelease pool where none is
--//! installed.
-+//! extensions, Android's its own), and, with glibc, the heap a heavy pipeline make left free
-+//! handed back to Linux (`heap_trim`). No Objective-C runs here: core pushes no autorelease pool
-+//! where none is installed.
- 
- mod budget;
- mod clock;
-@@ -48,12 +48,20 @@ pub(crate) use vm::tests::{PAGE, mapped, writable};
+@@ -55,12 +55,20 @@ pub(crate) use vm::tests::{PAGE, mapped, writable};
  /// The instance's surface extensions a display's window may present over, besides
  /// `VK_KHR_surface`, each asked for where the loader lists it (`crate::os`'s `wsi`): Wayland's,
  /// XCB's and Xlib's, so a window opens over whichever the window library picks.
@@ -198,11 +193,11 @@ index ef32d82c4337b55c6873aecf1d32c0a97d78128a..095723f4b9f33d4b8c881f63e47b1004
 +#[cfg(target_os = "android")]
 +pub(crate) const WINDOW_SURFACE_EXTENSIONS: [&CStr; 1] = [ash::khr::android_surface::NAME];
 +
- /// The clocks.
- pub type OsClock = LinuxClock;
- /// The threads.
+ /// Whether a display's window waits no longer for its frames than it must: with FIFO its queue of
+ /// frames is kept short (`crate::swapchain`'s module doc, "The queue in FIFO"), and a window of a
+ /// new size waits for none of the old size's.
 diff --git a/crates/reims-vgpu-vulkan/src/os/wsi.rs b/crates/reims-vgpu-vulkan/src/os/wsi.rs
-index cf991d982a1692368eb33bfbdabcae95fa63ee69..593da2946cbc972db9edbd5f8b3e8345c6c2a7de 100644
+index cd2e2f153af77ef0b2945cefe1f1949769885c35..7eb3e2e42d06ed74be456bc80507da4440d0d228 100644
 --- a/crates/reims-vgpu-vulkan/src/os/wsi.rs
 +++ b/crates/reims-vgpu-vulkan/src/os/wsi.rs
 @@ -6,9 +6,13 @@
@@ -220,7 +215,7 @@ index cf991d982a1692368eb33bfbdabcae95fa63ee69..593da2946cbc972db9edbd5f8b3e8345
  //! **Present fences.** The device also takes `VK_KHR_swapchain_maintenance1` (or, where a device
  //! lists only that, `VK_EXT_swapchain_maintenance1`), and the instance its surface counterpart
  //! and `VK_KHR_get_surface_capabilities2`, where the device and the loader list them
-@@ -23,6 +27,21 @@ use crate::device_choice::{DrmNodes, Seen};
+@@ -27,6 +31,21 @@ use crate::device_choice::{DrmNodes, Seen};
  
  use super::host_os::WINDOW_SURFACE_EXTENSIONS;
  
@@ -243,223 +238,51 @@ index cf991d982a1692368eb33bfbdabcae95fa63ee69..593da2946cbc972db9edbd5f8b3e8345
  /// extension it requires beside `VK_KHR_get_surface_capabilities2`.
  const PRESENT_FENCES: [(&CStr, &CStr); 2] = [
 diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/swapchain.rs b/crates/reims-vgpu-vulkan/src/rt_platform/swapchain.rs
-index 438ac8fd10e800e5723ae2c73640ad4e528d3971..5dc54463e6a71ab99d41bd9f2433d5a660a76d33 100644
+index 63a93751f5a1f1efc068b24733f6386d1ebdc899..f3ca7a2006a6c7bf61fd32de6e97e0e2b341d2dd 100644
 --- a/crates/reims-vgpu-vulkan/src/rt_platform/swapchain.rs
 +++ b/crates/reims-vgpu-vulkan/src/rt_platform/swapchain.rs
-@@ -6,9 +6,12 @@
- //! copied.
- //!
- //! **What it shares with the Vulkan platform's swapchain** (`crate::swapchain`, whose module doc
--//! has the reasons and the measurements): the surface's checks (`B8G8R8A8_UNORM` in
--//! `SRGB_NONLINEAR`), the present mode (MAILBOX where offered, else FIFO) and the images asked
--//! for, their usage ([`image_usage`]), the size ([`extent_for`]), the take of an image in calls of
-+//! has the reasons and the measurements): the surface's checks and the format taken
-+//! (`B8G8R8A8_UNORM` in `SRGB_NONLINEAR`, or `R8G8B8A8_UNORM` where the surface offers no BGRA8,
-+//! as Android's: [`surface_format`]; an image's drawable texture is of the pixel format rt holds
-+//! in it, `texture::drawable_descriptor`), the present mode (MAILBOX where offered, else FIFO; on
-+//! Android FIFO) and the images asked for, their usage ([`image_usage`]), the size
-+//! ([`extent_for`]), the take of an image in calls of
- //! 1 ms for up to 33 ms ([`take_image`]), the wait for its fence, the remake that hands the old
- //! swapchain over as `oldSwapchain` ([`remake`]), the retired swapchains destroyed once their
- //! presents are known complete, from present fences or Vulkan's rules ([`Presents`], [`Fences`]),
-@@ -102,9 +105,9 @@ use crate::core::platform::os::Clock as _;
- use crate::core::sync::MutexGuard;
- use crate::core::trace;
- use crate::swapchain::{
--    Acquired, COLOR_SPACE, END_WAIT_NS, FIFO_IMAGES, FORMAT, Fences, Frame, MAILBOX_IMAGES,
--    Presents, RETIRED, Refused, Remaking, Unmade, WAIT_NS, WSI, WindowSystem, extent_for,
--    image_usage, present_mode, refused, remake, take_image,
-+    Acquired, COLOR_SPACE, END_WAIT_NS, FIFO_IMAGES, Fences, Frame, MAILBOX_IMAGES, Presents,
-+    RETIRED, Refused, Remaking, Unmade, WAIT_NS, WSI, WindowSystem, extent_for, format_name,
-+    image_usage, present_mode, refused, remake, surface_format, take_image,
- };
- 
- use super::RtObj;
-@@ -147,7 +150,8 @@ fn retire_clear(texture: &RtObj<RtTexture>) -> Flight {
- /// Whether queue family `family` of `physical` presents to `surface` as a swapchain over it asks
- /// ([`RtSwapchain::new`], and [`RtSwapchain::presents_to`] before any window opens): the surface
- /// supports presenting from the family (`vkGetPhysicalDeviceSurfaceSupportKHR`), and offers
--/// `B8G8R8A8_UNORM` in `SRGB_NONLINEAR`; why not where it does not.
-+/// `B8G8R8A8_UNORM` or `R8G8B8A8_UNORM` in `SRGB_NONLINEAR`: the format the swapchain takes of
-+/// it ([`surface_format`]); why not where it does not.
- ///
- /// # Safety
- ///
-@@ -157,7 +161,7 @@ unsafe fn presents(
-     physical: vk::PhysicalDevice,
-     family: u32,
-     surface: vk::SurfaceKHR,
--) -> Result<(), Refused> {
-+) -> Result<vk::Format, Refused> {
-     // SAFETY: the caller's.
-     let presents = unsafe { api.get_physical_device_surface_support(physical, family, surface) }
-         .map_err(|e| refused("vkGetPhysicalDeviceSurfaceSupportKHR", e))?;
-@@ -169,15 +173,12 @@ unsafe fn presents(
-     // SAFETY: as above.
-     let formats = unsafe { api.get_physical_device_surface_formats(physical, surface) }
-         .map_err(|e| refused("vkGetPhysicalDeviceSurfaceFormatsKHR", e))?;
--    if !formats
--        .iter()
--        .any(|f| f.format == FORMAT && f.color_space == COLOR_SPACE)
--    {
--        return Err(Refused(
--            "the window's surface offers no B8G8R8A8_UNORM in SRGB_NONLINEAR".to_owned(),
--        ));
--    }
--    Ok(())
-+    surface_format(&formats).ok_or_else(|| {
-+        Refused(
-+            "the window's surface offers no B8G8R8A8_UNORM or R8G8B8A8_UNORM in SRGB_NONLINEAR"
-+                .to_owned(),
-+        )
-+    })
- }
- 
- /// [`RtSwapchain::presents_to`]'s question, on the instance whose commands `entry` and `instance`
-@@ -222,7 +223,7 @@ unsafe fn presents_to_window(
-     let answer = unsafe { presents(&api, physical, family, surface) };
-     // SAFETY: the surface is this call's, and nothing was made of it.
-     unsafe { api.destroy_surface(surface, None) };
--    answer
-+    answer.map(drop)
- }
- 
- /// One image of the swapchain.
-@@ -275,6 +276,9 @@ pub struct RtSwapchain {
-     swapchain_api: khr::swapchain::Device,
-     /// The surface, owned.
-     surface: vk::SurfaceKHR,
-+    /// The format of its images, the one of the display's the surface offers
-+    /// ([`surface_format`]).
-+    format: vk::Format,
-     /// The present mode.
-     mode: vk::PresentModeKHR,
-     /// The fence each image is taken with.
-@@ -362,7 +366,8 @@ impl Remaking for Remake<'_> {
- impl RtSwapchain {
-     /// A swapchain over `surface`, presented on `device`'s presenting queue, made at the first
-     /// draw. Refused, with the surface destroyed, where the device's queue family does not
--    /// present to the surface, or it offers no `B8G8R8A8_UNORM` in `SRGB_NONLINEAR`.
-+    /// present to the surface, or it offers neither `B8G8R8A8_UNORM` nor `R8G8B8A8_UNORM` in
-+    /// `SRGB_NONLINEAR`.
-     ///
-     /// # Safety
-     ///
-@@ -387,7 +392,8 @@ impl RtSwapchain {
-             reason
-         };
-         // SAFETY: `surface` and `physical` are live, of one instance.
--        unsafe { presents(&surface_api, physical, family, surface) }.map_err(destroy)?;
-+        let format =
-+            unsafe { presents(&surface_api, physical, family, surface) }.map_err(destroy)?;
-         // SAFETY: as above.
-         let modes =
-             unsafe { surface_api.get_physical_device_surface_present_modes(physical, surface) }
-@@ -405,6 +411,7 @@ impl RtSwapchain {
-             surface_api,
-             swapchain_api,
-             surface,
-+            format,
-             mode,
-             fence,
-             chain: None,
-@@ -1225,7 +1232,9 @@ impl RtSwapchain {
-         } else {
-             FIFO_IMAGES
-         };
--        let mut count = caps.min_image_count.saturating_add(1).max(wanted);
-+        let mut count = (caps.min_image_count)
-+            .saturating_add(crate::os::WINDOW_SPARE_IMAGES)
-+            .max(wanted);
-         if caps.max_image_count != 0 {
-             count = count.min(caps.max_image_count);
-         }
-@@ -1239,7 +1248,7 @@ impl RtSwapchain {
-         let info = vk::SwapchainCreateInfoKHR::default()
-             .surface(self.surface)
-             .min_image_count(count)
--            .image_format(FORMAT)
-+            .image_format(self.format)
-             .image_color_space(COLOR_SPACE)
-             .image_extent(extent)
-             .image_array_layers(1)
-@@ -1271,8 +1280,9 @@ impl RtSwapchain {
-             let mode = if self.is_mailbox() { "MAILBOX" } else { "FIFO" };
+@@ -1583,7 +1583,11 @@ impl RtSwapchain {
+                 "the window's surface has no pixels for now".to_owned(),
+             ))
+         })?;
+-        let count = images_for(&caps, shows_newest(self.mode), cfg!(windows));
++        let count = if crate::os::WINDOW_SPARE_IMAGES == 0 {
++            caps.min_image_count
++        } else {
++            images_for(&caps, shows_newest(self.mode), cfg!(windows))
++        };
+         let usage = image_usage(&caps);
+         let alpha = if (caps.supported_composite_alpha).contains(vk::CompositeAlphaFlagsKHR::OPAQUE)
+         {
+@@ -1625,8 +1629,9 @@ impl RtSwapchain {
+             let mode = present_mode_name(self.mode);
              log::info!(
                  target: TARGET,
 -                "a window's swapchain presents with {mode}, {} images ({count} asked for)",
 -                images.len()
 +                "a window's swapchain presents with {mode}, {} images ({count} asked for) of {}",
 +                images.len(),
-+                format_name(self.format)
++                self.format.as_raw()
              );
          }
-         Ok(Chain {
-@@ -1305,7 +1315,8 @@ impl RtSwapchain {
-                 refused("vkGetSwapchainImagesKHR", e)
-             })?;
-         let extent = info.image_extent;
--        let descriptor = texture::drawable_descriptor(extent.width, extent.height);
-+        let descriptor =
-+            texture::drawable_descriptor(extent.width, extent.height, info.image_format);
-         let reached = texture::reaches(descriptor.usage, descriptor.pixel_format);
-         let mut images: Vec<Image> = Vec::with_capacity(raw_images.len());
-         let undo = |images: Vec<Image>, e: Refused| {
-@@ -2031,7 +2042,7 @@ mod tests {
-             formats: *mut vk::SurfaceFormatKHR,
-         ) -> vk::Result {
-             let format = vk::SurfaceFormatKHR {
--                format: FORMAT,
-+                format: crate::swapchain::FORMATS[0],
-                 color_space: COLOR_SPACE,
-             };
-             // SAFETY: the command's out pointers, `formats` of `*count` entries where given.
+         self.turn.begin(self.presents.made);
 diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/texture.rs b/crates/reims-vgpu-vulkan/src/rt_platform/texture.rs
-index d9d1ae189ea8f68ab818736cee3378bec2065eba..6c9d9357cc2834c67da56ba8d5c420dfd4397bbc 100644
+index 8e1fffd261067a4b432d51cf26a46ca2fc06bfc8..355069a345982ed6dc15994ba72b3b0312f87822 100644
 --- a/crates/reims-vgpu-vulkan/src/rt_platform/texture.rs
 +++ b/crates/reims-vgpu-vulkan/src/rt_platform/texture.rs
-@@ -1091,18 +1091,24 @@ pub(super) fn drawable(
-     drawable
- }
- 
--/// The descriptor of a drawable's texture over a swapchain's image of `width` x `height` pixels:
--/// a `Private` `BGRA8Unorm` render target of one level, which rt holds in `B8G8R8A8_UNORM`, the
--/// swapchain's format. A colour target, shaders reach it ([`reaches`]), so it takes one of the
--/// platform's own indices, which no texture the guest places at its own index takes: such a
--/// texture's `gpuResourceID` is the same whether or not a window is open.
--pub(super) fn drawable_descriptor(width: u32, height: u32) -> rt::TextureDescriptor {
--    let mut d = rt::TextureDescriptor::new(
--        rt::TextureType::Type2D,
--        rt::PixelFormat::BGRA8Unorm,
--        width,
--        height,
--    );
-+/// The descriptor of a drawable's texture over an image of `width` x `height` pixels of a
-+/// swapchain of `format`: a `Private` render target of one level, of the pixel format rt holds in
-+/// `format`, as rt asks of a drawable's: `BGRA8Unorm` for `B8G8R8A8_UNORM`, and `RGBA8Unorm` for
-+/// `R8G8B8A8_UNORM`, the format of a swapchain whose surface offers no BGRA8 (Android's). The
-+/// display's draws make their pipelines for the drawable's pixel format, whichever it is. A
-+/// colour target, shaders reach it ([`reaches`]), so it takes one of the platform's own indices,
-+/// which no texture the guest places at its own index takes: such a texture's `gpuResourceID` is
-+/// the same whether or not a window is open.
-+pub(super) fn drawable_descriptor(
-+    width: u32,
-+    height: u32,
-+    format: ash::vk::Format,
-+) -> rt::TextureDescriptor {
-+    let pixel_format = match format {
-+        ash::vk::Format::R8G8B8A8_UNORM => rt::PixelFormat::RGBA8Unorm,
-+        _ => rt::PixelFormat::BGRA8Unorm,
-+    };
-+    let mut d = rt::TextureDescriptor::new(rt::TextureType::Type2D, pixel_format, width, height);
-     d.usage = rt::TextureUsage::RENDER_TARGET;
-     d.storage_mode = rt::StorageMode::Private;
-     d
+@@ -1119,6 +1119,7 @@ pub(super) fn drawable_descriptor(
+     height: u32,
+ ) -> rt::TextureDescriptor {
+     let pixel_format = match format {
++        vk::Format::R8G8B8A8_UNORM => rt::PixelFormat::RGBA8Unorm,
+         vk::Format::A2R10G10B10_UNORM_PACK32 => rt::PixelFormat::BGR10A2Unorm,
+         vk::Format::A2B10G10R10_UNORM_PACK32 => rt::PixelFormat::RGB10A2Unorm,
+         _ => rt::PixelFormat::BGRA8Unorm,
 diff --git a/crates/reims-vgpu-vulkan/src/swapchain.rs b/crates/reims-vgpu-vulkan/src/swapchain.rs
-index fd70b97577f672a72dee357ae2d6cd276a04946e..d09a6de9270118971ef45ac74a9205735d30283e 100644
+index 80d31cf02c5e6fd8e1db9691b2e669ebceb1ab19..f752a5a02e51ce1c3135c17f8b4ed214a11738ce 100644
 --- a/crates/reims-vgpu-vulkan/src/swapchain.rs
 +++ b/crates/reims-vgpu-vulkan/src/swapchain.rs
-@@ -1,15 +1,20 @@
+@@ -1,10 +1,11 @@
 -//! What a display window's swapchain takes of the window system's rules, on Linux, Windows and
 -//! macOS: the surface's format, the present mode and the images asked for, the size, the take of
 -//! an image, the remake, the retired swapchains and the one lock over the window system's calls.
@@ -475,97 +298,44 @@ index fd70b97577f672a72dee357ae2d6cd276a04946e..d09a6de9270118971ef45ac74a920573
 +//! (`VK_EXT_metal_surface`), on Android one over the `ANativeWindow` the host gives
 +//! (`VK_KHR_android_surface`).
  //!
- //! **Making it.** The presenting queue's family must present to the surface, which must offer
--//! `B8G8R8A8_UNORM` in `SRGB_NONLINEAR` ([`FORMAT`], [`COLOR_SPACE`]): the format the display
--//! draws into, which the compositor reads as sRGB. Otherwise there is no swapchain, and the window
--//! stays empty; the reason is logged. Its images take the usages of [`USAGE`] that the surface
-+//! `B8G8R8A8_UNORM` in `SRGB_NONLINEAR`, or, where it offers none, `R8G8B8A8_UNORM` there
-+//! ([`FORMATS`], [`COLOR_SPACE`], [`surface_format`]): a format the display draws into, which the
-+//! compositor reads as sRGB. Android's surfaces offer the second alone. The display's draws are
-+//! render passes whose pipelines are made for the drawable's format, so the same pixels show
-+//! through either; only the order of their bytes in the image differs. Where the surface offers
-+//! neither there is no swapchain, and the window stays empty; the reason is logged. Its images
-+//! take the usages of [`USAGE`] that the surface
- //! lists (`supportedUsageFlags`), and no other ([`image_usage`]): Vulkan's create takes no usage
- //! the surface does not list (`VUID-VkSwapchainCreateInfoKHR-presentMode-01427`). The input
- //! attachment usage is one of them, taken on every surface that lists it, whatever the device:
-@@ -18,7 +23,10 @@
- //!
- //! **Present mode.** Never one that tears, and never one that makes the guest wait: MAILBOX
- //! where the surface offers it, with at least four images, so that taking an image rarely waits
--//! for the compositor to give one back; else FIFO, with at least three ([`present_mode`]). Either
-+//! for the compositor to give one back; else FIFO, with at least three ([`present_mode`]). On
-+//! Android it is FIFO whatever the surface offers (`crate::os`'s `WINDOW_TAKES_MAILBOX`): the
-+//! window there is a buffer queue the host itself consumes, which FIFO hands every image
-+//! presented, in order. Either
- //! way a frame faster than the screen replaces or queues behind the one before: the window shows
- //! up to the screen's rate. FIFO_LATEST_READY (`VK_EXT_present_mode_fifo_latest_ready`) is not
- //! asked for: it would serve only a surface without MAILBOX, and every surface measured offers
-@@ -135,10 +143,30 @@ pub(crate) const MAILBOX_IMAGES: u32 = 4;
- /// With FIFO.
- pub(crate) const FIFO_IMAGES: u32 = 3;
+ //! **Making it.** The presenting queue's family must present to the surface, which must offer one
+ //! of [`FORMATS`] in `SRGB_NONLINEAR` ([`COLOR_SPACE`]): the format the display draws into, the
+@@ -274,8 +275,9 @@ const WINDOWS_FIFO_IMAGES: u32 = 2;
  
--/// The format the display draws into, and its colour space.
--pub(crate) const FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
-+/// The formats the display draws into, the one a swapchain takes first ([`surface_format`]):
-+/// `B8G8R8A8_UNORM`, which every desktop's surfaces offer, then `R8G8B8A8_UNORM`, for a surface
-+/// that offers no BGRA8, as Android's (the module doc, "Making it").
-+pub(crate) const FORMATS: [vk::Format; 2] =
-+    [vk::Format::B8G8R8A8_UNORM, vk::Format::R8G8B8A8_UNORM];
- /// The colour space the compositor reads it in.
- pub(crate) const COLOR_SPACE: vk::ColorSpaceKHR = vk::ColorSpaceKHR::SRGB_NONLINEAR;
-+
-+/// The format of a swapchain over a surface offering `offered`: the first of [`FORMATS`] it
-+/// offers in [`COLOR_SPACE`]; `None` where it offers neither.
-+pub(crate) fn surface_format(offered: &[vk::SurfaceFormatKHR]) -> Option<vk::Format> {
-+    FORMATS.into_iter().find(|&format| {
-+        (offered.iter()).any(|f| f.format == format && f.color_space == COLOR_SPACE)
-+    })
-+}
-+
-+/// `format`'s name, one of [`FORMATS`], for the logs: ash builds its enums without `Debug`.
-+pub(crate) fn format_name(format: vk::Format) -> &'static str {
-+    match format {
-+        vk::Format::B8G8R8A8_UNORM => "B8G8R8A8_UNORM",
-+        vk::Format::R8G8B8A8_UNORM => "R8G8B8A8_UNORM",
-+        _ => "another format",
-+    }
-+}
- /// The usages a swapchain asks its images for, of those the surface supports ([`image_usage`]):
- /// a colour attachment, transfers both ways, sampling, and an input attachment (the module doc,
- /// "Making it").
-@@ -412,9 +440,10 @@ pub(crate) fn take_image(
- }
- 
- /// The present mode of a swapchain over a surface offering `modes` (the module doc): MAILBOX
--/// where offered, else FIFO, which every surface offers.
-+/// where offered and the OS's windows take it (`crate::os`'s `WINDOW_TAKES_MAILBOX`: not
-+/// Android's), else FIFO, which every surface offers.
- pub(crate) fn present_mode(modes: &[vk::PresentModeKHR]) -> vk::PresentModeKHR {
+ /// The formats the display draws into, the one it would rather have first (the module doc, "Making
+ /// it"): each has a `MTLPixelFormat` of its bytes, `BGRA8Unorm`, `BGR10A2Unorm` and `RGB10A2Unorm`.
+-pub(crate) const FORMATS: [vk::Format; 3] = [
++pub(crate) const FORMATS: [vk::Format; 4] = [
+     vk::Format::B8G8R8A8_UNORM,
++    vk::Format::R8G8B8A8_UNORM,
+     vk::Format::A2R10G10B10_UNORM_PACK32,
+     vk::Format::A2B10G10R10_UNORM_PACK32,
+ ];
+@@ -824,7 +826,10 @@ pub(crate) fn present_mode_name(mode: vk::PresentModeKHR) -> &'static str {
+ /// where offered, else FIFO_LATEST_READY where offered on a device that enabled its feature
+ /// (`latest_ready`), else FIFO, which every surface offers.
+ pub(crate) fn present_mode(modes: &[vk::PresentModeKHR], latest_ready: bool) -> vk::PresentModeKHR {
 -    if modes.contains(&vk::PresentModeKHR::MAILBOX) {
-+    if crate::os::WINDOW_TAKES_MAILBOX && modes.contains(&vk::PresentModeKHR::MAILBOX) {
++    if !crate::os::WINDOW_TAKES_MAILBOX {
++        // The Android host consumes every frame, including when FIFO_LATEST_READY is offered.
++        vk::PresentModeKHR::FIFO
++    } else if modes.contains(&vk::PresentModeKHR::MAILBOX) {
          vk::PresentModeKHR::MAILBOX
-     } else {
-         vk::PresentModeKHR::FIFO
-@@ -479,15 +508,58 @@ mod tests {
-         extent.map(|e| (e.width, e.height))
-     }
- 
--    /// MAILBOX where the surface offers it, else FIFO; never a mode that tears
-+    /// MAILBOX where the surface offers it, else FIFO; never a mode that tears. On Android,
-+    /// FIFO whatever the surface offers
-     #[test]
-     fn mailbox_is_taken_where_offered_else_fifo() {
+     } else if latest_ready && modes.contains(&FIFO_LATEST_READY) {
+         FIFO_LATEST_READY
+@@ -972,6 +977,10 @@ mod tests {
+     fn mailbox_is_taken_where_offered_then_fifo_latest_ready_then_fifo() {
          use vk::PresentModeKHR as M;
--        assert!(present_mode(&[M::IMMEDIATE, M::FIFO, M::MAILBOX]) == M::MAILBOX);
-+        let offered = if crate::os::WINDOW_TAKES_MAILBOX {
-+            M::MAILBOX
-+        } else {
-+            M::FIFO
-+        };
-+        assert!(present_mode(&[M::IMMEDIATE, M::FIFO, M::MAILBOX]) == offered);
-         assert!(present_mode(&[M::FIFO, M::FIFO_RELAXED, M::IMMEDIATE]) == M::FIFO);
-         assert!(present_mode(&[M::FIFO]) == M::FIFO);
+         const LATEST: M = FIFO_LATEST_READY;
++        if !crate::os::WINDOW_TAKES_MAILBOX {
++            assert!(present_mode(&[M::MAILBOX, M::FIFO, LATEST], true) == M::FIFO);
++            return;
++        }
+         for latest_ready in [false, true] {
+             let of = |modes: &[M]| present_mode_name(present_mode(modes, latest_ready));
+             assert_eq!(of(&[M::IMMEDIATE, LATEST, M::FIFO, M::MAILBOX]), "MAILBOX");
+@@ -984,6 +993,43 @@ mod tests {
+         assert!(shows_newest(M::MAILBOX) && shows_newest(LATEST) && !shows_newest(M::FIFO));
      }
  
 +    /// A swapchain takes BGRA8 where its surface offers it in sRGB's colour space, and RGBA8
@@ -578,7 +348,7 @@ index fd70b97577f672a72dee357ae2d6cd276a04946e..d09a6de9270118971ef45ac74a920573
 +            format,
 +            color_space: COLOR_SPACE,
 +        };
-+        let taken = |offered: &[vk::SurfaceFormatKHR]| surface_format(offered).map(F::as_raw);
++        let taken = |offered: &[vk::SurfaceFormatKHR]| format_of(offered).map(F::as_raw);
 +        let (bgra, rgba) = (F::B8G8R8A8_UNORM.as_raw(), F::R8G8B8A8_UNORM.as_raw());
 +        assert_eq!(
 +            taken(&[srgb(F::R8G8B8A8_UNORM), srgb(F::B8G8R8A8_UNORM)]),
@@ -609,10 +379,10 @@ index fd70b97577f672a72dee357ae2d6cd276a04946e..d09a6de9270118971ef45ac74a920573
      /// does not; never a usage the surface does not list, nor one the swapchain does not ask
      #[test]
 diff --git a/crates/reims-vgpu-window/src/lib.rs b/crates/reims-vgpu-window/src/lib.rs
-index 96b4b73aee442cd4fe297d8b3e9dbbc21843003c..b8cc0b878e269dce3439357395eb76b5a689d662 100644
+index 887d49eb38bcdcb0af849e6f2207697d13bb59a1..7c9764e942b6e0b859e2f655c58215e807ca3ae9 100644
 --- a/crates/reims-vgpu-window/src/lib.rs
 +++ b/crates/reims-vgpu-window/src/lib.rs
-@@ -6,7 +6,9 @@
+@@ -4,7 +4,9 @@
  //! on Linux and Windows an SDL3 window per display, on Wayland or X11, or Win32, whose Vulkan
  //! swapchain the frame is drawn into the same way, on the runtime's own device. On macOS's Vulkan platform the frame goes
  //! into a Vulkan swapchain over the window's `CAMetalLayer` likewise, through the same presenter
@@ -623,7 +393,7 @@ index 96b4b73aee442cd4fe297d8b3e9dbbc21843003c..b8cc0b878e269dce3439357395eb76b5
  //!
  //! What the window does for the person at the host is listed in `features.md`, next to this
  //! crate's manifest: each entry there is deliberate, and names the test that holds it.
-@@ -16,7 +18,8 @@
+@@ -14,7 +16,8 @@
  //! and gives it a [`FrameSink`] that presents the display's current frame in it. On macOS
  //! the window opens once the process's main thread runs its run loop, as QEMU's does under
  //! `-display none`: nothing here waits for the main thread. On Linux and Windows it opens on the
@@ -633,7 +403,7 @@ index 96b4b73aee442cd4fe297d8b3e9dbbc21843003c..b8cc0b878e269dce3439357395eb76b5
  //!
  //! Modules:
  //! - what a window decides, with no AppKit in it, each unit-tested: [`geometry`] (the image's
-@@ -54,7 +57,7 @@
+@@ -54,7 +57,7 @@ pub mod awake;
  pub mod beyond;
  mod close;
  pub mod config;
@@ -642,44 +412,31 @@ index 96b4b73aee442cd4fe297d8b3e9dbbc21843003c..b8cc0b878e269dce3439357395eb76b5
  pub mod direct;
  pub mod env;
  pub mod game;
-@@ -69,6 +72,8 @@ pub mod handle;
-     allow(dead_code)
- )]
- pub(crate) mod host_drop;
+@@ -80,6 +83,8 @@ pub(crate) mod drag_out;
+ // The files of the drags of an X server and a Wayland compositor, tested on every host.
+ #[cfg(any(target_os = "linux", test))]
+ mod drag_uri;
 +// Android renders to the host's ANativeWindow and has no desktop icon decoder.
 +#[cfg(not(target_os = "android"))]
  mod icon;
+ mod input;
  pub mod keymap;
- pub mod keys;
-@@ -82,7 +87,11 @@ pub mod winsys;
- 
- // The SDL3 window: Linux's and Windows's (`native/sdl_thread.rs`), and macOS's with the
- // `macos-sdl` feature, behind `REIMS_VGPU_WINDOW_IMPL`.
--#[cfg(any(target_os = "linux", target_os = "windows", feature = "macos-sdl"))]
-+#[cfg(any(
-+    target_os = "linux",
-+    target_os = "windows",
-+    all(target_os = "macos", feature = "macos-sdl")
-+))]
- mod sdl;
- 
- /// Checks of a window that keeps a shape that need the process's main thread, which AppKit runs
-@@ -100,6 +109,10 @@ pub use config::{
-     WheelFn, WindowCallbacks, WindowConfig,
+@@ -126,6 +131,10 @@ pub use config::{
  };
- pub use handle::{DrawnCursor, DrawnOverlay, FrameSink, Glyph, PixelRect, Window};
+ pub use handle::{DrawnCursor, DrawnOverlay, FrameSink, Glyph, ImagePlace, PixelRect, Window};
+ pub use keys::{guest_resumed, guest_started};
 +/// On Android, the host's `ANativeWindow` for the window of the next display that opens one
 +/// (`native/android.rs`).
 +#[cfg(target_os = "android")]
 +pub use native::set_native_window;
- pub use present::{Drawn, Look, Presenter, VulkanTarget, WindowSystem};
+ pub use present::{Drawn, Look, PresentTimes, Presenter, Screened, VulkanTarget, WindowSystem};
  pub use screens::HostScreen;
- 
+ pub use touch::{HALF_HEIGHT as TOUCH_HALF_HEIGHT, HALF_WIDTH as TOUCH_HALF_WIDTH};
 diff --git a/crates/reims-vgpu-window/src/native.rs b/crates/reims-vgpu-window/src/native.rs
-index 9853660e7f5bdf0bbced906e28ef32b27928c54b..14e1aaaa865dc1562fc74cc93a0d6dcf70d797c3 100644
+index c8ed4021a244e7c9ac4c399721c52b9370e4d862..ffa7c00090a88175299868ee9f61548d9ab3f667 100644
 --- a/crates/reims-vgpu-window/src/native.rs
 +++ b/crates/reims-vgpu-window/src/native.rs
-@@ -12,7 +12,12 @@
+@@ -9,7 +9,12 @@
  //!   the SDL thread's side in `native/sdl_thread/sdl.rs`, and what each OS adds in its own file
  //!   (`native/linux.rs`: the window system the windows open through, and the GPU a Wayland
  //!   compositor composites on; `native/windows.rs`).
@@ -692,25 +449,28 @@ index 9853660e7f5bdf0bbced906e28ef32b27928c54b..14e1aaaa865dc1562fc74cc93a0d6dcf
  #[cfg(target_os = "linux")]
  mod linux;
  #[cfg(target_os = "macos")]
-@@ -32,6 +37,12 @@ use linux::{
- #[cfg(target_os = "windows")]
- use windows::{HOST_OS, compositor_device, window_system};
+@@ -33,6 +38,13 @@ use windows::{HOST_OS, compositor_device, window_system};
  
+ #[cfg(all(test, target_os = "macos"))]
+ pub(crate) use macos::a_target;
 +#[cfg(target_os = "android")]
 +pub use android::set_native_window;
 +#[cfg(target_os = "android")]
 +pub(crate) use android::{
-+    Surface, close, cursor_changed, guest_mode_changed, host_screens, now, open, pointer_dropped,
++    Surface, close, cursor_changed, follow_video, guest_mode_changed, host_screens, now, open,
++    pointer_dropped, standing_changed,
 +};
- #[cfg(all(target_os = "macos", feature = "macos-sdl"))]
- pub(crate) use macos::sdl as sdl_os;
+ #[cfg(target_os = "macos")]
+ pub(crate) use macos::shape_checks;
  #[cfg(target_os = "macos")]
 diff --git a/crates/reims-vgpu-window/src/native/android.rs b/crates/reims-vgpu-window/src/native/android.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd05f99b0fd
+index 0000000000000000000000000000000000000000..652b77bbf0c172d31e8b6b1aa80c24520cc437b8
 --- /dev/null
 +++ b/crates/reims-vgpu-window/src/native/android.rs
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,385 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR LGPL-3.0-or-later
++
 +//! The window on Android: the host's own `ANativeWindow`, which a display is drawn into through
 +//! a Vulkan swapchain over it.
 +//!
@@ -730,7 +490,7 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +//! came since its last draw, through a presenter the display's sink makes over the window
 +//! ([`FrameSink::presenter`](crate::FrameSink::presenter)), which makes the window's Vulkan
 +//! surface ([`VulkanTarget`]: `vkCreateAndroidSurfaceKHR`), as `crate::present` says: made at the
-+//! first draw, which the opening asks for, tried again after [`RETRY`] where no image came in
++//! first draw, which the opening asks for, tried again after [`crate::present::RETRY`] where no image came in
 +//! time, made again where one ends. Nothing else draws: no timer, and no refresh of a screen.
 +//! Every call into the `ANativeWindow` but the reads of its size is the Vulkan driver's, on this
 +//! thread: its buffers' dequeue at the take of an image and their queue at the present.
@@ -754,14 +514,14 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +
 +use ash::vk;
 +use reims_vgpu_vulkan::core::platform::os::{Clock as _, MonoTime};
-+use reims_vgpu_vulkan::core::rt::spawn_named;
++use reims_vgpu_vulkan::core::work::spawn_named;
 +use reims_vgpu_vulkan::core::sync::{Condvar, Mutex};
 +use reims_vgpu_vulkan::exit_gate;
 +use reims_vgpu_vulkan::os::{OsClock, OsThreads};
 +
 +use crate::geometry::{self, Insets};
 +use crate::handle::Window;
-+use crate::present::{Presenting, RETRY, VulkanTarget};
++use crate::present::{Presenting, VulkanTarget};
 +use crate::screens::HostScreen;
 +use crate::told;
 +
@@ -913,6 +673,7 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +struct SurfaceState {
 +    /// Something new to show, which no draw took yet.
 +    dirty: bool,
++    refresh: Option<Duration>,
 +    /// The window has ended: the render thread ends.
 +    closed: bool,
 +}
@@ -942,7 +703,13 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +    pub(crate) fn request_cursor_draw(&self) {}
 +
 +    /// The refresh of the window's screen: no draw is paced by it (the module doc).
-+    pub(crate) fn set_refresh(&self, _refresh: Duration) {}
++    pub(crate) fn set_refresh(&self, refresh: Duration) {
++        self.state.lock().refresh = Some(refresh);
++    }
++
++    pub(crate) fn refresh(&self) -> Duration {
++        self.state.lock().refresh.unwrap_or(crate::pace::DEFAULT_REFRESH)
++    }
 +
 +    /// The window's end: the render thread ends.
 +    pub(crate) fn close(&self) {
@@ -950,11 +717,11 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +    }
 +
 +    /// Waits for the next draw: whether there is one, false at the window's end. `retry` asks
-+    /// for the last draw again after [`RETRY`], or as soon as a newer one is asked for.
-+    fn next(&self, retry: bool) -> bool {
++    /// for the last draw again after the delay the presenter gave, or as soon as a newer one is asked for.
++    fn next(&self, retry: Option<Duration>) -> bool {
 +        let mut state = self.state.lock();
-+        if retry && !state.closed && !state.dirty {
-+            self.wake.wait_for(&mut state, RETRY);
++        if let Some(delay) = retry.filter(|_| !state.closed && !state.dirty) {
++            self.wake.wait_for(&mut state, delay);
 +            state.dirty = true;
 +        }
 +        loop {
@@ -987,7 +754,6 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +        &OsThreads::new(),
 +        "reims-vgpu.window",
 +        STACK,
-+        Box::new(()),
 +        move || run(&window, native),
 +    );
 +}
@@ -998,9 +764,9 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +fn run(window: &Window, native: NativeWindow) {
 +    let surface = window.surface();
 +    let mut presenting = Presenting::new(window.port());
-+    let mut retry = false;
++    let mut retry = None;
 +    while surface.next(retry) {
-+        retry = false;
++        retry = None;
 +        // A frame is a step of the exit gate's: the process's exit waits for the frame in
 +        // progress, and the next one parks the thread for good.
 +        let Some(_step) = exit_gate::step() else {
@@ -1023,7 +789,7 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +        retry = presenting.draw(
 +            layout.drawable,
 +            layout.screen_scale,
-+            layout.pixels,
++            layout.pixels.into(),
 +            None,
 +            None,
 +        );
@@ -1038,6 +804,10 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +/// The guest of window `id` set a mode: the window keeps its size, and its next draw, which the
 +/// scanout's change asks for, lays the image out for the mode.
 +pub(crate) fn guest_mode_changed(_id: u64) {}
++
++/// The Android host owns display wakefulness and focus.
++pub(crate) fn follow_video() {}
++pub(crate) fn standing_changed(_id: u64) {}
 +
 +/// The guest's cursor changed: the window shows none.
 +pub(crate) fn cursor_changed(_id: u64) {}
@@ -1069,11 +839,26 @@ index 0000000000000000000000000000000000000000..d79699d9fece95aaea834eee5c9b1fd0
 +        .into_iter()
 +        .collect()
 +}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Only a frame wakes the Android presenter. The guest cursor is drawn off this surface.
++    #[test]
++    fn a_cursor_move_does_not_request_an_android_frame() {
++        let surface = Surface::new();
++        surface.request_cursor_draw();
++        assert!(!surface.state.lock().dirty);
++        surface.request_draw();
++        assert!(surface.state.lock().dirty);
++    }
++}
 diff --git a/crates/reims-vgpu-window/src/present.rs b/crates/reims-vgpu-window/src/present.rs
-index 07a6d12de7a6a29b55fb079349b3763b163eb930..0c1b1b124eca780f12371841b50a2832d64695c2 100644
+index 59f4dcf1fd06e39deb7393545de4c7dc1f3e2d50..c0908599145a67cbced9da15ceb373490fb73f0c 100644
 --- a/crates/reims-vgpu-window/src/present.rs
 +++ b/crates/reims-vgpu-window/src/present.rs
-@@ -147,8 +147,8 @@ pub trait VulkanTarget {
+@@ -231,8 +231,8 @@ pub trait VulkanTarget {
      /// A plane the compositor shows a buffer on over the window, with no draw of the window's own
      /// (`crate::direct`): on Linux under Wayland a subsurface of the window's surface, made at its
      /// first ready (`native/linux/plane.rs`), which the caller drops before the window goes, as it
@@ -1084,27 +869,35 @@ index 07a6d12de7a6a29b55fb079349b3763b163eb930..0c1b1b124eca780f12371841b50a2832
      fn direct_plane(&self) -> Option<Box<dyn crate::direct::DirectPlane>> {
          None
      }
-diff --git a/crates/reims-vgpu-window/src/told.rs b/crates/reims-vgpu-window/src/told.rs
-index 309fc9fdda4ce1aaebdf6af2f3ecd0850ac2b8ed..aa371672d284675faa20792a5195a50664eb7c46 100644
---- a/crates/reims-vgpu-window/src/told.rs
-+++ b/crates/reims-vgpu-window/src/told.rs
-@@ -113,7 +113,10 @@ pub(crate) fn unmade(display: u64, why: &str) {
+diff --git a/crates/reims-vgpu-window/src/surface.rs b/crates/reims-vgpu-window/src/surface.rs
+index e7b66068f69fa52028d1bcee2eba47f33c48f1b3..f9604f033f38974e670968787c703dcf86317f34 100644
+--- a/crates/reims-vgpu-window/src/surface.rs
++++ b/crates/reims-vgpu-window/src/surface.rs
+@@ -376,9 +376,9 @@ mod tests {
  
- /// No window opens, for `why`.
- #[cfg_attr(
--    all(not(any(target_os = "linux", target_os = "windows")), not(test)),
-+    all(
-+        not(any(target_os = "linux", target_os = "windows", target_os = "android")),
-+        not(test)
-+    ),
-     expect(dead_code, reason = "only SDL's UI thread chooses a window system")
- )]
- pub(crate) fn none(why: &str) {
+     use super::*;
+     use crate::geometry::{self, Insets};
+-    use crate::handle::Window;
+-    use crate::native;
+     use crate::present::RETRY;
++    #[cfg(not(target_os = "android"))]
++    use crate::{handle::Window, native};
+ 
+     /// What a window draws on, for the state's logic.
+     #[derive(Clone, Debug)]
+@@ -596,6 +596,7 @@ mod tests {
+     /// screen (60 Hz, where the window is told no other rate), where the window draws it: one
+     /// draw, at the last place, not one a move. A run whose moves took more than half a
+     /// refresh (a loaded host) is tried again
++    #[cfg(not(target_os = "android"))]
+     #[test]
+     fn guest_cursor_moves_inside_one_refresh_are_drawn_once() {
+         const MOVES: u16 = 8;
 diff --git a/crates/reims-vgpu/src/lib.rs b/crates/reims-vgpu/src/lib.rs
-index 786bbb9d4fddafb5406cfc579f1c45bfddbff88c..4e7e771349696f5067e5a807f917a2266a3804d1 100644
+index a5e0f3581dfd5f13276b39b491a686417a19f171..3d40b544f0158e4a6f3b55d92bb34c3ef5d55db7 100644
 --- a/crates/reims-vgpu/src/lib.rs
 +++ b/crates/reims-vgpu/src/lib.rs
-@@ -61,6 +61,11 @@ pub type DefaultPlatform = RtPlatform;
+@@ -71,6 +71,11 @@ pub type DefaultPlatform = RtPlatform;
  /// The shape a display's window keeps (`WindowConfig::shape`), why a ratio is none, and the
  /// most pixels its step may be either way.
  pub use reims_vgpu_window::geometry::{SHAPE_STEP_MAX, Shape, ShapeRefused};
@@ -1115,25 +908,17 @@ index 786bbb9d4fddafb5406cfc579f1c45bfddbff88c..4e7e771349696f5067e5a807f917a226
 +pub use reims_vgpu_window::set_native_window as set_android_native_window;
  pub use reims_vgpu_window::{
      BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, CloseFn, KeyFn,
-     MomentumPhase, PointerFn, ScrollEvent, ScrollFn, ScrollPhase, WheelFn, WindowCallbacks,
+     MomentumPhase, PointerFn, ResumeFn, ScrollEvent, ScrollFn, ScrollPhase, WindowCallbacks,
 diff --git a/docs/api.md b/docs/api.md
-index fe1cf7a7b171a4054869e1f7a112daaa88d4264b..2b2c6f64911a7070e1257953513e36325ea48138 100644
+index 7d284015e36d91a2558431e9d538d232fbd6e3c8..7865cb274fceb810a06b0734244ee50022ce7009 100644
 --- a/docs/api.md
 +++ b/docs/api.md
-@@ -559,7 +559,7 @@ Objective-C.
- | the Wi-Fi device | `RVG_WIRELESS_PCI_VENDOR_ID` 0x14e4, `RVG_WIRELESS_PCI_CLASS` 0x28000, `RVG_WIRELESS_PCI_BAR_REGISTERS` 0, `RVG_WIRELESS_REGISTERS_SIZE` 32 KiB, `RVG_WIRELESS_PCI_BAR_MEMORY` 2, `RVG_WIRELESS_MEMORY_SIZE` 4 MiB, `RVG_WIRELESS_CONFIG_WINDOW_A` 0x80 and `_B` 0x70, `RVG_WIRELESS_CONFIG_METHOD_ARGC` 0xe8, `_ARGS` 0xec, `_RET` 0xf8, `_NAME` 0xfc and `_MAX_ARGS` 3; `RvgWirelessDeviceConfig`, `RvgWirelessCallbacks` and its function types; `rvg_wireless_device_create`, `_release`, `_mmio_read`, `_mmio_write`, `_config_write`, `_reset`, `_write_counts` |
- | the Bluetooth device | `RVG_BLUETOOTH_PCI_VENDOR_ID` 0x8086, `_PCI_DEVICE_ID` 0x6a8, `_PCI_CLASS` 0x78000, `RVG_BLUETOOTH_CONFIG_METHOD_ARGC` 0xe8, `_ARGS` 0xec, `_RET` 0xf8, `_NAME` 0xfc and `_MAX_ARGS` 3, `RVG_BLUETOOTH_MAX_PENDING` 64 KiB; `RvgBluetoothDeviceConfig`, `RvgBluetoothCallbacks`, `RvgBluetoothBytesWaitingFn`; `rvg_bluetooth_device_create`, `_release`, `_write`, `_read`, `_pending`, `_config_write`, `_reset`, `_write_counts` |
- | the device | `RvgGraphicsDeviceConfig`, `RvgGuestArch`, `RvgGraphicsCallbacks` and its function types, `RvgCursorGlyph`, `RvgDisplayCoord`, `RvgMemoryMap`, `RvgMemoryRange`, `RvgMemoryRangeFile`; `rvg_graphics_device_create`, `_release`, `_region`, `_mmio_read`, `_mmio_write_taking`, `_doorbell_write`, `_set_doorbell`, `_reset`, `_read_display`, `_cursor_position`, `_read_display_at`, `_cursor_position_at`, `_pool_added`, `_pool_removed`, `_pool_grow`, `_pool_range`, `_scanouts`, `_scanouts_open`, `_set_display_connected` |
--| its windows | `RvgWindowConfig`, `RvgWindowCallbacks`, `RvgWindowPointerFn`, `RvgWindowWheelFn`, `RvgWindowKeyFn`, `RvgWindowCloseFn`, `RvgWindowScrollFn`, `RvgWindowScroll`; no function of their own: `RvgGraphicsDeviceConfig.window` carries display 0's, and `display_windows` those of displays 1 and up |
-+| its windows | `RvgWindowConfig`, `RvgWindowCallbacks`, `RvgWindowPointerFn`, `RvgWindowWheelFn`, `RvgWindowKeyFn`, `RvgWindowCloseFn`, `RvgWindowScrollFn`, `RvgWindowScroll`; no function of their own but `rvg_android_set_native_window`, which on Android gives the library the host's `ANativeWindow` that display 0's window draws into, before the device is made, and does nothing on any other OS: `RvgGraphicsDeviceConfig.window` carries display 0's, and `display_windows` those of displays 1 and up |
+@@ -454,6 +454,8 @@ QEMU keeps the log is [qemu.md](qemu.md), "BAR 2".
  
+ The C API's tests compile the header as C11, as C++17 and, on macOS, as Objective-C.
+ 
++On Android, `rvg_android_set_native_window` gives the library the `ANativeWindow` to draw display 0 into before device creation. It does nothing on other platforms.
++
  ### Windows forms
  
-@@ -655,6 +655,7 @@ returns. The library logs through the `log` crate; a Rust host installs its own
- | `rvg_graphics_device_release` | the window table's `destroy`, on the calling thread unless a window callback runs then; the device table's where it drops the last of its closures, as for a table with no functions | a `pool_add` or `pool_remove` the pool's thread began before the release closed the pool, at its start; the other threads end and the destroy runs afterwards, but the release of the process's last device waits at most 5 s for its threads, its objects and their GPU work ("The process's exit") |
- | `rvg_quiesce_for_exit` | never | the library's calls in progress on other threads, and the GPU's work, until its bound |
- | `rvg_write_counts` | never | nothing |
-+| `rvg_android_set_native_window` | never | nothing |
- | `rvg_graphics_device_region` | never | nothing |
- | `rvg_graphics_device_mmio_read` | never | nothing |
- | `rvg_graphics_device_mmio_write_taking` | `raise_interrupt`, for a doorbell answered on the calling thread; `route_doorbell` and `route_doorbell_page`, dropping routes, for a STATUS write of 0, and `route_doorbell_page`, dropping a page's routes, for a `DOORBELL_PAGE_BIND` write that binds the page to another context | a STATUS write of 0: the command the control thread is taking, then the queue walks begun before it (30 s at most), the GPU work committed before it, while it completes (each command buffer within 30 s of the one before, 10 min at most), and the decoder's locks those waits take (30 s at most), past which the process ends; inside `raise_interrupt` none of that, so that work may write the guest's memory after it returns (section 1, "Waiting"); a `DOORBELL_PAGE_BIND` write: the queues' table, held elsewhere |
+ Two items take the host's OS handles, and Windows has its own form of each, under

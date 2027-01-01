@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <string_view>
 
 #include "codesign_parse.h"
 
@@ -290,28 +291,28 @@ inline bool path_within(const char* path, const char* prefix) {
   return len >= plen && memcmp(path, prefix, plen) == 0 && (len == plen || path[plen] == '/');
 }
 
+inline bool app_id_under(const char* norm, const char* parent, size_t plen, char* out, size_t cap) {
+  if (strncmp(norm, parent, plen) != 0 || norm[plen] == '\0') return false;
+  const char* id = norm + plen;
+  const char* slash = strchr(id, '/');
+  size_t id_len = slash ? static_cast<size_t>(slash - id) : strlen(id);
+  if (id_len == 0) return false;
+  size_t total = plen + id_len;
+  if (total + 1 > cap) return false;
+  memcpy(out, norm, total);
+  out[total] = '\0';
+  return true;
+}
+
 inline bool extract_app_container_root(const char* guest_path, char* out, size_t cap) {
   if (!guest_path || !guest_path[0] || !out || cap < 2) return false;
   char norm[kMaxSubjectLen];
   if (!normalize_guest_path(guest_path, norm, sizeof norm)) return false;
 
-  auto match_fixed_parent = [&](const char* parent, size_t plen) -> bool {
-    if (strncmp(norm, parent, plen) != 0 || norm[plen] == '\0') return false;
-    const char* id = norm + plen;
-    const char* slash = strchr(id, '/');
-    size_t id_len = slash ? static_cast<size_t>(slash - id) : strlen(id);
-    if (id_len == 0) return false;
-    size_t total = plen + id_len;
-    if (total + 1 > cap) return false;
-    memcpy(out, norm, total);
-    out[total] = '\0';
-    return true;
-  };
-
   static constexpr char kIosMobile[] = "/private/var/mobile/Containers/Data/Application/";
   static constexpr char kIosVar[] = "/private/var/containers/Data/Application/";
-  if (match_fixed_parent(kIosMobile, sizeof kIosMobile - 1)) return true;
-  if (match_fixed_parent(kIosVar, sizeof kIosVar - 1)) return true;
+  if (app_id_under(norm, kIosMobile, sizeof kIosMobile - 1, out, cap)) return true;
+  if (app_id_under(norm, kIosVar, sizeof kIosVar - 1, out, cap)) return true;
 
   static constexpr char kUsers[] = "/Users/";
   static constexpr char kMacMid[] = "/Library/Containers/";
@@ -336,6 +337,18 @@ inline bool extract_app_container_root(const char* guest_path, char* out, size_t
   return false;
 }
 
+inline bool extract_app_bundle_root(const char* guest_path, char* out, size_t cap) {
+  if (!guest_path || !guest_path[0] || !out || cap < 2) return false;
+  char norm[kMaxSubjectLen];
+  if (!normalize_guest_path(guest_path, norm, sizeof norm)) return false;
+  static constexpr char kIosBundle[] = "/private/var/containers/Bundle/Application/";
+  if (!app_id_under(norm, kIosBundle, sizeof kIosBundle - 1, out, cap)) return false;
+  const char* id = out + (sizeof kIosBundle - 1);
+  const char* slash = strchr(id, '/');
+  const std::string_view name(id, slash ? static_cast<size_t>(slash - id) : strlen(id));
+  return !idroid::trap::codesign_parse::is_roothide_dir_name(name);
+}
+
 inline bool is_protected_keychain_path(const char* canonical_guest_path) {
   return path_within(canonical_guest_path, "/private/var/Keychains") ||
          path_within(canonical_guest_path, "/private/var/keybags");
@@ -357,6 +370,7 @@ inline bool is_potentially_protected_path(const char* p, bool test_existence = f
   if (p[1] == '/' || strstr(p, "/..") != nullptr) return true;
   if (strncmp(p, "/private/var/mobile/Containers/Data/Application/", 48) == 0) return true;
   if (strncmp(p, "/private/var/containers/Data/Application/", 41) == 0) return true;
+  if (strncmp(p, "/private/var/containers/Bundle/Application/", 43) == 0) return true;
   if (strncmp(p, "/Users/", 7) == 0) return true;
   if (strncmp(p, "/private/var/Keychains", 22) == 0) return true;
   if (strncmp(p, "/private/var/keybags", 20) == 0) return true;
@@ -483,13 +497,15 @@ struct PolicyContext {
   uint32_t euid = 0;
   bool bypass_entitlement = false;
   const char* self_container = nullptr;
+  const char* self_bundle = nullptr;
   const ExtensionTable* extensions = nullptr;
   const ExtensionTable* grants = nullptr;
 };
 
 inline bool target_requires_extension(const char* self_container, const char* guest_path,
                                       char* norm_out, size_t norm_cap,
-                                      bool test_existence = false) {
+                                      bool test_existence = false,
+                                      const char* self_bundle = nullptr) {
   char self_root[kMaxPathLen];
   if (!extract_app_container_root(self_container, self_root, sizeof self_root)) return false;
   if (!normalize_guest_path(guest_path, norm_out, norm_cap)) return false;
@@ -497,6 +513,10 @@ inline bool target_requires_extension(const char* self_container, const char* gu
   char target_root[kMaxPathLen];
   if (extract_app_container_root(norm_out, target_root, sizeof target_root)) {
     return strcmp(target_root, self_root) != 0;
+  }
+  char target_bundle[kMaxPathLen];
+  if (extract_app_bundle_root(norm_out, target_bundle, sizeof target_bundle)) {
+    return !self_bundle || strcmp(target_bundle, self_bundle) != 0;
   }
   return is_protected_keychain_path(norm_out) ||
          (test_existence && is_app_sandbox_probe_path(norm_out));
@@ -507,7 +527,7 @@ inline bool should_deny_path(const PolicyContext& ctx, const char* guest_path, b
   if (ctx.euid == 0 || ctx.bypass_entitlement) return false;
   char norm[kMaxSubjectLen];
   if (!target_requires_extension(ctx.self_container, guest_path, norm, sizeof norm,
-                                 test_existence))
+                                 test_existence, ctx.self_bundle))
     return false;
   if (ctx.extensions && ctx.extensions->allows(norm, need_write)) return false;
   return !exception_grants_allow(ctx.grants, norm, need_write);
@@ -577,8 +597,27 @@ inline bool is_macos_sip_protected_path(const char* guest_path) {
          pfx("/var/protected/xprotect", 23);
 }
 
+struct RootlessInstall {
+  bool may_write = false;
+  bool heritable = false;
+  RootlessInstall after_exec(bool sealed_program, bool install, bool install_heritable) const {
+    if (!sealed_program) return {};
+    const bool passes = heritable || install_heritable;
+    return {passes || install, passes};
+  }
+};
+
 inline bool should_deny_macos_sip_write(bool macos_ssv, const char* guest_path, bool need_write) {
   return macos_ssv && need_write && is_macos_sip_protected_path(guest_path);
+}
+
+inline constexpr uint64_t kSandboxCheckApprovalPolicyFlag = 0x10000000ull;
+inline constexpr uint64_t kMaxApprovalBufCap = 4096;
+
+inline bool is_approval_policy_query(uint64_t ext_flags, uint64_t buf_ptr, uint64_t len_ptr,
+                                     uint64_t buf_cap) {
+  return (ext_flags & kSandboxCheckApprovalPolicyFlag) != 0 && buf_ptr != 0 && len_ptr != 0 &&
+         buf_cap > 0 && buf_cap <= kMaxApprovalBufCap;
 }
 
 CheckResult check_path_for_pid(int32_t target_pid, const char* guest_path, bool need_write,

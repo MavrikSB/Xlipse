@@ -14,6 +14,33 @@ final class AvcProtocol {
         return 0x80 | (avc ? AVC : 0) | (hevcMain && hevcMain10P010 ? HEVC : 0);
     }
 
+    static int flexibleInputSize(ByteBuffer input, int packedSize) throws IOException {
+        if (input == null || input.remaining() < packedSize)
+            throw new IOException("Missing or short flexible YUV input buffer");
+        return input.remaining();
+    }
+
+    static void copyPlane(byte[] nv12, int width, int height, int plane, ByteBuffer dst,
+                          int rowStride, int pixelStride) throws IOException {
+        int cols = plane == 0 ? width : width / 2;
+        int rows = plane == 0 ? height : height / 2;
+        int src = plane == 0 ? 0 : width * height + plane - 1;
+        int start = dst.position();
+        long span = (long) (cols - 1) * pixelStride + 1;
+        if (pixelStride < 1 || rowStride < span || (long) (rows - 1) * rowStride + span > dst.remaining())
+            throw new IOException("Invalid flexible YUV plane layout");
+        for (int y = 0; y < rows; y++, src += width) {
+            int row = start + y * rowStride;
+            if (plane == 0 && pixelStride == 1) {
+                dst.position(row);
+                dst.put(nv12, src, width);
+            } else {
+                for (int x = 0; x < cols; x++)
+                    dst.put(row + x * pixelStride, nv12[src + x * (plane == 0 ? 1 : 2)]);
+            }
+        }
+    }
+
     static int clampBitrate(int requested, int min, int max) {
         if (max <= 0 || min > max) return requested;
         if (requested < min) return min;

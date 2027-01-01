@@ -8,7 +8,6 @@ import tempfile
 import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
-
 def block(source, signature):
     start = source.index(signature)
     end = source.index("{", start) + 1
@@ -17,7 +16,6 @@ def block(source, signature):
         depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
-
 
 NATIVE = r'''
 #include <assert.h>
@@ -60,7 +58,7 @@ int main(void){
  check(!g_pending && !g_pace_end,"retouch with no live ticket must cancel pacing");
  lift();now=g_commit_deadline;press(8333333);
  check(!g_pending && !g_pace_end,"retouch with an expired ticket must cancel pacing");
- // Exercise the ticket issuance copied from production apply(), not a model.
+ // Exercise the ticket issuance copied from production populate_and_apply_locked(), not a model.
  lift();int64_t deadline=g_commit_deadline;now+=2000000;press(8333333);
  check(g_pending==11 && g_commit_deadline==deadline && !g_retouch_end,
        "retouch changed the retained ticket or deadline");
@@ -101,7 +99,6 @@ int main(void){
 }
 '''
 
-
 class DisplayRetouchTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get("CC", "cc")), "requires a C compiler")
     def test_real_native_pacing_transitions(self):
@@ -109,10 +106,12 @@ class DisplayRetouchTest(unittest.TestCase):
         methods = "\n".join(block(source, signature) for signature in (
             "static void pace_locked(", "static void pace(", "static void press(",
             "static void on_commit(", "static int superseded("))
-        apply = block(source, "static void apply(")
+        apply = block(source, "static void populate_and_apply_locked(")
         start = apply.index("    pthread_mutex_lock(&g_pace);")
         end = apply.index("    if (ticket) g_on_commit", start)
-        issue = "static uintptr_t issue(void) {\n" + apply[start:end] + "return ticket;\n}"
+        issue = ("static uintptr_t issue(void) {\n"
+                 " const struct { int64_t not_before_ns; } frame = {not_before_ns}, *tx = &frame;\n"
+                 + apply[start:end] + "return ticket;\n}")
         native = NATIVE.replace("__FUNCTIONS__", methods).replace("__ISSUE__", issue)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
@@ -121,7 +120,6 @@ class DisplayRetouchTest(unittest.TestCase):
                             "-Wno-unused-variable", "-pthread", str(path / "retouch.c"),
                             "-o", str(path / "retouch")], check=True, timeout=30)
             subprocess.run([str(path / "retouch")], check=True, timeout=10)
-
 
 if __name__ == "__main__":
     unittest.main()

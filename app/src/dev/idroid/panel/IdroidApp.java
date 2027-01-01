@@ -5,6 +5,7 @@ package dev.idroid.panel;
 import android.app.Application;
 import android.content.Context;
 import android.content.res.Resources;
+import android.os.Build;
 
 public final class IdroidApp extends Application {
     private volatile String localizedTag = "";
@@ -14,6 +15,8 @@ public final class IdroidApp extends Application {
     public void onCreate() {
         super.onCreate();
         HostPrivilege.init(this);
+        if (Build.VERSION.SDK_INT >= 28 && getPackageName().equals(getProcessName()))
+            SystemDeletion.resume(this);
     }
 
     @Override

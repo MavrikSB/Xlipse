@@ -3,6 +3,7 @@
 #pragma once
 #include <fcntl.h>
 #include <cstdint>
+#include <initializer_list>
 #include <ucontext.h>
 
 #include "qos_nice.h"
@@ -42,9 +43,17 @@ void reset_after_fork();
 void kill_others();
 void registered();
 
+constexpr uint32_t kWorkerSigmask = [] {
+  uint32_t open = 0;
+  for (int dsig : {4, 5, 7, 8, 9, 10, 11, 12, 13, 17, 27}) open |= 1u << (dsig - 1);
+  return ~open & 0x7fffffffu;
+}();
+int allow_worker_signals(uint32_t mask);
+
 extern bool g_qos_nice;
 void qos_nice_init();
 void qos_nice_reset_self(uint32_t initial_qos = 0);
+void qos_nice_apply_again();
 void qos_nice_apply(uint32_t qos);
 void qos_nice_background(bool background);
 inline void (*g_nice_reset_new_thread)() = nullptr;

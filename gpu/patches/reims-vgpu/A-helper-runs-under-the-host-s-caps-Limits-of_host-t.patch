@@ -31,10 +31,10 @@ Signed-off-by: Xlipse <xlipse@localhost>
  1 file changed, 43 insertions(+), 1 deletion(-)
 
 diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/stage.rs b/crates/reims-vgpu-vulkan/src/rt_platform/stage.rs
-index 13b8e0017ea28fe633f09c3d6460c07a1feb17fc..e885dfc30b20a32044072a31b744db694d45152d 100644
+index a487d5f79b9b0399e4cf43efce0521d3ec5f6923..35ea5f49ab24c66d13a4a12a3197a518142fc49c 100644
 --- a/crates/reims-vgpu-vulkan/src/rt_platform/stage.rs
 +++ b/crates/reims-vgpu-vulkan/src/rt_platform/stage.rs
-@@ -71,6 +71,8 @@ use std::io::Write as _;
+@@ -90,6 +90,8 @@ use std::io::Write as _;
  use std::process::{ChildStdin, ChildStdout, ExitCode};
  use std::sync::Arc;
  use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +43,7 @@ index 13b8e0017ea28fe633f09c3d6460c07a1feb17fc..e885dfc30b20a32044072a31b744db69
  
  use ash::vk;
  use metal2vulkan_runtime as rt;
-@@ -184,6 +186,34 @@ pub(crate) fn fills(device: rt::Device, uuid: [u8; 16]) -> StageFills<StageKey>
+@@ -219,6 +221,34 @@ pub(crate) fn fills(device: rt::Device, uuid: [u8; 16]) -> StageFills<StageKey>
      ))
  }
  
@@ -78,7 +78,7 @@ index 13b8e0017ea28fe633f09c3d6460c07a1feb17fc..e885dfc30b20a32044072a31b744db69
  /// What runs the helper of a device whose `deviceUUID` is `uuid`: the program [`HELPER`] beside
  /// the process's executable, given the UUID in hex, at the host's caps, taking one of the host's
  /// seats, whose guard is [`LOCK`] in the library's cache directory, which it makes where it is
-@@ -211,7 +241,7 @@ fn helper_run(uuid: [u8; 16]) -> Result<HelperRun, String> {
+@@ -233,7 +263,7 @@ fn helper_run(uuid: [u8; 16]) -> Result<HelperRun, String> {
          program,
          args: vec![OsString::from(hex(&uuid))],
          envs: Vec::new(),
@@ -86,8 +86,8 @@ index 13b8e0017ea28fe633f09c3d6460c07a1feb17fc..e885dfc30b20a32044072a31b744db69
 +        limits: helper_limits(),
          seats: Seats::of_host(dir.join(LOCK)),
          label: String::new(),
-     })
-@@ -468,6 +498,18 @@ mod tests {
+         ask: Ask::of_a_call(),
+@@ -579,6 +609,18 @@ mod tests {
          assert_eq!(count(UNFILLED_AT_MAKE), 0);
      }
  

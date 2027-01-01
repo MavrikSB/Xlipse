@@ -22,10 +22,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DIR = Path("/Library/Developer/CoreSimulator/Profiles/DeviceTypes")
 
-
 def version(s: str) -> tuple[int, ...]:
     return tuple(int(p) for p in s.split("."))
-
 
 def islands(types: Path, ios: tuple[int, ...]):
     screens = {}
@@ -46,7 +44,6 @@ def islands(types: Path, ios: tuple[int, ...]):
                int(caps["ArtworkTraits"]["ArtworkDeviceSubType"]), int(caps["DeviceCornerRadius"]))
         screens.setdefault(key, []).append(d.name.removesuffix(".simdevicetype"))
     return screens
-
 
 def main():
     if len(sys.argv) not in (2, 3):
@@ -70,7 +67,6 @@ def main():
     out = ROOT / "kernel/gen/island_phones.inc"
     out.write_text("\n".join(lines))
     print(f"wrote {out.relative_to(ROOT)}: {len(screens)} screens")
-
 
 if __name__ == "__main__":
     main()

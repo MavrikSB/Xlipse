@@ -28,7 +28,8 @@
 #include "lock.h"
 #include "kevent.h"
 #include "shm.h"
-
+#include "start_boost.h"
+#include "start_order.h"
 
 namespace idroid::threads {
 
@@ -47,6 +48,13 @@ int32_t self_tid() { return static_cast<int32_t>(syscall(SYS_gettid)); }
 
 void apply_nice_tid(int32_t tid, int32_t* cached, int delta) {
   if (!g_nice_usable) return;
+  const int32_t was = cached ? __atomic_load_n(cached, __ATOMIC_RELAXED) : INT32_MIN;
+  const bool background = delta == qos_nice::kNiceBackground;
+  if (start_boost::g_background_util && (was == INT32_MIN || background != (was == qos_nice::kNiceBackground))) {
+    const int saved = errno;
+    start_boost::sys_set_background(tid, background);
+    errno = saved;
+  }
   const int target = qos_nice::target_nice(g_base_nice, g_min_nice, delta);
   const int eff = target - g_base_nice;
   if (cached && __atomic_load_n(cached, __ATOMIC_RELAXED) == eff) return;
@@ -61,6 +69,12 @@ void apply_nice_tid(int32_t tid, int32_t* cached, int delta) {
   errno = saved;
 }
 
+int nice_delta(uint32_t state) {
+  const int delta = qos_nice::effective_nice_delta(state);
+  if (start_order::goes_last() && delta < qos_nice::kNiceLast) return qos_nice::kNiceLast;
+  return start_order::goes_first() && delta > qos_nice::kNiceUserInteractive ? qos_nice::kNiceUserInteractive : delta;
+}
+
 template <typename Fn>
 void update_thread_nice(ThreadHost* th, int32_t tid, Fn&& mutate) {
   if (!th) {
@@ -70,7 +84,7 @@ void update_thread_nice(ThreadHost* th, int32_t tid, Fn&& mutate) {
   }
   while (__atomic_exchange_n(&th->nice_lock, 1, __ATOMIC_ACQUIRE) != 0) sched_yield();
   th->qos_policy_state = mutate(th->qos_policy_state);
-  apply_nice_tid(tid, &th->nice_delta, qos_nice::effective_nice_delta(th->qos_policy_state));
+  apply_nice_tid(tid, &th->nice_delta, nice_delta(th->qos_policy_state));
   __atomic_store_n(&th->nice_lock, 0, __ATOMIC_RELEASE);
 }
 
@@ -105,7 +119,12 @@ void qos_nice_reset_self(uint32_t initial_qos) {
   t_qos_state = qos_nice::pack_state(initial_qos, false, false);
   ThreadHost* th = self_thread();
   if (th) { th->qos_policy_state = t_qos_state; th->nice_delta = INT32_MIN; th->nice_lock = 0; }
-  apply_nice_tid(self_tid(), th ? &th->nice_delta : &t_nice, qos_nice::effective_nice_delta(t_qos_state));
+  apply_nice_tid(self_tid(), th ? &th->nice_delta : &t_nice,
+                 th ? nice_delta(t_qos_state) : qos_nice::effective_nice_delta(t_qos_state));
+}
+
+void qos_nice_apply_again() {
+  each_live_thread([](ThreadHost* th) { update_thread_nice(th, th->host_tid, [](uint32_t st) { return st; }); });
 }
 
 void qos_nice_set_self(qos_nice::SetSelfAction act) {
@@ -151,6 +170,7 @@ struct Start {
   bool whole_state = false;
   GuestState state{};
 };
+std::atomic<uint32_t> g_worker_open_signals{0};
 void park_until_request(Worker* w);
 GuestRegs wq_idle_regs(const Worker* w);
 bool wq_start_regs(Worker* w, uint32_t flags, GuestRegs* r);
@@ -194,7 +214,7 @@ void* host_thread_main(void* arg) {
   delete static_cast<Start*>(arg);
   ThreadHost* th = thread_prepare();
   if (s.worker) --g_starting_workers;
-  guest_signals_set_mask(th, s.sigmask);
+  guest_signals_set_mask(th, s.worker ? kWorkerSigmask : s.sigmask);
   th->pthread_made = !s.whole_state;
   if (!s.worker) qos_nice_reset_state(s.initial_policy_state);
   if (s.whole_state) {
@@ -210,6 +230,11 @@ void* host_thread_main(void* arg) {
     fill_startup_regs(th, s.regs);
   }
   thread_startup_enter(th);
+  const bool hold = s.suspended && thread_registered(th);
+  if (hold) {
+    __atomic_store_n(&th->unstarted, 1, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
+  }
   __atomic_store_n(&th->thread_port_key, s.port_key, __ATOMIC_RELEASE);
   __atomic_store_n(&th->thread_port, s.port, __ATOMIC_RELEASE);
   ILOG(kTrap, "  thread port %#x is host tid %d", s.port, th->host_tid);
@@ -234,11 +259,6 @@ void* host_thread_main(void* arg) {
   }
   th->tsd = s.regs.x18;
   store_thread_port(s.regs.x18, th->thread_port);
-  const bool hold = s.suspended && thread_registered(th);
-  if (hold) {
-    __atomic_store_n(&th->unstarted, 1, __ATOMIC_RELEASE);
-    __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
-  }
   if (s.ready) sem_post(s.ready);
   for (int32_t c; hold && (c = __atomic_load_n(&th->suspend_count, __ATOMIC_SEQ_CST)) > 0;) {
     end_if_terminating();
@@ -263,9 +283,11 @@ struct Worker {
   uint32_t port;
   uint64_t port_key = 0;
   std::atomic<uint32_t> wake{0};
+  std::atomic<uint32_t> waking{0};
   Request req{};
   Worker* next_idle = nullptr;
   uint64_t serving_wl = 0;
+  bool is_manager = false;
   bool constrained = false;
   bool blocked = false;
 };
@@ -277,6 +299,7 @@ struct WakeBatch {
   static void wake_one(Worker* w) {
     w->wake.store(1, std::memory_order_release);
     futex(&w->wake, FUTEX_WAKE_PRIVATE, 1);
+    w->waking.fetch_sub(1, std::memory_order_release);
   }
 
   void push(Worker* w) {
@@ -293,6 +316,7 @@ struct WakeBatch {
 Lock g_wq_lock;
 bool g_exec_draining = false;
 Worker* g_idle = nullptr;
+std::atomic<uint32_t> g_parks{0};
 constexpr int kMaxWorkers = 4096;
 int g_nworkers = 0;
 
@@ -366,7 +390,7 @@ bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64
     uint64_t left = 0;
     int n;
     if (manager) {
-      if (w.serving_wl != ~0ull) {
+      if (!w.is_manager) {
         bool expected = false;
         if (!g_manager_busy.compare_exchange_strong(expected, true)) {
           g_kevent_requested[1].store(false);
@@ -374,10 +398,12 @@ bool wq_regs(const Worker& w, uint32_t flags, bool reuse, GuestRegs* out, uint64
         }
       }
       const_cast<Worker&>(w).serving_wl = ~0ull;
+      const_cast<Worker&>(w).is_manager = true;
       g_kevent_requested[1].store(false);
       n = kevent::workq_collect(changes, nchanges, list, data, kKeventDataSize, &left, true);
       if (n <= 0) {
         const_cast<Worker&>(w).serving_wl = 0;
+        const_cast<Worker&>(w).is_manager = false;
         g_manager_busy.store(false);
         if (kevent::workq_pending(true)) kevent_request(true);
         return false;
@@ -453,6 +479,7 @@ void start_worker(const Request& rq, WakeBatch* batch) {
     w->constrained = constrained;
     w->blocked = false;
     w->req = rq;
+    w->waking.fetch_add(1, std::memory_order_relaxed);
     batch->push(w);
     return;
   }
@@ -524,7 +551,7 @@ void sync_worker_port(ThreadHost* th, Worker* w) {
     __atomic_store_n(&th->thread_port, cur, __ATOMIC_RELEASE);
   }
   if (old_port != cur) {
-    if (w->serving_wl && w->serving_wl != ~0ull)
+    if (w->serving_wl && !w->is_manager)
       kevent::workloop_rebind_thread(w->serving_wl, old_port, cur);
     w->port = cur;
   }
@@ -532,6 +559,7 @@ void sync_worker_port(ThreadHost* th, Worker* w) {
 
 void park_until_request(Worker* w) {
   t_constrained_worker = false;
+  uint32_t park;
   {
     Hold h(g_wq_lock);
     if (w->constrained) {
@@ -554,10 +582,12 @@ void park_until_request(Worker* w) {
     w->wake.store(0, std::memory_order_release);
     w->next_idle = g_idle;
     g_idle = w;
+    park = g_parks.load(std::memory_order_relaxed) + 1;
+    g_parks.store(park, std::memory_order_relaxed);
   }
   while (!w->wake.load(std::memory_order_acquire)) {
     end_if_terminating();
-    if (!shm::spin_for_change(shm::SpinSite::kWorker, 0, &w->wake, 0, nullptr))
+    if (!shm::spin_for_change(shm::SpinSite::kWorker, 0, &w->wake, 0, nullptr, &g_parks, park))
       futex(&w->wake, FUTEX_WAIT_PRIVATE, 0);
   }
   t_constrained_worker = w->constrained;
@@ -637,6 +667,8 @@ bool park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
   Worker* w = t_worker;
   if (!w || !c.th) return false;
   sync_worker_port(c.th, w);
+  const uint32_t closed = c.th->guest_sigmask | (kWorkerSigmask & ~g_worker_open_signals.load());
+  if (closed != c.th->guest_sigmask) guest_signals_set_mask(c.th, closed);
   ipc::thread_set_voucher_by_key(w->port_key, 0);
   GuestRegs r;
   if (workloop) {
@@ -645,6 +677,7 @@ bool park_worker(trap::Ctx& c, uint64_t changes, int nchanges, bool kevent_threa
       return true;
     }
     w->serving_wl = 0;
+    w->is_manager = false;
     while (true) {
       park_until_request(w);
       sync_worker_port(c.th, w);
@@ -716,6 +749,12 @@ void reset_after_fork() {
   g_exec_draining = false;
   reset_workers();
   threads_retired_reset();
+}
+
+int allow_worker_signals(uint32_t mask) {
+  if (mask & ~kWorkerSigmask) return darwin::EINVAL_;
+  g_worker_open_signals.fetch_or(mask);
+  return 0;
 }
 
 void registered() {
@@ -837,6 +876,31 @@ trap::Sys bsdthread_create(trap::Ctx& c, const uint64_t* a) {
   return trap::Sys::ok(a[3]);
 }
 
+void finish_exiting_worker(Worker* w) {
+  if (!w) return;
+  const bool was_manager = w->is_manager;
+  bool was_constrained = false;
+  {
+    Hold h(g_wq_lock);
+    if (w->constrained) {
+      was_constrained = true;
+      --g_constrained;
+      if (!w->blocked) g_active_constrained.fetch_sub(1, std::memory_order_seq_cst);
+      w->constrained = false;
+      w->blocked = false;
+    }
+    if (g_nworkers > 0) --g_nworkers;
+  }
+  if (was_constrained) t_constrained_worker = false;
+  if (was_manager) {
+    g_manager_busy.store(false, std::memory_order_release);
+    if (kevent::workq_pending(true)) kevent_request(true);
+  }
+  if (g_npending_atomic.load(std::memory_order_seq_cst) > 0) wake_pending_after_block();
+  while (w->waking.load(std::memory_order_acquire) != 0) sched_yield();
+  delete w;
+}
+
 trap::Sys bsdthread_terminate(trap::Ctx& c, const uint64_t* a) {
   if (a[0] && a[1]) vm::deallocate(a[0], a[1]);
   if (a[3]) ipc::semaphore_signal(static_cast<uint32_t>(a[3]), false);
@@ -850,30 +914,15 @@ trap::Sys bsdthread_terminate(trap::Ctx& c, const uint64_t* a) {
     ipc::port_deallocate(kthport);
   }
   if (gettid() == getpid()) {
+    guest_signals_set_mask(c.th, ~0u);
     while (true) {
       end_if_terminating();
-      pause();
+      shm::wait_for_signal();
     }
   }
-  if (t_worker) {
-    const bool manager = t_worker->serving_wl == ~0ull;
-    {
-      Hold h(g_wq_lock);
-      if (g_nworkers > 0) --g_nworkers;
-      if (t_worker->constrained) {
-        --g_constrained;
-        if (!t_worker->blocked) g_active_constrained.fetch_sub(1, std::memory_order_seq_cst);
-        t_worker->constrained = false;
-        t_worker->blocked = false;
-      }
-    }
-    t_constrained_worker = false;
-    if (manager) {
-      t_worker->serving_wl = 0;
-      g_manager_busy.store(false);
-      if (kevent::workq_pending(true)) kevent_request(true);
-    }
-    if (g_npending_atomic.load(std::memory_order_seq_cst) > 0) wake_pending_after_block();
+  if (Worker* w = t_worker) {
+    t_worker = nullptr;
+    finish_exiting_worker(w);
   }
   thread_retire();
   pthread_exit(nullptr);

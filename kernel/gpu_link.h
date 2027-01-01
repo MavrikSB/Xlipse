@@ -36,7 +36,18 @@ enum Op : uint32_t {
   kSurfacePoll = 18,
   kSurfaceClientGone = 19,
   kSurfacePublish = 20,
+  kMethodNoReply = 21,
+  kAttachShmRpc = 22,
+  kAttachShmRpcWatch = 23,
+  kDisplayColor = 24,
+  kSurfacePlaneLayout = 25,
 };
+inline constexpr uint64_t kOpenOneWay = 1u;
+inline constexpr uint64_t kOpenShmRpc = 2u;
+inline constexpr uint64_t kOpenShmRpcWatch = 4u;
+inline constexpr uint64_t kPresentHidden = 2u;
+inline constexpr uint64_t kPresentPaceHidden = 1u;
+inline constexpr uint64_t kSurfaceBlockDefer = 2u;
 inline constexpr unsigned kSurfacePolling = 1u;
 inline constexpr unsigned kTimeline = 1u, kTransit = 2u;
 inline constexpr unsigned kShownMax = (kScalars - 1) / 3;

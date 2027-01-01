@@ -37,7 +37,17 @@ final class IpaPayload {
     static final String BAD_INFO = "Its Info.plist cannot be read (it is not a property list).";
     static final String NO_NAMES = "Its Info.plist has no bundle identifier or executable.";
     static final String NO_EXECUTABLE = "Its executable is missing.";
+    static final String NO_ARM64 = "It has no 64-bit ARM code.";
+    static final String CUT_SHORT = "Its executable is cut short.";
+    static final String ENCRYPTED =
+            "It is encrypted by the App Store. Only decrypted IPA files can be installed.";
     private static final long MAX_INFO = 16L << 20;
+
+    private static final long FAT_MAGIC = 0xCAFEBABEL;
+    private static final long MH_MAGIC_64 = 0xFEEDFACFL;
+    private static final long CPU_TYPE_ARM64 = 0x0100000C;
+    private static final int LC_ENCRYPTION_INFO_64 = 0x2C;
+    private static final int MACH_HEADER_64 = 32;
 
     private IpaPayload() { }
 
@@ -71,6 +81,54 @@ final class IpaPayload {
                 || exe.indexOf('/') >= 0 || exe.indexOf('\0') >= 0)
             return NO_NAMES;
         if (!isRegularFileNoFollow(new File(app, exe).toPath())) return NO_EXECUTABLE;
+        return executable(new File(app, exe));
+    }
+
+    private static String executable(File file) {
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            long size = in.length();
+            if (size < MACH_HEADER_64) return NO_EXECUTABLE;
+            byte[] head = new byte[MACH_HEADER_64];
+            in.readFully(head);
+            if (unsigned(head, 0, 4) == FAT_MAGIC) {
+                byte[] arch = new byte[20];
+                boolean any = false;
+                for (long i = 0, count = unsigned(head, 4, 4); i < count; i++) {
+                    long at = 8 + 20 * i;
+                    if (at + arch.length > size) break;
+                    in.seek(at);
+                    in.readFully(arch);
+                    if (unsigned(arch, 0, 4) != CPU_TYPE_ARM64) continue;
+                    any = true;
+                    String problem = slice(in, unsigned(arch, 8, 4), size);
+                    if (problem != null) return problem;
+                }
+                return any ? null : NO_ARM64;
+            }
+            if (le32(head, 0) != MH_MAGIC_64 || le32(head, 4) != CPU_TYPE_ARM64) return NO_ARM64;
+            return slice(in, 0, size);
+        } catch (IOException | RuntimeException unreadable) {
+            return NO_EXECUTABLE;
+        }
+    }
+
+    private static String slice(RandomAccessFile in, long at, long size) throws IOException {
+        if (at + MACH_HEADER_64 > size) return CUT_SHORT;
+        in.seek(at);
+        byte[] mach = new byte[MACH_HEADER_64];
+        in.readFully(mach);
+        long end = at + MACH_HEADER_64 + le32(mach, 20);
+        if (end > size) return CUT_SHORT;
+        byte[] command = new byte[24];
+        for (long i = 0, count = le32(mach, 16), offset = at + MACH_HEADER_64;
+                i < count && offset + command.length <= end; i++) {
+            in.seek(offset);
+            in.readFully(command);
+            long length = le32(command, 4);
+            if (length < 8) break;
+            if (le32(command, 0) == LC_ENCRYPTION_INFO_64 && le32(command, 16) != 0) return ENCRYPTED;
+            offset += length;
+        }
         return null;
     }
 
@@ -437,6 +495,18 @@ final class IpaPayload {
         Path boundary = relLink.getNameCount() >= 2 && relLink.getName(0).toString().endsWith(".app")
                 ? root.resolve(relLink.getName(0))
                 : root;
+        Path at = parentPath;
+        boolean named = false;
+        for (String part : rawTarget.split("/")) {
+            if (part.isEmpty() || part.equals(".")) continue;
+            if (!part.equals("..")) {
+                named = true;
+            } else if (named || at.equals(boundary)) {
+                return false;
+            } else {
+                at = at.getParent();
+            }
+        }
         Path resolved = parentPath.resolve(rawTarget).normalize();
         return resolved.startsWith(boundary) && !resolved.equals(boundary);
     }

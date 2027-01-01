@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Recreation7 <104385352+MavrikSB@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 12:43:48 +0200
+Subject: [PATCH] Compile threads are always nice on Android
+
+Signed-off-by: Recreation7 <104385352+MavrikSB@users.noreply.github.com>
+---
+ crates/reims-vgpu-vulkan/src/os/linux.rs | 3 ---
+ 1 file changed, 3 deletions(-)
+
+diff --git a/crates/reims-vgpu-vulkan/src/os/linux.rs b/crates/reims-vgpu-vulkan/src/os/linux.rs
+index 26ec2286a610c6a8cda1285d0851264586130853..b53a235e7e8e61188d236709cc7c834518181b3c 100644
+--- a/crates/reims-vgpu-vulkan/src/os/linux.rs
++++ b/crates/reims-vgpu-vulkan/src/os/linux.rs
+@@ -167,9 +167,6 @@ const COMPILE_THREAD_NICE: libc::c_int = 10;
+ /// Lowers the calling compile-pool thread's scheduling priority on Android (`nice +10`) so
+ /// background shader compilation does not contend with frame-critical threads on P-cores.
+ pub fn deprioritize_compile_thread() {
+-    if !metal2vulkan_runtime::xlipse_fast_bit(metal2vulkan_runtime::XLIPSE_FAST_COMPILE_NICE) {
+-        return;
+-    }
+     #[cfg(target_os = "android")]
+     // SAFETY: `setpriority(PRIO_PROCESS, 0, nice)` adjusts only the calling thread's Linux
+     // nice value and cannot cause memory unsafety.

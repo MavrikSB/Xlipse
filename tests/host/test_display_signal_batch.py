@@ -12,11 +12,9 @@ import os
 import subprocess
 import unittest
 
-
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / 'gpu/host/gpu-host.cpp').read_text()
 OUT = ROOT / 'build/gpu-host-qa/display-signals'
-
 
 def function(source, signature):
     start = source.index(signature)
@@ -26,7 +24,6 @@ def function(source, signature):
         depth += (source[end] == '{') - (source[end] == '}')
         end += 1
     return source[start:end]
-
 
 PREAMBLE = r'''
 #include <algorithm>
@@ -47,7 +44,7 @@ PREAMBLE = r'''
 #include <utility>
 #include <vector>
 #include "reims_graphics_wire.h"
-#include "RgfxSharedEventPorts.hpp"
+#include "RgfxSharedEventNames.hpp"
 #include "gpu/host/display_events.hpp"
 #include "kernel/gpu_link.h"
 using idroid::DisplayEvents;
@@ -292,14 +289,12 @@ int main(int argc, char** argv) {
 }
 '''
 
-
 def harness(source):
     methods = '\n'.join(function(source, signature) for signature in (
         'void take_display_ring()', 'uint64_t display_event(',
         'int32_t display_wait(', 'void event_unname('))
     methods = methods.replace('std::mutex', 'CountedMutex')
     return PREAMBLE + HOST + methods + '\n};\n' + TESTS
-
 
 @unittest.skipUnless(os.environ.get('DISPLAY_SIGNAL_RVG'),
                      'requires prepared pinned GPU headers; run focused GPU Host QA')
@@ -370,7 +365,6 @@ class DisplaySignalBatch(unittest.TestCase):
         self.run_harness(self.mutate('      if (advanced) events_changed_.notify_all();',
                                      '      (void)advanced;'),
                          'no-wake', 'swaps', 'advancing producer must notify real waiters')
-
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

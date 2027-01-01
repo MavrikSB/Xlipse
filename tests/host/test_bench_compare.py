@@ -13,7 +13,6 @@ from unittest import mock
 
 BENCH = Path(__file__).resolve().parents[2] / "scripts/bench-compare.py"
 
-
 class BenchCompare(unittest.TestCase):
     def compare(self, *args, base="10.00", head="20.00"):
         with tempfile.TemporaryDirectory() as tmp:
@@ -98,7 +97,6 @@ class BenchCompare(unittest.TestCase):
             self.assertEqual(main(), 1)
         self.assertEqual(calls, ["base", "base", "head", "head", "base", "base", "head"])
         self.assertTrue(output.getvalue().endswith("3 runs of each; slower by more than 15%: both\n"))
-
 
 if __name__ == "__main__":
     unittest.main()

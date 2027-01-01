@@ -7,15 +7,16 @@ A decoder lane or helper walks a frame's commands before the submit thread can g
 
 Upstream-Status: Inappropriate [iDroid's Android render priority]
 Signed-off-by: Catalin Stochita <stochitacatalin@gmail.com>
+Signed-off-by: weishu <twsxtd@gmail.com>
 ---
  crates/reims-vgpu-vulkan/src/os/linux/threads.rs | 9 +++++++++
  1 file changed, 9 insertions(+)
 
 diff --git a/crates/reims-vgpu-vulkan/src/os/linux/threads.rs b/crates/reims-vgpu-vulkan/src/os/linux/threads.rs
-index af1ffe7bbcc2ccb72ab53910445404dc5be2c27e..80a1cc74767b44db9a1a7486086395ad91f5051c 100644
+index 81b75396a13f771269ce25ef6c60af30d70ede79..f177a98f77ad64d7edb78aeca49f5e99d322a2c5 100644
 --- a/crates/reims-vgpu-vulkan/src/os/linux/threads.rs
 +++ b/crates/reims-vgpu-vulkan/src/os/linux/threads.rs
-@@ -90,6 +90,15 @@ impl Threads for LinuxThreads {
+@@ -86,6 +86,15 @@ impl Threads for LinuxThreads {
      /// start.
      fn give_walk_hints(&self) {
          super::hints::hint_walk_thread();

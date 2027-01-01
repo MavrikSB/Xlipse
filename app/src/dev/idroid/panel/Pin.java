@@ -51,14 +51,33 @@ final class Pin {
     }
 
     static java.util.List<String> wrap(java.util.List<String> cmd) {
-        if (!applies()) return cmd;
+        return wrap(applies(), cmd);
+    }
+
+    static java.util.List<String> wrap(boolean pin, java.util.List<String> cmd) {
+        if (!pin) return cmd;
         cmd.add(0, TASKSET);
         cmd.add(1, MASK);
         return cmd;
     }
 
+    static java.util.List<String> wrapOrWiden(java.util.List<String> cmd, int at, String every) {
+        return wrapOrWiden(hasMongooseM5(), new java.io.File(TASKSET).exists(), cmd, at, every);
+    }
+
+    static java.util.List<String> wrapOrWiden(boolean m5, boolean taskset, java.util.List<String> cmd,
+                                              int at, String every) {
+        if (m5) return wrap(taskset, cmd);
+        cmd.add(at, every);
+        return cmd;
+    }
+
     static String[] wrap(String... cmd) {
-        if (!applies()) return cmd;
+        return wrap(applies(), cmd);
+    }
+
+    static String[] wrap(boolean pin, String... cmd) {
+        if (!pin) return cmd;
         String[] out = new String[cmd.length + 2];
         out[0] = TASKSET;
         out[1] = MASK;

@@ -9,7 +9,6 @@ import subprocess
 import threading
 import time
 
-
 def record(command, mode, width, height, frames, pause=False, sync=2, rates=None):
     """The Annex B stream and each frame's size. `rates` are new bit rates by frame number."""
     screen = mode == 9
@@ -35,14 +34,11 @@ def record(command, mode, width, height, frames, pause=False, sync=2, rates=None
                     raise ValueError("Invalid parameter set")
                 stream.extend(b"\0\0\0\1" + param)
             sizes = []
-
             for start in range(0, len(frames), 6):
                 if pause and start == 6:
-
                     time.sleep(5.6)
                 batch = [bytes([i == sync]) + (struct.pack(">I", (rates or {}).get(i, 0)) if screen else b"") + pixels
                          for i, pixels in enumerate(frames[start:start + 6], start)]
-
                 writer = threading.Thread(target=lambda: (link.stdin.writelines(batch), link.stdin.flush()))
                 writer.start()
                 for i in range(start, start + len(batch)):
@@ -58,7 +54,6 @@ def record(command, mode, width, height, frames, pause=False, sync=2, rates=None
         finally:
             link.terminate()
 
-
 def check_colors(stream, kind, width, height, hold):
     raw = subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-f", kind, "-i", "pipe:0",
                                    "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"], input=stream)
@@ -70,13 +65,11 @@ def check_colors(stream, kind, width, height, hold):
         if any(abs(a - b) > 8 for a, b in zip(actual, expected)):
             raise ValueError(f"Color {i} expected YUV {expected}, got {actual}")
 
-
 def moving(width, height, count):
     """A noisy picture that scrolls, which no encoder gets below its bit rate for free."""
     noise = random.Random(1).randbytes(width * (height + 8 * count))
     luma = bytes(16 + (b >> 2) for b in noise)
     return [luma[8 * i * width:(8 * i + height) * width] + b"\x80" * (width * height // 2) for i in range(count)]
-
 
 RATE = 8_000_000
 COLORS = [(81, 90, 240), (145, 54, 34), (41, 240, 110), (235, 128, 128),
@@ -87,14 +80,12 @@ parser.add_argument("--package", default="dev.idroid.panel")
 args = parser.parse_args()
 bridge = ["adb", "shell", "-T", "run-as", args.package, "toybox", "nc", "-W", "8", "-U", "files/camera.sock"]
 w, h = 1280, 720
-
 for mode, name, kind, hold in ((8, "AVC", "h264", 1), (9, "HEVC", "hevc", 6)):
     solid = [bytes([y]) * (w * h) + bytes([u, v]) * (w * h // 4) for y, u, v in COLORS for _ in range(hold)]
     for attempt in range(2):
         data, _ = record(bridge, mode, w, h, solid, pause=attempt == 0)
         check_colors(data, kind, w, h, hold)
         print(f"{name} session {attempt + 1}: sync frames and YUV colors OK")
-
 
 _, sizes = record(bridge, 9, 640, 480, moving(640, 480, 180), sync=0, rates={90: RATE // 2})
 for first, last, rate in ((30, 90, RATE), (120, 180, RATE // 2)):

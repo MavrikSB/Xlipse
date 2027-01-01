@@ -43,13 +43,19 @@ class DisplayGate {
     if (wake) changed_.notify_all();
   }
 
-  bool wait_until_showing(std::chrono::milliseconds timeout) {
+  bool wait_until_showing(std::chrono::milliseconds timeout, bool* still_hidden = nullptr) {
     std::unique_lock<std::mutex> hold(lock_);
+    if (still_hidden) *still_hidden = false;
     if (state_ == State::kShowing) return true;
     if (state_ != State::kHidden) return false;
-    if (timeout <= std::chrono::milliseconds::zero()) return false;
+    if (timeout <= std::chrono::milliseconds::zero()) {
+      if (still_hidden) *still_hidden = true;
+      return false;
+    }
     changed_.wait_for(hold, timeout, [this] { return state_ != State::kHidden; });
-    return state_ == State::kShowing;
+    if (state_ == State::kShowing) return true;
+    if (still_hidden) *still_hidden = (state_ == State::kHidden);
+    return false;
   }
 
  private:

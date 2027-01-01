@@ -6,9 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
 CHECKER = Path(__file__).resolve().parents[2] / "scripts" / "check-translations.py"
-
 
 class TranslationTest(unittest.TestCase):
     def setUp(self):
@@ -124,6 +122,17 @@ class TranslationTest(unittest.TestCase):
             self.write("values-es/note.xml", f'<string name="note">{text}</string>')
             self.check()
 
+    def test_quoted_blank_text(self):
+        self.write("values/note.xml", '<string name="note">Note</string>')
+        for blank in ('""', '&quot;  &quot;', r'"\n\t\u0020"'):
+            with self.subTest(blank=blank):
+                self.write("values-es/note.xml", f'<string name="note" formatted="false">{blank}</string>')
+                self.check(error="note: empty text")
+        for text in (r'\"', r'\u0022', r'"\\"', '"Nota"'):
+            with self.subTest(text=text):
+                self.write("values-es/note.xml", f'<string name="note">{text}</string>')
+                self.check()
+
     def write_plurals(self, folder, *forms):
         items = "".join(f'<item quantity="{q}">{text}</item>' for q, text in forms)
         self.write(f"{folder}/files.xml", f'<plurals name="files">{items}</plurals>')
@@ -191,7 +200,6 @@ class TranslationTest(unittest.TestCase):
             with self.subTest(items=items):
                 self.write("values-es/menu.xml", f'<string-array name="levels">{items}</string-array>')
                 self.check(error="levels")
-
 
 if __name__ == "__main__":
     unittest.main()

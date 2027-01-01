@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <atomic>
+#include <cmath>
 #include <cstdarg>
 #include <cstring>
 #include <cstdio>
@@ -122,11 +123,25 @@ int main(int argc, char** argv) {
   sensors::report_location(bad);
   check(!sensors::location(&f, &generation, &age), "a latitude past 90 is dropped");
 
+  for (float bad_acc : {0.0f, -1.0f, NAN, INFINITY}) {
+    sensors::Report invalid = report(10, boottime_ns());
+    invalid.fix.horizontal_accuracy = bad_acc;
+    sensors::report_location(invalid);
+  }
+  check(!sensors::location(&f, &generation, &age),
+        "non-positive, NaN, and infinite horizontal accuracy are dropped");
+
   const int64_t now = boottime_ns();
   sensors::report_location(report(10, now - 30 * 1000000000LL));
   check(sensors::location(&f, &generation, &age) && generation == 1 && f.latitude == 10,
         "the first fix is kept");
   check(age >= 30000 && age < 40000, "its age counts from when Android made it");
+
+  sensors::Report inf_later = report(15, now - 5 * 1000000000LL);
+  inf_later.fix.horizontal_accuracy = INFINITY;
+  sensors::report_location(inf_later);
+  check(sensors::location(&f, &generation, &age) && generation == 1 && f.latitude == 10,
+        "a newer fix with infinite horizontal accuracy does not replace a valid fix");
 
   sensors::report_location(report(20, now - 10 * 1000000000LL));
   check(sensors::location(&f, &generation, &age) && generation == 2 && f.latitude == 20,

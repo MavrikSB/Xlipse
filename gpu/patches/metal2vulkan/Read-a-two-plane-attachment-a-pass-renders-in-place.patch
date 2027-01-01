@@ -1,0 +1,678 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: arrte <127204156+Art34222@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 15:22:12 +0100
+Subject: [PATCH] Read a two-plane attachment a pass renders in place
+
+A render pipeline whose fragment function reads its own color (`[[color(n)]]`)
+was refused (`FormatCause::VideoRead`) where the attachment is of a two-plane
+YCbCr or RGB format. SwiftUI's RenderBox makes such a pipeline when it draws
+on the GPU: `primitive_color_fragment` into an `RGB8_444_2P` surface, for a
+widget.
+
+A pass holds such an attachment in an `RGBA16Float` image and stores it into
+the planes at its end, so the value the function asks for is in the image the
+pass renders. Take that image as the subpass's input attachment (or its tile
+image), as any other color's. Its alpha lane holds what a clear or a draw
+wrote there, which the format has not: `ColorForm::Opaque` says so, and the
+read gives one, as for an RGBX attachment. What Metal's tile gives as alpha
+there is not measured.
+
+The texture's own element holds the planes as they were before the pass, so a
+read that is not in place stays refused, and so a content that reads such an
+attachment has no variant without the inputs.
+
+The device test reads a clear, the draw before and the loaded planes of both
+RGB formats; the compile test checks the modules with spirv-val, and that link
+refuses the read without the input.
+
+Upstream-Status: Pending
+Signed-off-by: arrte <127204156+Art34222@users.noreply.github.com>
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/metal2vulkan-runtime/src/render.rs     |   8 +-
+ .../src/render_encoder.rs                     |   7 +-
+ .../metal2vulkan-runtime/src/tests/fetch.rs   |   2 +-
+ .../src/tests/ycbcr_render.rs                 | 157 +++++++++++++++++-
+ crates/metal2vulkan/src/cache/codec.rs        |   1 +
+ crates/metal2vulkan/src/cache/mod.rs          |   6 +-
+ .../metal2vulkan/src/lower/fragment/color.rs  |  13 +-
+ crates/metal2vulkan/src/lower/fragment/mod.rs |   5 +-
+ .../metal2vulkan/src/pipeline/color_writes.rs |   9 +-
+ .../src/pipeline/compile/stage_bound.rs       |   5 +-
+ .../src/pipeline/link/graphics.rs             |   8 +-
+ .../src/pipeline/link/tests/render.rs         |  59 +++++++
+ .../metal2vulkan/src/pipeline/lower_inputs.rs |   5 +
+ crates/metal2vulkan/src/pipeline/stage_io.rs  |   5 +-
+ .../tests/engine_extended_range/targets.rs    |  45 +++++
+ crates/metal2vulkan/tests/api_signatures.tsv  |   1 +
+ docs/API.md                                   |   6 +-
+ 17 files changed, 321 insertions(+), 21 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index 51b42060ae97fd605d66094dda2385d23d018a54..4ede3af8f793119f040469ede6a0f5513b45c172 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -3601,10 +3601,11 @@ fn requires_ordered_input(pipeline: &RenderPipeline) -> bool {
+ 
+ /// The own-inputs variant linked, but without its input attachment a linear XR blend
+ /// would need the feedback loop or rasterization-order reads. Keep only the former
+-/// variant, as for an alpha plane bound as an input attachment.
++/// variant, as for an alpha plane bound as an input attachment. A read of a two-plane YCbCr
++/// attachment is of its image of floats, in place alone, so it has no bare variant either.
+ fn needs_blend_input(error: &Error) -> bool {
+     use metal2vulkan::device::VkFeature as V;
+-    use metal2vulkan::error::{Capability, Error as Translation, Feature, Needs};
++    use metal2vulkan::error::{Capability, Cause, Error as Translation, Feature, FormatCause, Needs};
+     let Error::Translation {
+         error: Translation::Unsupported(u),
+         ..
+@@ -3615,6 +3616,9 @@ fn needs_blend_input(error: &Error) -> bool {
+     if u.feature == Feature::DualSourceBlending {
+         return bare_exceeds_dual_source_limit(u);
+     }
++    if u.cause == Some(Cause::Format(FormatCause::VideoRead)) {
++        return true;
++    }
+     u.feature == Feature::FramebufferFetch
+         && u.needs
+             == Needs::AnyOf(vec![
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index 11244305eb6d99158d6ff656ec904455c0c51abb..9ebe06318387ef30cd4bda7de96976aa01379326 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -9476,7 +9476,9 @@ impl RenderCommandEncoder {
+     /// RGBX format's alpha as one, or exchanges red and blue when
+     /// decoding single-plane XR codes, keeping alpha on `BGRA10_XR` and supplying one on either
+     /// `BGR10_XR` format. A two-plane XR10 fetch decodes the colour codes and may take alpha from
+-    /// its own input. A tile image is read so too, which needs no usage and no layout of its
++    /// its own input. A two-plane YCbCr attachment's input is its image of floats
++    /// (`crate::pass::YCbCrTarget`), which holds what the pass loaded and rendered, and the shader
++    /// reads its alpha as one. A tile image is read so too, which needs no usage and no layout of its
+     /// image, but where the fetch reads a second plane. Either is read at the fragment's own
+     /// layer, whatever slices of its texture the pass renders. Fixed for a pass, so the state set
+     /// in it takes no content for a read of an array (`RenderCompiled::layered_fetches`).
+@@ -9486,7 +9488,8 @@ impl RenderCommandEncoder {
+         self.reads_in_place(target)
+             && (self.own_inputs() || draws.planes_fetched.binary_search(&color).is_err())
+             && draws.in_place_colors.binary_search(&color).is_ok()
+-            && (crate::texture::fetched_in_place(format, held)
++            && (target.ycbcr.is_some()
++                || crate::texture::fetched_in_place(format, held)
+                 || ((self.own_inputs() || self.core.tile_reads(self.pass.samples.as_raw()))
+                     && held == FormatEmulation::ExtendedRangeUnorm
+                     && format == crate::PixelFormat::RGB10A82PXR10))
+diff --git a/crates/metal2vulkan-runtime/src/tests/fetch.rs b/crates/metal2vulkan-runtime/src/tests/fetch.rs
+index 77aac9a21a110f3a1403e24a242038dddfa01fd2..0d3d93608352ee9cc42839cba0784ec8746a95f8 100644
+--- a/crates/metal2vulkan-runtime/src/tests/fetch.rs
++++ b/crates/metal2vulkan-runtime/src/tests/fetch.rs
+@@ -1487,7 +1487,7 @@ done:
+     /// asserts that it runs; elsewhere a device without it, or whose target takes no input
+     /// Hide both the attachment feedback loop and coherent tile-image reads when forcing the
+     /// subpass-input or shadow-copy fetch paths on devices that expose either extension.
+-    const WITHOUT_LOOP_AND_TILE: &[&std::ffi::CStr] = &[
++    pub(crate) const WITHOUT_LOOP_AND_TILE: &[&std::ffi::CStr] = &[
+         ATTACHMENT_READ_EXTENSIONS[0],
+         ATTACHMENT_READ_EXTENSIONS[1],
+         ATTACHMENT_READ_EXTENSIONS[2],
+diff --git a/crates/metal2vulkan-runtime/src/tests/ycbcr_render.rs b/crates/metal2vulkan-runtime/src/tests/ycbcr_render.rs
+index cc3058a1ce0bafa1cca99857ede388b0fcc57f25..6aa4f9155305394b92bdc0f76cc38ddb801e221a 100644
+--- a/crates/metal2vulkan-runtime/src/tests/ycbcr_render.rs
++++ b/crates/metal2vulkan-runtime/src/tests/ycbcr_render.rs
+@@ -30,18 +30,21 @@
+ 
+ #[cfg(any(m2v_gpu, m2v_cpu_icd))]
+ pub(crate) mod on_device {
+-    use crate::tests::command::on_device::{each_device, fill, finished, ran, shared_event};
++    use crate::tests::command::on_device::{
++        each_device, each_device_with, fill, finished, ran, shared_event,
++    };
+     use crate::tests::compute::on_device::{step as adding, words, WORDS};
+     use crate::tests::draw::on_device::{
+         descriptor, examples, floats, library, state, vertices, Buffers, CONSTEXPR,
+     };
++    use crate::tests::fetch::on_device::WITHOUT_LOOP_AND_TILE;
+     use crate::tests::layouts::{followed, named, submitted, Ordered, Recording};
+     use crate::tests::linear_planes::on_device::BARRIERS;
+     use crate::tests::skips::skipped;
+     use crate::texture::TextureObject;
+     use crate::{
+         AttachmentReadCause, Buffer, BufferLayout, ClearColor, ColorAttachmentDescriptor,
+-        CommandBufferError, CommandQueue, Device, DispatchType, DrawKind, Error,
++        CommandBufferError, CommandQueue, Device, DeviceOptions, DispatchType, DrawKind, Error,
+         FunctionDescriptor, Gap, IndexClass, LoadAction, MemoryClass, PixelFormat, PrimitiveType,
+         Refusal, Region, RenderCommandEncoder, RenderPassDescriptor, RenderPipelineDescriptor,
+         RenderPipelineState, ScissorRect, StageSource, StorageMode, StoreAction, Texture,
+@@ -822,6 +825,156 @@ pub(crate) mod on_device {
+         });
+     }
+ 
++    /// A fragment function that reads the two-plane attachment it renders (`[[color(0)]]`) reads
++    /// the image of floats that holds it, in place: what the pass cleared, what the draw before it
++    /// wrote, and what the pass loaded from the planes, each as the nearest `half`, and alpha as
++    /// one, whatever a clear or a draw wrote there, as the format has none. On each device as it
++    /// is and in the view of one without the feedback loop and tile images, which reads through
++    /// input attachments; a device that reads no colour in place refuses the pipeline.
++    #[test]
++    fn every_device_fetches_a_two_plane_attachment_in_place() {
++        const BOX: u32 = 8;
++        const BASE: [u8; 3] = [204, 102, 51];
++        const FIRST: [u8; 3] = [10, 200, 90];
++        const SECOND: [u8; 3] = [255, 3, 128];
++        let engine = library(&engine_dir().join("a8r_targets.ll"));
++        let examples = examples();
++        let value = |code: u8| f32::from(code) / 255.0;
++        let texel = |[r, g, b]: [u8; 3], alpha: f32| [value(r), value(g), value(b), alpha];
++        let views: [&'static [&'static std::ffi::CStr]; 2] = [&[], WITHOUT_LOOP_AND_TILE];
++        for without in views {
++            let options = || DeviceOptions {
++                without,
++                ..DeviceOptions::default()
++            };
++            each_device_with(options, |name, _, device| {
++                if !device.core().translator.profile().second_planes() {
++                    skipped(name, "no second-plane array, no texture held as its planes");
++                    return;
++                }
++                let first = IndexClass::Texture.range().start;
++                let _grant = (device.grant_indices(IndexClass::Texture, first, 2))
++                    .unwrap_or_else(|error| panic!("{name}: a grant: {error}"));
++                let capabilities = &device.core().capabilities;
++                let in_place =
++                    capabilities.render_pass_inputs() || capabilities.tile_image_color_read;
++                for (at, pf) in [PixelFormat::RGB84442P, PixelFormat::RGB84202P]
++                    .into_iter()
++                    .enumerate()
++                {
++                    let name = &format!("{name}, {pf:?}, {} hidden", without.len());
++                    let mut d = descriptor(&examples, "colored_fragment", pf);
++                    d.fragment = Some(StageSource::Function(FunctionDescriptor::new(
++                        engine.function("a8r_fetch").expect("the function"),
++                    )));
++                    let made = device.new_render_pipeline_state(&d, |_| Ok(vec![]));
++                    if !in_place {
++                        let error = made
++                            .err()
++                            .expect("a pipeline that reads no colour in place");
++                        let error = format!("{error:?}");
++                        assert!(error.contains("VideoRead"), "{name}: {error}");
++                        continue;
++                    }
++                    let state = made.unwrap_or_else(|error| panic!("{name}: {error}"));
++                    let surface = surface(name, &device);
++                    let usage = TextureUsage::SHADER_READ | TextureUsage::RENDER_TARGET;
++                    let texture = planes(&surface, pf, usage, first + at as u32)
++                        .unwrap_or_else(|error| panic!("{name}: the texture: {error}"));
++                    let queue = (device.new_command_queue(4)).expect("a queue");
++                    let mut buffers = Buffers::new(&device);
++                    let (positions, colors) = vertices(&device, &mut buffers);
++                    let vertices = (&positions, &colors);
++                    let mut given = |rgba: [f32; 4]| buffers.of(&device, &floats(&rgba));
++                    let given = [given(texel(FIRST, 0.5)), given(texel(SECOND, 0.75))];
++                    let mut found = || buffers.of(&device, &vec![0; (BOX * BOX * 16) as usize]);
++                    let found = [found(), found(), found()];
++                    let reads = || device.counters().metrics().attachment_in_place_reads;
++                    let before = reads();
++                    let fetch = |encoder: &mut RenderCommandEncoder, from: usize, into: usize| {
++                        encoder.set_scissor_rect(ScissorRect {
++                            x: 0,
++                            y: 0,
++                            width: u64::from(BOX),
++                            height: u64::from(BOX),
++                        });
++                        (encoder.set_fragment_buffer(Some(&given[from]), 0, 0))
++                            .and_then(|()| encoder.set_fragment_buffer(Some(&found[into]), 0, 1))
++                            .unwrap_or_else(|error| panic!("{name}: a buffer: {error}"));
++                        triangle(name, encoder, &state, vertices, 3);
++                    };
++                    let mut pass = cleared(&texture);
++                    let clear = &mut pass.color_attachments[0].clear_color;
++                    *clear = color(BASE);
++                    clear.alpha = 0.25;
++                    run(name, &device, &queue, &pass, |encoder| {
++                        fetch(encoder, 0, 0);
++                        fetch(encoder, 1, 1);
++                    });
++                    let drawn = |x: u32, y: u32| if x < BOX && y < BOX { SECOND } else { BASE };
++                    let stored = codes_of(&surface, pf);
++                    check(name, "two fetching draws", &stored, &want(drawn));
++                    let mut pass = cleared(&texture);
++                    pass.color_attachments[0].load_action = LoadAction::Load;
++                    run(name, &device, &queue, &pass, |encoder| fetch(encoder, 0, 2));
++                    assert_eq!(reads() - before, 3, "{name}: each fetch in place");
++                    let whole = pf == PixelFormat::RGB84442P;
++                    for (what, buffer, held) in [
++                        ("the clear", &found[0], BASE),
++                        ("the draw before", &found[1], FIRST),
++                        ("the planes loaded", &found[2], SECOND),
++                    ] {
++                        let half = |x: f32| half_value(nearest_half(x).expect("a half"));
++                        let held = texel(held, 1.0).map(half);
++                        // A 4:2:0 load filters the chroma past a texel's own pair, so its box's
++                        // edge mixes the base's.
++                        let inside = if whole || what != "the planes loaded" {
++                            BOX
++                        } else {
++                            BOX - 2
++                        };
++                        for (at, got) in texels(buffer).into_iter().enumerate() {
++                            let (x, y) = (at as u32 % BOX, at as u32 / BOX);
++                            if x < inside && y < inside {
++                                assert_eq!(got, held, "{name}: {what} at ({x}, {y})");
++                            }
++                        }
++                    }
++                }
++            });
++        }
++    }
++
++    /// The `float4`s of a Shared buffer the GPU is done with.
++    fn texels(buffer: &Buffer) -> Vec<[f32; 4]> {
++        let bytes = buffer.contents().expect("a Shared buffer's bytes").as_ptr();
++        // SAFETY: the buffer is Shared, that long, and no GPU work runs on it.
++        let bytes = unsafe { std::slice::from_raw_parts(bytes, buffer.length() as usize) };
++        (bytes.chunks_exact(16))
++            .map(|t| {
++                std::array::from_fn(|i| {
++                    f32::from_le_bytes([t[4 * i], t[4 * i + 1], t[4 * i + 2], t[4 * i + 3]])
++                })
++            })
++            .collect()
++    }
++
++    /// [`codes`], or of an `RGB8_420_2P` surface with each texel's chroma its 2 x 2 group's.
++    fn codes_of(surface: &Buffer, pf: PixelFormat) -> Vec<[u8; 3]> {
++        let own = codes(surface);
++        if pf != PixelFormat::RGB84202P {
++            return own;
++        }
++        (0..SIDE * SIDE)
++            .map(|at| {
++                let [_, green, _] = own[at as usize];
++                let group = (at / SIDE / 2) * SIDE + at % SIDE / 2;
++                let [red, _, blue] = own[group as usize];
++                [red, green, blue]
++            })
++            .collect()
++    }
++
+     /// A texture over a surface's two planes holds its second plane, the buffer an image of it in
+     /// place lies over, and its image of floats once a pass made it, with no handle of the device:
+     /// with a command buffer held at an event wait that keeps such textures, a two-plane RGB one
+diff --git a/crates/metal2vulkan/src/cache/codec.rs b/crates/metal2vulkan/src/cache/codec.rs
+index a6352743f1e65176c514d9a8a8a58c2eaa10a376..d46798c83e6e5c6e5566a3776bde10a5190f827d 100644
+--- a/crates/metal2vulkan/src/cache/codec.rs
++++ b/crates/metal2vulkan/src/cache/codec.rs
+@@ -1109,6 +1109,7 @@ codec_enum! {
+     IoSampling { Center, Centroid, Sample, Interpolant { center, centroid, sample } }
+     ColorForm {
+         Own, Raw(f0), Unorm(f0), Word(f0), Rotated { alpha_in_red, inexact }, XChannel,
++        Opaque,
+     }
+     CoverageLoop { NotNeeded, Looped, Unlooped, Refused(f0) }
+     ChannelWrite {
+diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
+index 006c2ac199e592cfff289f88dddc0702cb01a86c..57aa65deb0d167b30bd1d4e2a8b404f700c279e0 100644
+--- a/crates/metal2vulkan/src/cache/mod.rs
++++ b/crates/metal2vulkan/src/cache/mod.rs
+@@ -58,7 +58,7 @@ mod tests;
+ /// unchanged version, and its bless records the version. Independent of the crate's version and of
+ /// [`ARTIFACT_FORMAT_VERSION`]. The commit that bumps it says what changed; this comment keeps no
+ /// history.
+-pub const SEMANTICS_VERSION: u32 = 2731;
++pub const SEMANTICS_VERSION: u32 = 2732;
+ 
+ /// The byte-layout version of encoded artifacts (`CompiledFunction::to_bytes` and the
+ /// [`PipelineArtifact`] encodings). Every encoded artifact carries it, and a decode under another
+@@ -68,7 +68,7 @@ pub const SEMANTICS_VERSION: u32 = 2731;
+ /// re-typed in an encoded type, its `codec` body or its `envelope`. A variant removed while its tag
+ /// stays unused needs no bump: an entry holding it fails to decode, which is a miss. The commit that
+ /// bumps it says what changed; this comment keeps no history.
+-pub const ARTIFACT_FORMAT_VERSION: u32 = 669;
++pub const ARTIFACT_FORMAT_VERSION: u32 = 670;
+ 
+ /// The version of what this crate gives a runtime for the runs of a compiled pipeline, beside the
+ /// compile: the device a run opens and what it enables, the Vulkan and Metal vocabularies a runtime
+@@ -90,7 +90,7 @@ pub const ARTIFACT_FORMAT_VERSION: u32 = 669;
+ /// changes no behaviour, and then updates that hash alone with the commit saying why, or changes
+ /// behaviour and also bumps this version. The commit that bumps it says what changed; this comment
+ /// keeps no history.
+-pub const RUNTIME_VERSION: u32 = 2754;
++pub const RUNTIME_VERSION: u32 = 2755;
+ 
+ /// Writes a digest as lowercase hex.
+ pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, name: &str, hash: &Hash256) -> fmt::Result {
+diff --git a/crates/metal2vulkan/src/lower/fragment/color.rs b/crates/metal2vulkan/src/lower/fragment/color.rs
+index c23410f4a3609e2b6da660691b2b5dd5ee54d954..6f44a816c70f40b3f45b23b433f75d21c1385c1a 100644
+--- a/crates/metal2vulkan/src/lower/fragment/color.rs
++++ b/crates/metal2vulkan/src/lower/fragment/color.rs
+@@ -74,6 +74,12 @@
+ //! lane, where a read gives alpha 1: its element's view gives one there, and a read in place puts
+ //! one in its place ([`HeldAlpha::One`]).
+ //!
++//! **A two-plane YCbCr attachment a pass renders** (`ColorForm::Opaque`) is an image of `half`s
++//! (`metal::format::ycbcr_renders`), whose alpha lane holds what was written past the format's three
++//! channels. It is read in place alone, with alpha 1 ([`HeldAlpha::One`]): the element is of the
++//! texture's planes, which hold what the pass renders only once it ends, so link refuses a stage
++//! that reads the element there.
++//!
+ //! A color input in a raster order group is read like any other: the family runs the whole body
+ //! inside the interlock, and the read's ordering against other fragments' color writes is still the
+ //! ordering policy's (the interlock orders shader invocations, not the attachment writes that
+@@ -271,6 +277,11 @@ pub(crate) fn plan_fetch(
+             cx.families.fragment.fetch_layer = stage_io::layer(cx);
+         }
+     }
++    // The read gives the alpha such an attachment has not, so link holds the form to the
++    // pipeline's (`color_writes::check`).
++    if cx.inputs.held(color).form == ColorForm::Opaque {
++        cx.families.stage_io.interface.hold(color).form = ColorForm::Opaque;
++    }
+     // Read in place where the render pass takes the color as its input attachment: a 2D
+     // element's read of the input's class (`fragment::input`). An alpha read through
+     // set 2 keeps its colour in the feedback loop too.
+@@ -282,7 +293,7 @@ pub(crate) fn plan_fetch(
+                 ColorForm::Rotated {
+                     alpha_in_red: true, ..
+                 } => HeldAlpha::Red,
+-                ColorForm::XChannel => HeldAlpha::One,
++                ColorForm::XChannel | ColorForm::Opaque => HeldAlpha::One,
+                 _ => HeldAlpha::Own,
+             };
+             cx.families.fragment.in_place_colors.insert(color, alpha);
+diff --git a/crates/metal2vulkan/src/lower/fragment/mod.rs b/crates/metal2vulkan/src/lower/fragment/mod.rs
+index 7ad6723cdf97e0f72552519800936f615cbec4f9..94baff4699d217b200acc991bf6be29e4c011117 100644
+--- a/crates/metal2vulkan/src/lower/fragment/mod.rs
++++ b/crates/metal2vulkan/src/lower/fragment/mod.rs
+@@ -170,8 +170,9 @@ pub(crate) enum HeldAlpha {
+     Own,
+     /// In red alone, the other lanes of the read zero (`ColorForm::Rotated::alpha_in_red`).
+     Red,
+-    /// Nowhere: its alpha lane holds an RGBX format's X, and the read gives one
+-    /// (`ColorForm::XChannel`).
++    /// Nowhere: its alpha lane holds an RGBX format's X (`ColorForm::XChannel`), or what was
++    /// written past a two-plane YCbCr format's three channels (`ColorForm::Opaque`), and the read
++    /// gives one.
+     One,
+ }
+ 
+diff --git a/crates/metal2vulkan/src/pipeline/color_writes.rs b/crates/metal2vulkan/src/pipeline/color_writes.rs
+index 7a8c60604d2905b3e82152856faa48e34e6731b8..8f63f54ef23ab68eb479846bc32b3daac4815ec3 100644
+--- a/crates/metal2vulkan/src/pipeline/color_writes.rs
++++ b/crates/metal2vulkan/src/pipeline/color_writes.rs
+@@ -143,6 +143,9 @@ fn color_form(
+             inexact: rotated && inexact(c, p),
+         };
+     }
++    if metal::format::ycbcr_renders(pf) {
++        return ColorForm::Opaque;
++    }
+     match metal::format::x_channel_renders(pf) {
+         true => ColorForm::XChannel,
+         false => ColorForm::Own,
+@@ -175,6 +178,7 @@ pub(crate) fn wanted(
+             let form = match held.form {
+                 ColorForm::Word(_) if first => held.form,
+                 ColorForm::Raw(_) | ColorForm::Unorm(_) if first || fetched(color) => held.form,
++                ColorForm::Opaque if fetched(color) => held.form,
+                 ColorForm::Rotated {
+                     alpha_in_red,
+                     inexact,
+@@ -788,7 +792,8 @@ fn word_channels(word: metal::format::WordAttachment) -> metal::ColorWriteMask {
+ /// of their own index, with the numeric class each one's image reads as
+ /// (`LoweringInputs::input_attachments`): a padded 10-bit format's raw unsigned words, and those
+ /// whose image is of its pixel format's own class, so no word attachment ([`word_color`]), no other
+-/// format held raw in an integer one, and no format of two planes or of YCbCr codes.
++/// format held raw in an integer one, and no format of two planes or of YCbCr codes but those a pass
++/// renders through an image of floats (`metal::format::ycbcr_renders`), the image it takes.
+ pub(crate) fn input_attachments(
+     colors: &[Option<ColorAttachmentDescriptor>],
+     alpha_to_coverage: bool,
+@@ -804,7 +809,7 @@ pub(crate) fn input_attachments(
+             let held_otherwise = word_color(i as u32, c, alpha_to_coverage, p).is_some()
+                 || metal::format::ExtendedRange::of(pf).is_some()
+                 || metal::format::second_plane(pf).is_some()
+-                || metal::format::ycbcr_format(pf).is_some();
++                || (metal::format::ycbcr_format(pf).is_some() && !metal::format::ycbcr_renders(pf));
+             match held_otherwise {
+                 true => None,
+                 false => Some((i as u32, metal::format::sampled_type(pf)?)),
+diff --git a/crates/metal2vulkan/src/pipeline/compile/stage_bound.rs b/crates/metal2vulkan/src/pipeline/compile/stage_bound.rs
+index 18ac761d0122847b473526f182ac5576e831eb3c..f315c8fdf5a1b95adead1aaa00f6e45445cd7d08 100644
+--- a/crates/metal2vulkan/src/pipeline/compile/stage_bound.rs
++++ b/crates/metal2vulkan/src/pipeline/compile/stage_bound.rs
+@@ -155,6 +155,7 @@ fn in_place(
+     own: &[u32],
+ ) -> BTreeMap<u32, Vec<u32>> {
+     use crate::lower::texture::TexelClass;
++    use crate::pipeline::lower_inputs::ColorForm;
+     use crate::pipeline::sym::SampledType;
+     if inputs.input_attachments.is_empty() || inputs.multisampled || inputs.tile_image_attachments {
+         return BTreeMap::new();
+@@ -171,10 +172,12 @@ fn in_place(
+             let colors: Vec<u32> = (inputs.input_attachments.iter())
+                 // A slot cannot read either plane as an ordinary colour. Only a
+                 // framebuffer fetch decodes the colour and joins it with its alpha. Nor does one
+-                // read the raw words of a padded format's.
++                // read the raw words of a padded format's, nor a two-plane YCbCr attachment's
++                // image of floats, which no texture of its own is.
+                 .filter(|&(&color, &c)| {
+                     c == class
+                         && inputs.held(color).raw().is_none()
++                        && inputs.held(color).form != ColorForm::Opaque
+                         && !inputs.held_colors.iter().any(|(&i, held)| {
+                             let plane = held.unorm().and_then(|e| e.plane);
+                             plane.is_some_and(|plane| color == i || color == plane)
+diff --git a/crates/metal2vulkan/src/pipeline/link/graphics.rs b/crates/metal2vulkan/src/pipeline/link/graphics.rs
+index 6ce5fde1797f6582aa89d452ffeef83f703b7208..a2ba2435de1d30348a9a8ecb05dd305581526863 100644
+--- a/crates/metal2vulkan/src/pipeline/link/graphics.rs
++++ b/crates/metal2vulkan/src/pipeline/link/graphics.rs
+@@ -218,8 +218,9 @@ fn output_format(pf: metal::PixelFormat) -> metal::PixelFormat {
+ /// or the codes the stage decodes: the UNORM codes of a `BGR10_XR`, `BGRA10_XR` or
+ /// `RGB10A8_2P_XR10` attachment's bits, or a padded 10-bit format's raw words. A rotated format, a
+ /// two-plane YCbCr format, a packed 10-bit code stream or another extended-range format held raw has
+-/// no such view. Check too that its format's
+-/// numeric class is the one the stage reads, else Metal's pipeline error.
++/// no such view; a two-plane YCbCr format a pass renders is read where the stage reads it in place
++/// (`StageInterface::in_place_colors`), from the image of floats that holds it. Check too that its
++/// format's numeric class is the one the stage reads, else Metal's pipeline error.
+ fn textured_fetches(r: &RenderLinkInputs, fs: Option<&StageInterface>) -> Result<bool, Error> {
+     let mut any = false;
+     for placed in fs.into_iter().flat_map(|f| &f.push.fields) {
+@@ -243,7 +244,8 @@ fn textured_fetches(r: &RenderLinkInputs, fs: Option<&StageInterface>) -> Result
+         }
+         let cause = if metal::format::rotated_channels(pf) {
+             Some(FormatCause::RotatedRead)
+-        } else if metal::format::ycbcr_renders(pf)
++        } else if (metal::format::ycbcr_renders(pf)
++            && !fs.is_some_and(|f| f.in_place_colors.contains(&color)))
+             || metal::format::ycbcr_pass_refused(pf)
+             || metal::format::packed_codes(pf)
+         {
+diff --git a/crates/metal2vulkan/src/pipeline/link/tests/render.rs b/crates/metal2vulkan/src/pipeline/link/tests/render.rs
+index 7165c31d6e8ab618a8dbd1cc5aed9847be42f4e5..6794365e8cd6e906921dd207bdd726df109ff67e 100644
+--- a/crates/metal2vulkan/src/pipeline/link/tests/render.rs
++++ b/crates/metal2vulkan/src/pipeline/link/tests/render.rs
+@@ -2815,6 +2815,65 @@ fn packed_ten_bit_attachments_link_render_pipelines() {
+     }
+ }
+ 
++/// A two-plane YCbCr attachment a pass renders is read in place alone, from the image of floats
++/// that holds it: link refuses a stage that reads it through the pushed element, and one that
++/// reads it as an attachment whose alpha is its own.
++#[test]
++fn a_two_plane_attachment_is_read_in_place_alone() {
++    use crate::pipeline::descriptor::ColorAttachmentDescriptor;
++    use crate::pipeline::lower_inputs::{ColorForm, HeldColor};
++    let p = profile("lavapipe").expect("profile");
++    let va = artifact(iface(Stage::Vertex, vec![], vec![]), None);
++    let field = PushField::FetchedColor {
++        color: 0,
++        texels: SampledType::Float,
++    };
++    let reads = |in_place: bool, form: ColorForm| {
++        let mut fetch = iface(Stage::Fragment, vec![], vec![]);
++        fetch.push = crate::lower::push::place(Stage::Fragment, 0, MOST, &BTreeSet::from([field]));
++        fetch.in_place_colors = if in_place { vec![0] } else { vec![] };
++        if form != ColorForm::Own {
++            let held = HeldColor {
++                form,
++                ..HeldColor::default()
++            };
++            fetch.io.held_colors.insert(0, held);
++        }
++        artifact(fetch, None)
++    };
++    for pf in [
++        PixelFormat::RGB84442P,
++        PixelFormat::RGB84202P,
++        PixelFormat::YCBCR84202P,
++    ] {
++        let mut r = RenderLinkInputs::new();
++        r.color_attachments[0] = Some(ColorAttachmentDescriptor::new(pf));
++        assert_eq!(
++            crate::pipeline::color_writes::input_attachments(&r.color_attachments, false, &p),
++            BTreeMap::from([(0, SampledType::Float)]),
++            "{pf:?}"
++        );
++        let inputs = LinkInputs::Render(Box::new(r));
++        let linked = |fragment| link(&[&va, &fragment], &inputs, &p).map(|_| ());
++        assert_eq!(linked(reads(true, ColorForm::Opaque)), Ok(()), "{pf:?}");
++        assert_eq!(
++            linked(reads(false, ColorForm::Opaque)),
++            Err(tied(
++                Unsupported::format_use(crate::error::FormatCause::VideoRead),
++                Attachment::Color(0)
++            )),
++            "{pf:?}"
++        );
++        // As compiled, not for the pipeline's own attachments (`compiled_for`).
++        let own = reads(true, ColorForm::Own);
++        assert_eq!(
++            crate::pipeline::link::link(&[&va, &own], &inputs, &p).map(|_| ()),
++            Err(Error::NeedsInput(crate::error::RuntimeInput::ColorWrites)),
++            "{pf:?}"
++        );
++    }
++}
++
+ /// Refusal `u` tied to render pipeline attachment `attachment`, as link refuses that
+ /// attachment's state.
+ fn tied(u: Unsupported, attachment: Attachment) -> Error {
+diff --git a/crates/metal2vulkan/src/pipeline/lower_inputs.rs b/crates/metal2vulkan/src/pipeline/lower_inputs.rs
+index 1f38b5b2406cc0158f4ce2929ca014f6ac62b2dd..3127a3d6c0ebade9580006c31297ca136875baf9 100644
+--- a/crates/metal2vulkan/src/pipeline/lower_inputs.rs
++++ b/crates/metal2vulkan/src/pipeline/lower_inputs.rs
+@@ -925,6 +925,11 @@ pub enum ColorForm {
+     /// output copies green to X. A blend that needs source alpha gets it separately through
+     /// `HeldColor::factors`.
+     XChannel,
++    /// The `half`s of a two-plane YCbCr attachment a pass renders through its image of floats
++    /// (`metal::format::ycbcr_renders`): red, green and blue where Metal names them, and in alpha
++    /// what the function or the clear wrote there, which the format does not have. A color input
++    /// of one reads alpha as one, through the input attachment alone.
++    Opaque,
+ }
+ 
+ impl HeldColor {
+diff --git a/crates/metal2vulkan/src/pipeline/stage_io.rs b/crates/metal2vulkan/src/pipeline/stage_io.rs
+index 6922cdfc5cf4b50568c9cc9ff8a56a9ff722eef5..38468d0085d84c62ed0f6cd0cd2182e503a69de6 100644
+--- a/crates/metal2vulkan/src/pipeline/stage_io.rs
++++ b/crates/metal2vulkan/src/pipeline/stage_io.rs
+@@ -522,7 +522,10 @@ impl StageIo {
+             ColorForm::Word(_) => (IoNumeric::Uint, 1),
+             ColorForm::Unorm(_) => (IoNumeric::Float, 4),
+             ColorForm::Raw(e) => (IoNumeric::Uint, e.form.raw_components() as u8),
+-            ColorForm::Own | ColorForm::Rotated { .. } | ColorForm::XChannel => return v.ty,
++            ColorForm::Own
++            | ColorForm::Rotated { .. }
++            | ColorForm::XChannel
++            | ColorForm::Opaque => return v.ty,
+         };
+         IoType {
+             numeric,
+diff --git a/crates/metal2vulkan/src/tests/engine_extended_range/targets.rs b/crates/metal2vulkan/src/tests/engine_extended_range/targets.rs
+index de14f610dd6034ba5bc69a31c217d76d48e2fb51..620c3d4dd806b389d8fafe2b82627eceacefba55 100644
+--- a/crates/metal2vulkan/src/tests/engine_extended_range/targets.rs
++++ b/crates/metal2vulkan/src/tests/engine_extended_range/targets.rs
+@@ -1633,6 +1633,51 @@ fn ordered_r32_add_reads_the_input_only_without_native_blend() {
+     }
+ }
+ 
++/// A two-plane YCbCr or RGB attachment a pass renders through its image of floats
++/// (`metal::format::ycbcr_renders`) is read in place through its input attachment (`exf_fetch_blend`
++/// reads `float4 [[color(0)]]`), in a module L3 accepts, on every venue. Compiled without the input,
++/// link refuses the read, as its texture's element holds none of what the pass renders.
++#[test]
++fn two_plane_ycbcr_targets_are_read_through_their_input_alone() {
++    let (bc, fetch) = (
++        fixture(),
++        llvm_assemble(&engine_dir().join("exf_fetch_blend.ll")),
++    );
++    for venue_name in ["lavapipe", "amd-780m-radv"] {
++        let p = venue(venue_name);
++        let v = compile(&bc, "rt6_fill_vertex", &p).expect("vertex");
++        for pf in [
++            PixelFormat::RGB84442P,
++            PixelFormat::RGB84202P,
++            PixelFormat::YCBCR84202P,
++            PixelFormat::YCBCR104202P,
++        ] {
++            let what = format!("{pf:?} on {venue_name}");
++            let r = pipeline_of(pf, ColorWriteMask::ALL, false);
++            let mut inputs = fragment_inputs(&r, &p);
++            let f = compile_with(&fetch, "exf_fetch_blend", &p, &inputs)
++                .unwrap_or_else(|e| panic!("{what}: {e}"));
++            let e = link(&[&v, &f], &render(&r), &p).expect_err(&what);
++            assert!(
++                matches!(&e, Error::Unsupported(u)
++                    if u.cause == Some(Cause::Format(FormatCause::VideoRead))),
++                "{what}: {e}"
++            );
++            inputs.input_attachments =
++                crate::pipeline::color_writes::input_attachments(&r.color_attachments, false, &p);
++            let f = compile_with(&fetch, "exf_fetch_blend", &p, &inputs)
++                .unwrap_or_else(|e| panic!("{what}, in place: {e}"));
++            assert_eq!(f.interface.in_place_colors, [0], "{what}");
++            let linked = link(&[&v, &f], &render(&r), &p)
++                .unwrap_or_else(|e| panic!("{what}, in place: {e}"));
++            let color = linked.graphics.as_ref().unwrap().color_attachments[0].unwrap();
++            assert_eq!(color.format, vk::Format::R16G16B16A16_SFLOAT, "{what}");
++            check_words_valid(&relocate(&f, &linked.table).unwrap(), &f.requirements, &p)
++                .unwrap_or_else(|e| panic!("{what}: {e}"));
++        }
++    }
++}
++
+ /// A blend of an `RGBX32Float` attachment is the device's own, or refused where the device blends no
+ /// `R32G32B32A32_SFLOAT`. The function's own blend, which `RGBA32Float` takes there, would read the
+ /// attachment's fourth channel as the destination's alpha, and that channel holds the bits of green.
+diff --git a/crates/metal2vulkan/tests/api_signatures.tsv b/crates/metal2vulkan/tests/api_signatures.tsv
+index 9851f2185b5bb67684fa74ab1f581392b4fa6b6e..4bde6087245db6ddd9e735675e7db2cad5db1a1d 100644
+--- a/crates/metal2vulkan/tests/api_signatures.tsv
++++ b/crates/metal2vulkan/tests/api_signatures.tsv
+@@ -10768,6 +10768,7 @@ variant	metal2vulkan::pipeline::ChannelWrite::HalfUnorm	HalfUnorm { bits: u8 }
+ variant	metal2vulkan::pipeline::ChannelWrite::Snorm	Snorm { bits: u8, blended: bool }
+ variant	metal2vulkan::pipeline::ChannelWrite::Srgb	Srgb
+ variant	metal2vulkan::pipeline::ChannelWrite::Unorm	Unorm { bits: u8 }
++variant	metal2vulkan::pipeline::ColorForm::Opaque	Opaque
+ variant	metal2vulkan::pipeline::ColorForm::Own	Own
+ variant	metal2vulkan::pipeline::ColorForm::Raw	Raw(ExtendedRangeColor)
+ variant	metal2vulkan::pipeline::ColorForm::Rotated	Rotated { alpha_in_red: bool, inexact: bool }
+diff --git a/docs/API.md b/docs/API.md
+index 3647c7dff9b93bef2d61cab8fb2737fd78e171a6..2c0d21d949ec65dc7f39766e3bc03a6de1994737 100644
+--- a/docs/API.md
++++ b/docs/API.md
+@@ -1419,7 +1419,11 @@ Where Metal's rules differ from Vulkan's, the pipeline gives Metal's answer:
+   cannot take: none attached, or one of another numeric class than the read's
+   (`InvalidDescriptor` at the color attachment), or one of a rotated or Y'CbCr format, or a
+   bfloat or two-plane `_sRGB` one held raw (`Unsupported{Format}` naming `FormatCause::RotatedRead`,
+-  `VideoRead` or `ExtendedRangeRead`). A read of a padded 10-bit attachment (`R10Unorm_X6`,
++  `VideoRead` or `ExtendedRangeRead`). A two-plane Y'CbCr or RGB attachment a pass renders through its
++  image of floats (`metal::format::ycbcr_renders`) is read all the same where the read is in place,
++  through its input attachment or tile image: the `half`s the pass loaded and rendered, and alpha as
++  `1`, which the format has not (Metal's alpha there is not measured). The pushed texture holds no
++  such image, so a device that reads nothing in place refuses it (`VideoRead`). A read of a padded 10-bit attachment (`R10Unorm_X6`,
+   `RG10Unorm_X12`, their `_sRGB` twins and `RGB10A2Unorm_sRGB`) takes the raw words of its unsigned
+   image, through an element or an input of `uint` texels, and decodes them, a missing channel `0` and
+   a missing alpha `1`; it records `PrecisionNote::ExtendedRangeFetch` too. Metal's tile holds an attachment of

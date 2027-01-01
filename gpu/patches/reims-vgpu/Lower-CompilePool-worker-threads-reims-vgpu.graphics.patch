@@ -22,12 +22,12 @@ Signed-off-by: Xlipse <xlipse@localhost>
  3 files changed, 25 insertions(+)
 
 diff --git a/crates/reims-vgpu-vulkan/src/os/linux.rs b/crates/reims-vgpu-vulkan/src/os/linux.rs
-index 095723f4b9f33d4b8c881f63e47b1004b6d058e2..825a72035b0a9656cc44111d111c409d3e36e47b 100644
+index 23f024a1ad884cf223aaf08e1661a3140aff0097..26ec2286a610c6a8cda1285d0851264586130853 100644
 --- a/crates/reims-vgpu-vulkan/src/os/linux.rs
 +++ b/crates/reims-vgpu-vulkan/src/os/linux.rs
-@@ -104,6 +104,25 @@ pub fn install_process_services() {
- #[cfg(not(target_env = "gnu"))]
- pub fn make_ended(_took: std::time::Duration) {}
+@@ -159,6 +159,25 @@ pub fn host_version() -> String {
+     format!("Linux {}", kernel_release()).trim_end().to_owned()
+ }
  
 +/// Background nice value for shader compile pool workers on Android so background compilation
 +/// yields CPU headroom to frame-critical render and display threads.
@@ -52,26 +52,26 @@ index 095723f4b9f33d4b8c881f63e47b1004b6d058e2..825a72035b0a9656cc44111d111c409d
  /// none, as there is no Metal here to ask, so the runtime's own stands.
  pub fn default_registry_id() -> Option<u64> {
 diff --git a/crates/reims-vgpu-vulkan/src/os/macos.rs b/crates/reims-vgpu-vulkan/src/os/macos.rs
-index adc14ad6e96a4710d81cdaae5796bf38c87c16ae..82617c951c5a577943ff1afb30640d3217f89e81 100644
+index 903bd78b8be130b608658e8e640d35aae3dc7661..564d3caa6343eaa0faee50506122677ae993b60a 100644
 --- a/crates/reims-vgpu-vulkan/src/os/macos.rs
 +++ b/crates/reims-vgpu-vulkan/src/os/macos.rs
-@@ -52,6 +52,9 @@ pub(crate) const WINDOW_SURFACE_EXTENSIONS: [&CStr; 1] = [ash::ext::metal_surfac
- /// and is out of its scope.
- pub fn make_ended(_took: std::time::Duration) {}
+@@ -91,6 +91,9 @@ pub fn host_version() -> String {
+     format!("macOS {version}").trim_end().to_owned()
+ }
  
 +/// Lowers the calling compile-pool thread's scheduling priority: nothing on macOS.
 +pub fn deprioritize_compile_thread() {}
 +
  /// `registryID` of the system default `MTLDevice` (`MTLCreateSystemDefaultDevice()`), asked
  /// of Metal once, on the first call that finds a device: `None` where Metal has none. It is
- /// the registry ID of the device MoltenVK runs the runtime's default device on where the Mac
+ /// the registry ID of the device KosmicKrisp runs the runtime's default device on where the Mac
 diff --git a/crates/reims-vgpu-vulkan/src/os/windows.rs b/crates/reims-vgpu-vulkan/src/os/windows.rs
-index 968362e83e8ec557b570a7cb24b29b7fb68f98e4..e05e60e844210dbe21b524e592bc0c5f00d56505 100644
+index 8cf16558c82b60b73f5bd004c2201904f435bf3f..8e52fd868dbb6c7ffdf212a6120ddec89913761f 100644
 --- a/crates/reims-vgpu-vulkan/src/os/windows.rs
 +++ b/crates/reims-vgpu-vulkan/src/os/windows.rs
-@@ -50,6 +50,9 @@ pub fn install_process_services() {}
- /// differs, and is out of its scope.
- pub fn make_ended(_took: std::time::Duration) {}
+@@ -79,6 +79,9 @@ pub fn host_version() -> String {
+     )
+ }
  
 +/// Lowers the calling compile-pool thread's scheduling priority: nothing on Windows.
 +pub fn deprioritize_compile_thread() {}

@@ -55,10 +55,23 @@ public final class FirmwareResumeTest {
         byte[] valid = {1, 1, 0, -2, -1, 97};
         try {
             member.compressedSize = valid.length;
+            Files.write(part.toPath(), valid);
+            check(list.mkdir());
+            FirmwareDownload unreadable = new FirmwareDownload(context, false);
+            unreadable.stop();
+            try {
+                unreadable.fetch(member);
+                throw new AssertionError("resumed without reading the chunk log");
+            } catch (IOException expected) {
+                check(expected.getCause() instanceof IOException);
+                check(list.isDirectory() && Arrays.equals(Files.readAllBytes(part.toPath()), valid));
+                check(list.delete());
+            }
+
             Files.write(part.toPath(), Arrays.copyOf(valid, 3));
             Files.write(list.toPath(), new byte[]{'0', '\n'});
             for (int attempt = 0; attempt < 2; attempt++) {
-                FirmwareDownload resume = new FirmwareDownload(context);
+                FirmwareDownload resume = new FirmwareDownload(context, false);
                 resume.stop();
                 try {
                     resume.fetch(member);
@@ -73,7 +86,7 @@ public final class FirmwareResumeTest {
                 Files.write(part.toPath(), data);
                 Files.write(list.toPath(), new byte[]{'0', '\n'});
                 try {
-                    new FirmwareDownload(context).fetch(member);
+                    new FirmwareDownload(context, false).fetch(member);
                     throw new AssertionError("accepted invalid data");
                 } catch (IOException expected) {
                     check(!part.exists() && !list.exists() && !output.exists());
@@ -88,12 +101,12 @@ public final class FirmwareResumeTest {
             Files.write(list.toPath(), new byte[]{'0', '\n'});
             check(output.mkdir());
             try {
-                new FirmwareDownload(context).fetch(member);
+                new FirmwareDownload(context, false).fetch(member);
                 throw new AssertionError("published without writing output");
             } catch (IOException expected) {
                 check(part.exists() && list.exists() && !whole.exists());
             }
-            FirmwareDownload paused = new FirmwareDownload(context);
+            FirmwareDownload paused = new FirmwareDownload(context, false);
             paused.stop();
             try {
                 paused.fetch(member);
@@ -101,9 +114,27 @@ public final class FirmwareResumeTest {
             } catch (IOException expected) {
                 check(part.exists() && list.exists() && !output.exists());
             }
-            new FirmwareDownload(context).fetch(member);
+            new FirmwareDownload(context, false).fetch(member);
             check(Arrays.equals(Files.readAllBytes(whole.toPath()), new byte[]{97}));
             check(!part.exists() && !list.exists() && other.exists());
+            File only = FirmwareDownload.file(context, Device.current(context).members[0]);
+            File partial = new File(only + ".part");
+            File chunkLog = new File(partial + ".chunks");
+            check(!FirmwareDownload.hasDownload(context));
+            check(Setup.buttonAfterPause(context) == R.string.firmware_download);
+            check(chunkLog.createNewFile());
+            check(partial.createNewFile());
+            check(FirmwareDownload.have(context) == 0 && FirmwareDownload.hasDownload(context));
+            check(Setup.buttonAfterPause(context) == R.string.firmware_resume);
+            check(chunkLog.delete());
+            Files.write(partial.toPath(), valid);
+            check(chunkLog.mkdir());
+            check(FirmwareDownload.have(context) == 0 && FirmwareDownload.hasDownload(context));
+            check(Setup.buttonAfterPause(context) == R.string.firmware_resume);
+            FirmwareDownload.delete(context);
+            check(!partial.exists() && !chunkLog.exists() && !FirmwareDownload.hasDownload(context));
+            check(Setup.buttonAfterPause(context) == R.string.firmware_download);
+            check(whole.exists() && other.exists());
             System.out.println("FirmwareResumeTest passed");
         } finally {
             for (File f : new File[]{whole, part, list, output, other, dir, home}) f.delete();

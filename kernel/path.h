@@ -8,6 +8,8 @@
 
 struct stat;
 
+namespace idroid::darwin { extern bool g_macos_ssv; }
+
 namespace idroid::path {
 
 inline constexpr size_t kMax = 4096;
@@ -93,6 +95,15 @@ inline bool has_nofollow_prefix(const char* guest) {
   return guest && strncmp(guest, "/.nofollow/", 11) == 0;
 }
 
+const char* firmlink_root(const char* guest);
+inline constexpr char kMacData[] = "/System/Volumes/Data";
+inline bool is_data_firmlink(const char* guest) {
+  constexpr size_t n = sizeof kMacData - 1;
+  if (!darwin::g_macos_ssv || strncmp(guest, kMacData, n) != 0) return false;
+  const char* root = firmlink_root(guest + n);
+  return root && !strcmp(root, guest + n);
+}
+
 void set_root(const char* host_root);
 const char* root();
 size_t root_len();
@@ -118,14 +129,26 @@ const char* cwd();
 const char* process_cwd();
 int chdir(const char* guest, bool thread = false);
 int chdir_fd(int fd, bool thread = false);
+int chroot(const char* guest);
+int resolve_real(const char* real, bool follow_last, char* host_out, char* guest_out = nullptr);
+bool to_process_name(char* real);
+bool chrooted();
+const char* process_root();
 int fd_guest_path(int fd, char* out, char* sealed_host = nullptr);
 void thread_cwd_clear();
 void fork_child();
 
+bool volfs_name(const char* guest, int32_t* fsid, uint64_t* ino, const char** rest);
+
+extern bool (*g_path_of_id)(int32_t fsid, uint64_t ino, char* out, size_t cap);
+
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out = nullptr,
             const char* base_guest = nullptr, bool no_link_anywhere = false);
 int resolve_stat(const char* guest, bool follow_last, char* host_out, struct stat* st_out,
-                 bool* have_st, const char* base_guest = nullptr);
+                 bool* have_st, const char* base_guest = nullptr, char* guest_out = nullptr,
+                 bool* missing = nullptr);
+
+uint64_t cached_sealed_directory_inode(const char* guest);
 
 int link_fallback(const char* src, const char* dst, int error);
 int unlink_file(const char* name);

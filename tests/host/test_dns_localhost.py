@@ -5,7 +5,6 @@ import sys
 import tempfile
 import unittest
 
-
 class LocalhostTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "requires XPC and CoreFoundation")
     def test_xpc_escaped_label(self):
@@ -141,7 +140,6 @@ int main(void) {
             subprocess.run(["cc", "-std=c11", "-x", "c", "-", "-o", exe],
                            input=code, text=True, check=True)
             subprocess.run([exe], check=True, timeout=5)
-
 
 if __name__ == "__main__":
     unittest.main()

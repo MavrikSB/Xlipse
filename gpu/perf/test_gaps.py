@@ -7,7 +7,6 @@ from contextlib import redirect_stdout
 from gaps import report
 from present import frames, presentations
 
-
 class GapTest(unittest.TestCase):
     def test_windows_and_ambiguous_refresh(self):
         rows = """10000000
@@ -56,7 +55,6 @@ class GapTest(unittest.TestCase):
             report([(1, None), (2, None)], 50)
         self.assertIn("0/2 frames", out.getvalue())
         self.assertIn("0/1", out.getvalue())
-
 
 if __name__ == "__main__":
     unittest.main()

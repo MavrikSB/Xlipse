@@ -111,6 +111,7 @@ struct Picture {
   uint32_t width, height;
   uint64_t bytes_per_row;
   bool rgba16f;
+  bool bgr10xr = false;
 };
 inline constexpr int kMaxFps = 60;
 struct ScanPacer {
@@ -137,6 +138,7 @@ struct ScanPacer {
   }
 };
 void set_scanout(bool (*lock)(Picture*), void (*unlock)());
+void share_scanout(bool (*lock)(Picture*), void (*unlock)());
 void changed(bool shown_by_host = false);
 void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba);
 void color_matrix(const float m[9]);
@@ -153,5 +155,6 @@ extern const char* g_volume_socket;
 int volume_open(bool cloexec);
 void volume_before_fork();
 void volume_after_fork(bool child);
+bool is_internal_fd(int fd);
 
 }

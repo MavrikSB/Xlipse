@@ -29,7 +29,7 @@ void set_task_comm(int task, const char* path_or_comm);
 int task_create_for_spawn(int32_t pid, int parent_task, bool inherit_vm = false);
 void become_task(int task);
 void task_destroy(int task, int32_t pid);
-uint32_t task_port_name(int task, int32_t pid = -1);
+uint32_t task_port_name(int task, int32_t pid);
 void set_reclaim_buffer(uint64_t addr, uint64_t size);
 bool get_reclaim_buffer(int task, uint64_t* addr, uint64_t* size);
 uint32_t task_name_port_name(int task, int32_t expected_pid);
@@ -37,6 +37,8 @@ int special_port_get(int task, int which, uint32_t* name);
 int special_port_set(int task, int which, uint32_t name);
 int host_special_get(int which, uint32_t* name);
 int host_special_set(int which, uint32_t name);
+int host_request_notification(int type, uint32_t name, uint32_t disposition);
+void host_notify(int type);
 int registered_get(int task, int which, uint32_t* name);
 int registered_set(int task, int which, uint32_t name);
 
@@ -56,6 +58,13 @@ int exception_ports_set(ExcTarget target, uint64_t target_id, int32_t expected_p
 int exception_ports_swap(ExcTarget target, uint64_t target_id, int32_t expected_pid, uint32_t mask,
                          uint32_t new_port_name, int32_t behavior, int32_t flavor,
                          ExceptionPorts* out);
+inline constexpr uint32_t kThreadState64Words = 68;
+bool exception_raise(uint64_t thread_key, uint64_t thread_id, uint32_t type, const int64_t code[2],
+                     uint32_t state[kThreadState64Words]);
+bool exception_has_handler(uint64_t thread_key, uint32_t type);
+
+bool has_corpse_backtrace_handler();
+bool deliver_corpse_backtrace(uint64_t kcdata_slot, int64_t code0, int64_t code1);
 
 int thread_set_voucher_by_key(uint64_t thread_key, uint32_t voucher_name);
 bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona);
@@ -66,7 +75,9 @@ int thread_set_voucher(uint64_t thread_key, uint32_t voucher_name, uint32_t disp
 uint32_t semaphore_create(int32_t value);
 uint64_t semaphore_destroy(uint32_t name);
 uint64_t semaphore_signal(uint32_t name, bool all);
-uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns, std::optional<uint32_t> signal_name = std::nullopt);
+uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns,
+                        std::optional<uint32_t> signal_name = std::nullopt,
+                        idroid::ThreadHost* cancel_th = nullptr);
 int semaphore_waiters(uint32_t name);
 
 void eventlink_create(uint32_t names[2]);
@@ -78,6 +89,7 @@ uint64_t eventlink_wait(uint32_t name, uint64_t* count, bool signal, int64_t tim
 
 uint32_t kobject_port(mig::Kobj kind, uint64_t data);
 uint32_t io_main_port();
+uint32_t calendar_clock_port();
 bool audit_session_has_port(int32_t asid);
 uint32_t io_object_port(uint64_t node);
 void kobject_destroy(uint32_t name);
@@ -143,6 +155,8 @@ int port_request_notification(uint32_t name, int32_t msgid, uint32_t sync, uint3
                               uint32_t disposition, uint32_t* previous);
 int port_get_attributes(uint32_t name, int32_t flavor, uint64_t info, uint64_t count_ptr);
 int port_set_attributes(uint32_t name, int32_t flavor, const int32_t* info, uint32_t count);
+int port_set_attributes_task(int task, int32_t expected_pid, uint32_t name, int32_t flavor,
+                             const int32_t* info, uint32_t count);
 int port_get_context(uint32_t name, uint64_t* context);
 int port_peek(int task, int32_t expected_pid, uint32_t name, uint32_t trailer_type, uint32_t* seqno,
               uint32_t* size, int32_t* id, uint8_t trailer[68], uint32_t* trailer_bytes);

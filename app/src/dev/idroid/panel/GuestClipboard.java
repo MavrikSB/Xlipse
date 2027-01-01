@@ -40,7 +40,7 @@ final class GuestClipboard {
                 a.getString(R.string.share_install)};
         Dialogs.builder(a).setTitle(R.string.clip_title)
                 .setItems(items, (dialog, i) -> {
-                    if (i == 2) Installer.manageHelper(a, Device.PHONE);
+                    if (i == 2) Installer.manageHelper(a, Device.current(a));
                     else copy(a, i == 0);
                 }).show();
     }
@@ -79,11 +79,15 @@ final class GuestClipboard {
     static void copy(Activity a, boolean toGuest) {
         if (busy) return;
         busy = true;
+        Device device = Device.current(a);
         if (toGuest) {
-            transfer(a, true, Device.PHONE);
+            transfer(a, true, device);
             return;
         }
-        whenFocused(panel -> transfer(panel, false, Device.PHONE));
+        whenFocused(panel -> {
+            if (Device.current(panel) != device) busy = false;
+            else transfer(panel, false, device);
+        });
         if (a instanceof MainActivity) {
             if (a.hasWindowFocus()) onPanelFocus((MainActivity) a);
         } else {
@@ -94,6 +98,10 @@ final class GuestClipboard {
     }
 
     private static void transfer(Activity a, boolean toGuest, Device device) {
+        if (Device.current(a) != device) {
+            busy = false;
+            return;
+        }
         boolean mac = device == Device.MAC;
         ClipboardManager manager = a.getSystemService(ClipboardManager.class);
         CharSequence content = null;
@@ -107,10 +115,11 @@ final class GuestClipboard {
             }
         }
         String text = content == null ? "" : content.toString();
+        File home = device.home(a);
         new Thread(() -> {
             byte[] reply = new byte[mac ? HEADER + MAC_LIMIT : LIMIT];
             int result;
-            try { result = mac ? exchangeMac(device.home(a), text, reply) : launch(a, text, reply); }
+            try { result = mac ? exchangeMac(home, text, reply) : launch(a, home, text, reply); }
             catch (IOException | ErrnoException ex) { result = 0; }
             final int count = result;
             ui.post(() -> {
@@ -158,9 +167,8 @@ final class GuestClipboard {
         }
     }
 
-    private static int launch(Activity a, String text, byte[] reply) throws IOException, ErrnoException {
+    private static int launch(Activity a, File home, String text, byte[] reply) throws IOException, ErrnoException {
         if (text.getBytes(StandardCharsets.UTF_8).length > LIMIT - HEADER) return -1;
-        File home = Device.PHONE.home(a);
         File inbox = new InstallJobs(home).inbox;
         File selected = new File(inbox, ".clipboard-client");
         java.nio.file.Files.deleteIfExists(selected.toPath());

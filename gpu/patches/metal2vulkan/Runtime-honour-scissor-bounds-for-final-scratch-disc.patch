@@ -20,16 +20,15 @@ Signed-off-by: weishu <twsxtd@gmail.com>
 ---
  crates/metal2vulkan-runtime/src/pass.rs       |  14 +-
  .../metal2vulkan-runtime/src/render_pass.rs   |  30 ++++-
- .../metal2vulkan-runtime/src/tests/labels.rs  |   1 +
- .../metal2vulkan-runtime/src/tests/layouts.rs | 124 ++++++++++++++++++
+ .../metal2vulkan-runtime/src/tests/layouts.rs | 123 ++++++++++++++++++
  .../src/tests/memoryless.rs                   |  10 +-
- 5 files changed, 163 insertions(+), 16 deletions(-)
+ 4 files changed, 157 insertions(+), 20 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/pass.rs b/crates/metal2vulkan-runtime/src/pass.rs
-index a5debc42b248de43f80d1fed0553e357abb1505d..99ddbf8fa803c649c4cc31ae1d98936debf8750c 100644
+index 9993b77341421c88eaa97b3764aaf294a5251d6a..348d1e43a6893853f0fcd8c0af6a363ff949ea2b 100644
 --- a/crates/metal2vulkan-runtime/src/pass.rs
 +++ b/crates/metal2vulkan-runtime/src/pass.rs
-@@ -488,7 +488,7 @@ pub struct RenderPassDescriptor {
+@@ -486,7 +486,7 @@ pub struct RenderPassDescriptor {
      /// No Metal counterpart: optional Vulkan `renderArea` hint (`[x, y, width, height]`) when the
      /// caller knows every draw in the pass is clipped within this rectangle. Applied only when
      /// load/store semantics preserve pixels outside the rectangle (every color loads or is
@@ -38,7 +37,7 @@ index a5debc42b248de43f80d1fed0553e357abb1505d..99ddbf8fa803c649c4cc31ae1d98936d
      /// any depth/stencil attachment loads or has `StoreAction::DontCare`, no resolves, no YCbCr or
      /// stand-in copies). `None` renders the full pass reach.
      pub render_area_hint: Option<[u32; 4]>,
-@@ -1409,7 +1409,7 @@ impl Pass {
+@@ -1756,7 +1756,7 @@ impl Pass {
      // A scratch clear may be clipped only if it will actually be discarded.
      // On an interruption, late store or inline fallback, the clear must cover
      // the full attachment so that resumed draws can read it anywhere.
@@ -47,41 +46,41 @@ index a5debc42b248de43f80d1fed0553e357abb1505d..99ddbf8fa803c649c4cc31ae1d98936d
          if self.discard.colors & !discard.colors != 0 {
              vk::Rect2D {
                  offset: vk::Offset2D::default(),
-@@ -1476,7 +1476,7 @@ impl Pass {
-             }
-         });
+@@ -1815,7 +1815,7 @@ impl Pass {
+             .as_ref()
+             .map(|t| info(t, discard.stencil, resumed || apart));
          let area = align_render_area(
 -            self.dynamic_area(discard),
 +            self.area_for_stores(discard),
              vk::Extent2D {
                  width: REACH,
                  height: REACH,
-@@ -2045,11 +2045,9 @@ impl Pass {
+@@ -2498,11 +2498,9 @@ impl Pass {
              let mut has_target = false;
-             let mut safe = !pass.resolving;
+             let mut safe = !self.resolving;
              if safe {
 -                // Only dynamic rendering can recheck the selected store ops
 -                // below. A nonempty discard mask already excludes extra planes,
 -                // layered targets, copies and visibility queries.
--                let scratch = !core.render_pass_inputs
--                    && pass.samples == vk::SampleCountFlags::TYPE_1
+-                let scratch = !core.capabilities.render_pass_inputs()
+-                    && self.samples == vk::SampleCountFlags::TYPE_1
 +                // Both paths check the actual store mask at begin time. A nonempty
 +                // discard mask excludes extra planes, layers, copies and visibility queries.
-+                let scratch = pass.samples == vk::SampleCountFlags::TYPE_1
-                     && pass.depth.is_none()
-                     && pass.stencil.is_none();
-                 for (i, t) in pass
++                let scratch = self.samples == vk::SampleCountFlags::TYPE_1
+                     && self.depth.is_none()
+                     && self.stencil.is_none();
+                 for (i, t) in self
 diff --git a/crates/metal2vulkan-runtime/src/render_pass.rs b/crates/metal2vulkan-runtime/src/render_pass.rs
-index 7faf49d0230fb597f5232a9eb6088d794293b8ac..47d12d6518eec858da6d36fe75c71d05f0c5d8aa 100644
+index 65c397b157a80a66be139996f5dba9d979ff753e..44229190a2cd3b5c6de0b77326ababcc184fc3e2 100644
 --- a/crates/metal2vulkan-runtime/src/render_pass.rs
 +++ b/crates/metal2vulkan-runtime/src/render_pass.rs
-@@ -882,7 +882,16 @@ impl Begun {
+@@ -989,7 +989,16 @@ impl Begun {
              false => &held.begin,
          };
-         // SAFETY: the caller records inline commands in this rendering.
--        unsafe { self.begin_with(device, command, pass, object, vk::SubpassContents::INLINE) }
+         // SAFETY: the caller records inline, with this framebuffer and compatible object.
+-        unsafe { self.start(device, command, pass, object, vk::SubpassContents::INLINE) };
 +        unsafe {
-+            self.begin_with(
++            self.start(
 +                device,
 +                command,
 +                pass,
@@ -89,37 +88,44 @@ index 7faf49d0230fb597f5232a9eb6088d794293b8ac..47d12d6518eec858da6d36fe75c71d05
 +                DiscardMask::EMPTY,
 +                vk::SubpassContents::INLINE,
 +            )
-+        }
-     }
- 
-     /// Record only the drawing subpass. Its pipeline and framebuffer are compatible with
-@@ -913,7 +922,16 @@ impl Begun {
-             None => (&self.held.begin, DiscardMask::EMPTY),
-         };
-         // SAFETY: the caller records inline commands in this final rendering.
--        unsafe { self.begin_with(device, command, pass, object, vk::SubpassContents::INLINE) };
-+        unsafe {
-+            self.begin_with(
-+                device,
-+                command,
-+                pass,
-+                object,
-+                mask,
-+                vk::SubpassContents::INLINE,
-+            )
 +        };
-         mask
      }
  
-@@ -939,6 +957,7 @@ impl Begun {
-                 command,
+     /// Ends this rendering, including an empty final subpass where the inputs need it.
+@@ -1044,6 +1053,11 @@ impl Begun {
+         } else {
+             &held.begin
+         };
++        let actual = if Arc::ptr_eq(object, &held.begin) {
++            DiscardMask::EMPTY
++        } else {
++            discard
++        };
+         // SAFETY: the objects differ only in store operations. The framebuffer and the
+         // secondary's inheritance are compatible with both. Only this primary executes it.
+         unsafe {
+@@ -1052,6 +1066,7 @@ impl Begun {
+                 primary,
                  pass,
                  object,
-+                mask,
-                 vk::SubpassContents::SECONDARY_COMMAND_BUFFERS,
-             )
-         };
-@@ -951,10 +970,15 @@ impl Begun {
++                actual,
+                 match secondary {
+                     Some(_) => vk::SubpassContents::SECONDARY_COMMAND_BUFFERS,
+                     None => vk::SubpassContents::INLINE,
+@@ -1061,11 +1076,7 @@ impl Begun {
+                 device.cmd_execute_commands(primary, &[secondary]);
+             }
+         }
+-        if Arc::ptr_eq(object, &held.begin) {
+-            DiscardMask::EMPTY
+-        } else {
+-            discard
+-        }
++        actual
+     }
+ 
+     unsafe fn start(
+@@ -1074,10 +1085,15 @@ impl Begun {
          command: vk::CommandBuffer,
          pass: &Pass,
          object: &Object,
@@ -136,44 +142,32 @@ index 7faf49d0230fb597f5232a9eb6088d794293b8ac..47d12d6518eec858da6d36fe75c71d05
          let info = vk::RenderPassBeginInfo::default()
              .render_pass(object.pass)
              .framebuffer(held.framebuffer.framebuffer)
-diff --git a/crates/metal2vulkan-runtime/src/tests/labels.rs b/crates/metal2vulkan-runtime/src/tests/labels.rs
-index be8de22e46592215889317b313d1d4611dfc9aba..09124e26073cf7f355b31a41176e096fa2a2fab8 100644
---- a/crates/metal2vulkan-runtime/src/tests/labels.rs
-+++ b/crates/metal2vulkan-runtime/src/tests/labels.rs
-@@ -678,6 +678,7 @@ labels! {
-     LaterCellsLines = "later_cells_lines",
-     LaterCellsPoints = "later_cells_points",
-     Layered = "layered",
-+    RenderAreaScratch = "render_area_scratch",
-     RenderAreaHintDepthStencil = "render_area_hint_depth_stencil",
-     RenderAreaHintAndClearUndefined = "render_area_hint_and_clear_undefined",
-     Layouts = "layouts",
 diff --git a/crates/metal2vulkan-runtime/src/tests/layouts.rs b/crates/metal2vulkan-runtime/src/tests/layouts.rs
-index 7bea9465ed5ec430600478b524a62a9f3881eeb6..21e2a72951529ed0187758ad5060d2429f37a9b6 100644
+index b7a1267b23d34a1ba020333cfef48b7f962a386c..b2a9ac3f66e3851b63b86e018f8560fee4082e6f 100644
 --- a/crates/metal2vulkan-runtime/src/tests/layouts.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/layouts.rs
-@@ -270,6 +270,8 @@ struct Record {
+@@ -300,6 +300,8 @@ struct Record {
      /// Every colour attachment of a rendering recorded whose view and image were made while
      /// recording, in the order recorded.
      rendered: Vec<Rendered>,
 +    /// Each render pass begin and its actual render area, in recording order.
 +    areas: HashMap<vk::Device, Vec<(vk::RenderPass, vk::Rect2D)>>,
-     /// Each render pass object made while recording: each attachment's layout as a pass begins
-     /// it, where its begin names it, and whether its subpass renders it as a colour attachment.
+     /// Each render pass object made while recording, as a pass begins it ([`Begins`]).
      render_passes: HashMap<(vk::Device, vk::RenderPass), Begins>,
-@@ -1659,6 +1661,11 @@ unsafe extern "system" fn cmd_begin_render_pass2(
-     let (device, driver) = driver_of(command_buffer);
-     // SAFETY: the caller's begin info.
-     let info = unsafe { &*begin };
+     /// Each framebuffer made while recording, of views: its views, by attachment, and its layers.
+@@ -1906,6 +1908,11 @@ unsafe extern "system" fn cmd_begin_render_pass2(
+         let group = [vk::StructureType::DEVICE_GROUP_RENDER_PASS_BEGIN_INFO];
+         (info, chain_holds(info.p_next, &group))
+     };
 +    record()
 +        .areas
 +        .entry(device)
 +        .or_default()
 +        .push((info.render_pass, info.render_area));
-     let (laid, views) = {
-         let record = record();
-         (
-@@ -2785,6 +2792,123 @@ mod on_device {
+     let (named, steps, colors) = pass_begun(&record(), device, info, grouped);
+     began(command_buffer, device, named, steps, &colors);
+     // SAFETY: the caller's arguments, passed on.
+@@ -3147,6 +3154,122 @@ mod on_device {
          });
      }
  
@@ -181,17 +175,16 @@ index 7bea9465ed5ec430600478b524a62a9f3881eeb6..21e2a72951529ed0187758ad5060d242
 +    /// late store decision or an interruption must leave the original area in place.
 +    #[test]
 +    fn render_area_hint_tracks_the_final_memoryless_discard() {
-+        use crate::tests::draw::on_device::{descriptor, examples, floats, run, state, Buffers};
++        use crate::tests::draw::on_device::{descriptor, examples, floats, state, Buffers};
 +        use crate::{ColorAttachmentDescriptor, PrimitiveType, ScissorRect};
-+        let Some(library) = examples() else {
-+            return;
-+        };
++        let library = examples();
 +        let format = PixelFormat::RGBA8Unorm;
 +        let mut pipeline = descriptor(&library, "colored_fragment", format);
 +        pipeline.color_attachments[1] = Some(ColorAttachmentDescriptor::new(format));
 +        let _recording = Recording::start();
-+        each_device(Label::RenderAreaScratch, |name, _, device| {
-+            if !device.core().render_pass_inputs {
++        each_device(|name, _, device| {
++            if !device.core().capabilities.render_pass_inputs() {
++                skipped(name, "no render pass inputs");
 +                return;
 +            }
 +            let handle = device.core().device.handle();
@@ -225,7 +218,7 @@ index 7bea9465ed5ec430600478b524a62a9f3881eeb6..21e2a72951529ed0187758ad5060d242
 +                (LoadAction::Load, false, true),
 +            ] {
 +                output
-+                    .replace_region(whole, 0, 0, HostBytes::from(&blue[..]), 1024, 0)
++                    .replace_region(whole, 0, 0, crate::HostBytes::from(&blue[..]), 1024, 0)
 +                    .unwrap();
 +                desc.color_attachments[0].load_action = load;
 +                super::record().areas.entry(handle).or_default().clear();
@@ -275,7 +268,7 @@ index 7bea9465ed5ec430600478b524a62a9f3881eeb6..21e2a72951529ed0187758ad5060d242
 +                        "{name}: {load:?}, late={late}, interrupt={interrupt}"
 +                    );
 +                }
-+                run(name, &cb);
++                ran(name, &cb);
 +                output.get_bytes(&mut texels, 1024, 0, whole, 0, 0).unwrap();
 +                for (at, px) in texels.as_chunks::<4>().0.iter().enumerate() {
 +                    let want = if (77..96).contains(&(at % 256)) && (43..55).contains(&(at / 256)) {
@@ -298,20 +291,20 @@ index 7bea9465ed5ec430600478b524a62a9f3881eeb6..21e2a72951529ed0187758ad5060d242
      /// when `LoadAction::Clear` is set (clearing the full attachment), and a full-extent 2D color
      /// `Clear` transitions from `UNDEFINED` cleanly.
 diff --git a/crates/metal2vulkan-runtime/src/tests/memoryless.rs b/crates/metal2vulkan-runtime/src/tests/memoryless.rs
-index cde63eebc78c92dabbbc71132946defcea596a4a..4c130b4910d6d343a586278205b79175fe98ecd9 100644
+index 9b11977d7ba71a199203753dd611ebec43376f44..9de8e0d32a10845019006b28247270420c939fb4 100644
 --- a/crates/metal2vulkan-runtime/src/tests/memoryless.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/memoryless.rs
-@@ -138,7 +138,7 @@ mod on_device {
+@@ -136,7 +136,7 @@ mod on_device {
              pass.color_attachments[0].texture = Some(output.clone());
              pass.color_attachments[1].texture = Some(scratch);
              pass.color_attachments[1].store_action = StoreAction::DontCare;
--            if !device.core().render_pass_inputs {
+-            if !device.core().capabilities.render_pass_inputs() {
 +            {
                  let mut clipped = pass.clone();
                  clipped.render_area_hint = Some([1, 2, 3, 4]);
                  clipped.color_attachments[0].load_action = LoadAction::Load;
 @@ -146,7 +146,7 @@ mod on_device {
-                     crate::pass::Pass::check(device.core(), desc).unwrap()
+                     p
                  };
                  let p = check(&clipped);
 -                let area = p.dynamic_area(p.discard);

@@ -9,7 +9,6 @@ import sys
 
 from present import presentations
 
-
 def report(pairs, min_ms):
     waits = sorted(shown - ready for shown, ready in pairs if ready is not None)
     print(f"ready to present: {len(waits)}/{len(pairs)} frames", end="")
@@ -26,7 +25,6 @@ def report(pairs, min_ms):
         print(f"  +{(start - origin) / 1e6:.2f} to +{(end - origin) / 1e6:.2f} ms: "
               f"gap {gap / 1e6:.2f} ms, next buffer ready to present {wait}, presented at {end} ns")
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("latency", help="latency.txt from drag.sh")
@@ -40,7 +38,6 @@ def main():
     except (OSError, ValueError) as error:
         sys.exit(f"gaps: {error}")
     report(pairs, args.min_ms)
-
 
 if __name__ == "__main__":
     main()

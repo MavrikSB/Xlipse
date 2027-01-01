@@ -6,7 +6,6 @@ import subprocess
 import tempfile
 import unittest
 
-
 class StopwatchBuild(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -62,7 +61,6 @@ echo signed >> "$4"
         self.build(fail=True)
         for lib in (self.phone, self.watch):
             self.assertEqual(lib.read_text(), "previous")
-
 
 if __name__ == "__main__":
     unittest.main()

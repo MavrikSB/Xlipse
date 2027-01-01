@@ -47,7 +47,6 @@ final class TorchLink {
     private volatile Handler callbackHandler;
     private String cameraId;
     private int maxStrength;
-    private byte[] lastStatus;
     private boolean fresh;
     private CameraTorch cameraTorch;
     private LocalSocket socket;
@@ -287,7 +286,6 @@ final class TorchLink {
 
     private void publishStatus() {
         synchronized (lock) {
-            lastStatus = state.encodeStatus();
             fresh = true;
             lock.notifyAll();
         }
@@ -398,8 +396,8 @@ final class TorchLink {
     private void run() {
         int attempt = 0;
         while (true) {
-            byte[] status = null;
-            LocalSocket s = null;
+            byte[] status;
+            LocalSocket s;
             boolean interrupted = false;
             int seenPoke = 0;
             synchronized (lock) {
@@ -411,16 +409,18 @@ final class TorchLink {
                         break;
                     }
                 }
-                if (!interrupted) {
-                    seenPoke = pokeGen;
-                    status = lastStatus;
-                    fresh = false;
-                    s = socket;
-                }
             }
             if (interrupted) {
                 turnOffIfOwned();
                 return;
+            }
+            synchronized (hwLock) {
+                synchronized (lock) {
+                    seenPoke = pokeGen;
+                    status = state.encodeStatus();
+                    fresh = false;
+                    s = socket;
+                }
             }
             try {
                 if (s == null) s = connect();

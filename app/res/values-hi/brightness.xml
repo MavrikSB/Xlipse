@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="panel_brightness">Xlipse ब्राइटनेस</string>
     <string name="panel_brightness_follow">सिस्टम ब्राइटनेस का पालन करें</string>

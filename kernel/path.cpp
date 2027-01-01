@@ -2,8 +2,10 @@
 
 #include "path.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <mutex>
 #include <fcntl.h>
@@ -27,6 +29,7 @@
 #include "darwin.h"
 #include "log.h"
 #include "open_guard.h"
+#include "unicode_name.h"
 
 namespace idroid::path {
 namespace {
@@ -36,6 +39,7 @@ char g_shm[kMax + 32];
 size_t g_root_len;
 char g_cwd[kMax] = "/";
 thread_local std::string t_cwd;
+std::atomic<const std::string*> g_chroot{nullptr};
 
 bool append(char* p, size_t* len, const char* c, size_t n) {
   if (*len + 1 + n + 1 > kMax) return false;
@@ -60,6 +64,32 @@ bool to_host(const char* guest, char* host) {
   return true;
 }
 
+void find_name_variant(char* guest, size_t* len, size_t start) {
+  const char* name = guest + start;
+  const size_t n = *len - start;
+  if (std::all_of(name, name + n, [](unsigned char c) { return c < 0x80; })) return;
+  constexpr unicode::Form kForms[] = {unicode::Form::kNfc, unicode::Form::kNfd, unicode::Form::kToneMarks,
+                                      unicode::Form::kComposed};
+  char host[kMax], tried[std::size(kForms)][NAME_MAX + 1];
+  struct stat st;
+  if (!to_host(guest, host) || lstat(host, &st) == 0 || (errno != ENOENT && errno != ENAMETOOLONG)) return;
+  const unicode::Name spellings(name, n);
+  char* at = host + strlen(host) - n;
+  size_t count = 0;
+  for (auto form : kForms) {
+    char* other = tried[count];
+    const size_t size = spellings.spell(form, other, sizeof tried[0]);
+    if (!size || start + size >= kMax || at + size >= host + kMax || !strcmp(other, name)) continue;
+    if (std::any_of(tried, tried + count, [&](const char* t) { return !strcmp(t, other); })) continue;
+    ++count;
+    memcpy(at, other, size + 1);
+    if (lstat(host, &st) != 0) continue;
+    memcpy(guest + start, other, size + 1);
+    *len = start + size;
+    return;
+  }
+}
+
 constexpr size_t kSysCacheSlots = 1024;
 struct alignas(64) SysCacheSlot {
   std::atomic_flag busy{};
@@ -69,6 +99,7 @@ struct alignas(64) SysCacheSlot {
   uint16_t tlen{0};
   uint32_t gen{0};
   uint64_t hash{0};
+  uint64_t dir_ino{0};
   char key[256];
   char target[256];
 };
@@ -109,21 +140,26 @@ bool is_cacheable_system_prefix(const char* guest, size_t len) {
 }
 
 bool is_cacheable_system_path(const char* guest, size_t len) {
+  if (darwin::g_macos_ssv && len < 256 && has_prefix(guest, len, "/System/Volumes", 15) &&
+      (len == 15 || has_prefix(guest, len, "/System/Volumes/Preboot/Cryptexes", 33) ||
+       (len == 23 && !memcmp(guest, "/System/Volumes/Preboot", 23))))
+    return darwin::is_macos_sealed_guest_path(guest);
   if (!is_cacheable_system_prefix(guest, len)) return false;
   return !darwin::g_macos_ssv || darwin::is_macos_sealed_guest_path(guest);
 }
 
 bool sys_cache_lookup(const char* key, size_t klen, uint64_t h, uint32_t gen, uint8_t* kind_out,
-                      char* target_out, size_t* tlen_out) {
+                      char* target_out, size_t* tlen_out, uint64_t* dir_ino = nullptr) {
   SysCacheSlot& slot = g_sys_cache[h & (kSysCacheSlots - 1)];
   if (slot.busy.test_and_set(std::memory_order_acquire)) return false;
   bool hit = false;
   if (slot.valid && slot.gen == gen && slot.hash == h && slot.klen == klen &&
       memcmp(slot.key, key, klen) == 0) {
-    if (slot.kind == 1) {
-      *kind_out = 1;
+    if (slot.kind == 1 || slot.kind == 3) {
+      *kind_out = slot.kind;
+      if (dir_ino && slot.kind == 1) *dir_ino = slot.dir_ino;
       hit = true;
-    } else if (slot.kind == 2 && slot.tlen < 256) {
+    } else if (slot.kind == 2 && target_out && slot.tlen < 256) {
       *kind_out = 2;
       if (tlen_out) *tlen_out = slot.tlen;
       memcpy(target_out, slot.target, slot.tlen + 1);
@@ -135,7 +171,7 @@ bool sys_cache_lookup(const char* key, size_t klen, uint64_t h, uint32_t gen, ui
 }
 
 void sys_cache_insert(const char* key, size_t klen, uint64_t h, uint32_t gen, uint8_t kind,
-                      const char* target, size_t tlen) {
+                      const char* target, size_t tlen, uint64_t dir_ino = 0) {
   if (klen >= 256 || (kind == 2 && tlen >= 256)) return;
   SysCacheSlot& slot = g_sys_cache[h & (kSysCacheSlots - 1)];
   if (slot.busy.test_and_set(std::memory_order_acquire)) return;
@@ -144,6 +180,7 @@ void sys_cache_insert(const char* key, size_t klen, uint64_t h, uint32_t gen, ui
   slot.hash = h;
   slot.klen = static_cast<uint16_t>(klen);
   slot.kind = kind;
+  slot.dir_ino = dir_ino;
   memcpy(slot.key, key, klen + 1);
   if (kind == 2) {
     slot.tlen = static_cast<uint16_t>(tlen);
@@ -155,6 +192,16 @@ void sys_cache_insert(const char* key, size_t klen, uint64_t h, uint32_t gen, ui
   slot.busy.clear(std::memory_order_release);
 }
 
+}
+
+uint64_t cached_sealed_directory_inode(const char* guest) {
+  if (!darwin::g_macos_ssv) return 0;
+  const size_t len = strlen(guest);
+  if (!is_cacheable_system_path(guest, len)) return 0;
+  uint8_t kind;
+  uint64_t ino = 0;
+  sys_cache_lookup(guest, len, fnv1a(guest, len), current_sys_cache_gen(), &kind, nullptr, nullptr, &ino);
+  return ino;
 }
 
 void set_root(const char* r_in) {
@@ -282,10 +329,78 @@ static bool direct_lookup(const char* path, size_t n, bool follow_last, char* ho
 #endif
 }
 
+const char* firmlink_root(const char* guest) {
+  for (const char* root : {
+           "/Users",
+           "/private",
+           "/Applications",
+           "/Library",
+           "/opt",
+           "/AppleInternal",
+           "/cores",
+           "/pkg",
+           "/System/Library/Caches",
+           "/System/Library/Assets",
+           "/System/Library/PreinstalledAssets",
+           "/System/Library/AssetsV2",
+           "/System/Library/PreinstalledAssetsV2",
+           "/System/Library/CoreServices/CoreTypes.bundle/Contents/Library",
+           "/System/Library/Speech",
+           "/usr/local",
+           "/usr/libexec/cups",
+           "/usr/share/snmp",
+       }) {
+    if (guest[0] != '/' || guest[1] != root[1]) continue;
+    const size_t len = strlen(root);
+    if (!strncmp(guest, root, len) && (!guest[len] || guest[len] == '/')) return root;
+  }
+  return nullptr;
+}
+
+bool (*g_path_of_id)(int32_t, uint64_t, char*, size_t) = nullptr;
+
+static bool below_root(const std::string* croot, char* real) {
+  if (!croot) return true;
+  const size_t n = croot->size();
+  if (strncmp(real, croot->c_str(), n) != 0 || (real[n] && real[n] != '/')) return false;
+  if (real[n]) memmove(real, real + n, strlen(real + n) + 1);
+  else strcpy(real, "/");
+  return true;
+}
+
+bool volfs_name(const char* guest, int32_t* fsid, uint64_t* ino, const char** rest) {
+  static constexpr char kVol[] = "/.vol/";
+  if (strncmp(guest, kVol, sizeof kVol - 1)) return false;
+  const char* s = guest + sizeof kVol - 1;
+  auto number = [&s](uint64_t max, uint64_t* out) {
+    const char* const first = s;
+    for (*out = 0; *s >= '0' && *s <= '9'; ++s) {
+      const uint64_t digit = static_cast<uint64_t>(*s - '0');
+      if (*out > (max - digit) / 10) return false;
+      *out = *out * 10 + digit;
+    }
+    return s != first;
+  };
+  uint64_t volume;
+  if (!number(INT32_MAX, &volume) || !volume || *s != '/') return false;
+  while (*s == '/') ++s;
+  if (s[0] == '@' && !s[1]) {
+    *ino = 2;
+    ++s;
+  } else if (!number(UINT64_MAX, ino) || (*s && *s != '/')) {
+    return false;
+  }
+  *fsid = static_cast<int32_t>(volume);
+  *rest = s;
+  return true;
+}
+
 static int resolve_impl(const char* guest, bool follow_last, char* host_out, char* guest_out,
                         const char* base, bool no_link_anywhere,
-                        struct stat* st_out, bool* have_st) {
+                        struct stat* st_out, bool* have_st, bool* missing,
+                        const std::string* croot, bool by_id = true) {
   if (have_st) *have_st = false;
+  if (missing) *missing = false;
   if (!guest) return darwin::EFAULT_;
   char pending[kMax], out[kMax], link[kMax], tmp[kMax];
   size_t plen = strlen(guest);
@@ -293,7 +408,7 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
   if (plen == 0) return darwin::ENOENT_;
   memcpy(pending, guest, plen);
   pending[plen] = 0;
-  if (g_direct_lookup && !no_link_anywhere &&
+  if (g_direct_lookup && !no_link_anywhere && !croot &&
       direct_lookup(pending, plen, follow_last, tmp, st_out, have_st)) {
     if (guest_out) memcpy(guest_out, pending, plen + 1);
     memcpy(host_out, tmp, g_root_len + plen + 1);
@@ -307,9 +422,23 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
     pending[0] = '/';
     prefixed = true;
   }
+  int32_t fsid;
+  uint64_t ino;
+  const char* rest;
+  if (by_id && volfs_name(pending, &fsid, &ino, &rest) && g_path_of_id && g_path_of_id(fsid, ino, tmp, sizeof tmp) &&
+      below_root(croot, tmp)) {
+    const size_t name = strcmp(tmp, "/") || !*rest ? strlen(tmp) : 0;
+    if (name + strlen(rest) >= kMax) return darwin::ENAMETOOLONG_;
+    memmove(pending + name, rest, strlen(rest) + 1);
+    memcpy(pending, tmp, name);
+  }
   size_t olen;
+  const auto start_at_root = [&] {
+    olen = croot ? croot->size() : 1;
+    memcpy(out, croot ? croot->c_str() : "/", olen + 1);
+  };
   if (guest[0] == '/') {
-    out[0] = '/'; out[1] = 0; olen = 1;
+    start_at_root();
   } else {
     const char* b = base ? base : cwd();
     olen = strlen(b);
@@ -331,18 +460,21 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
       struct stat st;
       if (lstat(tmp, &st) != 0) return darwin::err(errno);
       if (!S_ISDIR(st.st_mode)) return darwin::ENOTDIR_;
-      if (n == 2) pop(out, &olen);
+      if (n == 2 && !(croot && *croot == std::string_view(out, olen))) pop(out, &olen);
       pos = end;
       continue;
     }
     size_t saved = olen;
     if (!append(out, &olen, pending + pos, n)) return darwin::ENAMETOOLONG_;
+    find_name_variant(out, &olen, olen - n);
     pos = end;
-    if (last && !follow_last) break;
+    const bool firmlink = is_data_firmlink(out);
+    if (last && !follow_last && !firmlink) break;
     const bool cacheable = !prefixed && !no_link_anywhere && is_cacheable_system_path(out, olen);
     uint64_t ch = 0;
     uint32_t cgen = 0;
     ssize_t ln = 0;
+    bool gone = false;
     if (cacheable) {
       ch = fnv1a(out, olen);
       cgen = current_sys_cache_gen();
@@ -350,16 +482,23 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
       size_t clen = 0;
       if (sys_cache_lookup(out, olen, ch, cgen, &ckind, link, &clen)) {
         if (ckind == 1 && (!last || !st_out)) continue;
+        gone = ckind == 3;
         if (ckind == 2) {
           ln = static_cast<ssize_t>(clen);
+          link[ln] = 0;
           goto follow_link;
         }
       }
     }
     if (!to_host(out, tmp)) return darwin::ENAMETOOLONG_;
     struct stat st;
-    if (lstat(tmp, &st) != 0) {
-      if (!last && errno == ENOENT) {
+    if (gone || lstat(tmp, &st) != 0) {
+      if (!gone && errno == ENOENT) {
+        gone = true;
+        if (cacheable && darwin::g_macos_ssv) sys_cache_insert(out, olen, ch, cgen, 3, nullptr, 0);
+      }
+      if (last && missing) *missing = gone;
+      if (!last && gone) {
         size_t rp = pos;
         bool has_dot = false;
         while (pending[rp]) {
@@ -384,39 +523,47 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
             if (!append(out, &olen, pending + pos, re - pos)) return darwin::ENAMETOOLONG_;
             pos = re;
           }
+          if (missing) *missing = true;
           break;
         }
       }
       continue;
     }
     if (!S_ISLNK(st.st_mode)) {
-      if (cacheable && S_ISDIR(st.st_mode)) sys_cache_insert(out, olen, ch, cgen, 1, nullptr, 0);
+      if (cacheable && S_ISDIR(st.st_mode))
+        sys_cache_insert(out, olen, ch, cgen, 1, nullptr, 0, st.st_ino);
       if (last && follow_last && st_out && have_st) {
         *st_out = st;
         *have_st = true;
       }
       continue;
     }
-    if (prefixed || no_link_anywhere || ++links > 32) return darwin::ELOOP_;
+    if ((prefixed || no_link_anywhere) && !firmlink) return darwin::ELOOP_;
     ln = readlink(tmp, link, sizeof link - 1);
     if (ln <= 0) continue;
     link[ln] = 0;
     if (cacheable) sys_cache_insert(out, olen, ch, cgen, 2, link, static_cast<size_t>(ln));
-    goto do_rewrite;
   follow_link:
-    if (prefixed || no_link_anywhere || ++links > 32) return darwin::ELOOP_;
-  do_rewrite:
+    if (!firmlink || strcmp(link, out + sizeof kMacData - 1) != 0) {
+      if (last && !follow_last) break;
+      if (prefixed || no_link_anywhere || ++links > 32) return darwin::ELOOP_;
+    }
     size_t rest = strlen(pending + pos);
     if (static_cast<size_t>(ln) + rest + 1 >= kMax) return darwin::ENAMETOOLONG_;
     memmove(pending + ln, pending + pos, rest + 1);
     memcpy(pending, link, ln);
     pos = 0;
-    if (link[0] == '/') { out[0] = '/'; out[1] = 0; olen = 1; }
-    else { olen = saved; out[olen] = 0; if (olen == 0) { out[0] = '/'; out[1] = 0; olen = 1; } }
+    if (link[0] == '/') {
+      start_at_root();
+    } else {
+      olen = saved; out[olen] = 0;
+      if (olen == 0) { out[0] = '/'; out[1] = 0; olen = 1; }
+    }
   }
   if (guest_out) memcpy(guest_out, out, olen + 1);
   if (strncmp(out, "/dev/", 5) == 0 && olen < kMax) {
     if (have_st) *have_st = false;
+    if (missing) *missing = false;
     if (strncmp(out, "/dev/ttys", 9) == 0 && out[9]) {
       unsigned ptn = 0;
       bool digits = true;
@@ -435,6 +582,13 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
   if (!to_host(out, host_out)) return darwin::ENAMETOOLONG_;
   ILOG(kPath, "path %s -> %s", guest, host_out);
   return 0;
+}
+
+static int resolve_impl(const char* guest, bool follow_last, char* host_out, char* guest_out,
+                        const char* base, bool no_link_anywhere,
+                        struct stat* st_out, bool* have_st, bool* missing) {
+  return resolve_impl(guest, follow_last, host_out, guest_out, base, no_link_anywhere,
+                      st_out, have_st, missing, g_chroot.load(std::memory_order_acquire));
 }
 
 int fd_guest_path(int fd, char* out, char* sealed_host) {
@@ -458,6 +612,25 @@ int fd_guest_path(int fd, char* out, char* sealed_host) {
   return 0;
 }
 
+int resolve_real(const char* real, bool follow_last, char* host_out, char* guest_out) {
+  const std::string* const croot = g_chroot.load(std::memory_order_acquire);
+  if (!real || real[0] != '/' || !croot)
+    return resolve_impl(real, follow_last, host_out, guest_out, nullptr, false, nullptr, nullptr,
+                        nullptr, croot, false);
+  while (*real == '/') ++real;
+  return resolve_impl(*real ? real : ".", follow_last, host_out, guest_out, "/", false, nullptr,
+                      nullptr, nullptr, croot, false);
+}
+
+bool to_process_name(char* real) { return below_root(g_chroot.load(std::memory_order_acquire), real); }
+
+bool chrooted() { return g_chroot.load(std::memory_order_acquire) != nullptr; }
+
+const char* process_root() {
+  const std::string* const croot = g_chroot.load(std::memory_order_acquire);
+  return croot ? croot->c_str() : "/";
+}
+
 static int set_cwd(const char* resolved, const struct stat& st, bool thread) {
   if (!S_ISDIR(st.st_mode)) return darwin::ENOTDIR_;
   if (thread) t_cwd = resolved;
@@ -468,8 +641,13 @@ static int set_cwd(const char* resolved, const struct stat& st, bool thread) {
 int chdir_fd(int fd, bool thread) {
   char guest[kMax], sealed[kMax];
   if (int e = fd_guest_path(fd, guest, sealed)) return e;
-  if (!sealed[0]) return chdir(guest, thread);
   struct stat st;
+  if (!sealed[0]) {
+    char host[kMax], resolved[kMax];
+    if (int e = resolve_real(guest, true, host, resolved)) return e;
+    if (stat(host, &st) != 0) return darwin::err(errno);
+    return set_cwd(resolved, st, thread);
+  }
   if (stat(sealed, &st) != 0) return darwin::err(errno);
   return set_cwd(guest, st, thread);
 }
@@ -478,20 +656,36 @@ int chdir(const char* guest, bool thread) {
   char host[kMax], resolved[kMax];
   struct stat st;
   bool have_st;
-  if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st)) return e;
+  if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st, nullptr))
+    return e;
   if (!have_st && stat(host, &st) != 0) return darwin::err(errno);
   return set_cwd(resolved, st, thread);
+}
+
+int chroot(const char* guest) {
+  char host[kMax], resolved[kMax];
+  struct stat st{};
+  bool have_st = false;
+  if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st, nullptr))
+    return e;
+  if (!have_st && stat(host, &st) != 0) return darwin::err(errno);
+  if (!S_ISDIR(st.st_mode)) return darwin::ENOTDIR_;
+  size_t n = strlen(resolved);
+  while (n > 1 && resolved[n - 1] == '/') --n;
+  g_chroot.store(n == 1 ? nullptr : new std::string(resolved, n), std::memory_order_release);
+  return 0;
 }
 
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out,
             const char* base, bool no_link_anywhere) {
   return resolve_impl(guest, follow_last, host_out, guest_out, base, no_link_anywhere,
-                      nullptr, nullptr);
+                      nullptr, nullptr, nullptr);
 }
 
 int resolve_stat(const char* guest, bool follow_last, char* host_out, struct stat* st_out,
-                 bool* have_st, const char* base) {
-  return resolve_impl(guest, follow_last, host_out, nullptr, base, false, st_out, have_st);
+                 bool* have_st, const char* base, char* guest_out, bool* missing) {
+  return resolve_impl(guest, follow_last, host_out, guest_out, base, false, st_out, have_st,
+                      missing);
 }
 
 namespace {
@@ -544,14 +738,37 @@ bool in_guest_root(const char* p) {
   return g_root_len && strncmp(p, g_root, g_root_len) == 0 && p[g_root_len] == '/';
 }
 
-bool jb_rootless_path(const char* p) {
-  if (!in_guest_root(p)) return false;
-  const char* rel = p + g_root_len;
-  return strncmp(rel, "/private/var/jb", 15) == 0 && (rel[15] == 0 || rel[15] == '/');
-}
-
 bool is_hex(char c) {
   return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+bool is_roothide_root_name(std::string_view name) {
+  if (name.size() != 24 || name.substr(0, 8) != ".jbroot-") return false;
+  uint64_t val = 0;
+  for (size_t i = 8; i < 24; ++i) {
+    char c = name[i];
+    uint8_t nib = 0;
+    if (c >= '0' && c <= '9') nib = static_cast<uint8_t>(c - '0');
+    else if (c >= 'a' && c <= 'f') nib = static_cast<uint8_t>(c - 'a' + 10);
+    else if (c >= 'A' && c <= 'F') nib = static_cast<uint8_t>(c - 'A' + 10);
+    else return false;
+    val = (val << 4) | nib;
+  }
+  uint8_t check = 0;
+  for (int b = 1; b <= 7; ++b) check ^= static_cast<uint8_t>(val >> (b * 8));
+  return check == static_cast<uint8_t>(val);
+}
+
+bool jb_bootstrap_path(const char* p) {
+  if (!in_guest_root(p)) return false;
+  const char* rel = p + g_root_len;
+  if (strncmp(rel, "/private/var/jb", 15) == 0 && (rel[15] == 0 || rel[15] == '/')) return true;
+  static constexpr std::string_view kRhParent = "/private/var/containers/Bundle/Application/";
+  std::string_view sv(rel);
+  if (sv.size() < kRhParent.size() + 24 || sv.substr(0, kRhParent.size()) != kRhParent) return false;
+  std::string_view rest = sv.substr(kRhParent.size());
+  if (!is_roothide_root_name(rest.substr(0, 24))) return false;
+  return rest.size() == 24 || rest[24] == '/';
 }
 
 bool is_uuid_suffix(std::string_view s) {
@@ -586,6 +803,13 @@ bool target_derived_tmp_name(std::string_view src_name, std::string_view dst_nam
       is_uuid_suffix(src_name.substr(dst_name.size() + 1))) {
     return true;
   }
+  static constexpr std::string_view kPartial = "_partial";
+  if (!dst_name.ends_with(kPartial) &&
+      src_name.size() == dst_name.size() + kPartial.size() &&
+      src_name.starts_with(dst_name) &&
+      src_name.ends_with(kPartial)) {
+    return true;
+  }
   return false;
 }
 
@@ -599,6 +823,50 @@ bool staged_tmp_publish_link(const char* src, const char* dst) {
   if (dir_len != static_cast<size_t>(dst_slash - dst) || memcmp(src, dst, dir_len) != 0)
     return false;
   return target_derived_tmp_name(src_slash + 1, dst_slash + 1);
+}
+
+const char* container_rest(const char* p, const char* kind) {
+  if (!in_guest_root(p)) return nullptr;
+  const char* rel = p + g_root_len;
+  static constexpr char kPrefix[] = "/private/var/mobile/Containers/";
+  const size_t prefix_len = sizeof kPrefix - 1;
+  if (strncmp(rel, kPrefix, prefix_len) != 0) return nullptr;
+  rel += prefix_len;
+  const size_t kind_len = strlen(kind);
+  if (strncmp(rel, kind, kind_len) != 0) return nullptr;
+  rel += kind_len;
+  const std::string_view sv(rel);
+  if (sv.size() < 36 || !is_uuid_suffix(sv.substr(0, 36))) return nullptr;
+  rel += 36;
+  return *rel == '/' ? rel : nullptr;
+}
+
+const char* app_data_container_rest(const char* p) {
+  if (const char* rest = container_rest(p, "Data/Application/")) return rest;
+  return container_rest(p, "Data/PluginKitPlugin/");
+}
+
+bool app_tmp_appgroup_publish_link(const char* src, const char* dst) {
+  const char* src_rest = app_data_container_rest(src);
+  const char* dst_rest = container_rest(dst, "Shared/AppGroup/");
+  if (!src_rest || !dst_rest) return false;
+  if (webkit_cache_dir(src + g_root_len) || webkit_cache_dir(dst + g_root_len)) return false;
+  if (strncmp(src_rest, "/tmp/", 5) != 0 || src_rest[5] == '\0') return false;
+  if (dst_rest[1] == '\0' || dst[strlen(dst) - 1] == '/') return false;
+  return true;
+}
+
+bool app_tmp_same_container_publish_link(const char* src, const char* dst) {
+  const char* src_rest = app_data_container_rest(src);
+  const char* dst_rest = app_data_container_rest(dst);
+  if (!src_rest || !dst_rest) return false;
+  if (webkit_cache_dir(src + g_root_len) || webkit_cache_dir(dst + g_root_len)) return false;
+  const size_t src_prefix = static_cast<size_t>(src_rest - src);
+  if (src_prefix != static_cast<size_t>(dst_rest - dst) || memcmp(src, dst, src_prefix) != 0)
+    return false;
+  if (strncmp(src_rest, "/tmp/", 5) != 0 || src_rest[5] == '\0') return false;
+  if (strncmp(dst_rest, "/tmp/", 5) != 0 || dst_rest[5] == '\0') return false;
+  return dst[strlen(dst) - 1] != '/';
 }
 
 bool macos_bomcopier_link(const char* src, const char* dst) {
@@ -845,10 +1113,16 @@ int link_fallback(const char* src, const char* dst, int error) {
     close(fd);
     return error;
   }
-  if (jb_rootless_path(src) && jb_rootless_path(dst)) {
+  if (jb_bootstrap_path(src) && jb_bootstrap_path(dst)) {
     return copy_file_link(src, dst, true, false, error);
   }
   if (staged_tmp_publish_link(src, dst)) {
+    return copy_file_link(src, dst, false, true, error);
+  }
+  if (app_tmp_appgroup_publish_link(src, dst)) {
+    return copy_file_link(src, dst, false, true, error);
+  }
+  if (app_tmp_same_container_publish_link(src, dst)) {
     return copy_file_link(src, dst, false, true, error);
   }
   if (macos_bomcopier_link(src, dst)) {

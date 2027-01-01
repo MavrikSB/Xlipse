@@ -1225,6 +1225,69 @@ phone used no less CPU (two runs each, at 45 °C).
 
 Version 0.12-xlipse48 (600).
 
+## 0.15-xlipse49
+
+iDroid's main branch to `416b5ad4` (v0.15.2), 514 commits after 48's base, and 51 pull requests that
+were still open there. Package and version as before: `dev.xlipse.panel`, 610.
+
+| Change | From | Why |
+|---|---|---|
+| The setup guide, Settings and every dialog are drawn with Compose | iDroid main | The new look. Xlipse keeps its chip check, its start menu (now in the same look) and its links. |
+| iOS 18.6.2, a second iPhone beside the one with 27.2.1, with its own apps and data | iDroid main (#6238, #6368, #6392) | iDroid measured Control Center at 89 frames a second instead of 28 on a Pixel 6, and no difference on a phone that already holds 120. It starts and runs on the S24, by its owner's word; frame rates are not measured. Its brightness slider does not reach the window there, while 27.2.1's does. Bluetooth, CarPlay, the watch, AirDrop, packages and the Dynamic Island stay with 27.2.1. |
+| iOS and the GPU host ask for every CPU as they start (#6399) | open | A vendor can hold an opening app to a few cores, and what it starts then keeps that for as long as it runs. `was started on N CPUs, runs on M` in the logs says when it happened. |
+| iOS starts with the package environment installed | iDroid main, found here | See below. |
+| Both driver sources at iDroid's pins: `reims-vgpu` `54088c08`, `metal2vulkan` `9d1c797c` | iDroid main | iDroid's own code now covers most of Xlipse's old patches. What is left is one commit in `metal2vulkan` and five in `reims-vgpu`. |
+| SBWC switch (Settings, Display and graphics; on) | here | `XLIPSE_SBWC` in the direct presenter: on, the picture's buffers carry the usage flags the Vulkan driver gives for compressed images, off, they do not. Measured on the S24 (Android 15): the driver gives none, so the screen's buffers are uncompressed either way. |
+| One refused picture no longer hides the whole screen | here | iDroid's v0.15 kernel hid iOS's layer the moment the GPU host refused a picture (`the present of surface N was answered 3`), which showed as a black flash. The last picture stays, and the layer hides after 100 ms of refusals. |
+| A program that iOS starts again at once is not closed again for memory | here | The wallpaper's process was closed and started six times in three minutes on the S24. |
+| RADV as a driver choice (experimental, never chosen by itself) | [radv-xclipse](https://github.com/JimVulkan/radv-xclipse) 2.0.0 | See below. |
+| Twelve GPU pull requests: #6371, #6381, #5571, #5572, #5634, #5878, #5996, #6216, #6224, #6253, #6284, #6340 | open | Shaders are loaded in the order they are drawn, idle GPU memory goes back after 2 s, lost devices are reported. |
+| iOS background threads stay on the efficiency cores (#6331), a parent maps the shared cache for its child (#6207), frame timing kept when a notice arrives early (#6361) | open | The phone's fast cores for what is on the screen, and quicker app launches. |
+| The Dynamic Island clears the S24's camera and edge (#6184), edge strips for Android (#6274, off) | open | |
+| iOS pauses when headphones are pulled (#5313) and some twenty small repairs | open | |
+| CarPlay's Bluetooth window (#6379, #6404), a default route on phones with IPv6 links (#6407), visionOS no longer restarts by itself (#6382); for macOS: `passwd` (#6374), terminals over SSH (#6375), video decoding in other apps (#6377), DMG files (#6378), chosen ports open to the local network (#6376, off) | open | |
+
+**iOS stuck at the logo with Sileo on.** 48 wrote the packages' own background jobs into the cache
+iOS's `launchd` starts from, under `/System/Library/LaunchDaemons/dev.idroid.package.`. `launchd`
+reads it before anything else, so one job it cannot start is enough to stay at the logo, and the
+cache kept the entries. Which job it was has not been proven: there was no log from the phone. Every
+start now takes those entries out, with packages on or off, and none are written any more. Packages
+are installed from inside a running iOS (Settings → Packages), and a broken one can no longer stop
+the start through that cache. A Sileo of 48 shows as an older bootstrap with a button to delete it. Measured on the S24: Irisin
+(RootHide, OwnGoal and tweaks off) installs in under 25 seconds into `.jbroot-*`, leaves `launchd`'s
+cache as it was, iOS starts with it, and it opens. Where 48's `/var/jb` is already gone, its Sileo
+icon stays. Tweaks and the uninstall button have not been tried there.
+
+**Faster GPU paths** now only allows barriers inside a rendering, for a driver with
+`VK_KHR_dynamic_rendering_local_read`. Samsung's on the S24 has none, so the switch does nothing
+there. `XLIPSE_GPU_FAST_MASK` and `files/gpu-fast-mask` are gone.
+
+**RADV.** Built for Android with the NDK and loaded through libadrenotools, as iDroid does with its
+other drivers. Its authors warn that the kernel's GPU driver can lock the phone up when GPU memory
+runs over. So: iOS only, off, with a warning in Settings, and a start that does not reach the Home
+Screen goes back to Samsung's driver.
+
+Found in the merge and repaired: root chosen by hand did nothing while the Wi-Fi link was off, the
+hints for Shizuku and root were gone, and 95 translated texts said iDroid.
+
+Left out: #5299 (rewrites kevent, against Xlipse's own), #5794 (a 120 Hz ceiling), #6208 (no effect
+with pointer authentication), #6236, #6237, #6239 (replace the allocator in iOS's processes, not
+proven), #6296 (for tile-based GPUs), #6010, #6130, #6176, #6177, #6179 (guards for cases the S24 does
+not have), #5116 (a test), and the patches inside iOS's own parts (#5409, #5570, #5624, #6023),
+which need Xcode. Also #6387 (gets around the App Store's protection) and #6365, which
+goes with it, #6398 (takes over Android's gestures with root, not tested by its author), #6369 (macOS
+Bluetooth, 4,000 lines in the code iOS's Bluetooth uses), #6373 and #6380 (half of each is inside iOS),
+and #6400 (MediaTek).
+
+Checked on the PC: the kernel, the app, the helpers and `gpu-host` compile. 64 of the driver's 67
+decision tests pass and the other three want a Vulkan validation layer. In the mode the S24 uses the
+picture is right in every test of reads from a pass's own target; the tests of the pass's path count
+differ there, as they should. 99 of 130 Java tests and 81 of 120 Python ones pass; compared with
+the tree before v0.15.2 the rest fail there too, for want of a real Android, of a Linux file
+system or of a module.
+
+Version 0.15-xlipse49 (610).
+
 ## Build
 
 ```
@@ -1233,18 +1296,16 @@ python scripts/build-xlipse.py
 
 This needs:
 
-- the Android SDK (platform 36), an NDK (r27 or later), a JDK and Go;
+- the Android SDK (platform 36), an NDK (r27 or later), a JDK, Go and Gradle (the wrapper, or
+  `GRADLE=` a local one);
 - Rust: the toolchain `work/src/reims-vgpu/rust-toolchain.toml` names, with the
   `aarch64-linux-android` target;
-- `build/upstream/iDroid-v0.7.1.apk` (downloaded when missing) and
-  `build/upstream/iDroid-v0.9.apk` (for `assets/share/` and the sensors/map-snapshot
-  dylibs; also downloaded when missing since 33);
-- `build/guest-installer/idroid-installd` and `idroid-pkgclient` (`scripts/build-installer.sh`
-  on a Mac, or Theos in WSL), `build/guest-location/idroid-location` (`scripts/build-location.sh`,
-  or Theos in WSL) and `build/guest-sileo/jb.tar.gz` (`scripts/build-sileo.sh`);
+- `build/upstream/iDroid-v0.15.2.apk` (downloaded when missing) for the parts that run inside iOS;
 - `work/src/reims-vgpu` and `work/src/metal2vulkan`, with `gpu/patches` applied and nothing
   else changed: `scripts/gpu-sources.sh`. The build stops if either tree is not at
-  `refs/idroid/applied`.
+  `refs/idroid/applied`;
+- for RADV, `build/radv/libvulkan_radeon.so`, its `NOTICE.txt` and `work/src/libadrenotools`.
+  Without them the package has Samsung's driver alone.
 
 The output is
 `build/xlipse/xlipse.apk`, signed with `build/xlipse.keystore`. Keep that file: later builds must be

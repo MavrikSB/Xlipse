@@ -18,6 +18,11 @@ static BOOL moveAside(NSString *src, NSString *dst) {
   return realDirectory(src) && absent(dst) &&
          rename(src.fileSystemRepresentation, dst.fileSystemRepresentation) == 0;
 }
+static void makeExecutable(NSString *path) {
+  struct stat st;
+  if (lstat(path.fileSystemRepresentation, &st) == 0 && !S_ISLNK(st.st_mode))
+    chmod(path.fileSystemRepresentation, 0755);
+}
 static BOOL appName(NSString *s) {
   return [s isKindOfClass:NSString.class] && [s isEqualToString:s.lastPathComponent] &&
          [s.pathExtension isEqualToString:@"app"] && ![s hasPrefix:@"."] &&

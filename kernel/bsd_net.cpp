@@ -12,6 +12,8 @@
 #include <linux/filter.h>
 #include <linux/tcp.h>
 #include <net/if.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
@@ -19,6 +21,7 @@
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -28,6 +31,7 @@
 #include <climits>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -45,18 +49,199 @@
 #include "kevent.h"
 #include "log.h"
 #include "proc.h"
+#include "pthread_cancel.h"
 #include "threads.h"
 #include "torch.h"
+#include "waiting_call.h"
 #include "wifi.h"
 #include "memobj.h"
 #include "network_route.h"
 #include "path.h"
+#include "sandbox.h"
 #include "shm.h"
 #include "tcp_endpoints.h"
 #include "trap.h"
 #include "vm.h"
 
-namespace idroid { extern char g_exe_path[1024]; }
+namespace idroid {
+extern char g_exe_path[1024];
+
+static constexpr size_t kMaxLanListenPorts = 32;
+static uint16_t g_lan_listen_ports[kMaxLanListenPorts];
+static size_t g_lan_listen_port_count = 0;
+
+void clear_lan_listen_ports() {
+  g_lan_listen_port_count = 0;
+}
+
+bool lan_listen_port_allowed(uint16_t port) {
+  if (port == 0) return false;
+  for (size_t i = 0; i < g_lan_listen_port_count; ++i) {
+    if (g_lan_listen_ports[i] == port) return true;
+  }
+  return false;
+}
+
+void add_lan_listen_ports(const char* spec) {
+  if (!spec) return;
+  const char* p = spec;
+  while (*p) {
+    while (*p == ',' || *p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (!*p) break;
+    uint32_t port = 0;
+    bool digits = false;
+    bool valid = true;
+    while (*p && *p != ',' && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+      if (*p < '0' || *p > '9') {
+        valid = false;
+      } else {
+        digits = true;
+        port = port * 10 + static_cast<uint32_t>(*p - '0');
+        if (port > 65535) valid = false;
+      }
+      ++p;
+    }
+    if (valid && digits && port >= 1 && port <= 65535 &&
+        !lan_listen_port_allowed(static_cast<uint16_t>(port)) &&
+        g_lan_listen_port_count < kMaxLanListenPorts) {
+      g_lan_listen_ports[g_lan_listen_port_count++] = static_cast<uint16_t>(port);
+    }
+  }
+}
+
+static bool is_local_network_v4(uint32_t ip_host) {
+  const uint32_t a = ip_host >> 24;
+  const uint32_t b = (ip_host >> 16) & 0xffu;
+  return a == 127 || a == 10 || (a == 172 && b >= 16 && b <= 31) ||
+         (a == 192 && b == 168) || (a == 169 && b == 254);
+}
+
+static bool is_non_lan_iface(const char* name) {
+  if (!name || !*name) return true;
+  static constexpr const char* kExcluded[] = {
+      "rmnet", "ccmni", "wwan", "pdp", "tun", "tap", "ppp", "wg", "tailscale", "utun",
+      "dummy", "ifb", "lo",
+  };
+  for (const char* p : kExcluded) {
+    if (strncmp(name, p, strlen(p)) == 0) return true;
+  }
+  return false;
+}
+
+static bool is_v4_or_mapped(const sockaddr_storage& ss, uint32_t* out_host) {
+  if (ss.ss_family == AF_INET) {
+    *out_host = ntohl(reinterpret_cast<const sockaddr_in&>(ss).sin_addr.s_addr);
+    return true;
+  }
+  if (ss.ss_family == AF_INET6) {
+    const in6_addr& a6 = reinterpret_cast<const sockaddr_in6&>(ss).sin6_addr;
+    if (IN6_IS_ADDR_V4MAPPED(&a6)) {
+      *out_host = (uint32_t(a6.s6_addr[12]) << 24) | (uint32_t(a6.s6_addr[13]) << 16) |
+                  (uint32_t(a6.s6_addr[14]) << 8) | uint32_t(a6.s6_addr[15]);
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool is_local_network_v6(const in6_addr& a6) {
+  return IN6_IS_ADDR_LINKLOCAL(&a6) || (a6.s6_addr[0] & 0xfe) == 0xfc;
+}
+
+static bool is_loopback_addr(const sockaddr_storage& ss) {
+  uint32_t ip4 = 0;
+  if (is_v4_or_mapped(ss, &ip4)) return (ip4 >> 24) == 127;
+  if (ss.ss_family == AF_INET6) {
+    return IN6_IS_ADDR_LOOPBACK(&reinterpret_cast<const sockaddr_in6&>(ss).sin6_addr);
+  }
+  return true;
+}
+
+bool peer_on_interface_subnet(const sockaddr_storage& local, const sockaddr_storage& peer,
+                              const ifaddrs* list) {
+  if (is_loopback_addr(peer)) return true;
+  if (!list) return false;
+  uint32_t local4 = 0, peer4 = 0;
+  const bool local_is_v4 = is_v4_or_mapped(local, &local4);
+  const bool peer_is_v4 = is_v4_or_mapped(peer, &peer4);
+  if (local_is_v4 != peer_is_v4) return false;
+
+  if (local_is_v4) {
+    if (!is_local_network_v4(local4) || !is_local_network_v4(peer4)) return false;
+    for (const ifaddrs* it = list; it; it = it->ifa_next) {
+      if (!it->ifa_name || !it->ifa_addr || !it->ifa_netmask) continue;
+      if (!(it->ifa_flags & IFF_UP) || (it->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) continue;
+      if (is_non_lan_iface(it->ifa_name)) continue;
+      if (it->ifa_addr->sa_family != AF_INET || it->ifa_netmask->sa_family != AF_INET) continue;
+      const uint32_t if_ip = ntohl(reinterpret_cast<const sockaddr_in*>(it->ifa_addr)->sin_addr.s_addr);
+      const uint32_t mask = ntohl(reinterpret_cast<const sockaddr_in*>(it->ifa_netmask)->sin_addr.s_addr);
+      if (if_ip != local4 || mask == 0 || mask == 0xffffffffu) continue;
+      if ((peer4 & mask) == (local4 & mask)) return true;
+    }
+    return false;
+  }
+
+  if (local.ss_family != AF_INET6 || peer.ss_family != AF_INET6) return false;
+  const auto& l6 = reinterpret_cast<const sockaddr_in6&>(local);
+  const auto& p6 = reinterpret_cast<const sockaddr_in6&>(peer);
+  if (!is_local_network_v6(l6.sin6_addr) || !is_local_network_v6(p6.sin6_addr)) return false;
+  const bool is_ll = IN6_IS_ADDR_LINKLOCAL(&l6.sin6_addr) && IN6_IS_ADDR_LINKLOCAL(&p6.sin6_addr);
+  if (is_ll && l6.sin6_scope_id && p6.sin6_scope_id && l6.sin6_scope_id != p6.sin6_scope_id) {
+    return false;
+  }
+  for (const ifaddrs* it = list; it; it = it->ifa_next) {
+    if (!it->ifa_name || !it->ifa_addr || !it->ifa_netmask) continue;
+    if (!(it->ifa_flags & IFF_UP) || (it->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) continue;
+    if (is_non_lan_iface(it->ifa_name)) continue;
+    if (it->ifa_addr->sa_family != AF_INET6 || it->ifa_netmask->sa_family != AF_INET6) continue;
+    const auto& if6 = reinterpret_cast<const sockaddr_in6*>(it->ifa_addr)->sin6_addr;
+    const auto& m6 = reinterpret_cast<const sockaddr_in6*>(it->ifa_netmask)->sin6_addr;
+    if (memcmp(&if6, &l6.sin6_addr, 16) != 0) continue;
+    bool any_zero = false, any_one = false, match = true;
+    for (int i = 0; i < 16; ++i) {
+      if (m6.s6_addr[i] != 0xff) any_zero = true;
+      if (m6.s6_addr[i] != 0x00) any_one = true;
+      if ((p6.sin6_addr.s6_addr[i] & m6.s6_addr[i]) != (l6.sin6_addr.s6_addr[i] & m6.s6_addr[i])) {
+        match = false;
+        break;
+      }
+    }
+    if (any_zero && any_one && match) return true;
+  }
+  return false;
+}
+
+bool is_same_lan_peer(const sockaddr_storage& local, const sockaddr_storage& peer) {
+  if (is_loopback_addr(peer)) return true;
+  ifaddrs* list = nullptr;
+  if (getifaddrs(&list) != 0 || !list) return false;
+  const bool ok = peer_on_interface_subnet(local, peer, list);
+  freeifaddrs(list);
+  return ok;
+}
+
+static bool listener_lan_allowed(int fd) {
+  if (g_lan_listen_port_count == 0) return false;
+  int domain = 0;
+  socklen_t dlen = sizeof domain;
+  if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &dlen) != 0 ||
+      (domain != AF_INET && domain != AF_INET6))
+    return false;
+  int type = 0;
+  socklen_t tlen = sizeof type;
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tlen) != 0 || type != SOCK_STREAM)
+    return false;
+  sockaddr_storage local{};
+  socklen_t llen = sizeof local;
+  if (getsockname(fd, reinterpret_cast<sockaddr*>(&local), &llen) != 0) return false;
+  uint16_t port = 0;
+  if (local.ss_family == AF_INET)
+    port = ntohs(reinterpret_cast<const sockaddr_in&>(local).sin_port);
+  else if (local.ss_family == AF_INET6)
+    port = ntohs(reinterpret_cast<const sockaddr_in6&>(local).sin6_port);
+  return lan_listen_port_allowed(port);
+}
+}
 
 namespace idroid::trap {
 bool net_route_fd(int fd);
@@ -179,6 +364,7 @@ constexpr uint8_t kGuestReuseTracked = 1u << 2;
 constexpr int kInertBits = 65536;
 constexpr uint32_t kNstatCtlId = 2;
 std::atomic<uint64_t> g_inert_ctl[kInertBits / 64];
+std::atomic<uint64_t> g_tcp_unconnected[kInertBits / 64];
 constexpr uint64_t kLocalDgramUnknown = 0;
 constexpr uint64_t kLocalDgramOther = 1;
 constexpr uint64_t kLocalDgramUnix = 2;
@@ -210,6 +396,18 @@ void set_local_dgram(int fd, bool v) {
 
 void clear_local_dgram(int fd) {
   set_local_dgram_state(fd, kLocalDgramUnknown);
+}
+
+void set_tcp_unconnected(int fd, bool v) {
+  if (fd < 0 || fd >= kInertBits) return;
+  const uint64_t bit = 1ull << (fd & 63);
+  if (v) g_tcp_unconnected[fd >> 6].fetch_or(bit, std::memory_order_release);
+  else g_tcp_unconnected[fd >> 6].fetch_and(~bit, std::memory_order_release);
+}
+
+bool is_tcp_unconnected_bit(int fd) {
+  return fd >= 0 && fd < kInertBits &&
+         (g_tcp_unconnected[fd >> 6].load(std::memory_order_acquire) & (1ull << (fd & 63))) != 0;
 }
 
 struct IcmpProbe {
@@ -247,10 +445,13 @@ struct SocketMeta {
   std::atomic<bool> is_icmp_v6{false};
   std::atomic<bool> hdrincl{false};
   std::atomic<bool> multipath{false};
+  std::atomic<bool> connect_attempted{false};
   std::atomic<uint64_t> carplay{0};
   std::atomic<bool> carplay_callback{false};
   std::atomic<int32_t> buf_size[2]{};
   std::atomic<int32_t> lowat[2]{};
+  std::atomic<int32_t> connection_timeout{0};
+  std::atomic<int32_t> host_syn_retries{0};
   std::unique_ptr<IcmpState> icmp;
 };
 
@@ -274,6 +475,7 @@ std::shared_ptr<SocketMeta> socket_meta(int fd, bool create) {
 }
 
 std::shared_ptr<SocketMeta> meta_install_fresh(int fd, bool create) {
+  set_tcp_unconnected(fd, false);
   if (fd < 0 || fd >= kInertBits) return nullptr;
   if (!create && !g_has_meta.load(std::memory_order_acquire)) return nullptr;
   std::lock_guard<std::mutex> hold(g_meta_lock);
@@ -292,6 +494,7 @@ std::shared_ptr<SocketMeta> meta_install_fresh(int fd, bool create) {
 }
 
 void meta_close(int fd) {
+  set_tcp_unconnected(fd, false);
   if (!g_has_meta.load(std::memory_order_acquire) || fd < 0) return;
   std::lock_guard<std::mutex> hold(g_meta_lock);
   if (static_cast<size_t>(fd) < g_fd_meta.size()) g_fd_meta[fd].reset();
@@ -764,7 +967,13 @@ ssize_t icmp_recv_packet(int fd, uint8_t* dst_buf, size_t dst_cap, int flags,
   msg.msg_control = cbuf;
   msg.msg_controllen = sizeof cbuf;
 
-  ssize_t r = recvmsg(fd, &msg, flags | MSG_TRUNC);
+  auto do_recvmsg = [&] {
+    return pthread_cancel::use_cancel_syscall()
+               ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
+                     SYS_recvmsg, fd, reinterpret_cast<long>(&msg), flags | MSG_TRUNC))
+               : recvmsg(fd, &msg, flags | MSG_TRUNC);
+  };
+  ssize_t r = do_recvmsg();
   int saved_err = r < 0 ? errno : 0;
   if (r < 0) {
     sockaddr_storage err_sa{};
@@ -837,7 +1046,7 @@ ssize_t icmp_recv_packet(int fd, uint8_t* dst_buf, size_t dst_cap, int flags,
         saved_err == ECONNREFUSED || saved_err == EPROTO) {
       msg.msg_namelen = sizeof src_sa;
       msg.msg_controllen = sizeof cbuf;
-      r = recvmsg(fd, &msg, flags | MSG_TRUNC);
+      r = do_recvmsg();
       if (r < 0) saved_err = errno;
     }
     if (r < 0) {
@@ -1538,11 +1747,115 @@ bool local_dgram(int fd) {
   return local_dgram_probe(fd);
 }
 
+bool prepare_datagram(int fd, const iovec* iov, int count, int flags) {
+  auto datagrams = [fd] {
+    int type = 0;
+    socklen_t len = sizeof type;
+    return getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0 && type != SOCK_STREAM;
+  };
+  auto held = [&] {
+    for (int i = 0; i < count; ++i) {
+      const uint64_t at = reinterpret_cast<uint64_t>(iov[i].iov_base), len = iov[i].iov_len;
+      if (len && memobj::first_protected(at, len) < at + len) return true;
+    }
+    return false;
+  };
+  const bool many = memobj::ranges_to_search() > 100;
+  if (many ? !datagrams() || !held() : __builtin_expect(!held(), 1) || !datagrams()) return true;
+  int protocol = 0;
+  socklen_t size = sizeof protocol;
+  if ((flags & MSG_OOB) && (getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &protocol, &size) != 0 || protocol != IPPROTO_UDP))
+    return true;
+  pollfd queued{fd, POLLIN, 0};
+  if (poll(&queued, 1, 0) == 0 && ((flags & MSG_DONTWAIT) || (fcntl(fd, F_GETFL) & O_NONBLOCK))) return false;
+  for (int i = 0; i < count; ++i)
+    memobj::prepare_write(reinterpret_cast<uint64_t>(iov[i].iov_base), iov[i].iov_len);
+  return true;
+}
+
 namespace {
 
 Sys sent(bool dgram, long r) {
   if (r < 0 && errno == EAGAIN && dgram) return Sys::fail(d::err(ENOBUFS));
   return host(r);
+}
+
+bool tcp_never_connected(int fd) {
+  int domain = 0;
+  socklen_t len = sizeof domain;
+  if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &len) != 0 ||
+      (domain != AF_INET && domain != AF_INET6))
+    return false;
+  int type = 0;
+  len = sizeof type;
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) != 0 || type != SOCK_STREAM)
+    return false;
+  tcp_info ti{};
+  len = sizeof ti;
+  if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &ti, &len) != 0 ||
+      static_cast<size_t>(len) < offsetof(tcp_info, tcpi_state) + sizeof(ti.tcpi_state))
+    return false;
+  constexpr uint8_t kLinuxTcpClose = 7;
+  constexpr uint8_t kLinuxTcpListen = 10;
+  if (ti.tcpi_state == kLinuxTcpListen) return true;
+  if (ti.tcpi_state != kLinuxTcpClose) return false;
+  if (auto meta = socket_meta(fd, false);
+      meta && meta->connect_attempted.load(std::memory_order_acquire))
+    return false;
+  bool saw_segments = false;
+  auto check_segs = [&]<typename T>(const T& tcp) {
+    if constexpr (requires { tcp.tcpi_segs_out; tcp.tcpi_segs_in; }) {
+      const size_t need = std::max(offsetof(T, tcpi_segs_out) + sizeof(tcp.tcpi_segs_out),
+                                   offsetof(T, tcpi_segs_in) + sizeof(tcp.tcpi_segs_in));
+      if (static_cast<size_t>(len) >= need && (tcp.tcpi_segs_out > 0 || tcp.tcpi_segs_in > 0))
+        saw_segments = true;
+    }
+  };
+  check_segs(ti);
+  return !saw_segments;
+}
+
+bool check_tcp_unconnected(int fd) {
+  if (!is_tcp_unconnected_bit(fd)) return false;
+  if (tcp_never_connected(fd)) return true;
+  set_tcp_unconnected(fd, false);
+  return false;
+}
+
+struct SocketSendMode {
+  int host_flags = 0;
+  bool suppress_sigpipe = false;
+  bool may_block = false;
+  bool tcp_never_connected = false;
+};
+
+SocketSendMode prepare_socket_send(int fd, int darwin_host_flags, bool dgram) {
+  const bool inert = is_inert_ctl(fd);
+  const int host_flags =
+      darwin_host_flags | MSG_NOSIGNAL | ((inert || dgram) ? MSG_DONTWAIT : 0);
+  const int fl = inert ? -1 : fcntl(fd, F_GETFL);
+  const bool suppress_sigpipe =
+      inert || (darwin_host_flags & MSG_NOSIGNAL) != 0 || (fl >= 0 && (fl & O_NOATIME) != 0);
+  const bool may_block =
+      !(host_flags & MSG_DONTWAIT) && (fl >= 0 ? !(fl & O_NONBLOCK) : threads::fd_may_block(fd));
+  const bool unconnected_tcp = !inert && !dgram && check_tcp_unconnected(fd);
+  return {host_flags, suppress_sigpipe, may_block, unconnected_tcp};
+}
+
+void raise_thread_sigpipe() {
+  const int saved = errno;
+  syscall(SYS_tgkill, syscall(SYS_getpid), syscall(SYS_gettid), SIGPIPE);
+  errno = saved;
+}
+
+void finish_socket_epipe(const SocketSendMode& send_mode, long r) {
+  if (r >= 0 || errno != EPIPE) return;
+  if (send_mode.tcp_never_connected) {
+    errno = ENOTCONN;
+    return;
+  }
+  if (!send_mode.suppress_sigpipe) raise_thread_sigpipe();
+  errno = EPIPE;
 }
 
 bool fill_random(uint8_t* dst, size_t n) {
@@ -1696,7 +2009,8 @@ int lo_convert(int fd, uint32_t port) {
     }
   }
   int status = fcntl(fd, F_GETFL);
-  if (status < 0 || ((status & O_NONBLOCK) && fcntl(s, F_SETFL, O_NONBLOCK) < 0)) {
+  const int carry = status >= 0 ? (status & (O_NONBLOCK | O_NOATIME)) : 0;
+  if (status < 0 || (carry && fcntl(s, F_SETFL, carry) < 0)) {
     int e = errno;
     unlink(un.sun_path);
     close(s);
@@ -1706,14 +2020,22 @@ int lo_convert(int fd, uint32_t port) {
   g_has_loopback = true;
   aliases.insert(aliases.begin(), fd);
   for (size_t i = 0; i < aliases.size(); ++i) {
-    int flags = fcntl(aliases[i], F_GETFD);
-    struct stat current{};
-    bool same = flags >= 0 && !fstat(aliases[i], &current) &&
-                current.st_dev == old.st_dev && current.st_ino == old.st_ino;
-    if (same) clear_local_dgram(aliases[i]);
-    if (!same || dup3(s, aliases[i], (flags & FD_CLOEXEC) ? O_CLOEXEC : 0) < 0) {
+    bool replaced = false;
+    if (trap::replace_matching_slot) {
+      clear_local_dgram(aliases[i]);
+      replaced = trap::replace_matching_slot(s, aliases[i], old.st_dev, old.st_ino) == 0;
+    } else {
+      int flags = fcntl(aliases[i], F_GETFD);
+      struct stat current{};
+      bool same = flags >= 0 && !fstat(aliases[i], &current) &&
+                  current.st_dev == old.st_dev && current.st_ino == old.st_ino;
+      if (same) clear_local_dgram(aliases[i]);
+      if (!same) errno = EBADF;
+      replaced = same && dup3(s, aliases[i], (flags & FD_CLOEXEC) ? O_CLOEXEC : 0) >= 0;
+    }
+    if (!replaced) {
       if (i) continue;
-      int e = same ? errno : EBADF;
+      int e = errno;
       unlink(un.sun_path);
       close(s);
       return d::err(e);
@@ -1729,10 +2051,76 @@ bool is_ipv6_link_scoped(const uint8_t a6[16]) {
          (a6[0] == 0xff && ((a6[1] & 0x0f) == 0x01 || (a6[1] & 0x0f) == 0x02));
 }
 
+constexpr char kLongPrefix[] = "/un-";
+constexpr char kLongName[] = ".name";
+constexpr size_t kLongId = 16;
+
+bool long_link(const std::string& target, const std::string& at) {
+  if (symlink(target.c_str(), at.c_str()) == 0) return true;
+  if (errno != EEXIST) return false;
+  char there[path::kMax];
+  ssize_t n = readlink(at.c_str(), there, sizeof there);
+  if (n >= 0 && std::string_view(there, static_cast<size_t>(n)) == target) return true;
+  errno = EEXIST;
+  return false;
+}
+
+int long_bind_name(const std::string& parent, const std::string& guest, const char* last,
+                   sockaddr_un* un, socklen_t* len, std::string* rename_to) {
+  if (mkdir(path::shm_dir(), 0777) != 0 && errno != EEXIST) return -1;
+  int shm = open(path::shm_dir(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+  if (shm < 0) return -1;
+  uint64_t id = 0xcbf29ce484222325;
+  for (const std::string* s : {&parent, &guest}) {
+    for (size_t i = 0; i <= s->size(); ++i) id = (id ^ static_cast<uint8_t>(s->c_str()[i])) * 0x100000001b3;
+  }
+  for (int attempt = 0; attempt < 8; ++attempt, ++id) {
+    char record[sizeof kLongPrefix + kLongId];
+    snprintf(record, sizeof record, "%s%016llx", kLongPrefix, static_cast<unsigned long long>(id));
+    int n = snprintf(un->sun_path, sizeof un->sun_path, "/proc/self/fd/%d%s/%s", shm, record, last);
+    if (n >= 0 && static_cast<size_t>(n) >= sizeof un->sun_path) {
+      uint32_t r = 0;
+      if (getrandom(&r, sizeof r, 0) != sizeof r) break;
+      *rename_to = "/proc/self/fd/" + std::to_string(shm) + record + "/" + last;
+      n = snprintf(un->sun_path, sizeof un->sun_path, "/proc/self/fd/%d%s/.%08x", shm, record, r);
+    }
+    if (n < 0 || static_cast<size_t>(n) >= sizeof un->sun_path) break;
+    std::string at = std::string(path::shm_dir()) + record;
+    if (long_link(guest, at + kLongName) && long_link(parent, at)) {
+      *len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + n + 1);
+      return shm;
+    }
+    if (errno != EEXIST) break;
+  }
+  close(shm);
+  rename_to->clear();
+  return -1;
+}
+
+std::string long_guest_name(std::string_view host) {
+  constexpr std::string_view fds = "/proc/self/fd/", prefix(kLongPrefix);
+  if (!host.starts_with(fds)) return {};
+  host.remove_prefix(fds.size());
+  size_t digits = host.find_first_not_of("0123456789");
+  if (!digits || digits == host.npos) return {};
+  host.remove_prefix(digits);
+  const size_t record = prefix.size() + kLongId;
+  if (!host.starts_with(prefix) || host.size() <= record || host[record] != '/') return {};
+  if (host.substr(prefix.size(), kLongId).find_first_not_of("0123456789abcdef") != host.npos) return {};
+  std::string at(path::shm_dir());
+  at.append(host.data(), record);
+  at += kLongName;
+  char guest[kDarwinUnixPath];
+  ssize_t n = readlink(at.c_str(), guest, sizeof guest);
+  return n > 0 ? std::string(guest, static_cast<size_t>(n)) : std::string();
+}
+
 struct Address {
   sockaddr_storage storage{};
   socklen_t len = sizeof storage;
   int dir = -1;
+  std::string daemon_host_path;
+  std::string rename_to;
 
   LoDir lo_dir;
   Address() = default;
@@ -1743,6 +2131,30 @@ struct Address {
   }
 
   sockaddr* ptr() { return reinterpret_cast<sockaddr*>(&storage); }
+
+  int bind_host(int fd) {
+    if (dir < 0) return ::bind(fd, ptr(), len);
+    int e = 0;
+    {
+      shm::Hold hold(lo_lock());
+      const char* from = reinterpret_cast<const sockaddr_un&>(storage).sun_path;
+      struct stat st{};
+      if (rename_to.empty()) {
+        if (::bind(fd, ptr(), len) != 0) e = errno;
+      } else if (lstat(rename_to.c_str(), &st) == 0) {
+        e = EADDRINUSE;
+      } else if (::bind(fd, ptr(), len) != 0) {
+        e = errno;
+      } else if (syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, rename_to.c_str(),
+                         1u ) != 0) {
+        e = errno == EEXIST ? EADDRINUSE : errno;
+        unlink(from);
+      }
+    }
+    if (!e) return 0;
+    errno = e;
+    return -1;
+  }
 
   int read(uint64_t addr, uint32_t size, bool for_bind = false) {
     if (size < 2) return d::EINVAL_;
@@ -1791,8 +2203,25 @@ struct Address {
     name[n] = 0;
     char ignored[path::kMax], resolved[path::kMax];
     if (int e = path::resolve(name, !for_bind, ignored, resolved)) return e;
-    std::string host(path::root(), path::root_len());
-    host += resolved;
+    std::string host;
+    if (strcmp(resolved, "/private/var/idroid/daemon.sock") == 0) {
+      if (!for_bind || strcmp(g_exe_path, "/usr/libexec/idroid-daemon") != 0) return d::EACCES_;
+      std::string_view root(path::root(), path::root_len());
+      size_t rslash = root.rfind('/');
+      if (rslash != std::string_view::npos && rslash > 0) {
+        host.assign(root.data(), rslash);
+        host += "/idroid-daemon.sock";
+      } else {
+        host.assign(root.data(), root.size());
+        host += "/../idroid-daemon.sock";
+      }
+      daemon_host_path = host;
+      unlink(host.c_str());
+    } else {
+      host.assign(path::root(), path::root_len());
+      host += resolved;
+      if (sandbox::host_path_denied(host.c_str(), for_bind)) return d::EPERM_;
+    }
     if (host.size() < sizeof un.sun_path) {
       memcpy(un.sun_path, host.c_str(), host.size() + 1);
       len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + host.size() + 1);
@@ -1802,8 +2231,24 @@ struct Address {
     std::string parent = host.substr(0, slash ? slash : 1);
     dir = open(parent.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (dir < 0) return d::err(errno);
+    if (for_bind) {
+      if (int shm = long_bind_name(parent, name, host.c_str() + slash + 1, &un, &len,
+                                   &rename_to);
+          shm >= 0) {
+        close(dir);
+        dir = shm;
+        return 0;
+      }
+    }
     int m = snprintf(un.sun_path, sizeof un.sun_path, "/proc/self/fd/%d/%s", dir,
                      host.c_str() + slash + 1);
+    if (m >= 0 && static_cast<size_t>(m) >= sizeof un.sun_path && !for_bind) {
+      int node = open(host.c_str(), O_PATH | O_CLOEXEC);
+      if (node < 0) return d::err(errno);
+      close(dir);
+      dir = node;
+      m = snprintf(un.sun_path, sizeof un.sun_path, "/proc/self/fd/%d", dir);
+    }
     if (m < 0 || static_cast<size_t>(m) >= sizeof un.sun_path) return d::ENAMETOOLONG_;
     len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + m + 1);
     return 0;
@@ -1856,7 +2301,22 @@ struct Address {
     size_t have = len > offsetof(sockaddr_un, sun_path) ? len - offsetof(sockaddr_un, sun_path) : 0;
     std::string_view host(un.sun_path, strnlen(un.sun_path, have));
     std::string_view root(path::root(), path::root_len());
-    if (!host.empty() && host.starts_with(root) &&
+    std::string daemon_host;
+    if (size_t rslash = root.rfind('/'); rslash != std::string_view::npos && rslash > 0) {
+      daemon_host.assign(root.data(), rslash);
+      daemon_host += "/idroid-daemon.sock";
+    } else {
+      daemon_host.assign(root.data(), root.size());
+      daemon_host += "/../idroid-daemon.sock";
+    }
+    if (!host.empty() && host == daemon_host) {
+      static constexpr std::string_view kDaemonGuest = "/private/var/idroid/daemon.sock";
+      memcpy(out + 2, kDaemonGuest.data(), kDaemonGuest.size());
+      n = static_cast<uint32_t>(2 + kDaemonGuest.size() + 1);
+    } else if (std::string given = long_guest_name(host); !given.empty()) {
+      memcpy(out + 2, given.data(), given.size());
+      n = static_cast<uint32_t>(std::min(2 + given.size() + 1, sizeof out));
+    } else if (!host.empty() && host.starts_with(root) &&
         (host.size() == root.size() || host[root.size()] == '/')) {
       std::string_view guest = host.substr(root.size());
       if (guest.empty()) guest = "/";
@@ -1951,7 +2411,8 @@ Sys lo_connected(int fd, const Address& dst, Sys r) {
 
 int message_flags(uint32_t flags) {
   return ((flags & 0x1) ? MSG_OOB : 0) | ((flags & 2) ? MSG_PEEK : 0) |
-         ((flags & 0x40) ? MSG_WAITALL : 0) | ((flags & 0x80) ? MSG_DONTWAIT : 0);
+         ((flags & 0x40) ? MSG_WAITALL : 0) | ((flags & 0x80) ? MSG_DONTWAIT : 0) |
+         ((flags & 0x80000) ? MSG_NOSIGNAL : 0);
 }
 
 constexpr int kDarwinSolSocket = 0xffff;
@@ -2164,9 +2625,7 @@ uint32_t control_to_guest(int fd, msghdr& msg, uint8_t* dst, uint32_t room, bool
       memcpy(dst + at + 8, &type, 4);
       memcpy(dst + at + kDarwinCmsgHeader, fds, fit * 4);
       for (size_t i = 0; i < fit; ++i) {
-        set_inert_ctl(fds[i], false);
-        set_local_dgram(fds[i], local_dgram_probe(fds[i]));
-        meta_install_fresh(fds[i], false);
+        net_fd_received(fds[i]);
         fsevents::fd_received(fds[i]);
         if (received_fds) received_fds->push_back(fds[i]);
       }
@@ -2751,7 +3210,11 @@ bool filter_carplay_peer(int fd, uint32_t peer) {
 
 Sys bind_guest(int fd, Address& addr) {
   const auto link = wifi::carplay_link();
-  auto ordinary = [&] { return host(bind(fd, addr.ptr(), addr.len)); };
+  auto ordinary = [&] {
+    Sys res = host(addr.bind_host(fd));
+    if (!res.err && !addr.daemon_host_path.empty()) chmod(addr.daemon_host_path.c_str(), 0600);
+    return res;
+  };
   const bool is_airplay = !strcmp(g_exe_path, "/usr/libexec/airplayd");
   if (!link || (!is_airplay && !is_carplay_media_daemon(g_exe_path))) return ordinary();
   uint16_t req_port_be = 0;
@@ -2922,16 +3385,19 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
     if (h.control && h.control_len && !lo_udp) {
       if (int e = control_to_host(fd, h.control, h.control_len, control)) return Sys::fail(e);
     }
-    int sflags = flags | MSG_NOSIGNAL | (is_inert_ctl(fd) || dgram ? MSG_DONTWAIT : 0);
+    const SocketSendMode send_mode = prepare_socket_send(fd, flags, dgram);
     size_t size = 0;
     for (int32_t i = 0; i < h.count; ++i) size += iovs[i].iov_len;
     if (h.name && !lo_udp && !dgram) {
       ssize_t mdns_r = -1;
       int mdns_e = 0;
       auto mdns_out = try_send_carplay_mdns(fd, peer, control, iovs.data(),
-                                            static_cast<size_t>(h.count), sflags, &mdns_r, &mdns_e);
-      if (mdns_out == CarPlayMdnsOutcome::kHandledSend)
+                                            static_cast<size_t>(h.count), send_mode.host_flags,
+                                            &mdns_r, &mdns_e);
+      if (mdns_out == CarPlayMdnsOutcome::kHandledSend) {
+        finish_socket_epipe(send_mode, mdns_r);
         return send_result(fd, peer, true, false, mdns_r, size);
+      }
       if (mdns_out == CarPlayMdnsOutcome::kFallbackReady) {
         if (mdns_e) return Sys::fail(mdns_e);
       } else if (int e = route_carplay(fd, peer, &control)) {
@@ -2942,10 +3408,17 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
     msg.msg_controllen = control.size();
     long r;
     {
-      threads::BlockingGuard bg(!(sflags & MSG_DONTWAIT) && threads::fd_may_block(fd));
-      r = sendmsg(fd, &msg, sflags);
-      if (r < 0 && !h.name && net_lo_reconnect(fd)) r = sendmsg(fd, &msg, sflags);
+      threads::BlockingGuard bg(send_mode.may_block);
+      auto do_sendmsg = [&] {
+        return pthread_cancel::use_cancel_syscall()
+                   ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
+                         SYS_sendmsg, fd, reinterpret_cast<long>(&msg), send_mode.host_flags))
+                   : sendmsg(fd, &msg, send_mode.host_flags);
+      };
+      r = do_sendmsg();
+      if (r < 0 && !h.name && net_lo_reconnect(fd)) r = do_sendmsg();
     }
+    finish_socket_epipe(send_mode, r);
     return send_result(fd, peer, h.name != 0, dgram, r, size);
   }
   if (is_icmp_v4_fd(fd)) {
@@ -3000,16 +3473,26 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
   ssize_t r;
   {
     threads::BlockingGuard bg(!(flags & MSG_DONTWAIT) && threads::fd_may_block(fd));
-    r = recvmsg(fd, &msg, flags);
-    if (r < 0 && errno == EFAULT) {
-      bool prepared = false;
-      for (int32_t i = 0; i < h.count; ++i) {
-        if (iovs[i].iov_len &&
-            memobj::prepare_write(reinterpret_cast<uint64_t>(iovs[i].iov_base), iovs[i].iov_len))
-          prepared = true;
+    auto do_recvmsg = [&] {
+      return pthread_cancel::use_cancel_syscall()
+                 ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
+                       SYS_recvmsg, fd, reinterpret_cast<long>(&msg), flags))
+                 : recvmsg(fd, &msg, flags);
+    };
+    if (!prepare_datagram(fd, iovs.data(), h.count, flags)) return Sys::fail(d::EAGAIN_);
+    WaitingCall call(fd);
+    do {
+      r = do_recvmsg();
+      if (r < 0 && errno == EFAULT) {
+        bool prepared = false;
+        for (int32_t i = 0; i < h.count; ++i) {
+          if (iovs[i].iov_len &&
+              memobj::prepare_write(reinterpret_cast<uint64_t>(iovs[i].iov_base), iovs[i].iov_len))
+            prepared = true;
+        }
+        if (prepared) r = do_recvmsg();
       }
-      if (prepared) r = recvmsg(fd, &msg, flags);
-    }
+    } while (call.again(r));
   }
   if (r < 0) return Sys::fail(d::err(errno));
   if (r >= 8 && icmp6_rx) {
@@ -3113,6 +3596,7 @@ Sys open_socket(int domain, int type, int protocol) {
       set_inert_ctl(fd, false);
       set_local_dgram(fd, false);
       meta_install_fresh(fd, true);
+      if (type == SOCK_STREAM) set_tcp_unconnected(fd, true);
     }
     if (fd >= 0 && type == SOCK_STREAM) kevent::socket_waiting(fd);
     return host(fd);
@@ -3126,6 +3610,7 @@ Sys open_socket(int domain, int type, int protocol) {
     setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof off);
     set_inert_ctl(fd, false);
     if (auto m = meta_install_fresh(fd, true)) m->multipath.store(true, std::memory_order_release);
+    set_tcp_unconnected(fd, true);
     kevent::socket_waiting(fd);
     return Sys::ok(fd);
   }
@@ -3153,7 +3638,7 @@ Sys open_socket(int domain, int type, int protocol) {
         return Sys::ok(fd);
       }
     }
-    int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    int fd = eventfd(0, EFD_NONBLOCK);
     if (fd >= 0) {
       set_inert_ctl(fd, false);
       set_local_dgram(fd, false);
@@ -3163,7 +3648,7 @@ Sys open_socket(int domain, int type, int protocol) {
   }
   if (domain == 32 && protocol == 2) {
     int pair[2];
-    if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, pair)) return Sys::fail(d::err(errno));
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair)) return Sys::fail(d::err(errno));
     int keep = fcntl(pair[1], F_DUPFD_CLOEXEC, 900);
     close(pair[1]);
     if (keep < 0) { close(pair[0]); return Sys::fail(d::EMFILE_); }
@@ -3207,7 +3692,8 @@ Sys listen_socket(int fd, int backlog) {
       if (carplay_callback(fd, link, local.storage, nullptr)) return host(listen(fd, backlog));
     }
   }
-  if (!getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &len) && (domain == AF_INET || domain == AF_INET6) &&
+  if (!listener_lan_allowed(fd) && !getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &len) &&
+      (domain == AF_INET || domain == AF_INET6) &&
       setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, "lo", 3) != 0)
     ILOG(kMissing, "listen fd %d: not bound to the loopback interface (%s)", fd, strerror(errno));
   return host(listen(fd, backlog));
@@ -3220,17 +3706,30 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
       return Sys::fail(d::EFAULT_);
   }
   Address peer;
-  int conn = accept(fd, peer.ptr(), &peer.len);
+  WaitingCall call(fd);
+  int conn;
+  do {
+    conn = pthread_cancel::use_cancel_syscall()
+               ? static_cast<int>(pthread_cancel::raw_or_cancel(
+                     SYS_accept4, fd, reinterpret_cast<long>(peer.ptr()),
+                     reinterpret_cast<long>(&peer.len)))
+               : accept(fd, peer.ptr(), &peer.len);
+  } while (call.again(conn, ECONNABORTED));
   if (conn < 0) return Sys::fail(d::err(errno));
   char dev[16] = {};
   socklen_t dev_len = sizeof dev;
   bool local = !getsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, dev, &dev_len) && !strcmp(dev, "lo");
   auto meta = socket_meta(fd, false);
   auto accepted = meta_install_fresh(conn, peer.storage.ss_family == AF_INET || peer.storage.ss_family == AF_INET6);
-  if ((meta && meta->carplay_callback.load()) || (!local && !loopback(peer.storage))) {
-    Address here;
+  if (accepted) accepted->connect_attempted.store(true, std::memory_order_release);
+  Address here;
+  const bool have_here = !getsockname(conn, here.ptr(), &here.len);
+  const bool lan_ok = !(meta && meta->carplay_callback.load()) &&
+                      listener_lan_allowed(fd) && have_here &&
+                      is_same_lan_peer(here.storage, peer.storage);
+  if ((meta && meta->carplay_callback.load()) || (!lan_ok && !local && !loopback(peer.storage))) {
     const auto link = wifi::carplay_link();
-    if (!accepted || getsockname(conn, here.ptr(), &here.len) ||
+    if (!accepted || !have_here ||
         !carplay_callback(fd, link, here.storage, &peer.storage) ||
         !wifi::watch_carplay_socket(conn, link)) {
       meta_close(conn);
@@ -3248,7 +3747,11 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
   set_local_dgram(conn, false);
   tcp_endpoints::connected(conn);
   int flags = fcntl(fd, F_GETFL);
-  if (flags >= 0 && (flags & O_NONBLOCK)) fcntl(conn, F_SETFL, fcntl(conn, F_GETFL) | O_NONBLOCK);
+  const int inherit = flags >= 0 ? (flags & (O_NONBLOCK | O_NOATIME)) : 0;
+  if (inherit) {
+    int cflags = fcntl(conn, F_GETFL);
+    if (cflags >= 0) fcntl(conn, F_SETFL, cflags | inherit);
+  }
   return Sys::ok(static_cast<uint64_t>(conn));
 }
 
@@ -3285,14 +3788,32 @@ Sys connect_socket(int fd, Address& dst) {
     return Sys::fail(d::err(ENETUNREACH));
   }
   Sys result;
+  int connect_err = 0;
   {
     threads::BlockingGuard bg(threads::fd_may_block(fd));
-    result = host(connect(fd, dst.ptr(), dst.len));
+    long r = pthread_cancel::use_cancel_syscall()
+                 ? pthread_cancel::raw_or_cancel(SYS_connect, fd, reinterpret_cast<long>(dst.ptr()),
+                                                 dst.len)
+                 : connect(fd, dst.ptr(), dst.len);
+    if (r < 0) connect_err = errno;
+    result = r < 0 ? Sys::fail(d::err(connect_err)) : Sys::ok();
   }
+  const bool inet = dst.storage.ss_family == AF_INET || dst.storage.ss_family == AF_INET6;
   if (!result.err || result.err == d::EINPROGRESS_) {
+    set_tcp_unconnected(fd, false);
+    if (auto meta = socket_meta(fd, inet))
+      meta->connect_attempted.store(true, std::memory_order_release);
     tcp_endpoints::connected(fd);
     kevent::socket_connecting(fd);
-  } else kevent::socket_ready(fd);
+  } else {
+    if (connect_err == ECONNREFUSED || connect_err == ETIMEDOUT ||
+        connect_err == ECONNRESET || connect_err == EISCONN) {
+      set_tcp_unconnected(fd, false);
+      if (auto meta = socket_meta(fd, inet))
+        meta->connect_attempted.store(true, std::memory_order_release);
+    }
+    kevent::socket_ready(fd);
+  }
   return result;
 }
 
@@ -3402,6 +3923,37 @@ Sys socket_lowat(int fd, const uint64_t* a, bool get, int which) {
   if (which && setsockopt(fd, SOL_SOCKET, SO_RCVLOWAT, &value, sizeof value))
     return Sys::fail(d::err(errno));
   if (m && socket_meta(fd, false) == m) m->lowat[which].store(value, std::memory_order_relaxed);
+  return Sys::ok();
+}
+
+Sys connection_timeout(int fd, const uint64_t* a, bool get) {
+  constexpr int32_t kMax = UINT32_MAX / 1000;
+  constexpr int kMaxRetries = 127;
+  int32_t value = 0;
+  if (get) {
+    if (auto m = socket_meta(fd, false)) value = m->connection_timeout.load(std::memory_order_relaxed);
+    return option_result(a, value);
+  }
+  if (a[4] < sizeof value) return Sys::fail(d::EINVAL_);
+  if (!copy_in(&value, a[3], sizeof value)) return Sys::fail(d::EFAULT_);
+  if (value < 0 || value > kMax) return Sys::fail(d::EINVAL_);
+  int retries = 1;
+  for (int limit = 3, wait = 2; limit < value && retries < kMaxRetries; ++retries) {
+    wait = std::min(2 * wait, 120);
+    limit += wait;
+  }
+  auto m = socket_meta(fd, true);
+  int host = m ? m->host_syn_retries.load(std::memory_order_relaxed) : 0;
+  if (!value) {
+    if (!host) return Sys::ok();
+    retries = host;
+  } else if (m && !host) {
+    socklen_t size = sizeof host;
+    if (getsockopt(fd, IPPROTO_TCP, TCP_SYNCNT, &host, &size)) return Sys::fail(d::err(errno));
+    m->host_syn_retries.store(host, std::memory_order_relaxed);
+  }
+  if (setsockopt(fd, IPPROTO_TCP, TCP_SYNCNT, &retries, sizeof retries)) return Sys::fail(d::err(errno));
+  if (m && socket_meta(fd, false) == m) m->connection_timeout.store(value, std::memory_order_relaxed);
   return Sys::ok();
 }
 
@@ -3593,6 +4145,90 @@ Sys reuse_socket_option(int fd, const uint64_t* a, bool get, bool is_reuseport) 
   return Sys::ok();
 }
 
+Sys socket_nosigpipe(int fd, const uint64_t* a, bool get) {
+  if (get) {
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) return Sys::fail(d::err(errno));
+    return option_result(a, (flags & O_NOATIME) ? 1 : 0);
+  }
+  if (a[4] < sizeof(int)) return Sys::fail(d::EINVAL_);
+  int val = 0;
+  if (!copy_in(&val, a[3], sizeof val)) return Sys::fail(d::EFAULT_);
+  return set_fd_nosigpipe(fd, val != 0);
+}
+
+constexpr int kLocalPeerCred = 1;
+constexpr int kLocalPeerPid = 2;
+constexpr int kLocalPeerEpid = 3;
+constexpr int kLocalPeerToken = 6;
+constexpr uint32_t kXucredVersion = 0;
+
+struct DarwinXucred {
+  uint32_t cr_version;
+  uint32_t cr_uid;
+  int16_t cr_ngroups;
+  int16_t pad;
+  uint32_t cr_groups[16];
+};
+static_assert(sizeof(DarwinXucred) == 76);
+static_assert(offsetof(DarwinXucred, cr_version) == 0);
+static_assert(offsetof(DarwinXucred, cr_uid) == 4);
+static_assert(offsetof(DarwinXucred, cr_ngroups) == 8);
+static_assert(offsetof(DarwinXucred, cr_groups) == 12);
+
+bool runs_outside_guest(pid_t host_pid) {
+  if (kill(host_pid, 0) < 0) return errno == EPERM;
+  char exe[32];
+  struct stat peer, own;
+  snprintf(exe, sizeof exe, "/proc/%d/exe", static_cast<int>(host_pid));
+  if (stat(exe, &peer) < 0) return errno == EACCES || errno == EPERM;
+  return stat("/proc/self/exe", &own) == 0 && (peer.st_dev != own.st_dev || peer.st_ino != own.st_ino);
+}
+
+Sys local_peer_option(int fd, int opt, const uint64_t* a, bool get) {
+  if (!get) {
+    if (!a[3] && static_cast<uint32_t>(a[4]) != 0) return Sys::fail(d::EFAULT_);
+    return Sys::fail(d::EOPNOTSUPP_);
+  }
+  socklen_t cap = 0;
+  if (a[3] && !copy_in(&cap, a[4], sizeof cap)) return Sys::fail(d::EFAULT_);
+  if (opt == kLocalPeerCred) {
+    int stype = 0;
+    socklen_t slen = sizeof stype;
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &slen) < 0) return Sys::fail(d::err(errno));
+    if (stype != SOCK_STREAM) return Sys::fail(d::EINVAL_);
+  }
+  int listening = 0;
+  socklen_t llen = sizeof listening;
+  if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &llen) == 0 && listening)
+    return Sys::fail(d::ENOTCONN_);
+  ucred peer{};
+  socklen_t peer_len = sizeof peer;
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) < 0)
+    return Sys::fail(d::err(errno));
+  if (peer.pid <= 0) return Sys::fail(d::ENOTCONN_);
+  proc::PeerIdentity id{};
+  if (!proc::peer_identity_of_host_pid(peer.pid, &id) || id.pid <= 0)
+    return Sys::fail(runs_outside_guest(peer.pid) ? d::ESRCH_ : d::ENOTCONN_);
+  if (id.exited && opt != kLocalPeerCred) return Sys::fail(d::ENOTCONN_);
+  if (opt == kLocalPeerPid || opt == kLocalPeerEpid) return option_result(a, id.pid, cap);
+  if (opt == kLocalPeerCred) {
+    DarwinXucred xu{};
+    xu.cr_version = kXucredVersion;
+    xu.cr_uid = id.cred.euid;
+    uint32_t groups[16] = {};
+    const uint32_t ng = proc::group_list(id.cred, groups);
+    xu.cr_ngroups = static_cast<int16_t>(ng);
+    for (uint32_t i = 0; i < ng; ++i) xu.cr_groups[i] = groups[i];
+    return option_result(a, xu, cap);
+  }
+  auto audit = trap::audit_identity_of_pid(id.pid);
+  int32_t tok[8] = {audit.auid, static_cast<int32_t>(id.cred.euid),
+                    static_cast<int32_t>(id.cred.egid), static_cast<int32_t>(id.cred.ruid),
+                    static_cast<int32_t>(id.cred.rgid), id.pid, audit.asid, 1};
+  return option_result(a, tok, cap);
+}
+
 Sys socket_option(int fd, const uint64_t* a, bool get) {
   int level = a[1], opt = a[2];
   int domain;
@@ -3607,32 +4243,33 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
     }
     return Sys::ok();
   }
-  if (domain == AF_UNIX && get && level == 0 && opt == 2) {
-    if (!a[3] || !a[4]) return Sys::fail(d::EFAULT_);
-    uint32_t cap = 0;
-    if (!copy_in(&cap, a[4], sizeof cap)) return Sys::fail(d::EFAULT_);
-    if (cap < sizeof(int32_t)) return Sys::fail(d::EINVAL_);
-    ucred peer{};
-    socklen_t peer_len = sizeof peer;
-    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) < 0) return Sys::fail(d::err(errno));
-    int32_t gpid = peer.pid > 0 ? proc::guest_pid_of(peer.pid) : -1;
-    if (gpid <= 0) return Sys::fail(d::ESRCH_);
-    uint32_t out_len = sizeof gpid;
-    if (!copy_out(a[3], &gpid, sizeof gpid) || !copy_out(a[4], &out_len, sizeof out_len))
-      return Sys::fail(d::EFAULT_);
-    return Sys::ok();
+  if (domain == AF_UNIX && level == 0 &&
+      (opt == kLocalPeerCred || opt == kLocalPeerPid || opt == kLocalPeerEpid ||
+       opt == kLocalPeerToken) &&
+      !net_route_fd(fd) && lo_bound_port(fd) < 0) {
+    return local_peer_option(fd, opt, a, get);
   }
   const bool type_query = get && level == 0xffff && opt == 0x1008 && domain == AF_UNIX;
   const bool route_type = type_query && net_route_fd(fd);
-  if (get && domain == AF_UNIX && level == 0xffff && (opt == 0x1001 || opt == 0x1002)) {
+  if (domain == AF_UNIX && level == 0xffff && (opt == 0x1001 || opt == 0x1002)) {
+    const int lopt = opt == 0x1001 ? SO_SNDBUF : SO_RCVBUF;
+    if (get) {
+      int value = 0;
+      socklen_t size = sizeof value;
+      if (getsockopt(fd, SOL_SOCKET, lopt, &value, &size) < 0)
+        return Sys::fail(d::err(errno));
+      return option_result(a, value);
+    }
     int value = 0;
-    socklen_t size = sizeof value;
-    if (getsockopt(fd, SOL_SOCKET, opt == 0x1001 ? SO_SNDBUF : SO_RCVBUF, &value, &size) < 0)
+    if (!a[3] || a[4] < sizeof value) return Sys::fail(d::EINVAL_);
+    if (!copy_in(&value, a[3], sizeof value)) return Sys::fail(d::EFAULT_);
+    if (setsockopt(fd, SOL_SOCKET, lopt, &value, sizeof value) < 0)
       return Sys::fail(d::err(errno));
-    return option_result(a, value);
+    return Sys::ok();
   }
   const bool local_io = domain == AF_UNIX && level == 0xffff &&
-                        (opt == 0x1005 || opt == 0x1006 || (get && opt == 0x1020));
+                        (opt == 0x1005 || opt == 0x1006 || opt == 0x1022 ||
+                         (get && (opt == 0x1007 || opt == 0x1020)));
   if (domain != AF_INET && domain != AF_INET6 && !local_io &&
       !(domain == AF_UNIX && level == 0xffff && lo_bound_port(fd) >= 0) && !type_query) {
     if (get && a[3] && a[4]) {
@@ -3645,7 +4282,6 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   }
   const bool out_if = get && level == IPPROTO_IP && opt == kIpOutIf;
   const int darwin_level = level, darwin_opt = opt;
-  bool nosigpipe = false;
   bool policy = false;
   bool uuid_policy = false;
   bool bytes_policy = false;
@@ -3723,10 +4359,7 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case kSoNwrite:
         if (!get) return Sys::fail(d::ENOPROTOOPT_);
         return queued_bytes(fd, a, opt == kSoNread);
-      case kSoNoSigPipe:
-        if (!get) return Sys::ok();
-        nosigpipe = true;
-        break;
+      case kSoNoSigPipe: return socket_nosigpipe(fd, a, get);
       case kSoTimestamp:
       case kSoTimestampMonotonic:
       case kSoTimestampContinuous:
@@ -3862,11 +4495,12 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case 0x10: opt = TCP_KEEPIDLE; break;
       case 0x101: opt = TCP_KEEPINTVL; break;
       case 0x102: opt = TCP_KEEPCNT; break;
-      case 0x106: case 0x200: case 0x201: {
+      case 0x20: case 0x106: case 0x200: case 0x201: {
         int type;
         socklen_t size = sizeof type;
         if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size)) return Sys::fail(d::err(errno));
         if (type != SOCK_STREAM) return Sys::fail(d::EINVAL_);
+        if (opt == 0x20) return connection_timeout(fd, a, get);
         if (opt != 0x201) {
           if (!get) return Sys::fail(d::ENOPROTOOPT_);
           return tcp_info_option(fd, a, opt == 0x106);
@@ -3882,7 +4516,7 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
         if (getsockopt(fd, level, TCP_NOTSENT_LOWAT, &value, &size)) return Sys::fail(d::err(errno));
         return option_result(a, value);
       }
-      case 4: case 8: case 0x20: case 0x80: case 0x81: case 0x100:
+      case 4: case 8: case 0x80: case 0x81: case 0x100:
       case 0x103: case 0x104: case 0x105: case 0x108: case 0x202: case 0x203:
         if (!get) return Sys::ok();
         policy = true;
@@ -4078,14 +4712,12 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       return Sys::fail(d::EFAULT_);
     return Sys::ok();
   }
-  if (out_if || nosigpipe || policy) {
+  if (out_if || policy) {
     socklen_t len = 0;
     if (!copy_in(&len, a[4], sizeof len)) return Sys::fail(d::EFAULT_);
     if (len < sizeof(int)) return Sys::fail(d::EINVAL_);
     int value = 0;
-    if (nosigpipe) {
-      value = 1;
-    } else if (policy) {
+    if (policy) {
       value = 0;
     } else {
       sockaddr_storage peer{};
@@ -4272,7 +4904,7 @@ bool dns_publisher_alive() {
   return alive;
 }
 
-bool network_v4_matches_source() {
+bool can_publish_host_dns4() {
   uint32_t src = net_ipv4_source();
   if (src == 0) return false;
   char v4_path[path::kMax + 32];
@@ -4286,7 +4918,7 @@ bool network_v4_matches_source() {
   while (fread(rec, sizeof rec, 1, f) == 1) {
     saw_any = true;
     if (rec[0] == src) {
-      matched = true;
+      matched = !(ntohl(rec[3]) & NetworkRoute::kDnsBridgeOnly);
       break;
     }
   }
@@ -4296,7 +4928,7 @@ bool network_v4_matches_source() {
 }
 
 size_t read_host_dns4_list(uint32_t out[4]) {
-  if (!dns_publisher_alive() || !network_v4_matches_source()) return 0;
+  if (!dns_publisher_alive() || !can_publish_host_dns4()) return 0;
   size_t n = 0;
   char dns_path[path::kMax + 32];
   int dlen = snprintf(dns_path, sizeof dns_path, "%s/../network-dns", path::root());
@@ -4482,7 +5114,36 @@ size_t format_dns_agent_plist(char* out, size_t cap) {
   return pos;
 }
 
-size_t necp_result(const uint8_t* id, bool up, uint32_t generation, uint8_t* out) {
+struct NecpDestination { bool loopback, listener; };
+NecpDestination necp_destination(const uint8_t* params, size_t size) {
+  constexpr uint8_t kBoundInterface = 9, kLocalAddress = 12, kRemoteAddress = 13, kFlags = 250;
+  constexpr uint32_t kFlagListener = 8;
+  NecpDestination to{};
+  uint32_t length;
+  for (size_t at = 0; at + 5 <= size; at += 5 + length) {
+    memcpy(&length, params + at + 1, 4);
+    if (length > size - at - 5) break;
+    const uint8_t type = params[at], *value = params + at + 5;
+    if (type == kFlags && length >= 4) {
+      uint32_t flags;
+      memcpy(&flags, value, 4);
+      to.listener = flags & kFlagListener;
+    } else if (type == kBoundInterface) {
+      to.loopback |= length >= 4 && !memcmp(value, "lo0", 4);
+    } else if ((type == kLocalAddress || type == kRemoteAddress) && length >= 1 + 28) {
+      constexpr uint8_t kLoopback6[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+      constexpr uint8_t kMapped[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1};
+      const uint8_t* sa = value + 1;
+      if (sa[1] == 2 ) to.loopback |= sa[4] == 127;
+      else if (sa[1] == 30 )
+        to.loopback |= !memcmp(sa + 8, kLoopback6, 16) || !memcmp(sa + 8, kMapped, 16);
+    }
+  }
+  return to;
+}
+
+size_t necp_result(const NecpClient& c, bool up, uint32_t generation, uint8_t* out) {
+  const NecpDestination to = necp_destination(c.params, c.nparams);
   size_t n = 0;
   auto put = [&](uint8_t type, const void* value, uint32_t length) {
     out[n] = type;
@@ -4491,10 +5152,14 @@ size_t necp_result(const uint8_t* id, bool up, uint32_t generation, uint8_t* out
     n += 5 + length;
   };
   auto put32 = [&](uint8_t type, uint32_t value) { put(type, &value, 4); };
-  put32(7, up ? 0x100024u : 0u);
-  put(1, id, 16);
+  put32(7, to.loopback ? 0x23u : up ? 0x100024u : to.listener ? 0x20u : 0u);
+  put(1, c.id, 16);
   put32(2, 1);
-  if (up) {
+  if (to.loopback) {
+    put32(5, 1);
+    const uint32_t iface[2] = {1, 1};
+    put(8, iface, sizeof iface);
+  } else if (up) {
     put32(5, kInterfaceIndex);
     put32(10, 1500);
     struct {
@@ -4731,7 +5396,7 @@ Sys necp_action(const uint64_t* a) {
       if (!c) return Sys::fail(d::ENOENT_);
       if (action != 4 && c->read) return Sys::ok();
       uint8_t out[kNecpResultMax];
-      size_t n = necp_result(c->id, state.route.routed(), state.generation, out);
+      size_t n = necp_result(*c, state.route.routed(), state.generation, out);
       if (size < n) {
         if (action == 26) c->read = true;
         state.sync(fd);
@@ -4762,6 +5427,93 @@ Sys necp_action(const uint64_t* a) {
   state.sync(fd);
   return result;
 }
+namespace {
+int64_t dns_monotonic_us() {
+  timespec now{};
+  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -1;
+  return static_cast<int64_t>(now.tv_sec) * 1'000'000LL + now.tv_nsec / 1'000LL;
+}
+
+struct DnsTimeoutGuard {
+  int fd;
+  int opt;
+  timeval orig{};
+  bool valid = false;
+  bool dirty = false;
+
+  DnsTimeoutGuard(int fd_, int opt_) : fd(fd_), opt(opt_) {
+    socklen_t len = sizeof orig;
+    if (getsockopt(fd, SOL_SOCKET, opt, &orig, &len) == 0 && len == sizeof orig) valid = true;
+  }
+  ~DnsTimeoutGuard() {
+    if (!dirty || !valid) return;
+    const int saved = errno;
+    setsockopt(fd, SOL_SOCKET, opt, &orig, sizeof orig);
+    errno = saved;
+  }
+  int64_t deadline(int64_t now, int64_t fallback_deadline) const {
+    if (!valid || orig.tv_sec < 0 || orig.tv_usec < 0 || (orig.tv_sec == 0 && orig.tv_usec == 0))
+      return fallback_deadline;
+    const int64_t budget_us = fallback_deadline - now;
+    const int64_t sec = static_cast<int64_t>(orig.tv_sec);
+    const int64_t usec = static_cast<int64_t>(orig.tv_usec);
+    if (sec <= budget_us / 1'000'000LL && usec < budget_us - sec * 1'000'000LL)
+      return now + sec * 1'000'000LL + usec;
+    return fallback_deadline;
+  }
+};
+
+bool dns_set_remaining_timeout(int fd, int opt, int64_t deadline, bool* dirty) {
+  const int64_t now = dns_monotonic_us();
+  if (now < 0 || now >= deadline) {
+    errno = EAGAIN;
+    return false;
+  }
+  const int64_t left = deadline - now;
+  const timeval tv{
+      static_cast<time_t>(left / 1'000'000LL),
+      static_cast<suseconds_t>(left % 1'000'000LL),
+  };
+  if (setsockopt(fd, SOL_SOCKET, opt, &tv, sizeof tv) != 0) return false;
+  if (dirty) *dirty = true;
+  return true;
+}
+
+bool dns_send_all(int fd, const void* data, size_t n, int64_t deadline, bool* dirty) {
+  const auto* p = static_cast<const uint8_t*>(data);
+  if (n && !dns_set_remaining_timeout(fd, SO_SNDTIMEO, deadline, dirty)) return false;
+  while (n) {
+    ssize_t w = send(fd, p, n, MSG_NOSIGNAL);
+    if (w < 0 && errno == EINTR) {
+      if (!dns_set_remaining_timeout(fd, SO_SNDTIMEO, deadline, dirty)) return false;
+      continue;
+    }
+    if (w <= 0) return false;
+    p += w;
+    n -= static_cast<size_t>(w);
+    if (n && !dns_set_remaining_timeout(fd, SO_SNDTIMEO, deadline, dirty)) return false;
+  }
+  return true;
+}
+
+bool dns_recv_exact(int fd, void* dst_buf, size_t want, int64_t deadline, bool* dirty) {
+  auto* p = static_cast<uint8_t*>(dst_buf);
+  if (want && !dns_set_remaining_timeout(fd, SO_RCVTIMEO, deadline, dirty)) return false;
+  while (want) {
+    ssize_t r = recv(fd, p, want, 0);
+    if (r < 0 && errno == EINTR) {
+      if (!dns_set_remaining_timeout(fd, SO_RCVTIMEO, deadline, dirty)) return false;
+      continue;
+    }
+    if (r <= 0) return false;
+    p += r;
+    want -= static_cast<size_t>(r);
+    if (want && !dns_set_remaining_timeout(fd, SO_RCVTIMEO, deadline, dirty)) return false;
+  }
+  return true;
+}
+}
+
 void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t cap, size_t* len) {
   if (name_len && name[name_len - 1] == '.') --name_len;
   if (cap < 4 || name_len == 0 || name_len > 253) return;
@@ -4899,14 +5651,27 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
   for (int s = 0; s < nservers && *len == 0; ++s) {
     int fd = socket(servers[s].family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (fd < 0) continue;
-    timeval tv{3, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     uint8_t resp[512];
     ssize_t r = -1;
-    if (connect(fd, reinterpret_cast<const sockaddr*>(&servers[s].addr), servers[s].len) == 0 &&
-        send(fd, pkt, qlen, MSG_NOSIGNAL) == static_cast<ssize_t>(qlen)) {
-      r = recv(fd, resp, sizeof resp, 0);
+    const int64_t now = dns_monotonic_us();
+    if (now >= 0 && connect(fd, reinterpret_cast<const sockaddr*>(&servers[s].addr), servers[s].len) == 0) {
+      const int64_t deadline = now + 3'000'000LL;
+      bool snd_dirty = false;
+      bool rcv_dirty = false;
+      bool sent = false;
+      while (dns_set_remaining_timeout(fd, SO_SNDTIMEO, deadline, &snd_dirty)) {
+        ssize_t w = send(fd, pkt, qlen, MSG_NOSIGNAL);
+        if (w < 0 && errno == EINTR) continue;
+        sent = w == static_cast<ssize_t>(qlen);
+        break;
+      }
+      if (sent) {
+        while (dns_set_remaining_timeout(fd, SO_RCVTIMEO, deadline, &rcv_dirty)) {
+          r = recv(fd, resp, sizeof resp, 0);
+          if (r < 0 && errno == EINTR) continue;
+          break;
+        }
+      }
     }
     close(fd);
     if (r < 12) continue;
@@ -4976,11 +5741,14 @@ Sys net_dgram_write(int fd, iovec* iov, int count) {
   msghdr msg{};
   msg.msg_iov = iov;
   msg.msg_iovlen = count;
-  constexpr int flags = MSG_DONTWAIT | MSG_NOSIGNAL;
-  long r = sendmsg(fd, &msg, flags);
-  if (r < 0 && net_lo_reconnect(fd)) r = sendmsg(fd, &msg, flags);
+  const SocketSendMode send_mode = prepare_socket_send(fd, 0, true);
+  long r = sendmsg(fd, &msg, send_mode.host_flags);
+  if (r < 0 && net_lo_reconnect(fd)) r = sendmsg(fd, &msg, send_mode.host_flags);
+  finish_socket_epipe(send_mode, r);
   return sent(true, r);
 }
+
+bool net_tcp_unconnected(int fd) { return check_tcp_unconnected(fd); }
 
 bool necp_has_route_watch() { return g_has_necp.load(std::memory_order_acquire); }
 
@@ -5053,6 +5821,14 @@ ssize_t icmp_format_errqueue_packet(int fd, uint8_t ee_type, uint8_t ee_code, ui
 uint32_t net_guest_ifindex_to_host(uint32_t gif) { return guest_ifindex_to_host(gif); }
 uint32_t net_host_ifindex_to_guest(uint32_t hif) { return host_ifindex_to_guest(hif); }
 
+void net_fd_received(int fd) {
+  set_inert_ctl(fd, false);
+  set_local_dgram(fd, local_dgram_probe(fd));
+  const bool tcp_unconn = tcp_never_connected(fd);
+  meta_install_fresh(fd, tcp_unconn);
+  set_tcp_unconnected(fd, tcp_unconn);
+}
+
 void net_fd_closed(int fd) {
   bluetooth::audio::closed(fd);
   set_inert_ctl(fd, false);
@@ -5079,6 +5855,7 @@ void net_fd_closed(int fd) {
 
 void necp_duplicated(int from, int to, bool clofork, bool fileport) {
   clear_local_dgram(to);
+  set_tcp_unconnected(to, is_tcp_unconnected_bit(from));
   meta_duplicate(from, to);
   if (!g_has_necp || from == to) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
@@ -5122,6 +5899,16 @@ void necp_reset(NecpReset how) {
         if (fl < 0 || (fl & FD_CLOEXEC)) clear_local_dgram(fd);
       }
     }
+    for (size_t w = 0; w < kInertBits / 64; ++w) {
+      uint64_t word = g_tcp_unconnected[w].load(std::memory_order_relaxed);
+      while (word) {
+        int bit = __builtin_ctzll(word);
+        word &= word - 1;
+        int fd = static_cast<int>(w * 64 + bit);
+        int fl = fcntl(fd, F_GETFD);
+        if (fl < 0 || (fl & FD_CLOEXEC)) set_tcp_unconnected(fd, false);
+      }
+    }
   }
   if (how == NecpReset::Exec && g_has_meta.load(std::memory_order_acquire)) {
     std::lock_guard<std::mutex> hold(g_meta_lock);
@@ -5160,7 +5947,10 @@ void necp_reset(NecpReset how) {
     start_route_watch();
     refresh_route();
   }
-  for (int fd : closing) close(fd);
+  for (int fd : closing) {
+    if (trap::forget_exec_fd) trap::forget_exec_fd(fd, 0);
+    close(fd);
+  }
 }
 
 int net_lo_closing(int fd) { return g_has_loopback ? lo_bound_port(fd) : -1; }
@@ -5208,19 +5998,21 @@ Sys dns4(const uint64_t* a) {
 
 bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* stage,
                             size_t stage_cap, size_t* out_len) {
+  constexpr std::string_view kLocal = ".local.";
+  const std::string_view asked(name, name_len);
+  if (asked.ends_with(kLocal) && asked.find('.') == name_len - kLocal.size()) --name_len;
   char query[320];
   int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", static_cast<int>(name_len), name) + 1;
   if (n <= 0 || static_cast<size_t>(n) > sizeof query) return false;
+  const int64_t now = dns_monotonic_us();
+  if (now < 0) return false;
+  const int64_t fallback_deadline = now + 5'000'000LL;
+  DnsTimeoutGuard snd_guard(fd, SO_SNDTIMEO);
+  DnsTimeoutGuard rcv_guard(fd, SO_RCVTIMEO);
+  const int64_t send_deadline = snd_guard.deadline(now, fallback_deadline);
+  const int64_t recv_deadline = rcv_guard.deadline(now, fallback_deadline);
   auto recv_exact = [&](void* dst_buf, size_t want) -> bool {
-    auto* p = static_cast<uint8_t*>(dst_buf);
-    size_t got = 0;
-    while (got < want) {
-      ssize_t r = recv(fd, p + got, want - got, 0);
-      if (r < 0 && errno == EINTR) continue;
-      if (r <= 0) return false;
-      got += static_cast<size_t>(r);
-    }
-    return true;
+    return dns_recv_exact(fd, dst_buf, want, recv_deadline, &rcv_guard.dirty);
   };
   auto discard_exact = [&](size_t want) -> bool {
     uint8_t scratch[128];
@@ -5232,7 +6024,8 @@ bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* 
     return true;
   };
   char status[4];
-  if (send(fd, query, n, MSG_NOSIGNAL) != n || !recv_exact(status, 4) || memcmp(status, "222", 4) != 0)
+  if (!dns_send_all(fd, query, static_cast<size_t>(n), send_deadline, &snd_guard.dirty) ||
+      !recv_exact(status, 4) || memcmp(status, "222", 4) != 0)
     return false;
   uint32_t present = 0;
   while (recv_exact(&present, sizeof present) && present) {
@@ -5374,7 +6167,7 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         if (!e && src.storage.ss_family == AF_INET && is_multipath_fd(fd)) map_ipv4(src);
         bool done = false;
         if (!e) e = lo_route(fd, src, true, &done);
-        if (!e && !done && bind(fd, src.ptr(), src.len) < 0) e = d::err(errno);
+        if (!e && !done && src.bind_host(fd) < 0) e = d::err(errno);
       }
       bool done;
       if (!e) e = lo_route(fd, dst, false, &done);
@@ -5465,14 +6258,26 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
           const bool icmp6_rx = is_icmp_v6_fd(fd);
           const int rflags = message_flags(a[3]);
           auto receive = [&] {
-            return recvfrom(fd, reinterpret_cast<void*>(a[1]), a[2], rflags,
-                            (dst || icmp6_rx) ? addr.ptr() : nullptr,
-                            (dst || icmp6_rx) ? &addr.len : nullptr);
+            sockaddr* sa = (dst || icmp6_rx) ? addr.ptr() : nullptr;
+            socklen_t* salen = (dst || icmp6_rx) ? &addr.len : nullptr;
+            return pthread_cancel::use_cancel_syscall()
+                       ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
+                             SYS_recvfrom, fd, static_cast<long>(a[1]), static_cast<long>(a[2]),
+                             rflags, reinterpret_cast<long>(sa), reinterpret_cast<long>(salen)))
+                       : recvfrom(fd, reinterpret_cast<void*>(a[1]), a[2], rflags, sa, salen);
           };
           {
             threads::BlockingGuard bg(!(rflags & MSG_DONTWAIT) && threads::fd_may_block(fd));
-            r = receive();
-            if (r < 0 && errno == EFAULT && memobj::prepare_write(a[1], a[2])) r = receive();
+            const iovec iov{reinterpret_cast<void*>(a[1]), a[2]};
+            if (!prepare_datagram(fd, &iov, 1, rflags)) {
+              *out = Sys::fail(d::EAGAIN_);
+              return true;
+            }
+            WaitingCall call(fd);
+            do {
+              r = receive();
+              if (r < 0 && errno == EFAULT && memobj::prepare_write(a[1], a[2])) r = receive();
+            } while (call.again(r));
           }
           if (r >= 8 && a[2] >= 8 && icmp6_rx) {
             uint8_t hdr8[8];
@@ -5485,7 +6290,13 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       } else {
         r = n == B_getpeername ? getpeername(fd, addr.ptr(), &addr.len)
                               : getsockname(fd, addr.ptr(), &addr.len);
-        if (r >= 0 && n == B_getpeername) tcp_endpoints::connected(fd);
+        if (r >= 0 && n == B_getpeername) {
+          set_tcp_unconnected(fd, false);
+          const bool inet = addr.storage.ss_family == AF_INET || addr.storage.ss_family == AF_INET6;
+          if (auto m = socket_meta(fd, inet))
+            m->connect_attempted.store(true, std::memory_order_release);
+          tcp_endpoints::connected(fd);
+        }
         if (r >= 0 && is_multipath_fd(fd)) unmap_ipv4(addr);
       }
       if (r >= 0 && dst && !addr.write_guest(dst, len)) {
@@ -5540,13 +6351,16 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       }
       bool dgram = !e && local_dgram(fd);
       std::vector<uint8_t> control;
-      int sflags = MSG_NOSIGNAL | message_flags(a[3]) | (is_inert_ctl(fd) || dgram ? MSG_DONTWAIT : 0);
+      const SocketSendMode send_mode =
+          e ? SocketSendMode{} : prepare_socket_send(fd, message_flags(a[3]), dgram);
       if (!e && a[4] && !dgram) {
         iovec vec{reinterpret_cast<void*>(a[1]), a[2]};
         ssize_t mdns_r = -1;
         int mdns_e = 0;
-        auto mdns_out = try_send_carplay_mdns(fd, addr, control, &vec, 1, sflags, &mdns_r, &mdns_e);
+        auto mdns_out = try_send_carplay_mdns(fd, addr, control, &vec, 1, send_mode.host_flags,
+                                              &mdns_r, &mdns_e);
         if (mdns_out == CarPlayMdnsOutcome::kHandledSend) {
+          finish_socket_epipe(send_mode, mdns_r);
           *out = send_result(fd, addr, true, false, mdns_r, a[2]);
           return true;
         }
@@ -5566,15 +6380,28 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
           msg.msg_iovlen = 1;
           msg.msg_control = control.data();
           msg.msg_controllen = control.size();
-          return sendmsg(fd, &msg, sflags);
+          return pthread_cancel::use_cancel_syscall()
+                     ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
+                           SYS_sendmsg, fd, reinterpret_cast<long>(&msg), send_mode.host_flags))
+                     : sendmsg(fd, &msg, send_mode.host_flags);
         }
-        return sendto(fd, reinterpret_cast<void*>(a[1]), a[2], sflags, a[4] ? addr.ptr() : nullptr, a[4] ? addr.len : 0);
+        sockaddr* sa = a[4] ? addr.ptr() : nullptr;
+        socklen_t salen = a[4] ? addr.len : 0;
+        return pthread_cancel::use_cancel_syscall()
+                   ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
+                         SYS_sendto, fd, static_cast<long>(a[1]), static_cast<long>(a[2]),
+                         send_mode.host_flags, reinterpret_cast<long>(sa), salen))
+                   : sendto(fd, reinterpret_cast<void*>(a[1]), a[2], send_mode.host_flags, sa,
+                            salen);
       };
       long r = -1;
       if (!e) {
-        threads::BlockingGuard bg(!(sflags & MSG_DONTWAIT) && threads::fd_may_block(fd));
-        r = send();
-        if (r < 0 && !a[4] && net_lo_reconnect(fd)) r = send();
+        {
+          threads::BlockingGuard bg(send_mode.may_block);
+          r = send();
+          if (r < 0 && !a[4] && net_lo_reconnect(fd)) r = send();
+        }
+        finish_socket_epipe(send_mode, r);
       }
       *out = e ? Sys::fail(e) : send_result(fd, addr, a[4] != 0, dgram, r, a[2]);
       return true;
@@ -5619,7 +6446,10 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
     }
     case B_listen:
       *out = listen_socket(fd, static_cast<int>(a[1]));
-      if (!out->err) kevent::socket_ready(fd);
+      if (!out->err) {
+        if (tcp_never_connected(fd)) set_tcp_unconnected(fd, true);
+        kevent::socket_ready(fd);
+      }
       return true;
     case B_accept: case B_accept_nocancel: {
       threads::BlockingGuard bg(threads::fd_may_block(fd));

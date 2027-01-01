@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
+#include <sys/types.h>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -33,9 +35,14 @@ struct Hold {
   Lock& l_;
 };
 
+int continue_process(pid_t pid);
+
 void quiesce_others();
+
+void wait_for_signal();
 void reset_after_fork();
 void clear_tid_cache();
+int tid();
 
 struct QuiesceGuard {
   QuiesceGuard();
@@ -52,8 +59,8 @@ bool wait(std::atomic<uint32_t>* word, uint32_t expect, int64_t timeout_ns,
 bool wait_raw(std::atomic<uint32_t>* word, uint32_t expect, int64_t timeout_ns,
               bool* interrupted = nullptr);
 
-
 extern uint32_t g_spin_cap_us;
+constexpr uint32_t kPhoneSpinCapUs = 50;
 
 struct SpinBudget {
   static constexpr uint16_t kWatchMin = 8;
@@ -79,6 +86,6 @@ constexpr uint64_t ticks_to_ns(uint64_t ticks, uint64_t freq) {
 }
 
 bool spin_for_change(SpinSite site, uint32_t key, std::atomic<uint32_t>* word, uint32_t expect,
-                     int64_t* timeout_ns);
+                     int64_t* timeout_ns, const std::atomic<uint32_t>* last = nullptr, uint32_t mine = 0);
 
 }

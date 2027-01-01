@@ -3,19 +3,25 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cassert>
 #include <cerrno>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "../../kernel/fileport.h"
 #include "../../kernel/ipc.h"
 #include "../../kernel/log.h"
+#include "../../kernel/pidfd.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/vm.h"
 
@@ -55,6 +61,25 @@ bool copy_out(uint64_t dst, const void* src, size_t n) {
 }
 
 using namespace idroid;
+
+static bool no_yama;
+static bool no_stat;
+static pid_t other_pid;
+extern "C" int __real_open(const char* path, int flags, ...);
+extern "C" int __wrap_open(const char* path, int flags, ...) {
+  va_list args;
+  va_start(args, flags);
+  const int mode = flags & O_CREAT ? va_arg(args, int) : 0;
+  va_end(args);
+  const bool stat = !strncmp(path, "/proc/", 6) && strstr(path, "/stat");
+  if ((no_yama && !strcmp(path, "/proc/sys/kernel/yama/ptrace_scope")) || (no_stat && stat)) {
+    errno = ENOENT;
+    return -1;
+  }
+  return __real_open(other_pid && stat ? "/proc/self/stat" : path, flags, mode);
+}
+extern "C" pid_t __real_getpid();
+extern "C" pid_t __wrap_getpid() { return other_pid ? other_pid : __real_getpid(); }
 
 static pid_t child_process() {
   int task = ipc::task_create_for_spawn(101, ipc::current_task());
@@ -203,7 +228,34 @@ static void check_lock(int fd) {
   reap(child);
 }
 
-static void record_lock() {
+static void relay_during_exec(uint64_t key, int first, int end) {
+  int ready[2];
+  assert(!pipe(ready));
+  auto pipe_key = fileport::keep(ready[1]);
+  assert(pipe_key);
+  pid_t child = child_process();
+  if (!child) {
+    close(ready[1]);
+    for (int i = 0; i < 4096; ++i) {
+      int writer = fileport::copy(pipe_key);
+      assert(writer >= 0);
+      if (!i) assert(write(writer, "x", 1) == 1);
+      close(writer);
+    }
+    _exit(0);
+  }
+  pollfd started{ready[0], POLLIN, 0};
+  char c;
+  assert(poll(&started, 1, 5000) == 1 && read(ready[0], &c, 1) == 1);
+  for (int slot = first; slot < end; ++slot)
+    assert(fileport::copy(key, nullptr, slot) == slot);
+  reap(child);
+  fileport::port_gone(pipe_key);
+  close(ready[0]);
+  close(ready[1]);
+}
+
+static int locked_file() {
   const char* dir = getenv("TMPDIR");
   if (!dir) dir = access("/tmp", W_OK) ? "/data/local/tmp" : "/tmp";
   char path[1024];
@@ -213,15 +265,135 @@ static void record_lock() {
   struct flock lock{};
   lock.l_type = F_WRLCK;
   assert(!fcntl(fd, F_SETLK, &lock));
+  return fd;
+}
+
+static void record_lock(bool relay = false) {
+  int fd = locked_file();
   uint64_t keys[32];
   for (auto& key : keys) {
     key = fileport::keep(fd);
     assert(key);
   }
   check_lock(fd);
+  int spare = open("/dev/null", O_RDONLY);
+  assert(spare >= 0);
+  int target = fcntl(spare, F_DUPFD_CLOEXEC, 42);
+  assert(target > spare);
+  int overflow = fcntl(spare, F_DUPFD_CLOEXEC, 42);
+  assert(overflow > target);
+  close(spare);
+  close(target);
+  close(overflow);
+  assert(fileport::copy(keys[0], nullptr, target) == target);
+  assert(fcntl(spare, F_GETFD) < 0 && errno == EBADF);
+  check_lock(fd);
+  assert(fileport::copy(keys[31], nullptr, overflow) == overflow);
+  check_lock(fd);
+  constexpr int first = 256, end = 768;
+  if (relay) relay_during_exec(keys[0], first, end);
   for (auto key : keys) fileport::port_gone(key);
   check_lock(fd);
+  if (relay) {
+    for (int slot = first; slot < end; ++slot) close(slot);
+  }
+  close(target);
+  close(overflow);
   close(fd);
+}
+
+static void pid_reused(bool relay, bool to_receiver) {
+  int pair[2], other = locked_file();
+  assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+  struct Shared {
+    uint64_t key;
+    std::atomic<int> number, ready;
+  };
+  auto* s = shm::make<Shared>();
+  pid_t next = to_receiver ? getpid() : child_process();
+  if (!next) {
+    while (!s->number) usleep(1000);
+    assert(dup2(other, s->number) == s->number);
+    s->ready = 1;
+    while (true) pause();
+  }
+  usleep(50000);
+  pid_t child = child_process();
+  if (!child) {
+    for (int i = 0; i < 64; ++i) assert(fcntl(pair[0], F_DUPFD, fileport::kPrivate) >= 0);
+    other_pid = next;
+    s->key = fileport::keep(pair[0]);
+    other_pid = 0;
+    assert(s->key);
+    int fd = fileport::kPrivate;
+    while (fileport::is_endpoint(fd) || !fileport::is_internal_fd(fd)) ++fd;
+    s->number = fd;
+    _exit(0);
+  }
+  reap(child);
+  const int number = s->number;
+  if (to_receiver) assert(fcntl(number, F_GETFD) < 0 && dup2(other, number) == number);
+  else while (!s->ready) usleep(1000);
+  int fd = fileport::copy(s->key);
+  if (relay) {
+    char c;
+    assert(fd >= 0 && write(fd, "a", 1) == 1);
+    assert(recv(pair[1], &c, 1, MSG_DONTWAIT) == 1 && c == 'a');
+    close(fd);
+  } else {
+    assert(fd < 0 && errno == ESRCH);
+  }
+  check_lock(other);
+  fileport::port_gone(s->key);
+  check_lock(other);
+  if (to_receiver) {
+    close(number);
+  } else {
+    kill(next, SIGKILL);
+    assert(waitpid(next, nullptr, 0) == next);
+  }
+  for (int f : {pair[0], pair[1], other}) close(f);
+  shm::free(s);
+}
+
+static void no_start_time() {
+  int fd = open("/dev/null", O_RDONLY);
+  auto* s = shm::make<uint64_t>(2);
+  pid_t child = child_process();
+  if (!child) {
+    no_stat = true;
+    assert(!fileport::keep(fd) && errno == ENOENT);
+    no_stat = false;
+    s[1] = fileport::keep(fd);
+    __atomic_store_n(s, 1, __ATOMIC_RELEASE);
+    while (true) pause();
+  }
+  while (!__atomic_load_n(s, __ATOMIC_ACQUIRE)) {
+    assert(!waitpid(child, nullptr, WNOHANG));
+    usleep(1000);
+  }
+  no_stat = true;
+  assert(s[1] && fileport::copy(s[1]) < 0 && errno == ESRCH);
+  no_stat = false;
+  int copy = fileport::copy(s[1]);
+  assert(copy >= 0);
+  fileport::port_gone(s[1]);
+  kill(child, SIGKILL);
+  assert(waitpid(child, nullptr, 0) == child);
+  close(copy);
+  close(fd);
+  shm::free(s);
+}
+
+static bool takes_from_child() {
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) while (true) pause();
+  int fd = pidfd::duplicate(child, kLogFd);
+  if (fd >= 0) close(fd);
+  kill(child, SIGKILL);
+  assert(waitpid(child, nullptr, 0) == child);
+  return fd >= 0;
 }
 
 static void limits(rlim_t soft, rlim_t hard) {
@@ -271,13 +443,31 @@ int main() {
     _exit(0);
   }
   reap(child);
+  if (takes_from_child()) {
+    child = fork();
+    assert(child >= 0);
+    if (!child) {
+      no_yama = true;
+      prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY);
+      ipc::init(100);
+      fileport::init();
+      lifetime(false);
+      for (bool to_receiver : {false, true}) pid_reused(false, to_receiver);
+      no_start_time();
+      _exit(0);
+    }
+    reap(child);
+  } else {
+    puts("fileporttest: no pidfd_getfd, only the relay is tested");
+  }
   ipc::init(100);
   fileport::init(false);
   reuse_relay_slots();
   read_only();
   lifetime(false);
   lifetime(true);
-  record_lock();
+  for (bool to_receiver : {false, true}) pid_reused(true, to_receiver);
+  record_lock(true);
 
   int fd = open("/dev/null", O_RDONLY);
   auto first = fileport::keep(fd);

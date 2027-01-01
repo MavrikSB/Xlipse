@@ -25,7 +25,7 @@ import java.io.IOException;
 
 public final class DownloadService extends Service {
     static final String START = "dev.xlipse.panel.download.START", PAUSE = "dev.xlipse.panel.download.PAUSE";
-    static final String CLEAN = "dev.xlipse.panel.download.CLEAN";
+    static final String CLEAN = "dev.xlipse.panel.download.CLEAN", ANY_NETWORK = "anyNetwork";
     private static final String CHANNEL = "download";
     private static final int NOTIFICATION = 1;
 
@@ -34,6 +34,7 @@ public final class DownloadService extends Service {
     private static volatile boolean localRun;
     private static volatile boolean cancelled;
     private static boolean cleaning;
+    private volatile Device device;
     private static long cleanupRequestedUntil;
     static boolean cleaning() {
         return cleaning || android.os.SystemClock.uptimeMillis() < cleanupRequestedUntil;
@@ -43,7 +44,7 @@ public final class DownloadService extends Service {
         cleanupRequestedUntil = android.os.SystemClock.uptimeMillis() + 2000;
         try {
             if (c.startService(new Intent(c, DownloadService.class).setAction(CLEAN)
-                    .putExtra("model", device.model)) != null) return;
+                    .putExtra("model", device.key())) != null) return;
         } catch (RuntimeException e) {
             Log.w("iDroid", "Could not request unfinished install cleanup", e);
         }
@@ -58,8 +59,8 @@ public final class DownloadService extends Service {
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
 
-    static void start(Context c) {
-        c.startService(new Intent(c, DownloadService.class).setAction(START));
+    static void start(Context c, boolean anyNetwork) {
+        c.startService(new Intent(c, DownloadService.class).setAction(START).putExtra(ANY_NETWORK, anyNetwork));
     }
 
     static void pause(Context c) {
@@ -93,10 +94,13 @@ public final class DownloadService extends Service {
         final Uri local = intent == null ? null : intent.getData();
         final boolean cleanup = CLEAN.equals(action);
         if (cleanup) cleanupRequestedUntil = 0;
+        final Device pinned = device = Device.current(this);
         if (running == null) {
             cleaning = cleanup;
             localRun = !cleanup && local != null;
         }
+        if (running == null && !cleanup && local == null)
+            FirmwareDownload.status.total = pinned.downloadTotal();
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
                 startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -106,7 +110,8 @@ public final class DownloadService extends Service {
             Log.w("iDroid", "firmware download: not let into the foreground", e);
         }
         if (running != null) return START_NOT_STICKY;
-        final FirmwareDownload d = new FirmwareDownload(this);
+        final FirmwareDownload d = new FirmwareDownload(this,
+                intent != null && intent.getBooleanExtra(ANY_NETWORK, false));
         running = d;
         cancelled = false;
         wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "iDroid:download");
@@ -119,21 +124,21 @@ public final class DownloadService extends Service {
                     int notice = clearStaging(intent.getStringExtra("model"));
                     main.post(() -> Toast.makeText(this, notice, Toast.LENGTH_LONG).show());
                 } else if (local != null) {
-                    installing = new FirmwareInstall(this, local);
+                    installing = new FirmwareInstall(this, local, pinned);
                     if (!cancelled && !Kernel.hasFirmware(this)) installing.run();
                 } else {
-                    if (!FirmwareDownload.downloaded(this)) d.run();
+                    if (!FirmwareDownload.downloaded(this, pinned)) d.run();
                     else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
-                    if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
-                        installing = new FirmwareInstall(this);
+                    if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE
+                            && !Kernel.hasFirmware(this, pinned)) {
+                        installing = new FirmwareInstall(this, pinned);
                         if (!cancelled) installing.run();
                     }
                 }
             } finally {
                 main.post(() -> {
                     main.removeCallbacks(update);
-                    running = null;
-                    installing = null;
+                    if (running == d) running = null;
                     localRun = false;
                     cleaning = false;
                     if (wake.isHeld()) wake.release();
@@ -153,6 +158,8 @@ public final class DownloadService extends Service {
         cancelled = true;
         FirmwareDownload download = running;
         FirmwareInstall install = installing;
+        running = null;
+        installing = null;
         main.removeCallbacks(update);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
@@ -163,7 +170,7 @@ public final class DownloadService extends Service {
     private int clearStaging(String model) {
         synchronized (Kernel.class) {
             Device device = Device.current(this);
-            if (!device.model.equals(model) || Kernel.hasFirmware(this)) return R.string.staging_changed;
+            if (!device.key().equals(model) || Kernel.hasFirmware(this)) return R.string.staging_changed;
             try {
                 FirmwareStaging.clear(device.home(this));
                 return R.string.staging_cleared;
@@ -177,6 +184,14 @@ public final class DownloadService extends Service {
         @Override
         public void run() {
             if (running == null) return;
+            if (Device.current(DownloadService.this) != device) {
+                Log.w("iDroid", "firmware work stopped: the app became another device");
+                FirmwareDownload download = running;
+                FirmwareInstall install = installing;
+                if (download != null) download.stop();
+                if (install != null) install.stop();
+                return;
+            }
             getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
             main.postDelayed(this, 1000);
         }
@@ -196,16 +211,18 @@ public final class DownloadService extends Service {
         } else if (install) {
             FirmwareInstall.Status i = FirmwareInstall.status;
             permille = (int) (i.done * 1000 / FirmwareInstall.total());
-            text = SetupActivity.installStep(this) + " · " + permille / 10 + " % · " + FirmwareInstall.progressDetail(this);
+            text = FirmwareInstall.stepText(this, FirmwareInstall.status.step) + " · " + permille / 10 + " % · " + FirmwareInstall.progressDetail(this);
         } else if (localRun) {
             permille = 0;
             text = Device.current(this).words(getString(R.string.local_install)).toString();
         } else {
-            permille = (int) (s.done * 1000 / FirmwareDownload.total(this));
-            text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(FirmwareDownload.total(this)));
+            long total = s.total;
+            permille = total > 0 ? (int) (s.done * 1000 / total) : 0;
+            if (s.phase == FirmwareDownload.Phase.WAITING && s.metered) text = Setup.waitingForWifi(this);
+            else text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(total));
             if (s.phase == FirmwareDownload.Phase.DOWNLOADING && s.speed > 0)
                 text += " · " + getString(R.string.firmware_speed, Setup.bytes((long) s.speed),
-                        Setup.duration(this, (long) ((FirmwareDownload.total(this) - s.done) / s.speed)));
+                        Setup.duration(this, (long) ((total - s.done) / s.speed)));
         }
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, SetupActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),

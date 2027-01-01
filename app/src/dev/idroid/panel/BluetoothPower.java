@@ -21,6 +21,7 @@ final class BluetoothPower {
     private final Activity activity;
     final BluetoothPairing pairing;
     private BluetoothLink link;
+    private boolean stateRegistered;
     private int pending;
     private int boot;
     private boolean focused;
@@ -42,12 +43,19 @@ final class BluetoothPower {
         if (foreground && pending == WAIT_FOCUS) authorized();
         if (pending != 0) return;
         if (foreground && link == null) {
-            link = BluetoothLink.open(activity, this::powerOn, this::reconcile, pairing);
-            if (link == null) return;
+            BluetoothLink opened = BluetoothLink.open(activity, this::powerOn, this::reconcile, pairing);
+            if (opened == null) return;
             IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
-            if (Build.VERSION.SDK_INT >= 33)
-                activity.registerReceiver(state, filter, Context.RECEIVER_EXPORTED);
-            else activity.registerReceiver(state, filter);
+            try {
+                if (Build.VERSION.SDK_INT >= 33)
+                    activity.registerReceiver(state, filter, Context.RECEIVER_EXPORTED);
+                else activity.registerReceiver(state, filter);
+            } catch (RuntimeException e) {
+                opened.close();
+                throw e;
+            }
+            link = opened;
+            stateRegistered = true;
             reconcile();
         } else if (!foreground) closeLink();
     }
@@ -61,10 +69,17 @@ final class BluetoothPower {
     }
 
     private void closeLink() {
-        if (link != null) {
-            activity.unregisterReceiver(state);
-            link.close();
-            link = null;
+        BluetoothLink open = link;
+        if (open == null) return;
+        link = null;
+        try {
+            if (stateRegistered) {
+                stateRegistered = false;
+                try { activity.unregisterReceiver(state); }
+                catch (IllegalArgumentException ignored) { }
+            }
+        } finally {
+            open.close();
         }
     }
 
@@ -82,7 +97,7 @@ final class BluetoothPower {
 
     private void off() {
         if (link != null) link.accessResult(false);
-        if (Device.current(activity) == Device.PHONE)
+        if (Device.current(activity).iphone())
             Installer.quickAction(activity, (byte)'B');
     }
 
@@ -124,7 +139,7 @@ final class BluetoothPower {
     private boolean finish(int request) {
         if (pending != request) return false;
         pending = 0;
-        if (Kernel.generation() == boot && Device.current(activity) == Device.PHONE
+        if (Kernel.generation() == boot && Device.current(activity).iphone()
                 && !activity.isFinishing() && !activity.isDestroyed()) return true;
         if (link != null) link.accessResult(false);
         return false;

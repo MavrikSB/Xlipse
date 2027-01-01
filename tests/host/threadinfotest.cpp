@@ -2,6 +2,7 @@
 
 #include <linux/futex.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -19,7 +20,10 @@
 #include <cstring>
 
 #include "../../kernel/ipc.h"
+#include "../../kernel/identity.h"
 #include "../../kernel/iokit.h"
+#include "../../kernel/kcdata.h"
+#include "../../kernel/loader.h"
 #include "../../kernel/memobj.h"
 #include "../../kernel/mig.h"
 #include "../../kernel/proc.h"
@@ -46,6 +50,14 @@ char g_exe_path[1024] = "threadinfotest";
 
 static int g_get_state_logs = 0;
 static char g_last_get_state_log[128] = {};
+static int g_host_fault_logs = 0;
+static int g_guest_fault_logs = 0;
+static int g_report_crash_calls = 0;
+static kcdata::CrashInfo g_last_crash{};
+static int g_guest_crashed_calls = 0;
+static int g_last_guest_crashed_sig = 0;
+static sigjmp_buf g_crash_jmp;
+static bool g_crash_jmp_active = false;
 
 void logf(const char* fmt, ...) {
   char buf[256];
@@ -57,6 +69,8 @@ void logf(const char* fmt, ...) {
     ++g_get_state_logs;
     snprintf(g_last_get_state_log, sizeof g_last_get_state_log, "%s", buf);
   }
+  if (strncmp(buf, "ikernel: host fault ", 20) == 0) ++g_host_fault_logs;
+  if (strncmp(buf, "ikernel: guest fault ", 21) == 0) ++g_guest_fault_logs;
   fprintf(stderr, "%s\n", buf);
 }
 
@@ -69,6 +83,13 @@ void logf(const char* fmt, ...) {
   abort();
 }
 
+namespace identity {
+const Identity& get() {
+  static const Identity phone;
+  return phone;
+}
+}
+
 namespace vm {
 int map_anon(uint64_t*, uint64_t, uint64_t, uint32_t, int) { return 1; }
 int protect(uint64_t, uint64_t, int) { return 0; }
@@ -79,6 +100,8 @@ int reclaim_allocate(uint32_t, uint32_t, uint64_t*, uint64_t*) { return 4; }
 int reclaim_flush(uint32_t, uint64_t*, uint64_t*) { return 4; }
 int reclaim_resize(uint32_t, uint64_t*, uint64_t*) { return 4; }
 int reclaim_query(uint64_t*, uint64_t*) { return 4; }
+bool fault_is_protection(int, uint64_t) { return false; }
+bool write_code(uint64_t, const void*, size_t, bool) { return false; }
 }
 
 namespace ipc {
@@ -87,7 +110,10 @@ int32_t pid_of_task(int t) { return t == 3 ? 4242 : (t == 0 ? getpid() : -1); }
 uint32_t task_port_name(int, int32_t) { return 0; }
 int host_special_get(int, uint32_t*) { return 4; }
 uint32_t io_main_port() { return 0; }
+static constexpr uint32_t kTestCalendarName = 0x7703;
+uint32_t calendar_clock_port() { return kTestCalendarName; }
 int host_special_set(int, uint32_t) { return 0; }
+int host_request_notification(int, uint32_t, uint32_t) { return 0; }
 int special_port_get(int, int, uint32_t*) { return 4; }
 int special_port_set(int, int, uint32_t) { return 0; }
 uint32_t semaphore_create(int32_t) { return 0; }
@@ -140,6 +166,10 @@ int exception_ports_swap(ExcTarget target, uint64_t tid, int32_t pid, uint32_t m
   *out = exc_reply;
   return 0;
 }
+bool exception_has_handler(uint64_t, uint32_t) { return false; }
+bool exception_raise(uint64_t, uint64_t, uint32_t, const int64_t[2], uint32_t[kThreadState64Words]) {
+  return false;
+}
 static int tv_get_calls = 0, tv_set_calls = 0;
 static uint32_t tv_last_thread = 0, tv_last_voucher = 0, tv_last_disp = 0;
 static uint64_t tv_last_key = 0;
@@ -180,8 +210,26 @@ int port_destroy(int task, uint32_t name, int32_t expected_pid) {
   return port_destroy_rc;
 }
 int port_get_refs(int, uint32_t, uint32_t, uint32_t*) { return 4; }
-int port_get_context(uint32_t, uint64_t*) { return 4; }
-int port_set_context(uint32_t, uint64_t) { return 0; }
+static int get_ctx_calls = 0;
+static int set_ctx_calls = 0;
+static uint32_t last_ctx_name = 0;
+static uint64_t saved_ctx_val = 0;
+static uint32_t ctx_ok_name = 0;
+int port_get_context(uint32_t name, uint64_t* out) {
+  ++get_ctx_calls;
+  last_ctx_name = name;
+  if (ctx_ok_name && name == ctx_ok_name) {
+    *out = saved_ctx_val;
+    return 0;
+  }
+  return 4;
+}
+int port_set_context(uint32_t name, uint64_t val) {
+  ++set_ctx_calls;
+  last_ctx_name = name;
+  if (ctx_ok_name && name == ctx_ok_name) saved_ctx_val = val;
+  return 0;
+}
 int port_peek(int, int32_t, uint32_t, uint32_t, uint32_t*, uint32_t*, int32_t*, uint8_t*, uint32_t*) { return 5; }
 static int set_attr_calls = 0;
 static uint32_t set_attr_name = 0, set_attr_cnt = 0;
@@ -193,6 +241,14 @@ int port_set_attributes(uint32_t name, int32_t flavor, const int32_t* info, uint
   set_attr_cnt = count;
   set_attr_val = (info && count > 0) ? info[0] : -1;
   return set_attr_rc;
+}
+static int set_attr_task = -1;
+static int32_t set_attr_pid = 0;
+int port_set_attributes_task(int task, int32_t expected_pid, uint32_t name, int32_t flavor,
+                             const int32_t* info, uint32_t count) {
+  set_attr_task = task;
+  set_attr_pid = expected_pid;
+  return port_set_attributes(name, flavor, info, count);
 }
 static int extract_calls = 0;
 static int extract_task = -1;
@@ -228,6 +284,10 @@ mig::Kobj kobject_of(uint32_t name, uint64_t* data) {
 }
 uint32_t kobject_port(mig::Kobj, uint64_t) { return 0; }
 void kobject_destroy(uint32_t) {}
+int port_type(uint32_t, uint32_t* t) {
+  if (t) *t = 0;
+  return 0;
+}
 void kobject_destroy_key(uint64_t) {}
 static uint32_t owned_thread;
 static uint32_t owned_self;
@@ -253,6 +313,18 @@ int spawn_state(const GuestState&, uint32_t) { return EAGAIN; }
 }
 
 namespace proc {
+static uint64_t remote_min_address;
+bool image_of(int32_t pid, char*, size_t, ExecImage* out) {
+  if (pid == 4242 && remote_min_address) {
+    *out = {};
+    out->min_address = remote_min_address;
+    return true;
+  }
+  if (pid != getpid()) return false;
+  *out = {};
+  memset(out->uuid, 0x42, sizeof out->uuid);
+  return true;
+}
 int32_t self_pid() { return getpid(); }
 void stay_if_ending() {}
 int32_t asid_of_pid(int32_t) { return 100000; }
@@ -291,6 +363,12 @@ bool set_task_suppression_of_pid(int32_t pid, const TaskSuppressionPolicy& polic
 }
 bool crash_report(int, int, uint64_t, uint64_t, uint64_t, uint64_t) { return false; }
 int darwin_signal_to_linux(int s) { return s; }
+int linux_signal_to_darwin(int s) { return s == SIGBUS ? 10 : s; }
+int32_t guest_pid_of_signal_safe(int32_t) { return -1; }
+bool tweak_injected(int32_t) { return false; }
+void note_tweak_culprit(const char*, bool) {}
+void reap_auto_reaped_children() {}
+bool take_child_exited() { return false; }
 void note_exit(int) {}
 }
 
@@ -339,6 +417,32 @@ bool region(uint64_t addr, Region* out) {
   return true;
 }
 bool region_from_maps_fd(int, uint64_t, Region*) { return false; }
+bool on_remote_fault(uint64_t) { return false; }
+bool handle_write_fault(int, int, uint64_t, uint64_t) { return false; }
+}
+
+namespace darwin {
+int err(int e) { return e; }
+}
+
+namespace gpu {
+bool handle_pool_write_fault(int, int, uint64_t, uint64_t) { return false; }
+}
+
+namespace avc {
+int create(uint32_t, void*, void**) { return -1; }
+int mac_create_session(void*, void*, void*, void*, void*, void*, void*) { return -1; }
+bool mac_is_hw_supported(unsigned) { return false; }
+int register_ios_hevc(uint32_t, void*, void*) { return -1; }
+}
+
+namespace kcdata {
+int map_into_self(uint64_t, uint64_t*, uint64_t*) { return 4; }
+bool report_crash(const CrashInfo& ci) {
+  ++g_report_crash_calls;
+  g_last_crash = ci;
+  return true;
+}
 }
 
 namespace identity {
@@ -368,10 +472,21 @@ bool serve(mig::Kobj, const mig::Request& rq, mig::ReplySpec& out) {
 
 namespace kevent {
 void dump_state() {}
+void dump_recent() {}
 }
 
 namespace trap {
 void dispatch(Ctx&, int) {}
+void dispatch(ucontext_t*) {}
+void guest_crashed(int sig) {
+  ++g_guest_crashed_calls;
+  g_last_guest_crashed_sig = sig;
+  if (g_crash_jmp_active) {
+    g_crash_jmp_active = false;
+    siglongjmp(g_crash_jmp, 1);
+  }
+  abort();
+}
 void task_counters(int, uint8_t (&)[96], bool) {}
 bool copy_in(void* dst, uint64_t src, size_t n) {
   if (!vm::range_in_guest(src, n)) return false;
@@ -390,6 +505,7 @@ bool entitlement(const char*, const char*, char*, size_t) { return false; }
 }
 
 namespace loader {
+SharedCache g_cache{};
 struct CrashInfo { uint64_t addr; const char* name; };
 int crash_infos(CrashInfo*, int) { return 0; }
 bool image_at(uint64_t, char*, size_t, uint64_t*) { return false; }
@@ -401,6 +517,7 @@ bool emulate(ucontext_t*, uint32_t) { return false; }
 
 namespace isa_compat {
 void note_copy(uint64_t, uint64_t, uint64_t) {}
+bool emulate(ucontext_t*, siginfo_t*) { return false; }
 }
 
 namespace commpage {
@@ -447,7 +564,8 @@ struct ReplyView {
 };
 
 static bool call_thread_info(uint32_t port, mig::Kobj kind, int32_t flavor, uint32_t count,
-                             uint32_t payload_bytes, ReplyView* out, uint32_t id = kMigThreadInfo) {
+                             uint32_t payload_bytes, ReplyView* out, uint32_t id = kMigThreadInfo,
+                             int32_t pid = -1) {
   uint8_t body[16] = {};
   static const uint8_t kNdr[8] = {0, 0, 0, 0, 1, 0, 0, 0};
   memcpy(body, kNdr, 8);
@@ -457,6 +575,7 @@ static bool call_thread_info(uint32_t port, mig::Kobj kind, int32_t flavor, uint
   mig::Request rq{};
   rq.size = 24 + 8 + payload_bytes;
   rq.remote = port;
+  rq.kobj_pid = pid;
   rq.local = 0x2003;
   rq.id = id;
   rq.body = body;
@@ -526,6 +645,25 @@ static void check_method_replies() {
     }
   }
   check(true, "IOConnect reply and trailer");
+}
+
+static void check_task_min_address() {
+  auto minimum = [](int32_t pid) -> uint64_t {
+    ReplyView r{};
+    if (!call_thread_info(0x4003, mig::Kobj::kTask, 22, 93, 8, &r, 3405, pid) ||
+        r.ret || r.count < 40) return 0;
+    uint64_t value;
+    memcpy(&value, r.words + 152 / 4, sizeof value);
+    return value;
+  };
+  vm::g_reserved_lo = vm::kMacLowBase;
+  vm::g_guest_lo = vm::kMacLowBase;
+  proc::remote_min_address = 2ull << 30;
+  check(minimum(getpid()) == vm::kMacLowBase && minimum(4242) == proc::remote_min_address,
+        "TASK_VM_INFO reports the target's image floor");
+  proc::remote_min_address = 0;
+  check(minimum(4242) == vm::kGuestLo, "an unknown image retains the default floor");
+  vm::g_guest_lo = vm::g_reserved_lo = vm::kGuestLo;
 }
 
 static void check_budget(long available, int expected_level, bool capped) {
@@ -629,6 +767,34 @@ static void check_host_vm_info() {
         "host_statistics64 returns legacy HOST_VM_INFO as 32-bit words");
 }
 
+static void check_host_load_info() {
+  constexpr uint32_t kHostPort = 0x103;
+  for (uint32_t id : {216u, 219u}) {
+    ReplyView a{}, b{};
+    const bool got = call_thread_info(kHostPort, mig::Kobj::kHost, 3, 4, 8, &a, id) &&
+                     a.ret == kKernSuccess && a.count == 4;
+    check(got, "HOST_CPU_LOAD_INFO returns four counters");
+    usleep(300000);
+    check(call_thread_info(kHostPort, mig::Kobj::kHost, 3, 4, 8, &b, id) && b.count == 4 &&
+              b.words[0] + b.words[1] + b.words[2] + b.words[3] >
+                  a.words[0] + a.words[1] + a.words[2] + a.words[3],
+          "HOST_CPU_LOAD_INFO ticks advance");
+    ReplyView r{};
+    check(call_thread_info(kHostPort, mig::Kobj::kHost, 3, 3, 8, &r, id) && r.ret == kKernFailure,
+          "HOST_CPU_LOAD_INFO refuses a short buffer");
+    r = {};
+    check(call_thread_info(kHostPort, mig::Kobj::kHost, 1, 6, 8, &r, id) && r.ret == kKernSuccess &&
+              r.count == 6 && r.words[2] != static_cast<uint32_t>(0x80000000) && r.words[3] != 0x0100000C,
+          "HOST_LOAD_INFO is not HOST_BASIC_INFO");
+    r = {};
+    check(call_thread_info(kHostPort, mig::Kobj::kHost, 1, 5, 8, &r, id) && r.ret == kKernFailure,
+          "HOST_LOAD_INFO refuses a short buffer");
+  }
+  ReplyView sched{};
+  check(call_thread_info(kHostPort, mig::Kobj::kHost, 3, 2, 8, &sched, 200) && sched.count == 2,
+        "host_info flavor 3 stays HOST_SCHED_INFO");
+}
+
 static void check_host_priority_info() {
   constexpr uint32_t kHostPort = 0x103, kHostInfo = 200;
   constexpr int32_t kPriorityInfo = 5;
@@ -651,11 +817,486 @@ static void check_host_priority_info() {
         "HOST_PRIORITY_INFO honors caller capacity");
 }
 
+static void check_clock_services() {
+  auto call = [](mig::Kobj kind, uint64_t data, uint32_t id, const void* arg, uint32_t len,
+                 uint32_t* reply, uint32_t* size) {
+    uint8_t body[16] = {0, 0, 0, 0, 1, 0, 0, 0};
+    if (len) memcpy(body + 8, arg, len);
+    mig::Request rq{};
+    rq.size = 24 + (len ? 8 + len : 0);
+    rq.remote = 0x103;
+    rq.local = 0x2003;
+    rq.id = id;
+    rq.body = body;
+    rq.kobj_data = data;
+    if (!mig::parse(rq)) return false;
+    trap::Ctx ctx{};
+    uint64_t notifier = 0;
+    mig::serve(ctx, kind, rq, reinterpret_cast<uint8_t*>(reply), 128, size, &notifier);
+    return true;
+  };
+  constexpr uint32_t kGetClockService = 206, kClockGetTime = 1000;
+  auto service = [&](int32_t clock, uint32_t* reply) {
+    uint32_t size = 0;
+    return call(mig::Kobj::kHost, 0, kGetClockService, &clock, 4, reply, &size) ? size : 0;
+  };
+  uint32_t reply[32] = {};
+  check(service(0, reply) == 40 && reply[7] == ipc::kClockName, "SYSTEM_CLOCK service");
+  check(service(1, reply) == 40 && reply[7] == ipc::kTestCalendarName, "CALENDAR_CLOCK service");
+  for (int32_t bad : {-1, 2})
+    check(service(bad, reply) == 36 && reply[8] == kKernInvalidArgument, "no such clock");
+  for (uint64_t clock : {0, 1}) {
+    uint32_t size = 0;
+    timespec now{};
+    check(call(mig::Kobj::kClock, clock, kClockGetTime, nullptr, 0, reply, &size) && size == 44 &&
+              reply[8] == 0,
+          "clock_get_time reply");
+    clock_gettime(clock ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now);
+    check(static_cast<uint32_t>(now.tv_sec) - reply[9] <= 5,
+          clock ? "CALENDAR_CLOCK tells the time of day" : "SYSTEM_CLOCK tells the uptime");
+  }
+}
+
+static void check_second_suspender() {
+  constexpr uint32_t kPort = 0x5c03;
+  static std::atomic<ThreadHost*> target;
+  static std::atomic<int> step;
+  pthread_t t;
+  if (create_host_thread(&t, nullptr, [](void*) -> void* {
+        ThreadHost* th = thread_prepare();
+        sigset_t held;
+        sigemptyset(&held);
+        sigaddset(&held, kSuspendSignal);
+        pthread_sigmask(SIG_BLOCK, &held, nullptr);
+        __atomic_store_n(&th->thread_port, kPort, __ATOMIC_RELEASE);
+        target = th;
+        while (step.load() == 0) usleep(1000);
+        usleep(100000);
+        memset(&th->fast_uc, 0, sizeof th->fast_uc);
+        th->fast_uc.uc_mcontext.pc = 0x180004444ull;
+        th->in_call = &th->fast_uc;
+        step = 2;
+        __atomic_store_n(&th->call_state, 1, __ATOMIC_SEQ_CST);
+        while (step.load() != 3) usleep(1000);
+        const timespec none{};
+        while (sigtimedwait(&held, nullptr, &none) > 0) {}
+        thread_retire();
+        return nullptr;
+      }, nullptr) != 0)
+    fatal("create_host_thread");
+  while (!target.load()) usleep(1000);
+  ThreadHost* th = target.load();
+  const uint32_t was = ipc::owned_thread;
+  ipc::owned_thread = kPort;
+  __atomic_store_n(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
+  step = 1;
+  struct Second { int rc, step; } second{};
+  pthread_t u;
+  if (pthread_create(&u, nullptr, [](void* p) -> void* {
+        auto* s = static_cast<Second*>(p);
+        s->rc = thread_suspend_port(kPort);
+        s->step = step.load();
+        return nullptr;
+      }, &second) != 0)
+    fatal("pthread_create");
+  uint32_t st[68] = {}, n = 68;
+  uint64_t pc = 0;
+  const int rc = thread_get_state_port(kPort, 6, st, &n);
+  memcpy(&pc, &st[64], sizeof pc);
+  check(rc == 0 && pc == 0x180004444ull, "thread_get_state waits for a thread another caller is suspending");
+  pthread_join(u, nullptr);
+  check(second.rc == 0 && second.step == 2, "thread_suspend waits for a thread another caller is suspending");
+  check(__atomic_load_n(&th->suspend_count, __ATOMIC_SEQ_CST) == 2, "both callers' suspends count");
+  __atomic_store_n(&th->suspend_count, 0, __ATOMIC_SEQ_CST);
+  while (step.load() != 2) usleep(1000);
+  step = 3;
+  pthread_join(t, nullptr);
+  ipc::owned_thread = was;
+}
+
+static void check_suspend_signal_rate() {
+  constexpr uint32_t kPort = 0x5c07;
+  constexpr int kCallers = 8;
+  static std::atomic<ThreadHost*> target;
+  static std::atomic<int> step, signals;
+  pthread_t t;
+  if (create_host_thread(&t, nullptr, [](void*) -> void* {
+        ThreadHost* th = thread_prepare();
+        sigset_t held;
+        sigemptyset(&held);
+        sigaddset(&held, kSuspendSignal);
+        pthread_sigmask(SIG_BLOCK, &held, nullptr);
+        __atomic_store_n(&th->thread_port, kPort, __ATOMIC_RELEASE);
+        target = th;
+        while (step.load() == 0) usleep(1000);
+        memset(&th->fast_uc, 0, sizeof th->fast_uc);
+        th->in_call = &th->fast_uc;
+        __atomic_store_n(&th->call_state, 1, __ATOMIC_SEQ_CST);
+        while (step.load() != 2) usleep(1000);
+        const timespec none{};
+        while (sigtimedwait(&held, nullptr, &none) > 0) ++signals;
+        thread_retire();
+        return nullptr;
+      }, nullptr) != 0)
+    fatal("create_host_thread");
+  while (!target.load()) usleep(1000);
+  const uint32_t was = ipc::owned_thread;
+  ipc::owned_thread = kPort;
+  timespec from, to;
+  clock_gettime(CLOCK_MONOTONIC, &from);
+  pthread_t callers[kCallers];
+  static std::atomic<int> failed;
+  for (pthread_t& c : callers)
+    if (pthread_create(&c, nullptr, [](void*) -> void* {
+          if (thread_suspend_port(kPort) != 0) ++failed;
+          return nullptr;
+        }, nullptr) != 0)
+      fatal("pthread_create");
+  usleep(1500000);
+  step = 1;
+  for (pthread_t c : callers) pthread_join(c, nullptr);
+  clock_gettime(CLOCK_MONOTONIC, &to);
+  const long ms = (to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000;
+  __atomic_store_n(&target.load()->suspend_count, 0, __ATOMIC_SEQ_CST);
+  step = 2;
+  pthread_join(t, nullptr);
+  ipc::owned_thread = was;
+  check(failed.load() == 0, "every caller's thread_suspend succeeds");
+  const long most = 51 + ms / 20 + kCallers * (ms / 100 + 1);
+  if (signals.load() > most) printf("  %d signals in %ld ms\n", signals.load(), ms);
+  check(signals.load() > 0 && signals.load() <= most,
+        "callers waiting for one thread do not each send it a signal every 2 ms");
+}
+
+static void check_ending_suspender() {
+  constexpr uint32_t kPort = 0x5c09;
+  static std::atomic<ThreadHost*> target;
+  static std::atomic<int> step, signalled;
+  pthread_t t;
+  if (create_host_thread(&t, nullptr, [](void*) -> void* {
+        ThreadHost* th = thread_prepare();
+        sigset_t held;
+        sigemptyset(&held);
+        sigaddset(&held, kTerminateSignal);
+        pthread_sigmask(SIG_BLOCK, &held, nullptr);
+        sigemptyset(&held);
+        sigaddset(&held, kSuspendSignal);
+        pthread_sigmask(SIG_BLOCK, &held, nullptr);
+        __atomic_store_n(&th->thread_port, kPort, __ATOMIC_RELEASE);
+        target = th;
+        while (step.load() == 0) usleep(1000);
+        const timespec none{}, wait = {5, 0};
+        while (sigtimedwait(&held, nullptr, &none) > 0) {}
+        signalled = sigtimedwait(&held, nullptr, &wait) == kSuspendSignal;
+        memset(&th->fast_uc, 0, sizeof th->fast_uc);
+        th->in_call = &th->fast_uc;
+        __atomic_store_n(&th->call_state, 1, __ATOMIC_SEQ_CST);
+        while (step.load() != 2) usleep(1000);
+        while (sigtimedwait(&held, nullptr, &none) > 0) {}
+        thread_retire();
+        return nullptr;
+      }, nullptr) != 0)
+    fatal("create_host_thread");
+  while (!target.load()) usleep(1000);
+  const uint32_t was = ipc::owned_thread;
+  ipc::owned_thread = kPort;
+  struct Caller {
+    int (*call)() = [] { return thread_suspend_port(kPort); };
+    std::atomic<ThreadHost*> th{nullptr};
+    std::atomic<int> answer{-1};
+    pthread_t t;
+  };
+  auto start = [](Caller& c) {
+    if (create_host_thread(&c.t, nullptr, [](void* p) -> void* {
+          auto* c = static_cast<Caller*>(p);
+          c->th = thread_prepare();
+          c->answer = c->call();
+          thread_retire();
+          return nullptr;
+        }, &c) != 0)
+      fatal("create_host_thread");
+  };
+  auto count = [] { return __atomic_load_n(&target.load()->suspend_count, __ATOMIC_SEQ_CST); };
+  auto reach = [&](int32_t n) {
+    for (int i = 0; i < 3000 && count() != n; ++i) usleep(1000);
+  };
+  auto end = [](Caller& c) {
+    __atomic_store_n(&c.th.load()->terminating, 1, __ATOMIC_SEQ_CST);
+    pthread_join(c.t, nullptr);
+    check(c.answer.load() == 5, "a call stops waiting for a thread when its caller is to end");
+  };
+  auto resumes = [] {
+    int n = 0;
+    while (thread_resume_port(kPort) == 0) ++n;
+    return n;
+  };
+  auto stands = [](int32_t in_call) {
+    __atomic_store_n(&target.load()->call_state, in_call, __ATOMIC_SEQ_CST);
+  };
+  auto get_state = [] {
+    uint32_t st[68] = {}, n = 68;
+    return thread_get_state_port(kPort, 6, st, &n);
+  };
+
+  Caller undone, first, second;
+  start(undone);
+  reach(1);
+  check(thread_resume_port(kPort) == 0, "another thread resumes the thread meanwhile");
+  pthread_join(undone.t, nullptr);
+  check(undone.answer.load() == 0 && count() == 0, "thread_suspend does not wait for a thread resumed meanwhile");
+
+  start(first);
+  reach(1);
+  start(second);
+  reach(2);
+  end(first);
+  check(count() == 2, "the suspend of a caller that is to end stays");
+  step = 1;
+  pthread_join(second.t, nullptr);
+  check(signalled.load() == 1 && second.answer.load() == 0,
+        "the second caller stops the thread when the first waits no more");
+  check(resumes() == 2 && count() == 0, "a thread is resumed as often as it was suspended");
+
+  enum { kState, kStateEnds, kTerminate };
+  for (const int kind : {kState, kStateEnds, kTerminate}) {
+    stands(0);
+    Caller hold, newer;
+    if (kind == kTerminate)
+      hold.call = [] { return thread_terminate_port(kPort); };
+    else
+      hold.call = get_state;
+    start(hold);
+    reach(1);
+    uint32_t info[10] = {}, n = 10;
+    check(thread_info_port(kPort, 3, info, &n) == 0 && info[8] == 0, "thread_info does not count ikernel's hold");
+    check(thread_resume_port(kPort) == 5 && count() == 1, "thread_resume does not take ikernel's hold");
+    start(newer);
+    reach(2);
+    if (kind == kState) stands(1);
+    if (kind == kStateEnds) end(hold);
+    else pthread_join(hold.t, nullptr);
+    stands(1);
+    pthread_join(newer.t, nullptr);
+    check(hold.answer.load() == (kind == kState ? 0 : 5) && newer.answer.load() == 0 && count() == 1,
+          kind == kTerminate ? "a thread_terminate that fails leaves the guest's suspend alone"
+                             : "thread_get_state leaves the guest's suspend alone");
+    check(resumes() == 1 && count() == 0, "one thread_resume undoes the one suspend");
+  }
+
+  stands(0);
+  Caller old, state, fresh;
+  state.call = get_state;
+  start(old);
+  reach(1);
+  start(state);
+  reach(2);
+  check(thread_resume_port(kPort) == 0, "a suspended thread that ikernel holds too can be resumed");
+  start(fresh);
+  reach(2);
+  end(old);
+  stands(1);
+  pthread_join(state.t, nullptr);
+  pthread_join(fresh.t, nullptr);
+  check(state.answer.load() == 0 && fresh.answer.load() == 0 && count() == 1,
+        "a suspend made while thread_get_state holds the thread outlives an older caller's end");
+  check(resumes() == 1 && count() == 0, "and one thread_resume undoes it");
+
+  __atomic_store_n(&target.load()->suspend_count, 2, __ATOMIC_SEQ_CST);
+  target.load()->suspend_holds = 1;
+  guest_signals_on_fork(target.load());
+  check(count() == 0, "a forked child's thread is not suspended");
+  check(thread_suspend_port(kPort) == 0 && resumes() == 1 && count() == 0,
+        "a forked child's thread is resumed as often as it was suspended");
+  step = 2;
+  pthread_join(t, nullptr);
+  ipc::owned_thread = was;
+}
+
+static void check_state_between_stops() {
+  constexpr uint32_t kPort = 0x5c08;
+  static std::atomic<ThreadHost*> target;
+  static std::atomic<int> stop;
+  pthread_t t;
+  if (create_host_thread(&t, nullptr, [](void*) -> void* {
+        ThreadHost* th = thread_prepare();
+        sigset_t held;
+        sigemptyset(&held);
+        sigaddset(&held, kSuspendSignal);
+        pthread_sigmask(SIG_BLOCK, &held, nullptr);
+        static ucontext_t uc;
+        uc.uc_mcontext.pc = 0x180008888ull;
+        th->stopped_uc = &uc;
+        __atomic_store_n(&th->thread_port, kPort, __ATOMIC_RELEASE);
+        target = th;
+        for (int32_t on = 1; !stop.load(); on = !on) {
+          __atomic_store_n(&th->stopped, on, __ATOMIC_SEQ_CST);
+          for (int i = 0; i < 5; ++i) asm volatile("nop");
+        }
+        const timespec none{};
+        while (sigtimedwait(&held, nullptr, &none) > 0) {}
+        thread_retire();
+        return nullptr;
+      }, nullptr) != 0)
+    fatal("create_host_thread");
+  while (!target.load()) usleep(1000);
+  const uint32_t was = ipc::owned_thread;
+  ipc::owned_thread = kPort;
+  int bad = 0;
+  for (int i = 0; i < 5000; ++i) {
+    uint32_t st[68] = {}, n = 68;
+    uint64_t pc = 0;
+    const int rc = thread_get_state_port(kPort, 6, st, &n);
+    memcpy(&pc, &st[64], sizeof pc);
+    if (rc != 0 || pc != 0x180008888ull) ++bad;
+  }
+  check(__atomic_load_n(&target.load()->suspend_count, __ATOMIC_SEQ_CST) == 0, "thread_get_state leaves no suspend behind");
+  stop = 1;
+  pthread_join(t, nullptr);
+  ipc::owned_thread = was;
+  if (bad) printf("  %d of 5000 failed\n", bad);
+  check(bad == 0, "thread_get_state waits for a thread between two stops");
+}
+
+extern "C" {
+char idroid_guest_word_fault_lo[1] = {};
+char idroid_guest_word_fault_hi[1] = {};
+char idroid_guest_word_recover[1] = {};
+char idroid_cancel_syscall_lo[1] = {};
+char idroid_cancel_syscall_hi[1] = {};
+char idroid_cancel_syscall_eintr[1] = {};
+void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx, int from_guest);
+}
+
+static void* guest_null_pc_worker(void* arg) {
+  auto* th = static_cast<ThreadHost*>(arg);
+  struct sigaction old_sa{};
+  sigaction(SIGSEGV, nullptr, &old_sa);
+
+  auto reset_counters = [] {
+    g_host_fault_logs = 0;
+    g_guest_fault_logs = 0;
+    g_report_crash_calls = 0;
+    g_last_crash = {};
+    g_guest_crashed_calls = 0;
+    g_last_guest_crashed_sig = 0;
+  };
+  auto run_dispatch = [&](int sig, int si_code, uint64_t pc, uint64_t fault_addr,
+                          uint64_t sp, uint64_t lr, uint64_t fp, int from_guest,
+                          ucontext_t* in_call) {
+    reset_counters();
+    th->in_call = in_call;
+    siginfo_t si{};
+    si.si_signo = sig;
+    si.si_code = si_code;
+    si.si_addr = reinterpret_cast<void*>(fault_addr);
+    ucontext_t uc{};
+    uc.uc_mcontext.pc = pc;
+    uc.uc_mcontext.sp = sp;
+    uc.uc_mcontext.regs[29] = fp;
+    uc.uc_mcontext.regs[30] = lr;
+    g_crash_jmp_active = true;
+    if (sigsetjmp(g_crash_jmp, 0) == 0) {
+      idroid_signal_dispatch(sig, &si, &uc, from_guest);
+    }
+    g_crash_jmp_active = false;
+    th->in_call = nullptr;
+    sigaction(SIGSEGV, &old_sa, nullptr);
+  };
+
+  constexpr uint64_t kGuestSp = 0x16ffff680ull;
+  constexpr uint64_t kGuestLr = 0x100004200ull;
+  constexpr uint64_t kPacNull = 0x8000000000000000ull;
+
+  run_dispatch(SIGSEGV, SEGV_MAPERR, 0, 0, kGuestSp, kGuestLr, 0, 1, nullptr);
+  check(g_guest_fault_logs == 1 && g_host_fault_logs == 0 && g_report_crash_calls == 1 &&
+            g_last_crash.darwin_sig == 11 && g_last_crash.exc_type == 1 &&
+            g_last_crash.code0 == 1 && g_last_crash.pc == 0 && g_last_crash.lr == kGuestLr &&
+            g_guest_crashed_calls == 1 && g_last_guest_crashed_sig == SIGSEGV,
+        "signal dispatch routes guest null PC to crash_report and kcdata");
+
+  run_dispatch(SIGSEGV, SEGV_MAPERR, kPacNull, kPacNull, kGuestSp, kGuestLr, 0, 1, nullptr);
+  check(g_guest_fault_logs == 1 && g_host_fault_logs == 0 && g_report_crash_calls == 1 &&
+            g_last_crash.pc == kPacNull && g_last_crash.lr == kGuestLr &&
+            g_guest_crashed_calls == 1 && g_last_guest_crashed_sig == SIGSEGV,
+        "signal dispatch routes guest PAC-tagged null PC to crash_report and kcdata");
+
+  run_dispatch(SIGSEGV, SEGV_MAPERR, 0, 0, kGuestSp, 0, 0, 1, nullptr);
+  check(g_guest_fault_logs == 1 && g_host_fault_logs == 0 && g_report_crash_calls == 1,
+        "signal dispatch accepts guest null PC when SP is in guest range");
+
+  run_dispatch(SIGSEGV, SEGV_MAPERR, 0, 0, kGuestSp, kGuestLr, 0, 0, nullptr);
+  check(g_host_fault_logs == 1 && g_guest_fault_logs == 0 && g_report_crash_calls == 0 &&
+            g_guest_crashed_calls == 0,
+        "signal dispatch keeps from_guest=0 null PC as host fault");
+
+  ucontext_t dummy_call{};
+  run_dispatch(SIGSEGV, SEGV_MAPERR, 0, 0, kGuestSp, kGuestLr, 0, 1, &dummy_call);
+  check(g_host_fault_logs == 1 && g_guest_fault_logs == 0 && g_report_crash_calls == 0 &&
+            g_guest_crashed_calls == 0,
+        "signal dispatch keeps in-syscall null PC as host fault");
+
+  run_dispatch(SIGSEGV, SEGV_MAPERR, 0x1000, 0x1000, kGuestSp, kGuestLr, 0, 1, nullptr);
+  check(g_host_fault_logs == 1 && g_guest_fault_logs == 0 && g_report_crash_calls == 0 &&
+            g_guest_crashed_calls == 0,
+        "signal dispatch keeps non-null out-of-guest PC as host fault");
+
+  run_dispatch(SIGSEGV, 0, 0, 0, kGuestSp, kGuestLr, 0, 1, nullptr);
+  check(g_host_fault_logs == 1 && g_guest_fault_logs == 0 && g_report_crash_calls == 0,
+        "signal dispatch rejects sent SIGSEGV (si_code<=0) from null-PC guest path");
+  run_dispatch(SIGSEGV, SEGV_MAPERR, 0, 0, 0x7ff000, 0x555500, 0, 1, nullptr);
+  check(g_host_fault_logs == 1 && g_guest_fault_logs == 0 && g_report_crash_calls == 0,
+        "signal dispatch rejects null PC when neither SP nor LR is in guest range");
+
+  check(!is_guest_null_pc_fault(SIGBUS, BUS_ADRERR, 0, 0, th, kGuestSp, kGuestLr, true),
+        "is_guest_null_pc_fault rejects SIGBUS");
+  check(!is_guest_null_pc_fault(SIGSEGV, SEGV_MAPERR, 0, 0, nullptr, kGuestSp, kGuestLr, true),
+        "is_guest_null_pc_fault rejects null ThreadHost");
+  check(!is_guest_null_pc_fault(SIGSEGV, SEGV_MAPERR, 0, 0x1000, th, kGuestSp, kGuestLr, true),
+        "is_guest_null_pc_fault rejects non-null fault address");
+  return nullptr;
+}
+
+static void check_guest_null_pc_dispatch() {
+  const size_t raw_size = ThreadHost::kStackSize * 2;
+  void* raw = mmap(nullptr, raw_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  check(raw != MAP_FAILED, "mmap aligned ThreadHost stack for null-PC dispatch test");
+  if (raw == MAP_FAILED) return;
+  const uintptr_t base =
+      (reinterpret_cast<uintptr_t>(raw) + ThreadHost::kStackSize - 1) & ~(ThreadHost::kStackSize - 1);
+  auto* th = reinterpret_cast<ThreadHost*>(base);
+  th->magic = ThreadHost::kMagic;
+  th->in_call = nullptr;
+  pthread_attr_t attr;
+  const int init_rc = pthread_attr_init(&attr);
+  check(init_rc == 0, "init pthread attr for null-PC dispatch test");
+  if (init_rc != 0) {
+    munmap(raw, raw_size);
+    return;
+  }
+  void* stack = reinterpret_cast<void*>(base + ThreadHost::kAltStackOffset);
+  const size_t stack_sz = ThreadHost::kStackSize - ThreadHost::kAltStackOffset;
+  const int setstack_rc = pthread_attr_setstack(&attr, stack, stack_sz);
+  check(setstack_rc == 0, "set ThreadHost-backed pthread stack");
+  if (setstack_rc != 0) {
+    pthread_attr_destroy(&attr);
+    munmap(raw, raw_size);
+    return;
+  }
+  pthread_t pt;
+  const int create_rc = pthread_create(&pt, &attr, guest_null_pc_worker, th);
+  pthread_attr_destroy(&attr);
+  check(create_rc == 0, "spawn null-PC dispatch worker thread");
+  if (create_rc == 0) pthread_join(pt, nullptr);
+  munmap(raw, raw_size);
+}
+
 int main() {
   check_method_replies();
   check_resident_pages();
   check_host_vm_info();
+  check_host_load_info();
   check_host_priority_info();
+  check_clock_services();
   constexpr uint32_t kSelfPort = 0x5003;
   constexpr uint64_t kSelfTsd = 0x16f012340ull;
   prctl(PR_SET_NAME, "twoyi-test", 0, 0, 0);
@@ -664,6 +1305,7 @@ int main() {
   __atomic_store_n(&self->thread_port, kSelfPort, __ATOMIC_RELEASE);
   ipc::owned_self = kSelfPort;
 
+  check_task_min_address();
   check_budget(6000, 60, false);
   check_budget(-1, 60, true);
   check_budget(-1, 60, true);
@@ -1333,6 +1975,7 @@ int main() {
     check(thread_terminate_port(PeerState::kPort) == 37, "a second thread_terminate is KERN_TERMINATED");
     __atomic_store_n(&self->terminating, 0, __ATOMIC_SEQ_CST);
     __atomic_store_n(&self->suspend_count, self_count, __ATOMIC_SEQ_CST);
+    self->suspend_holds = 0;
     ipc::remap_from = ipc::remap_to = 0;
     ipc::owned_thread = PeerState::kPort;
     __atomic_store_n(&pth->pthread_made, 1, __ATOMIC_SEQ_CST);
@@ -1361,6 +2004,7 @@ int main() {
     uint64_t got_x0 = 0, got_pc = 0;
     check(thread_get_state_port(PeerState::kPort, 6, st, &st_cnt) == 0 && st_cnt == 68,
           "thread_get_state_port resolves recycled port name by stable key");
+    check(st[67] == 0xd, "thread_get_state_port's pointers are plain and the kernel's (__opaque_flags)");
     memcpy(&got_x0, &st[0], sizeof got_x0);
     memcpy(&got_pc, &st[64], sizeof got_pc);
     check(got_x0 == 0xdeadbeef1234ull && got_pc == 0x180123450ull,
@@ -1523,9 +2167,9 @@ int main() {
   }
 
   {
-    auto call_set_attr = [](mig::Kobj kind, uint64_t kdata, uint32_t bits, uint32_t name, int32_t flavor,
-                            uint32_t cnt, int32_t val, uint32_t body_bytes, uint32_t* rsize, uint32_t* rid,
-                            int32_t* ret) {
+    auto call_set_attr = [](mig::Kobj kind, uint64_t kdata, int32_t kpid, uint32_t bits, uint32_t name,
+                            int32_t flavor, uint32_t cnt, int32_t val, uint32_t body_bytes, uint32_t* rsize,
+                            uint32_t* rid, int32_t* ret) {
       uint8_t body[64] = {0, 0, 0, 0, 1, 0, 0, 0};
       memcpy(body + 8, &name, 4);
       memcpy(body + 12, &flavor, 4);
@@ -1539,6 +2183,7 @@ int main() {
       rq.id = 3218;
       rq.body = body;
       rq.kobj_data = kdata;
+      rq.kobj_pid = kpid;
       if (!mig::parse(rq)) return false;
       uint8_t reply[256] = {};
       uint64_t notifier = 0;
@@ -1553,23 +2198,26 @@ int main() {
     int32_t ret = -1;
     ipc::set_attr_calls = 0;
     ipc::set_attr_rc = 0;
-    check(call_set_attr(mig::Kobj::kTask, 0, 0, 0x1903, 1, 1, 7, 24, &rsize, &rid, &ret) &&
+    check(call_set_attr(mig::Kobj::kTask, 0, 0, 0, 0x1903, 1, 1, 7, 24, &rsize, &rid, &ret) &&
               rsize == 36 && rid == 3318 && ret == 0 && ipc::set_attr_calls == 1 &&
               ipc::set_attr_name == 0x1903 && ipc::set_attr_flavor == 1 && ipc::set_attr_cnt == 1 &&
-              ipc::set_attr_val == 7,
+              ipc::set_attr_val == 7 && ipc::set_attr_task == 0,
           "mach_port_set_attributes forwards name, flavor, count, and info");
     ipc::set_attr_rc = 18;
-    check(call_set_attr(mig::Kobj::kTask, 0, 0, 0x1903, 1, 1, 9999, 24, &rsize, &rid, &ret) &&
+    check(call_set_attr(mig::Kobj::kTask, 0, 0, 0, 0x1903, 1, 1, 9999, 24, &rsize, &rid, &ret) &&
               ret == 18 && ipc::set_attr_calls == 2,
           "mach_port_set_attributes propagates KERN_INVALID_VALUE");
     int before = ipc::set_attr_calls;
-    check(call_set_attr(mig::Kobj::kTask, 0, 0, 0x1903, 1, 1, 1, 20, &rsize, &rid, &ret) &&
+    check(call_set_attr(mig::Kobj::kTask, 0, 0, 0, 0x1903, 1, 1, 1, 20, &rsize, &rid, &ret) &&
               ret == -304 && ipc::set_attr_calls == before,
           "mach_port_set_attributes rejects truncated payload with MIG_BAD_ARGUMENTS");
-    check(call_set_attr(mig::Kobj::kTask, 2, 0, 0x1903, 1, 1, 1, 24, &rsize, &rid, &ret) &&
-              ret == 4 && ipc::set_attr_calls == before,
-          "mach_port_set_attributes rejects remote task with KERN_INVALID_ARGUMENT");
-    check(call_set_attr(mig::Kobj::kHost, 0, 0, 0x1903, 1, 1, 1, 24, &rsize, &rid, &ret) &&
+    ipc::set_attr_rc = 0;
+    check(call_set_attr(mig::Kobj::kTask, 2, 4242, 0, 0x2a03, 1, 1, 1, 24, &rsize, &rid, &ret) &&
+              ret == 0 && ipc::set_attr_calls == before + 1 && ipc::set_attr_task == 2 &&
+              ipc::set_attr_pid == 4242 && ipc::set_attr_name == 0x2a03 && ipc::set_attr_val == 1,
+          "mach_port_set_attributes forwards another task's port with its pid");
+    before = ipc::set_attr_calls;
+    check(call_set_attr(mig::Kobj::kHost, 0, 0, 0, 0x1903, 1, 1, 1, 24, &rsize, &rid, &ret) &&
               ret == 16 && ipc::set_attr_calls == before,
           "mach_port_set_attributes rejects non-task kobject with KERN_INVALID_TASK");
   }
@@ -1845,6 +2493,16 @@ int main() {
         "truncated request rejected");
 
   {
+    struct sigaction was{};
+    sigaction(SIGHUP, nullptr, &was);
+    signal(SIGHUP, SIG_DFL);
+    check(guest_signal_for_host(1), "SIGHUP with the default action is the host's");
+    signal(SIGHUP, SIG_IGN);
+    check(!guest_signal_for_host(1), "SIGHUP ignored since before ikernel began is not sent");
+    sigaction(SIGHUP, &was, nullptr);
+  }
+
+  {
     const uint64_t saved_tsd = self->tsd;
     self->tsd = 0x16fe00000ull;
     set_dispatchqueue_offset(0xa0ull);
@@ -2009,8 +2667,9 @@ int main() {
           "obsolete TASK_SCHED_INFO (14) returns KERN_INVALID_ARGUMENT");
     check(call_task_info(19, 15, &tret, &tcnt, nullptr) && tret == kKernInvalidArgument,
           "TASK_EXTMOD_INFO (19) rejects short 15-word buffer");
-    check(call_task_info(19, 16, &tret, &tcnt, nullptr) && tret == kKernSuccess && tcnt == 16,
-          "TASK_EXTMOD_INFO (19) returns 16 words");
+    check(call_task_info(19, 16, &tret, &tcnt, &tw0) && tret == kKernSuccess && tcnt == 16 &&
+              tw0 == 0x42424242,
+          "TASK_EXTMOD_INFO (19) starts with the executable UUID");
     check(call_task_info(24, 16, &tret, &tcnt, nullptr) && tret == 46 ,
           "obsolete TASK_TRACE_MEMORY_INFO (24) returns KERN_NOT_SUPPORTED");
     check(call_task_info(28, 1, &tret, &tcnt, &tw0) && tret == kKernSuccess && tcnt == 1 && tw0 == 0x3u,
@@ -2540,6 +3199,137 @@ int main() {
             "concurrent thread_retire and ThreadHost reuse stay safe under suspend/get_state/info");
     }
     ipc::owned_thread = 0;
+  }
+
+  check_second_suspender();
+  check_suspend_signal_rate();
+  check_state_between_stops();
+  check_ending_suspender();
+  check_guest_null_pc_dispatch();
+
+  {
+    auto call_get_ctx = [](mig::Kobj kind, uint64_t kdata, uint32_t bits, uint32_t data_size,
+                           uint32_t name, int32_t* out_ret, uint64_t* out_ctx) {
+      const uint32_t prefix = (bits & 0x80000000u) ? 4u : 0u;
+      uint8_t body[20] = {};
+      body[prefix + 4] = 1;
+      memcpy(body + prefix + 8, &name, 4);
+      mig::Request rq{};
+      rq.bits = bits;
+      rq.size = 24 + prefix + 8 + data_size;
+      rq.remote = 0x103;
+      rq.local = 0x2003;
+      rq.id = 3228;
+      rq.body = body;
+      rq.kobj_data = kdata;
+      if (!mig::parse(rq) || rq.data_size != data_size) return false;
+      trap::Ctx ctx{};
+      uint8_t reply[128] = {};
+      uint32_t rsize = 0;
+      uint64_t notifier = 0;
+      mig::serve(ctx, kind, rq, reply, sizeof reply, &rsize, &notifier);
+      if (rsize < 36) return false;
+      memcpy(out_ret, reply + 32, 4);
+      if (*out_ret == 0 && out_ctx && rsize >= 44) memcpy(out_ctx, reply + 36, 8);
+      return true;
+    };
+    auto call_set_ctx = [](mig::Kobj kind, uint64_t kdata, uint32_t bits, uint32_t data_size,
+                           uint32_t name, uint64_t val, int32_t* out_ret) {
+      const uint32_t prefix = (bits & 0x80000000u) ? 4u : 0u;
+      uint8_t body[28] = {};
+      body[prefix + 4] = 1;
+      memcpy(body + prefix + 8, &name, 4);
+      memcpy(body + prefix + 12, &val, 8);
+      mig::Request rq{};
+      rq.bits = bits;
+      rq.size = 24 + prefix + 8 + data_size;
+      rq.remote = 0x103;
+      rq.local = 0x2003;
+      rq.id = 3229;
+      rq.body = body;
+      rq.kobj_data = kdata;
+      if (!mig::parse(rq) || rq.data_size != data_size) return false;
+      trap::Ctx ctx{};
+      uint8_t reply[128] = {};
+      uint32_t rsize = 0;
+      uint64_t notifier = 0;
+      mig::serve(ctx, kind, rq, reply, sizeof reply, &rsize, &notifier);
+      if (rsize < 36) return false;
+      memcpy(out_ret, reply + 32, 4);
+      return true;
+    };
+
+    constexpr uint32_t kPort = 0x4403;
+    constexpr uint64_t kVal = 0x123456789abcdef0ull;
+    constexpr uint32_t kComplex = 0x80000000u;
+    ipc::ctx_ok_name = kPort;
+    ipc::get_ctx_calls = 0;
+    ipc::set_ctx_calls = 0;
+    ipc::last_ctx_name = 0;
+    ipc::saved_ctx_val = 0;
+
+    int32_t ret = -1;
+    uint64_t got = 0;
+    check(call_set_ctx(mig::Kobj::kTask, 0, 0, 12, kPort, kVal, &ret) && ret == 0 &&
+              ipc::set_ctx_calls == 1 && ipc::saved_ctx_val == kVal,
+          "mach_port_set_context succeeds on current task port");
+    check(call_get_ctx(mig::Kobj::kTask, 0, 0, 4, kPort, &ret, &got) && ret == 0 &&
+              ipc::get_ctx_calls == 1 && got == kVal,
+          "mach_port_get_context succeeds on current task port");
+
+    int before_get = ipc::get_ctx_calls;
+    int before_set = ipc::set_ctx_calls;
+    for (mig::Kobj bad : {mig::Kobj::kHost, mig::Kobj::kThread, mig::Kobj::kClock, mig::Kobj::kMemEntry}) {
+      before_get = ipc::get_ctx_calls;
+      before_set = ipc::set_ctx_calls;
+      ret = -1;
+      check(call_get_ctx(bad, 0, 0, 4, kPort, &ret, &got) && ret == 16 &&
+                ipc::get_ctx_calls == before_get,
+            "mach_port_get_context rejects non-task port with KERN_INVALID_TASK");
+      ret = -1;
+      check(call_set_ctx(bad, 0, 0, 12, kPort, 0xbad0ull, &ret) && ret == 16 &&
+                ipc::set_ctx_calls == before_set && ipc::saved_ctx_val == kVal,
+            "mach_port_set_context rejects non-task port with KERN_INVALID_TASK");
+    }
+
+    before_get = ipc::get_ctx_calls;
+    before_set = ipc::set_ctx_calls;
+    ret = -1;
+    check(call_get_ctx(mig::Kobj::kTask, 1, 0, 4, kPort, &ret, &got) && ret == 4 &&
+              ipc::get_ctx_calls == before_get,
+          "mach_port_get_context rejects foreign task with KERN_INVALID_ARGUMENT");
+    ret = -1;
+    check(call_set_ctx(mig::Kobj::kTask, 1, 0, 12, kPort, 0xbad1ull, &ret) && ret == 4 &&
+              ipc::set_ctx_calls == before_set && ipc::saved_ctx_val == kVal,
+          "mach_port_set_context rejects foreign task with KERN_INVALID_ARGUMENT");
+
+    for (uint32_t bad_sz : {0u, 3u, 8u}) {
+      before_get = ipc::get_ctx_calls;
+      ret = -1;
+      check(call_get_ctx(mig::Kobj::kTask, 0, 0, bad_sz, kPort, &ret, &got) && ret == -304 &&
+                ipc::get_ctx_calls == before_get,
+            "mach_port_get_context rejects wrong payload size with MIG_BAD_ARGUMENTS");
+    }
+    before_get = ipc::get_ctx_calls;
+    ret = -1;
+    check(call_get_ctx(mig::Kobj::kTask, 0, kComplex, 4, kPort, &ret, &got) && ret == -304 &&
+              ipc::get_ctx_calls == before_get,
+          "mach_port_get_context rejects complex message with MIG_BAD_ARGUMENTS");
+
+    for (uint32_t bad_sz : {0u, 8u, 16u}) {
+      before_set = ipc::set_ctx_calls;
+      ret = -1;
+      check(call_set_ctx(mig::Kobj::kTask, 0, 0, bad_sz, kPort, 0xbad2ull, &ret) && ret == -304 &&
+                ipc::set_ctx_calls == before_set,
+            "mach_port_set_context rejects wrong payload size with MIG_BAD_ARGUMENTS");
+    }
+    before_set = ipc::set_ctx_calls;
+    ret = -1;
+    check(call_set_ctx(mig::Kobj::kTask, 0, kComplex, 12, kPort, 0xbad3ull, &ret) && ret == -304 &&
+              ipc::set_ctx_calls == before_set,
+          "mach_port_set_context rejects complex message with MIG_BAD_ARGUMENTS");
+
+    ipc::ctx_ok_name = 0;
   }
 
   printf(failures ? "FAILED\n" : "done\n");

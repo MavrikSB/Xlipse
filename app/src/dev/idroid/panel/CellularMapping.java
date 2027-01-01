@@ -20,7 +20,7 @@ final class CellularMapping {
     static int type(int network, int override) {
         if (network == 18) return 0;
         switch (override) {
-            case 1: return 9;
+            case 1: return 6;
             case 2: return 7;
             case 3: return 10;
             case 4: case 5: return 11;

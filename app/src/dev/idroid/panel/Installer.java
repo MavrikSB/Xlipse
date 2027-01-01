@@ -3,7 +3,6 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
@@ -144,6 +143,7 @@ final class Installer {
         File inbox = store.inbox, part = new File(inbox, job.id + ".part");
         File staging = null;
         String failure = null;
+        boolean invalid = false;
         try {
             if (!inbox.isDirectory() && !inbox.mkdirs()) throw new IOException("Cannot create inbox");
             store.save(job, "unpacking", "");
@@ -155,6 +155,7 @@ final class Installer {
                 failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
             } else if (incomplete != null) {
                 failure = incomplete;
+                invalid = true;
             } else {
                 store.save(job, "waiting", "");
                 if (!part.renameTo(new File(inbox, job.id))) throw new IOException("Cannot publish IPA");
@@ -168,7 +169,7 @@ final class Installer {
                     : c.getString(R.string.ipa_read_failed, job.name) +
                             (e.getMessage() != null ? " " + e.getMessage() : "");
         }
-        if (failure != null) store.fail(job, staging, failure);
+        if (failure != null) store.fail(job, staging, invalid ? "invalid" : "unpack_failed", failure);
         else wake(new File(inbox, ".wake"));
     }
 
@@ -196,7 +197,7 @@ final class Installer {
                         : (installed ? R.string.helper_remove_confirm : R.string.helper_install_confirm);
                 activity.runOnUiThread(() -> {
                     if (activity.isDestroyed() || activity.isFinishing() || Device.current(activity) != device) return;
-                    AlertDialog.Builder dialog = Dialogs.builder(activity)
+                    Dialogs.Builder dialog = Dialogs.builder(activity)
                             .setTitle(R.string.share_install)
                             .setMessage(message)
                             .setNegativeButton(android.R.string.cancel, null);
@@ -207,7 +208,7 @@ final class Installer {
                         });
                         if (newer) dialog.setNeutralButton(R.string.helper_update, (d, i) -> installHelper(activity, device));
                     } else dialog.setPositiveButton(R.string.helper_install, (d, i) -> installHelper(activity, device));
-                    AlertDialog shown = dialog.show();
+                    Dialogs.Modal shown = dialog.show();
                     if (installed) Dialogs.danger(shown);
                 });
             } catch (IOException e) {
@@ -643,7 +644,7 @@ final class Installer {
     }
 
     static boolean quickAction(Context c, byte command) {
-        return signal(new File(Device.PHONE.home(c), "quick-actions.fifo"), command);
+        return signal(new File(Device.current(c).home(c), "quick-actions.fifo"), command);
     }
 
     static boolean checkNetwork(Context c, Device device) {

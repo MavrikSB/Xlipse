@@ -336,6 +336,28 @@ public final class BundleAssetsTest {
                     BundleAssetsTest::setPosix, symStamp) == 1);
             check(Files.isRegularFile(symPlist, LinkOption.NOFOLLOW_LINKS));
 
+            BundleAssets.Flush real = BundleAssets.flush;
+            Path flushed = tmp.resolve("flushed");
+            File flushStamp = BundleAssets.stampFile(stampDir, "assets/nul/good", flushed.toFile());
+            long[] flushes = {0, 0};
+            BundleAssets.flush = out -> {
+                flushes[0]++;
+                flushes[1] = out.getChannel().position();
+                check(!flushStamp.exists() && !Files.exists(flushed.resolve(".txt")));
+                throw new IOException("no");
+            };
+            try {
+                BundleAssets.install(nulApk, "assets/nul/good", flushed.toFile(), false, BundleAssetsTest::setPosix, flushStamp);
+                throw new AssertionError("a bundle that could not be flushed");
+            } catch (IOException expected) {
+                check(flushes[0] == 1 && flushes[1] == plist.length);
+                check(!flushStamp.exists() && flushed.toFile().list().length == 0);
+            } finally {
+                BundleAssets.flush = real;
+            }
+            check(BundleAssets.install(nulApk, "assets/nul/good", flushed.toFile(), false, BundleAssetsTest::setPosix, flushStamp) == 1);
+            check(flushStamp.exists());
+
             System.out.println("BundleAssetsTest passed: fresh, upgrade 0700/0600 repair, macOS layout, clip exec, traversal, stamp fast-skip");
         } finally {
             deleteTree(tmp);

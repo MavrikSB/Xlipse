@@ -12,11 +12,9 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-
 def run(*args):
     return subprocess.run([sys.executable, *map(str, args)], cwd=ROOT, capture_output=True,
                           text=True, timeout=60)
-
 
 class Generators(unittest.TestCase):
     def test_a_generator_without_its_directory_prints_its_usage(self):
@@ -26,7 +24,6 @@ class Generators(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0)
                 self.assertNotIn("Traceback", done.stderr)
                 self.assertIn("usage:", done.stderr + done.stdout)
-
 
 class Releases(unittest.TestCase):
     def test_a_releases_file_that_is_not_there_is_named(self):
@@ -45,7 +42,6 @@ class Releases(unittest.TestCase):
             self.assertNotEqual(done.returncode, 0)
             self.assertNotIn("Traceback", done.stderr)
             self.assertIn("not JSON", done.stderr)
-
 
 class Preflight(unittest.TestCase):
     def ipa(self, path):
@@ -79,7 +75,6 @@ class Preflight(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(done.stdout.strip(), "App.app")
             self.assertTrue((out / "Payload/App.app/App").exists())
-
 
 if __name__ == "__main__":
     unittest.main()

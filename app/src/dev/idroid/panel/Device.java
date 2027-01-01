@@ -23,6 +23,27 @@ enum Device {
             new long[] {51588L, 8965061L, 2415919104L, 8388608000L},
             new long[] {14_487_942_246L, 6_388_701_698L, 10_000_000L, 10_000_000L, 300_000_000L},
             50_000_000_000L, 1170f / 2532f, 1170),
+    PHONE_18("iPhone14,7", "iPhone 14", "iPhone", "iOS", "18.6.2", "22G100", "phone18",
+            "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-20981/FB2735B0-A2A2-43AB-8483-331E776BF71F/"
+                    + "iPhone14,7_18.6.2_22G100_Restore.ipsw",
+            9178153651L,
+            new String[] {
+                    "Firmware/all_flash/DeviceTree.d27ap.im4p",
+                    "043-18958-102.dmg",
+                    "043-19195-102.dmg.aea",
+                    "043-19442-102.dmg.aea"
+            },
+            new long[] {50882L, 8216807L, 1677721600L, 6979321856L},
+            new long[] {11_800_000_000L, 4_350_000_000L, 10_000_000L, 10_000_000L, 300_000_000L},
+            39_000_000_000L, 1170f / 2532f, 1170),
+    VISION("RealityDevice14,1", "Apple Vision Pro", "Apple Vision Pro", "visionOS", "27.2.1", "24N124", "vision",
+            "https://updates.cdn-apple.com/2026FallFCS/6dde6100-c105-462d-81cc-99bdbd84de8b/"
+                    + "Apple_Vision_Pro_27.2.1_24N124_Restore.ipsw",
+            13021336589L,
+            new String[] {"Firmware/all_flash/DeviceTree.n301ap.im4p", "141-17569-169.dmg.aea"},
+            new long[] {47094L, 12348030976L},
+            new long[] {20_858_159_603L, 0L, 10_000_000L, 10_000_000L, 300_000_000L},
+            45_000_000_000L, 16f / 9f, 1920),
     WATCH("Watch7,1", "Apple Watch Series 9", "Apple Watch", "watchOS", "27.2", "24S118", "watch",
             "https://updates.cdn-apple.com/2026FallFCS/fullrestores/142-48899/8300757E-0764-4393-ACB8-F3B486BF7D19/"
                     + "Watch7,1_27.2_24S118_Restore.ipsw",
@@ -105,6 +126,10 @@ enum Device {
         this.panelWidth = panelWidth;
     }
 
+    String key() {
+        return this == PHONE_18 ? model + "@" + version : model;
+    }
+
     long downloadTotal() {
         long n = 0;
         for (long s : sizes) n += s;
@@ -112,7 +137,19 @@ enum Device {
     }
 
     boolean ios() {
-        return this == PHONE || this == PAD;
+        return iphone() || this == PAD;
+    }
+
+    boolean iphone() {
+        return this == PHONE || this == PHONE_18;
+    }
+
+    boolean latest() {
+        return this != PHONE_18;
+    }
+
+    String title() {
+        return latest() ? name : name + " (" + system + " " + version + ")";
     }
 
     boolean tvos() {
@@ -149,7 +186,7 @@ enum Device {
     }
 
     static Device[] listed() {
-        return new Device[] {PHONE, PAD, MAC, WATCH, TV, HOMEVIEW};
+        return new Device[] {PHONE, PAD, MAC, WATCH, PHONE_18, TV, HOMEVIEW, VISION};
     }
 
     boolean installed(Context c) {
@@ -171,18 +208,30 @@ enum Device {
     }
 
     static PhoneDisplay phoneDisplay(Context c, int points, int quality) {
+        if (!current(c).latest()) points = PhoneDisplay.IPHONE_14;
         android.hardware.display.DisplayManager dm = c.getSystemService(android.hardware.display.DisplayManager.class);
         android.view.Display d = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
         android.view.Display.Mode mode = d == null ? null : d.getMode();
         int w = mode == null ? 0 : mode.getPhysicalWidth();
         int h = mode == null ? 0 : mode.getPhysicalHeight();
         android.os.PowerManager power = c.getSystemService(android.os.PowerManager.class);
+        int shortSide = Math.min(w, h);
         int longSide = Math.max(w, h);
         int navigation = mode == null ? 0 : navigationRoom(c, d, longSide);
         boolean immersive = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE)
                 .getBoolean(PhoneDisplay.IMMERSIVE, false);
-        return new PhoneDisplay(points, quality, power != null && power.isPowerSaveMode(),
-                Math.min(w, h), longSide, navigation, immersive);
+        boolean prefer2x = quality == PhoneDisplay.AUTO
+                && ((power != null && power.isPowerSaveMode())
+                        || DeviceTier.preferLightDisplay(Setup.totalMemory(c), shortSide,
+                                Gpu.rememberedSmallFloor(c), DeviceTier.isMidLowCpu()));
+        return new PhoneDisplay(points, quality, prefer2x,
+                shortSide, longSide, navigation, immersive);
+    }
+
+    static boolean offersImmersive(Context c) {
+        return phoneDisplay(c, PhoneDisplay.AUTO, 3).tall()
+                || c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE)
+                        .getBoolean(PhoneDisplay.IMMERSIVE, false);
     }
 
     @SuppressWarnings("deprecation")
@@ -193,18 +242,31 @@ enum Device {
                 .getDisplay(android.view.Display.DEFAULT_DISPLAY);
         android.view.DisplayCutout cutout = d == null ? null : d.getCutout();
         if (cutout == null) return null;
-        android.graphics.RectF hole = new android.graphics.RectF();
-        android.graphics.Path outline = android.os.Build.VERSION.SDK_INT >= 31 ? cutout.getCutoutPath() : null;
-        if (outline != null) outline.computeBounds(hole, true);
-        else if (cutout.getBoundingRects().size() == 1) hole.set(cutout.getBoundingRects().get(0));
+        java.util.List<android.graphics.Rect> rects = cutout.getBoundingRects();
+        if (rects.size() != 1) return null;
         android.graphics.Point real = new android.graphics.Point();
         d.getRealSize(real);
+        if (real.x <= 0 || real.y <= 0) return null;
+        android.graphics.RectF hole = new android.graphics.RectF();
+        android.graphics.Path path = android.os.Build.VERSION.SDK_INT >= 31 ? cutout.getCutoutPath() : null;
+        boolean rectangle = false;
+        if (path != null) {
+            android.graphics.Region region = new android.graphics.Region();
+            if (region.setPath(path, new android.graphics.Region(0, 0, real.x, real.y))) {
+                hole.set(region.getBounds());
+                rectangle = region.isRect();
+            } else {
+                hole.set(rects.get(0));
+            }
+        } else {
+            hole.set(rects.get(0));
+        }
         int width = display == null ? 1170 : display.width, height = display == null ? 2532 : display.height;
         if (width < Math.min(real.x, real.y) && c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE)
                 .getBoolean(PhoneDisplay.PIXEL_PERFECT, false)) return null;
         return PhoneDisplay.cameraHole(width, height, display == null ? 3 : display.scale,
                 navigationRoom(c, d, Math.max(real.x, real.y)), d.getRotation(), real.x, real.y,
-                hole.left, hole.top, hole.right, hole.bottom);
+                hole.left, hole.top, hole.right, hole.bottom, rectangle);
     }
 
     private static int navigationRoom(Context c, android.view.Display display, int longSide) {
@@ -330,7 +392,7 @@ enum Device {
     }
 
     CharSequence words(CharSequence text) {
-        if (this == PHONE || text == null) return text;
+        if (iphone() || text == null) return text;
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder(text);
         String[][] swaps = {{PHONE.name, name}, {PHONE.kind, kind}, {PHONE.system, system}, {"IPSW", ota() ? "OTA" : "IPSW"}};
         for (String[] swap : swaps)
@@ -357,7 +419,7 @@ enum Device {
         Device d = PHONE;
         try {
             String name = new String(Files.readAllBytes(choice(c).toPath()), StandardCharsets.UTF_8).trim();
-            for (Device x : values()) if (x.model.equals(name)) d = x;
+            for (Device x : values()) if (x.key().equals(name)) d = x;
         } catch (IOException e) {
         }
         return d;
@@ -366,7 +428,7 @@ enum Device {
     static void select(Context c, Device d) {
         try {
             if (d == PHONE) Files.deleteIfExists(choice(c).toPath());
-            else Files.write(choice(c).toPath(), d.model.getBytes(StandardCharsets.UTF_8));
+            else Files.write(choice(c).toPath(), d.key().getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             android.util.Log.w("iDroid", "cannot keep the choice of device", e);
             return;

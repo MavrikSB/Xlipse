@@ -47,13 +47,53 @@ final class BootStats {
                 || "--vp9-decoder".equals(option) || "--av1-decoder".equals(option);
     }
 
+    static final int MAX_LAN_LISTEN_PORTS = 16;
+
+    static String parseLanListenPorts(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return "";
+        java.util.TreeSet<Integer> ports = new java.util.TreeSet<>();
+        for (String token : trimmed.split("[,\\s]+")) {
+            if (token.isEmpty()) continue;
+            for (int i = 0; i < token.length(); i++) {
+                char c = token.charAt(i);
+                if (c < '0' || c > '9') return null;
+            }
+            int port;
+            try {
+                port = Integer.parseInt(token);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            if (port < 1024 || port > 65535) return null;
+            ports.add(port);
+            if (ports.size() > MAX_LAN_LISTEN_PORTS) return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int port : ports) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(port);
+        }
+        return sb.toString();
+    }
+
+    static String normalizeLanListenPorts(String raw) {
+        String parsed = parseLanListenPorts(raw);
+        return parsed == null ? "" : parsed;
+    }
+
+    static String formatLanListenPorts(String raw) {
+        return normalizeLanListenPorts(raw).replace(",", ", ");
+    }
+
     static int optionWidth(String arg) {
         if ("--keyboard".equals(arg) || "--mouse".equals(arg) || "--gamepad".equals(arg)) return 7;
         if ("--direct-lookup".equals(arg) || "--carplay-bluetooth".equals(arg) || "--carplay".equals(arg)
                 || "--no-carplay".equals(arg)) return 1;
-        return "--no-qos-nice".equals(arg) || "--sileo".equals(arg)
+        return "--no-qos-nice".equals(arg) || "--packages".equals(arg)
                 || "--tweaks".equals(arg) || decoderFlag(arg) || "--pacga-trap".equals(arg)
-                || "--home-cores".equals(arg) || "--adaptive-phase".equals(arg)
+                || "--all-cpus".equals(arg) || "--home-cores".equals(arg) || "--adaptive-phase".equals(arg)
                 || "--no-frame-pace".equals(arg) ? 1 : 2;
     }
 
@@ -77,7 +117,7 @@ final class BootStats {
         return i != args.size();
     }
 
-    private static boolean takeFlag(java.util.List<String> args, String flag) {
+    static boolean takeFlag(java.util.List<String> args, String flag) {
         boolean enabled = false;
         int i = 0;
         while (i < args.size()) {
@@ -100,7 +140,7 @@ final class BootStats {
                 result.addAll(args.subList(i, args.size()));
                 break;
             }
-            if ("--sileo".equals(option) || "--tweaks".equals(option)) continue;
+            if ("--packages".equals(option) || "--tweaks".equals(option)) continue;
             result.add(option);
             int width = optionWidth(option);
             for (int n = 1; n < width && i < args.size(); ++n) result.add(args.get(i++));
@@ -259,7 +299,33 @@ final class BootStats {
         if (ready < 0) ready = now;
     }
 
-    private boolean shown;
+    private boolean shown, visionScene;
+    private int visionProbes;
+    private long visionWaitStart = -1;
+
+    synchronized boolean canProbeVisionScene() {
+        return shown && !visionScene && visionProbes < 3 && !ended();
+    }
+
+    synchronized boolean waitForVisionLauncher(long now) {
+        if (!canProbeVisionScene()) return false;
+        if (visionWaitStart < 0) visionWaitStart = now;
+        return now - visionWaitStart < 60_000;
+    }
+
+    synchronized boolean beginVisionProbe() {
+        if (!canProbeVisionScene()) return false;
+        ++visionProbes;
+        return true;
+    }
+
+    synchronized void confirmVisionScene() {
+        if (shown && !ended()) visionScene = true;
+    }
+
+    synchronized boolean visionSceneShown() {
+        return visionScene;
+    }
 
     synchronized void show() {
         shown = true;

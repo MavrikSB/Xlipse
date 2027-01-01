@@ -10,7 +10,6 @@ import unittest
 
 SCRIPT = Path(__file__).with_name('build-fwprep.sh')
 
-
 class BuildFwprepTest(unittest.TestCase):
     def test_rejects_output_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,7 +44,6 @@ exit 1
             self.assertIn('output path is a directory: build/host/fwprep', result.stderr)
             self.assertEqual(list(out.iterdir()), [])
             self.assertEqual(list(out.parent.glob('.fwprep.*')), [])
-
 
 if __name__ == '__main__':
     unittest.main()

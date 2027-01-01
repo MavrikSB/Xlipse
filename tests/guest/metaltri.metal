@@ -117,7 +117,6 @@ vertex Vertex tiles_vertex(uint id [[vertex_id]], constant uint2& tiles [[buffer
   return out;
 }
 
-// metalxr reads through a second XR10 view while its storage writer is live.
 
 kernel void xr_alpha(texture2d<float, access::read> image [[texture(0)]],
                      device uchar* alpha [[buffer(0)]], uint2 pos [[thread_position_in_grid]]) {
@@ -129,9 +128,6 @@ kernel void triple_plus_one(const device uint* in [[buffer(0)]], device uint* ou
   out[id] = in[id] * 3 + 1;
 }
 
-// metalroute: an unnormalized byte pair fetched as floats and a read of the
-// previous draw at the same sample. Distinct sample values expose a read of
-// sample zero in every invocation after the resolve.
 
 struct RouteInput {
   float2 values [[attribute(0)]];
@@ -167,7 +163,6 @@ kernel void photo_planes(constant PhotoPlanes& planes [[buffer(0)]], device floa
   planes.dest.write(value, uint2(1 - x, 0));
 }
 
-// metalmoon: exercise the whole signed 13-bit fraction grid and all packed codes.
 
 kernel void xr_store(texture2d<float, access::write> dst [[texture(0)]],
                      uint2 p [[thread_position_in_grid]]) {
@@ -182,4 +177,11 @@ kernel void xr_sample(texture2d<float> src [[texture(0)]], device float4 *o [[bu
   float4 r = src.read(p);
   float4 t = src.sample(n, xy);
   o[p.y * 256 + p.x] = float4(r.r, t.r, r.a, t.a);
+}
+
+kernel void pvrtc_centres(texture2d<float> t [[texture(0)]], device uchar4* out [[buffer(0)]],
+                          uint i [[thread_position_in_grid]]) {
+    constexpr sampler s(coord::pixel, filter::nearest);
+    float2 p = float2(i % 2, i / 2) * 4.0f + 2.5f;
+    out[i] = uchar4(round(t.sample(s, p) * 255.0f));
 }

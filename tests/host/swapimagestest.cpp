@@ -39,7 +39,10 @@ bool its(const Told& told, uint32_t swap) { return told.swap == swap && told.sur
 bool shown(const Told& told, uint32_t swap) { return told.swap == swap && !told.sure && told.time == 0; }
 bool none(const Told& told) { return told.swap == 0 && !told.sure && told.time == 0; }
 
-void posted(SwapImages& images, uint32_t swap, int64_t at) { images.posted(swap, kStart + at * kUs, 1000 + swap); }
+void posted(SwapImages& images, uint32_t swap, int64_t at) {
+  images.posted(swap, kStart + at * kUs, 1000 + swap);
+  images.bind(swap, swap);
+}
 void drawn(SwapImages& images, uint32_t swap, int64_t at) { images.drawn(swap, kStart + at * kUs); }
 
 void gave_up(SwapImages& images, uint32_t swap, int64_t at) { posted(images, swap, at); }
@@ -134,6 +137,50 @@ int main() {
     drawn(images, 9, 112650);
     check(its(image(images, 112700), 9) && images.waiting() == 0,
           "and the one after, queued after its present was seen drawn, is told right");
+  }
+
+  {
+    SwapImages images;
+    gave_up(images, 1, 0);
+    images.posted(2, kStart + 60000 * kUs, 1002);
+    constexpr uint64_t seq = (1ull << 32) + 1;
+    images.bind(2, seq);
+    images.drawn(seq, kStart + 62000 * kUs);
+    check(its(image(images, 63000), 2) && images.waiting() == 0,
+          "the service's draw notice restores the next image's time after a timeout");
+  }
+
+  {
+    SwapImages images;
+    images.posted(7, kStart, 500);
+    images.bind(7, 101);
+    images.posted(7, kStart + 60000 * kUs, 1007);
+    images.bind(7, 102);
+    images.refused(101);
+    check(its(image(images, 62000), 7) && images.waiting() == 0,
+          "a late refusal retires only the matching control sequence");
+  }
+
+  {
+    SwapImages images;
+    images.posted(7, kStart, 500);
+    images.bind(7, 101);
+    images.posted(7, kStart + 60000 * kUs, 1007);
+    images.bind(7, 102);
+    images.drawn(101, kStart + 61000 * kUs);
+    check(shown(image(images, 62000), 7) && images.waiting() == 1,
+          "an old draw cannot establish that a reused swap id made the image");
+    check(its(image(images, 63000), 7), "the replacement retains its own target");
+  }
+
+  {
+    SwapImages images;
+    images.posted(3, kStart, 1003);
+    check(its(image(images, 500), 3), "an image can arrive before its sequence is bound");
+    images.bind(3, 201);
+    posted(images, 4, 16000);
+    images.refused(201);
+    check(its(image(images, 16700), 4), "binding a consumed post leaves no stale match");
   }
 
   {
@@ -345,6 +392,60 @@ int main() {
           "a replaced frame cannot donate its send time");
     check(!frames.on_glass(1, &timed, &stamp) && !stamp, "no time for a discarded frame");
     check(frames.on_glass(3, &timed, &stamp) == 33 && !stamp, "no transit sample for an uncertain match");
+  }
+
+  {
+    const DisplayColorState kNeutral = {true, {1, 0, 0, 0, 1, 0, 0, 0, 1}};
+    const DisplayColorState kWarm = {true, {1, 0, 0, 0, 0.85f, 0, 0, 0, 0.65f}};
+    SwapImages images;
+    images.posted(1, kStart + 0 * kUs, 1001, kNeutral);
+    images.bind(1, 1);
+    images.drawn(1, kStart + 700 * kUs);
+    images.posted(2, kStart + 1000 * kUs, 1002, kWarm);
+    images.bind(2, 2);
+    uint64_t t = 0;
+    bool sure = false;
+    DisplayColorState got;
+    const uint32_t sw1 = images.image(kStart + 650 * kUs, kStart + 1200 * kUs, &t, &sure, &got);
+    check(sw1 == 1 && sure && got.same_as(kNeutral),
+          "delayed image A queued before warm present B retains A's neutral baked matrix");
+    images.refused(2);
+    images.posted(3, kStart + 2000 * kUs, 1003, kWarm);
+    images.bind(3, 3);
+    const uint32_t sw3 = images.image(kStart + 2500 * kUs, kStart + 2600 * kUs, &t, &sure, &got);
+    check(sw3 == 3 && sure && got.same_as(kWarm),
+          "next present after refused replacement receives its own warm baked matrix");
+  }
+
+  {
+    const DisplayColorState kNeutral = {true, {1, 0, 0, 0, 1, 0, 0, 0, 1}};
+    const DisplayColorState kWarm = {true, {1, 0, 0, 0, 0.85f, 0, 0, 0, 0.65f}};
+    SwapImages images;
+    images.posted(1, kStart + 0 * kUs, 1001, kWarm);
+    images.bind(1, 1);
+    images.drawn(1, kStart + 440 * kUs);
+    images.posted(2, kStart + 449 * kUs, 1002, kWarm);
+    images.bind(2, 2);
+    uint64_t t = 0;
+    bool sure = false;
+    DisplayColorState got;
+    const uint32_t sw1 = images.image(kStart + 451 * kUs, kStart + 500 * kUs, &t, &sure, &got);
+    check(sw1 == 1 && !sure && got.same_as(kWarm),
+          "ambiguous image with unanimous warm candidates preserves warm baked state");
+    images.drawn(2, kStart + 900 * kUs);
+    const uint32_t sw2 = images.image(kStart + 950 * kUs, kStart + 1000 * kUs, &t, &sure, &got);
+    check(sw2 == 2 && sure && got.same_as(kWarm), "following image resolves cleanly");
+
+    images.posted(3, kStart + 10000 * kUs, 1003, kNeutral);
+    images.bind(3, 3);
+    images.drawn(3, kStart + 10440 * kUs);
+    images.posted(4, kStart + 10449 * kUs, 1004, kWarm);
+    images.bind(4, 4);
+    const uint32_t sw3 = images.image(kStart + 10451 * kUs, kStart + 10500 * kUs, &t, &sure, &got);
+    check(sw3 == 3 && !sure && !got.applied,
+          "ambiguous image across neutral->warm boundary conservatively clears applied");
+    images.refused(4);
+    check(images.waiting() == 0, "refusing B leaves queue clean");
   }
 
   printf("%s\n", failures ? "FAILED" : "done");

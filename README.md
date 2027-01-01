@@ -70,9 +70,11 @@ processor down and there are short hitches. How this was measured is in [XLIPSE.
 - **Internet access.** iOS apps share the phone's network connection.
 - **Install `.ipa` apps.** Share an unencrypted `.ipa` file to Xlipse, or open it with *"Install in
   iOS"*. App Store downloads are encrypted and will not run.
-- **Sileo.** A package manager for tweaks, which can be turned off in Settings.
-- **Several systems.** iOS 27.2.1 (iPhone 14) is the default and the most complete. iPadOS, macOS
-  and watchOS are experimental. tvOS and HomeView come from iDroid and are not tested in Xlipse.
+- **Tweaks.** The package environment is installed from iOS itself, through **Settings → Device → Package environment**,
+  and is off until you choose it.
+- **Several systems.** iOS 27.2.1 (iPhone 14) is the default and the most complete. iOS 18.6.2 is a
+  second iPhone beside it, without Bluetooth, CarPlay, the Apple Watch link, AirDrop, packages,
+  the Dynamic Island and other screen sizes. iPadOS, macOS and watchOS are experimental. tvOS and HomeView come from iDroid and are not tested in Xlipse.
   They are installed side by side, and one runs at a time.
 
 ## How it works
@@ -113,6 +115,16 @@ The setup guide in the app checks your phone.
 3. **Boot.** The first boot of iOS takes a few minutes at the Apple logo. Later boots take under a
    minute.
 4. Settings are behind the button on the start menu, or a long press on Xlipse's icon.
+
+### Getting back to Android
+
+Leave Xlipse the way you leave any app, with the Android home gesture or the recents button, then long press the Xlipse icon on your home screen, open Settings, and scroll to the bottom of the first page. **Shut down all instances** stops the running systems, the GPU host and the background service, then closes the app, and you are back on Android. Apps and data stay where they are.
+
+The Android back button will not do it. On iPhone it sends the iOS home command, which keeps you inside.
+
+Swiping the app away is not the same thing either. iOS keeps running in the background until you shut it down, unless you turn on **Shut down iOS on swipe** under Settings, Navigation and input.
+
+If you want the space back rather than a way out, delete the system instead: Settings, Device, **Delete a system**.
 
 ### External keyboards
 
@@ -239,6 +251,8 @@ Other people's work in the repository and in the app stays under its own license
   sources at the commits `gpu/sources.lock` pins, with these patches.
 - `tools/fwprep/aea/` is blacktop's, under the MIT license
   ([its LICENSE](tools/fwprep/aea/LICENSE)).
+- `kernel/gen/unicode_names.inc` is data of the Unicode Character Database, under the
+  Unicode License V3 ([its text](kernel/gen/UNICODE-LICENSE.txt)).
 
 Contributions are under the license of the files they change, signed off under the
 Developer Certificate of Origin: [CONTRIBUTING.md](CONTRIBUTING.md).

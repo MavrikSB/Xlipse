@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -29,6 +30,7 @@
 #include "../../kernel/sandbox.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/trap.h"
+#include "../../kernel/vm.h"
 
 namespace idroid {
 uint32_t g_log_mask = 0;
@@ -1043,6 +1045,476 @@ static void test_quarantine_container(const std::string& top) {
   darwin::g_macos_ssv = was_mac;
 }
 
+static void test_fsopt_return_realdev_and_data_flags(const std::string& top) {
+  std::string root = top + "/realdev";
+  mkdir(root.c_str(), 0755);
+  std::string lib = root + "/Library";
+  mkdir(lib.c_str(), 0755);
+  path::set_root(root.c_str());
+  trap::init_ino_cache();
+
+  const bool was_mac = darwin::g_macos_ssv;
+  darwin::g_macos_ssv = true;
+
+  void* gpage = mmap(reinterpret_cast<void*>(vm::kGuestLo), vm::kPage, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  if (gpage != reinterpret_cast<void*>(vm::kGuestLo)) fatal("mmap guest memory: %s", strerror(errno));
+  auto* gbuf = static_cast<uint8_t*>(gpage);
+
+  uint32_t al_dev[6] = {5, 0x2u | 0x4u, 0, 0, 0, 0};
+  uint8_t* dbuf = gbuf;
+  memset(dbuf, 0, 32);
+  trap::Sys r_log = trap::getattrlist_path("/Library", reinterpret_cast<uint64_t>(al_dev),
+                                           reinterpret_cast<uint64_t>(dbuf), 32, 0x1u);
+  uint32_t log_len = 0, log_dev = 0;
+  int32_t log_fsid[2] = {};
+  memcpy(&log_len, dbuf, 4);
+  memcpy(&log_dev, dbuf + 4, 4);
+  memcpy(log_fsid, dbuf + 8, 8);
+  check(!r_log.err && log_len == 16 && log_dev == 0x1000002u && log_fsid[0] == 0x1000002 &&
+            log_fsid[1] == 0x1a,
+        "getattrlist on firmlink returns the joined volumes' dev/fsid without FSOPT_RETURN_REALDEV");
+
+  memset(dbuf, 0, 32);
+  trap::Sys r_real = trap::getattrlist_path("/Library", reinterpret_cast<uint64_t>(al_dev),
+                                            reinterpret_cast<uint64_t>(dbuf), 32, 0x201u);
+  uint32_t real_len = 0, real_dev = 0;
+  int32_t real_fsid[2] = {};
+  memcpy(&real_len, dbuf, 4);
+  memcpy(&real_dev, dbuf + 4, 4);
+  memcpy(real_fsid, dbuf + 8, 8);
+  check(!r_real.err && real_len == 16 && real_dev == 0x1000002u && real_fsid[0] == 0x1000002 &&
+            real_fsid[1] == 0x1a,
+        "getattrlist on firmlink returns Data dev/fsid with FSOPT_RETURN_REALDEV");
+
+  mkdir((root + "/System").c_str(), 0755);
+  mkdir((root + "/System/Volumes").c_str(), 0755);
+  mkdir((root + "/System/Volumes/Data").c_str(), 0755);
+  mkdir((root + "/System/Volumes/Data/usr").c_str(), 0755);
+  auto number = [&](const char* guest, uint32_t attr, uint64_t options) {
+    uint32_t al[6] = {5, attr, 0, 0, 0, 0};
+    memset(gbuf, 0, 32);
+    uint64_t id = 0;
+    if (!trap::getattrlist_path(guest, reinterpret_cast<uint64_t>(al), reinterpret_cast<uint64_t>(gbuf), 32, options).err)
+      memcpy(&id, gbuf + 4, 8);
+    return id;
+  };
+  constexpr uint32_t kFileId = 0x2000000, kParentId = 0x4000000;
+  const uint64_t joined = number("/System/Volumes/Data", kFileId, 0x1), real = number("/System/Volumes/Data", kFileId, 0x201);
+  check(joined == 0xfffffff00000002 && number("/System/Volumes/Data/usr", kParentId, 0x1) == joined,
+        "a child of Data has the joined root as its parent");
+  check(real == 2 && number("/System/Volumes/Data/usr", kParentId, 0x201) == real,
+        "a child of Data has the volume's root as its parent with FSOPT_RETURN_REALDEV");
+
+  uint32_t al_sfe[6] = {5, 0x4u, 0x80080000u, 0, 0, 0};
+  uint8_t* sbuf = gbuf + 64;
+  memset(sbuf, 0, 32);
+  trap::Sys r_sfe = trap::getattrlist_path("/Library", reinterpret_cast<uint64_t>(al_sfe),
+                                           reinterpret_cast<uint64_t>(sbuf), 32, 0x201u);
+  uint32_t sfe_len = 0, flags_ext = 0;
+  int32_t sfe_fsid[2] = {};
+  memcpy(&sfe_len, sbuf, 4);
+  memcpy(sfe_fsid, sbuf + 4, 8);
+  memcpy(&flags_ext, sbuf + 12, 4);
+  check(!r_sfe.err && sfe_len == 16 && sfe_fsid[0] == 0x1000002 && flags_ext == 0x1u,
+        "getattrlist with FSOPT_RETURN_REALDEV matches Data fsid and MNT_EXT_ROOT_DATA_VOL");
+
+  uint32_t al_caps[6] = {5, 0, 0x80020000u, 0, 0, 0};
+  uint8_t* cbuf = gbuf + 128;
+  memset(cbuf, 0, 64);
+  trap::Sys r_caps = trap::getattrlist_path("/Library", reinterpret_cast<uint64_t>(al_caps),
+                                            reinterpret_cast<uint64_t>(cbuf), 64, 0);
+  uint32_t fmt_caps = 0;
+  memcpy(&fmt_caps, cbuf + 4, 4);
+  check(!r_caps.err && (fmt_caps & 0x01004000u) == 0x01004000u,
+        "macOS Data volume has VOL_CAP_FMT_VOL_GROUPS and VOL_CAP_FMT_PATH_FROM_ID");
+
+  trap::set_volume_uuid_resolver([](const char* bsd, uint8_t out[16]) -> bool {
+    if (strcmp(bsd, "disk1s2") != 0) return false;
+    for (int i = 0; i < 16; ++i) out[i] = static_cast<uint8_t>(0xA0 + i);
+    return true;
+  });
+  uint32_t al_uuid[6] = {5, 0, 0x80040000u, 0, 0, 0};
+  uint8_t* ubuf = gbuf + 256;
+  memset(ubuf, 0, 32);
+  trap::Sys r_uuid = trap::getattrlist_path("/Library", reinterpret_cast<uint64_t>(al_uuid),
+                                            reinterpret_cast<uint64_t>(ubuf), 32, 0);
+  bool uuid_ok = !r_uuid.err;
+  for (int i = 0; i < 16 && uuid_ok; ++i) uuid_ok = (ubuf[4 + i] == static_cast<uint8_t>(0xA0 + i));
+  check(uuid_ok, "ATTR_VOL_UUID resolves fixed APFS volume UUID via resolver hook");
+  trap::set_volume_uuid_resolver(nullptr);
+
+  {
+    static std::atomic<bool> entered{false};
+    static std::atomic<bool> release{false};
+    static std::atomic<bool> block_calls{true};
+    entered.store(false);
+    release.store(false);
+    block_calls.store(true);
+    trap::set_volume_uuid_resolver([](const char* bsd, uint8_t out[16]) -> bool {
+      if (strcmp(bsd, "disk1s2") != 0) return false;
+      if (block_calls.load()) {
+        entered.store(true);
+        while (!release.load()) usleep(1000);
+      }
+      for (int i = 0; i < 16; ++i) out[i] = static_cast<uint8_t>(0xB0 + i);
+      return true;
+    });
+    uint8_t* tbuf = gbuf + 320;
+    std::thread holder([&] {
+      (void)trap::getattrlist_path("/Library", reinterpret_cast<uint64_t>(al_uuid),
+                                   reinterpret_cast<uint64_t>(tbuf), 32, 0);
+    });
+    while (!entered.load()) usleep(1000);
+    pid_t pid = fork();
+    if (pid == 0) {
+      alarm(5);
+      trap::reset_volume_uuid_cache_after_fork();
+      block_calls.store(false);
+      uint8_t* c_ubuf = gbuf + 384;
+      memset(c_ubuf, 0, 32);
+      trap::Sys cr = trap::getattrlist_path("/Library", reinterpret_cast<uint64_t>(al_uuid),
+                                            reinterpret_cast<uint64_t>(c_ubuf), 32, 0);
+      bool ok = !cr.err;
+      for (int i = 0; i < 16 && ok; ++i) ok = (c_ubuf[4 + i] == static_cast<uint8_t>(0xB0 + i));
+      _exit(ok ? 0 : 1);
+    }
+    release.store(true);
+    holder.join();
+    int st = 0;
+    bool fork_ok = pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    check(fork_ok, "ATTR_VOL_UUID cache mutex resets cleanly after fork while held by another thread");
+    trap::set_volume_uuid_resolver(nullptr);
+  }
+
+  struct stat vst{};
+  char cached_log[path::kMax] = {};
+  check(stat(lib.c_str(), &vst) == 0 &&
+            trap::lookup_inode_path(0x1000002, vst.st_ino, cached_log, sizeof cached_log) &&
+            strcmp(cached_log, "/Library") == 0,
+        "FSOPT_RETURN_REALDEV keeps inode-path cache indexed under the joined device");
+
+  munmap(gpage, vm::kPage);
+  darwin::g_macos_ssv = was_mac;
+}
+
+static void test_unpack_long_output(const std::string& top) {
+  const char* sh = access("/system/bin/sh", X_OK) == 0 ? "/system/bin/sh" : "/bin/sh";
+  const char* mk = access("/system/bin/mkdir", X_OK) == 0 ? "/system/bin/mkdir" : "/bin/mkdir";
+  std::string root = top + "/root";
+  mkdir((root + "/Users").c_str(), 0755);
+  mkdir((root + "/Users/u").c_str(), 0755);
+  put_file(root + "/Users/u/LongOk.dmg", 4096);
+  put_file(root + "/Users/u/LongErr.dmg", 4096);
+  put_file(root + "/Users/u/OverLine.dmg", 4096);
+  std::string prog = top + "/fwprep-long";
+  FILE* f = fopen(prog.c_str(), "w");
+  if (!f) fatal("%s: %s", prog.c_str(), strerror(errno));
+  fprintf(f,
+          "#!%s\n"
+          "case \"$2\" in\n"
+          "  *LongOk.dmg)\n"
+          "    i=0\n"
+          "    while [ $i -lt 1200 ]; do\n"
+          "      echo 'progress 0000000000000000000000000000000000000000000000000000000000000000'\n"
+          "      i=$((i+1))\n"
+          "    done\n"
+          "    %s -p \"$3/App.app\" || exit 1\n"
+          "    echo 'capacity 4096 2048'\n"
+          "    echo 'volume LongOut'\n"
+          "    exit 0\n"
+          "    ;;\n"
+          "  *LongErr.dmg)\n"
+          "    i=0\n"
+          "    while [ $i -lt 1200 ]; do\n"
+          "      echo 'warning 0000000000000000000000000000000000000000000000000000000000000000'\n"
+          "      i=$((i+1))\n"
+          "    done\n"
+          "    echo 'error not enough space to open the disk image'\n"
+          "    echo\n"
+          "    exit 1\n"
+          "    ;;\n"
+          "  *OverLine.dmg)\n"
+          "    i=0\n"
+          "    line='volume '\n"
+          "    while [ $i -lt 100 ]; do\n"
+          "      line=\"${line}xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n"
+          "      i=$((i+1))\n"
+          "    done\n"
+          "    printf '%%s\\n' \"$line\"\n"
+          "    %s -p \"$3/App.app\" || exit 1\n"
+          "    echo 'capacity 4096 1024'\n"
+          "    echo 'volume OverLine'\n"
+          "    exit 0\n"
+          "    ;;\n"
+          "esac\n"
+          "exit 1\n",
+          sh, mk, mk);
+  fclose(f);
+  chmod(prog.c_str(), 0755);
+  diskimage::g_fwprep = prog.c_str();
+
+  char on[path::kMax] = {}, msg[1024] = {};
+  int e = diskimage::attach("/Users/u/LongOk.dmg", nullptr, true, on, sizeof on, msg, sizeof msg);
+  check(e == 0 && strcmp(on, "/Volumes/LongOut") == 0,
+        "attach succeeds after >64 KiB of leading fwprep output");
+  if (e == 0) check(diskimage::detach("/Volumes/LongOut", true) == 0, "LongOut ejects");
+
+  msg[0] = 0;
+  e = diskimage::attach("/Users/u/LongErr.dmg", nullptr, true, on, sizeof on, msg, sizeof msg);
+  check(e == darwin::ENOSPC_ && strcmp(msg, "not enough space to open the disk image") == 0,
+        "attach keeps trailing error and ENOSPC after >64 KiB of leading output");
+
+  on[0] = 0;
+  msg[0] = 0;
+  e = diskimage::attach("/Users/u/OverLine.dmg", nullptr, true, on, sizeof on, msg, sizeof msg);
+  check(e == 0 && strcmp(on, "/Volumes/OverLine") == 0,
+        "attach ignores an overlong truncated line and mounts the following volume record");
+  if (e == 0) check(diskimage::detach("/Volumes/OverLine", true) == 0, "OverLine ejects");
+
+  diskimage::g_fwprep = nullptr;
+}
+
+static std::string plist_string(const std::string& xml, const std::string& key) {
+  const std::string tag = "<key>" + key + "</key>";
+  auto pos = xml.find(tag);
+  if (pos == std::string::npos) return {};
+  pos = xml.find_first_not_of(" \t\r\n", pos + tag.size());
+  if (pos == std::string::npos || xml.compare(pos, 8, "<string>")) return {};
+  const auto end = xml.find("</string>", pos + 8);
+  return end == std::string::npos ? "" : xml.substr(pos + 8, end - pos - 8);
+}
+
+static std::string run_disk_command(const diskimage::ExecRequest& req, bool success, const char* notice) {
+  char** r = diskimage::run_exec(req);
+  const std::string out = r[4];
+  check(!strcmp(r[6], success ? "0" : "1") && !strcmp(r[7], notice) &&
+            (success ? !r[5][0] : r[5][0] && out.empty()), "disk command status and notification");
+  for (int i = 0; r[i]; ++i) free(r[i]);
+  free(r);
+  return out;
+}
+
+static void test_diskutil(const std::string& top) {
+  const char* exe = "/usr/sbin/diskutil";
+  const char* on = "/Volumes/dmg.A&B";
+  const std::string host = top + "/root" + on;
+  const bool was_mac = darwin::g_macos_ssv;
+  auto mount = [&] {
+    make_tree(host);
+    if (trap::add_volume(on, "idroid-dmg:App", "App <1> & Co", 1, "/Users/u/App.dmg", 1, 9, 4096, 0) != 0x1000010)
+      fatal("reserve first image slot");
+  };
+  mount();
+  diskimage::ExecRequest req;
+  const char* info[] = {"diskutil", "info", "-plist", on, nullptr};
+  const char* eject[] = {"diskutil", "eject", on, nullptr};
+  const char* force[] = {"diskutil", "unmount", "force", on, nullptr};
+  const char* extra[] = {"diskutil", "eject", on, "other", nullptr};
+  const char* list[] = {"diskutil", "list", on, nullptr};
+  darwin::g_macos_ssv = false;
+  check(!diskimage::plan_exec(exe, info, req), "diskutil is untouched on iOS");
+  darwin::g_macos_ssv = true;
+  check(!diskimage::plan_exec("/other/diskutil", info, req) && !diskimage::plan_exec(exe, extra, req) &&
+            !diskimage::plan_exec(exe, list, req), "only intercept supported diskutil invocations");
+
+  if (!diskimage::plan_exec(exe, info, req)) fatal("plan diskutil info");
+  const std::string out = run_disk_command(req, true, "");
+  const std::string disk = plist_string(out, "ParentWholeDisk"), node = plist_string(out, "DeviceNode");
+  check(plist_string(out, "VolumeName") == "App &lt;1&gt; &amp; Co" &&
+            plist_string(out, "MountPoint") == "/Volumes/dmg.A&amp;B" && disk.starts_with("disk") &&
+            node == "/dev/" + disk + "s1" && plist_string(out, "DeviceIdentifier") == disk + "s1",
+        "diskutil info gives the device and escapes the volume name and mount point separately");
+  for (const std::string& target : std::vector<std::string>{
+           "/", "/dev/disk1s2", "/Volumes/dmg.A&B/readme", "/Volumes/dmg.A", disk + "s2", disk + "s10",
+           disk + "x", disk + "0", "disk-4", node + "/other"}) {
+    const char* args[] = {"diskutil", "eject", target.c_str(), nullptr};
+    check(!diskimage::plan_exec(exe, args, req), ("diskutil leaves " + target + " alone").c_str());
+  }
+  for (const auto& target : {disk, disk + "s1", "/dev/" + disk, node}) {
+    const char* args[] = {"diskutil", "eject", target.c_str(), nullptr};
+    check(diskimage::plan_exec(exe, args, req) && trap::is_volume(on), ("plan eject of " + target).c_str());
+  }
+  const std::string other = disk + "s2";
+  const char* wrong[] = {"hdiutil", "detach", other.c_str(), nullptr};
+  if (!diskimage::plan_exec("/usr/bin/hdiutil", wrong, req)) fatal("plan hdiutil detach");
+  run_disk_command(req, false, "");
+  check(trap::is_volume(on), "hdiutil cannot detach an image by a different slice");
+
+  if (!diskimage::plan_exec(exe, eject, req)) fatal("plan diskutil eject");
+  check(!diskimage::detach(on, true), "umount during suspended diskutil");
+  mount();
+  run_disk_command(req, false, "");
+  const char* stale[] = {"diskutil", "eject", node.c_str(), nullptr};
+  check(!diskimage::plan_exec(exe, stale, req) && trap::is_volume(on) && exists(host + "/readme"),
+        "the suspended eject and a later eject of the old device leave a replacement alone");
+  int fd = open((host + "/readme").c_str(), O_RDONLY);
+  if (fd < 0 || !diskimage::plan_exec(exe, eject, req)) fatal("plan busy diskutil eject");
+  run_disk_command(req, false, "");
+  check(trap::is_volume(on), "ordinary diskutil eject respects open files");
+  if (!diskimage::plan_exec(exe, force, req)) fatal("plan diskutil unmount force");
+  run_disk_command(req, true, "com.apple.system.kernel.unmount");
+  close(fd);
+  check(!trap::is_volume(on) && !exists(host) && !diskimage::plan_exec(exe, eject, req),
+        "forced unmount removes the image and relinquishes its mount point");
+  const std::string long_name = std::string(254, 'a') + "\xe4\xb8\xad";
+  int slot = trap::add_volume(on, "idroid-dmg:Long", long_name.c_str(), 1, "/Long.dmg", 1, 10, 4096, 0, true);
+  check(slot >= 0 && !diskimage::plan_exec(exe, info, req), "diskutil ignores pending attachments");
+  if (!trap::publish_volume(slot) || !diskimage::plan_exec(exe, info, req)) fatal("plan long name query");
+  check(plist_string(run_disk_command(req, true, ""), "VolumeName") == std::string(254, 'a'),
+        "a long UTF-8 name is cut at a whole character in diskutil's plist");
+  trap::remove_volume(on);
+  darwin::g_macos_ssv = was_mac;
+}
+
+static void test_mount_outside_volumes(const std::string& top) {
+  std::string root = top + "/root", volumes = root + "/Volumes";
+  std::string ptmp = root + "/private/tmp", mrand = ptmp + "/homebrew-dmgXXX";
+  mkdir((root + "/private").c_str(), 0755);
+  mkdir(ptmp.c_str(), 0755);
+  mkdir(mrand.c_str(), 0755);
+  symlink("private/tmp", (root + "/tmp").c_str());
+  static std::string fwprep;
+  fwprep = fake_fwprep(top);
+  diskimage::g_fwprep = fwprep.c_str();
+  put_file(ptmp + "/Warp.dmg", 4096);
+  put_file(ptmp + "/notadir", 8);
+
+  bool was_mac = darwin::g_macos_ssv;
+  darwin::g_macos_ssv = true;
+  auto free_reply = [](char** r) {
+    for (int i = 0; r[i]; ++i) free(r[i]);
+    free(r);
+  };
+
+  if (trap::add_volume("/Volumes/First", "idroid-dmg:First", "First", 1, "/First.dmg", 1, 85, 4096, 0) != 0x1000010)
+    fatal("reserve first volume");
+  const char* args[] = {"hdiutil", "attach", "-plist", "-nobrowse", "-readonly",
+                        "-mountrandom", "/private/tmp/homebrew-dmgXXX", "/private/tmp/Warp.dmg", nullptr};
+  diskimage::ExecRequest req;
+  check(diskimage::plan_exec("/usr/bin/hdiutil", args, req) && req.mount_random &&
+            strcmp(req.target, "/private/tmp/Warp.dmg") == 0 &&
+            strcmp(req.mount_root, "/private/tmp/homebrew-dmgXXX") == 0,
+        "plan_exec parses -mountrandom without consuming the image path");
+  char** r = diskimage::run_exec(req);
+  std::string out = r[4], err = r[5], code = r[6];
+  free_reply(r);
+  const std::string mp = plist_string(out, "mount-point");
+  const std::string node = plist_string(out, "dev-entry");
+  const std::string prefix = "/private/tmp/homebrew-dmgXXX/dmg.";
+  check(code == "0" && err.empty() && mp.compare(0, prefix.size(), prefix) == 0 && mp.size() == prefix.size() + 6,
+        "-mountrandom mounts under a random dmg.<hex> directory");
+  if (!mp.empty()) {
+    std::string host_mp = root + mp;
+    check(trap::is_volume(mp.c_str()) && exists(host_mp + "/App.app/file") &&
+              darwin::is_read_only_host_path((host_mp + "/App.app/file").c_str()) &&
+              trap::on_attached_volume((host_mp + "/new").c_str()),
+          "volume mounted outside /Volumes is listed and read-only");
+    const std::string moved = ptmp + "/moved";
+    check(trap::rename_files(mrand.c_str(), moved.c_str(), 0).err == darwin::EBUSY_ &&
+              trap::rename_files(moved.c_str(), mrand.c_str(), 2).err == darwin::EBUSY_ && exists(host_mp),
+          "a rename or exchange cannot move a mounted volume's parent");
+    char on[path::kMax] = {}, msg[1024] = {};
+    put_file(ptmp + "/Inner.dmg", 4096);
+    int inner = diskimage::attach("/private/tmp/Inner.dmg", (mp + "/inner").c_str(), false, on, sizeof on, msg, sizeof msg);
+    check(inner == darwin::EROFS_, "attaching inside an attached volume outside /Volumes is refused");
+    check(trap::volume_dev(mrand.c_str()) == 0x1000002 && trap::volume_dev(host_mp.c_str()) == 0x1000011 &&
+              trap::volume_dev((host_mp + "/App.app/file").c_str()) == 0x1000011 &&
+              !trap::firmlink_mount(mp.c_str()) && trap::firmlink_mount("/private/tmp/homebrew-dmgXXX"),
+          "a mount under /private has its own device, including its files");
+    const char* info[] = {"diskutil", "info", "-plist", mp.c_str(), nullptr};
+    if (!diskimage::plan_exec("/usr/sbin/diskutil", info, req)) fatal("plan diskutil info");
+    const auto details = run_disk_command(req, true, "");
+    const std::string device = plist_string(details, "DeviceNode");
+    check(device == node && device.starts_with("/dev/disk") && plist_string(details, "VolumeName") == "Fake" &&
+              plist_string(details, "MountPoint") == mp,
+          "diskutil info gives Homebrew the same device as hdiutil and the original volume name");
+    const char* eject[] = {"diskutil", "eject", device.c_str(), nullptr};
+    if (!diskimage::plan_exec("/usr/sbin/diskutil", eject, req)) fatal("plan diskutil eject");
+    run_disk_command(req, true, "com.apple.system.kernel.unmount");
+    check(trap::is_volume("/Volumes/First"), "diskutil eject leaves the first volume attached");
+    check(!trap::is_volume(mp.c_str()) && !exists(host_mp) &&
+              count_prefixed(volumes, ".idroid-detach-") == 0,
+          "volume mounted outside /Volumes detaches cleanly via /Volumes");
+  }
+  trap::remove_volume("/Volumes/First");
+  const std::string moved = ptmp + "/moved";
+  check(!trap::rename_files(mrand.c_str(), moved.c_str(), 0).err &&
+            !trap::rename_files(moved.c_str(), mrand.c_str(), 0).err, "the parent can move after eject");
+
+  const char* bad_missing[] = {"hdiutil", "attach", "-mountrandom", "/private/tmp/no-such-dir",
+                               "/private/tmp/Warp.dmg", nullptr};
+  req = {};
+  check(diskimage::plan_exec("/usr/bin/hdiutil", bad_missing, req), "plan_exec accepts missing -mountrandom");
+  r = diskimage::run_exec(req);
+  check(strcmp(r[6], "1") == 0 && strstr(r[5], "no-such-dir") != nullptr,
+        "-mountrandom fails cleanly for missing directory");
+  free_reply(r);
+
+  const char* bad_file[] = {"hdiutil", "attach", "-mountrandom", "/private/tmp/notadir",
+                            "/private/tmp/Warp.dmg", nullptr};
+  req = {};
+  check(diskimage::plan_exec("/usr/bin/hdiutil", bad_file, req), "plan_exec accepts file -mountrandom");
+  r = diskimage::run_exec(req);
+  check(strcmp(r[6], "1") == 0 && strstr(r[5], "notadir") != nullptr,
+        "-mountrandom fails cleanly for non-directory");
+  free_reply(r);
+
+  const char* mroot_args[] = {"hdiutil", "attach", "-mountrandom", "/private/tmp/homebrew-dmgXXX",
+                              "-mountroot", "/private/tmp/", "/private/tmp/Warp.dmg", nullptr};
+  req = {};
+  check(diskimage::plan_exec("/usr/bin/hdiutil", mroot_args, req) && !req.mount_random &&
+            strcmp(req.mount_root, "/private/tmp/") == 0,
+        "later -mountroot overrides earlier -mountrandom");
+  r = diskimage::run_exec(req);
+  check(strcmp(r[6], "0") == 0 && trap::is_volume("/private/tmp/Warp"),
+        "-mountroot with trailing slash attaches outside /Volumes");
+  free_reply(r);
+  check(diskimage::detach("/private/tmp/Warp", true) == 0, "-mountroot volume detaches");
+
+  char on[path::kMax] = {}, msg[1024] = {};
+  int e = diskimage::attach("/private/tmp/Warp.dmg", "/tmp/warpmnt", false, on, sizeof on, msg, sizeof msg);
+  check(e == 0 && strcmp(on, "/private/tmp/warpmnt") == 0 && trap::is_volume("/private/tmp/warpmnt"),
+        "-mountpoint through symlinked /tmp canonicalizes to /private/tmp/warpmnt");
+  std::string keep = ptmp + "/keep-dir";
+  mkdir(keep.c_str(), 0755);
+  put_file(keep + "/file", 5);
+  diskimage::boot();
+  check(!exists(ptmp + "/warpmnt") && exists(keep + "/file"),
+        "boot removes token-marked volume outside /Volumes and preserves unmarked sibling");
+  trap::remove_volume("/private/tmp/warpmnt");
+  unlink((keep + "/file").c_str());
+  rmdir(keep.c_str());
+
+  for (const char* bad : {"/", "/Volumes", "/Volumes/.hidden", "/Volumes/a/b", "/tmp", "/System/Library/Test",
+                          "/dev/test", "/private/tmp/line\nbreak"}) {
+    msg[0] = 0;
+    e = diskimage::attach("/private/tmp/Warp.dmg", bad, false, on, sizeof on, msg, sizeof msg);
+    check(e == darwin::EINVAL_ && strstr(msg, "not allowed") != nullptr,
+          (std::string("rejected mount point ") + bad).c_str());
+  }
+
+  std::string busy = ptmp + "/busy-mnt";
+  mkdir(busy.c_str(), 0755);
+  put_file(busy + "/mine", 7);
+  e = diskimage::attach("/private/tmp/Warp.dmg", "/private/tmp/busy-mnt", false, on, sizeof on, msg, sizeof msg);
+  diskimage::boot();
+  check(e == darwin::EBUSY_ && exists(busy + "/mine") && !exists(busy + "/App.app"),
+        "non-empty mount point outside /Volumes is untouched");
+  unlink((busy + "/mine").c_str());
+  rmdir(busy.c_str());
+  unlink((root + "/tmp").c_str());
+  unlink((ptmp + "/Warp.dmg").c_str());
+  unlink((ptmp + "/Inner.dmg").c_str());
+  unlink((ptmp + "/notadir").c_str());
+  rmdir(mrand.c_str());
+  rmdir(ptmp.c_str());
+  rmdir((root + "/private").c_str());
+
+  darwin::g_macos_ssv = was_mac;
+  diskimage::g_fwprep = nullptr;
+}
+
 int main() {
   shm::init();
   proc::init_first(getpid());
@@ -1071,7 +1543,11 @@ int main() {
   test_pinned_open(top);
   test_indeterminate_owner(top);
   test_eject_open_directory(top);
+  test_unpack_long_output(top);
+  test_mount_outside_volumes(top);
+  test_diskutil(top);
   test_quarantine_container(top);
+  test_fsopt_return_realdev_and_data_flags(top);
   std::string rm = std::string("rm -rf '") + top + "'";
   if (system(rm.c_str()) != 0) {}
 

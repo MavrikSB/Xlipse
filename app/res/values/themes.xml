@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Panel" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen">
-        <item name="android:alertDialogTheme">@style/Idroid.Dialog</item>
-        <item name="android:dialogTheme">@style/Idroid.Dialog</item>
-    </style>
+    <style name="Panel" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
     <style name="Theme.Idroid" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
@@ -17,8 +14,5 @@
         <item name="android:colorControlNormal">@color/text_secondary</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
-        <item name="android:alertDialogTheme">@style/Idroid.Dialog</item>
     </style>
-
-    <style name="Theme.Idroid.Monet" parent="@style/Theme.Idroid" />
 </resources>

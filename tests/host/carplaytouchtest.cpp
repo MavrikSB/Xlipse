@@ -755,5 +755,276 @@ int main() {
   assert(extreme_group.map_selector(INT32_MAX) == 0);
   assert(extreme_group.map_selector(INT32_MIN) == 0x40u);
 
+  static constexpr uint8_t signed_hat8_ctrl[] = {
+      0x05, 0x01, 0x09, 0x08, 0xa1, 0x01,
+      0x09, 0x39, 0x15, 0xff, 0x25, 0x06, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+      0x75, 0x04, 0x95, 0x01, 0x81, 0x03,
+      0xc0,
+  };
+  ButtonLayout signed_hat8_layout{};
+  assert(parse_button_descriptor(
+      std::string_view(reinterpret_cast<const char*>(signed_hat8_ctrl), sizeof signed_hat8_ctrl),
+      &signed_hat8_layout));
+  ButtonState signed_hat8_state{};
+  assert(decode_button_report_ex(signed_hat8_layout, signed_hat8_state, std::string_view("\x0f", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x01u && edges[0].usage == 0x90u && edges[0].down);
+  assert(decode_button_report_ex(signed_hat8_layout, signed_hat8_state, std::string_view("\x00", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x01u && edges[0].usage == 0x92u && edges[0].down);
+  assert(decode_button_report_ex(signed_hat8_layout, signed_hat8_state, std::string_view("\x07", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 2 && !edges[0].down && !edges[1].down);
+  assert(decode_button_report_ex(signed_hat8_layout, signed_hat8_state, std::string_view("\x08", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 0);
+
+  static constexpr uint8_t signed_hat4_ctrl[] = {
+      0x05, 0x01, 0x09, 0x08, 0xa1, 0x01,
+      0x09, 0x39, 0x15, 0xfe, 0x25, 0x01, 0x75, 0x03, 0x95, 0x01, 0x81, 0x42,
+      0x75, 0x05, 0x95, 0x01, 0x81, 0x03,
+      0xc0,
+  };
+  ButtonLayout signed_hat4_layout{};
+  assert(parse_button_descriptor(
+      std::string_view(reinterpret_cast<const char*>(signed_hat4_ctrl), sizeof signed_hat4_ctrl),
+      &signed_hat4_layout));
+  ButtonState signed_hat4_state{};
+  assert(decode_button_report_ex(signed_hat4_layout, signed_hat4_state, std::string_view("\x06", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].usage == 0x90u && edges[0].down);
+  assert(decode_button_report_ex(signed_hat4_layout, signed_hat4_state, std::string_view("\x01", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 2 && edges[0].usage == 0x90u && !edges[0].down &&
+         edges[1].usage == 0x93u && edges[1].down);
+  assert(decode_button_report_ex(signed_hat4_layout, signed_hat4_state, std::string_view("\x02", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].usage == 0x93u && !edges[0].down);
+
+  static constexpr uint8_t hat_and_axis_split[] = {
+      0x05, 0x01, 0x09, 0x08, 0xa1, 0x01,
+      0x85, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x08, 0x95, 0x01, 0x81, 0x42,
+      0x85, 0x02, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,
+      0xc0,
+  };
+  ButtonLayout split_dpad_layout{};
+  assert(parse_button_descriptor(
+      std::string_view(reinterpret_cast<const char*>(hat_and_axis_split), sizeof hat_and_axis_split),
+      &split_dpad_layout));
+  ButtonState split_dpad_state{};
+  assert(decode_button_report_ex(split_dpad_layout, split_dpad_state, std::string_view("\x01\x00", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].usage == 0x90u && edges[0].down);
+  assert(decode_button_report_ex(split_dpad_layout, split_dpad_state, std::string_view("\x02\x81", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 0);
+  assert(decode_button_report_ex(split_dpad_layout, split_dpad_state, std::string_view("\x02\x00", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 0);
+  assert(decode_button_report_ex(split_dpad_layout, split_dpad_state, std::string_view("\x01\x08", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].usage == 0x90u && !edges[0].down);
+
+  static constexpr uint8_t hat_and_axis_same[] = {
+      0x05, 0x01, 0x09, 0x08, 0xa1, 0x01,
+      0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x08, 0x95, 0x01, 0x81, 0x42,
+      0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,
+      0xc0,
+  };
+  ButtonLayout same_dpad_layout{};
+  assert(parse_button_descriptor(
+      std::string_view(reinterpret_cast<const char*>(hat_and_axis_same), sizeof hat_and_axis_same),
+      &same_dpad_layout));
+  ButtonState same_dpad_state{};
+  assert(decode_button_report_ex(same_dpad_layout, same_dpad_state, std::string_view("\x00\x81", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].usage == 0x90u && edges[0].down);
+  assert(decode_button_report_ex(same_dpad_layout, same_dpad_state, std::string_view("\x08\x81", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 0);
+  assert(decode_button_report_ex(same_dpad_layout, same_dpad_state, std::string_view("\x08\x00", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].usage == 0x90u && !edges[0].down);
+
+  static constexpr uint8_t dual_hat_ctrl[] = {
+      0x05, 0x01, 0x09, 0x08, 0xa1, 0x01,
+      0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x02, 0x81, 0x42,
+      0xc0,
+  };
+  ButtonLayout dual_hat_layout{};
+  assert(parse_button_descriptor(
+      std::string_view(reinterpret_cast<const char*>(dual_hat_ctrl), sizeof dual_hat_ctrl),
+      &dual_hat_layout));
+  ButtonState dual_hat_state{};
+  assert(decode_button_report_ex(dual_hat_layout, dual_hat_state, std::string_view("\x20", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 2 && edges[0].usage == 0x90u && edges[0].down &&
+         edges[1].usage == 0x92u && edges[1].down);
+  assert(decode_button_report_ex(dual_hat_layout, dual_hat_state, std::string_view("\x28", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].usage == 0x90u && !edges[0].down);
+  assert(decode_button_report_ex(dual_hat_layout, dual_hat_state, std::string_view("\x88", 1),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].usage == 0x92u && !edges[0].down);
+
+  static constexpr uint8_t full_buf_hat_ctrl[] = {
+      0x05, 0x01, 0x09, 0x08, 0xa1, 0x01,
+      0x05, 0x0c, 0x19, 0x30, 0x29, 0x4f, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x20, 0x81, 0x02,
+      0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+      0x75, 0x04, 0x95, 0x01, 0x81, 0x03,
+      0xc0,
+  };
+  ButtonLayout full_hat_layout{};
+  assert(parse_button_descriptor(
+      std::string_view(reinterpret_cast<const char*>(full_buf_hat_ctrl), sizeof full_buf_hat_ctrl),
+      &full_hat_layout));
+  ButtonState full_hat_state{};
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\x00\x00\x00\x00\x00", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x01u && edges[0].usage == 0x90u && edges[0].down);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\xff\xff\xff\xff\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32);
+  assert(edges[31].page == 0x01u && edges[31].usage == 0x90u && !edges[31].down);
+  assert(full_hat_state.hat_dir_mask == 0u);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\xff\xff\xff\xff\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x0cu && edges[0].usage == 0x4fu && edges[0].down);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\xff\xff\xff\xff\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 0);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\xff\xff\xff\xff\x00", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x01u && edges[0].usage == 0x90u && edges[0].down);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\x00\x00\x00\x00\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32);
+  assert(edges[31].page == 0x01u && edges[31].usage == 0x90u && !edges[31].down);
+  assert(full_hat_state.hat_dir_mask == 0u);
+  assert(full_hat_state.pressed_mask != 0u);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\x00\x00\x00\x00\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x0cu && edges[0].usage == 0x4fu && !edges[0].down);
+  assert(full_hat_state.pressed_mask == 0u);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\x00\x00\x00\x00\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 0);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\x00\x00\x00\x80\x00", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 2);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\xff\xff\xff\x7f\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32);
+  assert(edges[0].page == 0x0cu && edges[0].usage == 0x4fu && !edges[0].down);
+  assert(edges[31].page == 0x01u && edges[31].usage == 0x90u && !edges[31].down);
+  assert(full_hat_state.hat_dir_mask == 0u);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\xff\xff\xff\x7f\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x0cu && edges[0].usage == 0x4eu && edges[0].down);
+  assert(decode_button_report_ex(full_hat_layout, full_hat_state,
+                                 std::string_view("\xff\xff\xff\x7f\x08", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 0);
+
+  static constexpr uint8_t split_full_hat_ctrl[] = {
+      0x05, 0x01, 0x09, 0x08, 0xa1, 0x01,
+      0x85, 0x01,
+      0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+      0x75, 0x04, 0x95, 0x01, 0x81, 0x03,
+      0x05, 0x0c, 0x19, 0x30, 0x29, 0x4f, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x20, 0x81, 0x02,
+      0x85, 0x02,
+      0x05, 0x01, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,
+      0xc0,
+  };
+  ButtonLayout split_full_layout{};
+  assert(parse_button_descriptor(
+      std::string_view(reinterpret_cast<const char*>(split_full_hat_ctrl),
+                       sizeof split_full_hat_ctrl),
+      &split_full_layout));
+  ButtonState split_full_state{};
+  assert(decode_button_report_ex(split_full_layout, split_full_state,
+                                 std::string_view("\x01\x00\x00\x00\x00\x00", 6),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x01u && edges[0].usage == 0x90u && edges[0].down);
+  assert(decode_button_report_ex(split_full_layout, split_full_state,
+                                 std::string_view("\x01\x08\xff\xff\xff\xff", 6),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32);
+  assert(edges[31].page == 0x01u && edges[31].usage == 0x90u && !edges[31].down);
+  assert(split_full_state.hat_dir_mask == 0u);
+  assert(decode_button_report_ex(split_full_layout, split_full_state,
+                                 std::string_view("\x02\x81", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x01u && edges[0].usage == 0x90u && edges[0].down);
+  assert(decode_button_report_ex(split_full_layout, split_full_state,
+                                 std::string_view("\x02\x00", 2),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x01u && edges[0].usage == 0x90u && !edges[0].down);
+  assert(split_full_state.hat_dir_mask == 0u && split_full_state.axis_dir_mask == 0u);
+
+  static constexpr uint8_t btn33_ctrl[] = {
+      0x05, 0x01, 0x09, 0x08, 0xa1, 0x01,
+      0x05, 0x0c, 0x19, 0x30, 0x29, 0x50, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x21, 0x81, 0x02,
+      0x75, 0x07, 0x95, 0x01, 0x81, 0x03,
+      0xc0,
+  };
+  ButtonLayout btn33_layout{};
+  assert(parse_button_descriptor(
+      std::string_view(reinterpret_cast<const char*>(btn33_ctrl), sizeof btn33_ctrl),
+      &btn33_layout));
+  ButtonState btn33_state{};
+  assert(decode_button_report_ex(btn33_layout, btn33_state,
+                                 std::string_view("\xff\xff\xff\xff\x00", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32);
+  assert(decode_button_report_ex(btn33_layout, btn33_state,
+                                 std::string_view("\xff\xff\xff\xff\x01", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 1 && edges[0].page == 0x0cu && edges[0].usage == 0x50u && edges[0].down);
+  assert(decode_button_report_ex(btn33_layout, btn33_state,
+                                 std::string_view("\x00\x00\x00\x00\x00", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32);
+  assert((btn33_state.pressed_mask & (1ull << 32)) != 0u);
+  assert((btn33_state.pending_release_mask & (1ull << 32)) != 0u);
+  assert(decode_button_report_ex(btn33_layout, btn33_state,
+                                 std::string_view("\x00\x00\x00\x00\x01", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 2);
+  assert(edges[0].page == 0x0cu && edges[0].usage == 0x50u && !edges[0].down);
+  assert(edges[1].page == 0x0cu && edges[1].usage == 0x50u && edges[1].down);
+  assert(btn33_state.pressed_mask == (1ull << 32) && btn33_state.pending_release_mask == 0u);
+  assert(decode_button_report_ex(btn33_layout, btn33_state,
+                                 std::string_view("\xff\xff\xff\xff\x01", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32);
+  assert(decode_button_report_ex(btn33_layout, btn33_state,
+                                 std::string_view("\x00\x00\x00\x00\x00", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32 && (btn33_state.pending_release_mask & (1ull << 32)) != 0u);
+  assert(decode_button_report_ex(btn33_layout, btn33_state,
+                                 std::string_view("\xff\xff\xff\xff\x01", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 32);
+  assert(edges[0].page == 0x0cu && edges[0].usage == 0x50u && !edges[0].down);
+  assert(btn33_state.pending_release_mask == 0u);
+  assert(decode_button_report_ex(btn33_layout, btn33_state,
+                                 std::string_view("\xff\xff\xff\xff\x01", 5),
+                                 edges, edge_count, &scroll));
+  assert(edge_count == 2);
+  assert(edges[0].page == 0x0cu && edges[0].usage == 0x4fu && edges[0].down);
+  assert(edges[1].page == 0x0cu && edges[1].usage == 0x50u && edges[1].down);
+
   puts("CarPlay touchscreen + buttons/dial: HID layout, reports and bounds passed");
 }

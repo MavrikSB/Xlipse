@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "wifi.h"
+#include "wifi_band.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -59,6 +60,7 @@ constexpr uint32_t kEvtBssidChanged = 3;
 constexpr uint32_t kEvtLinkChanged = 4;
 constexpr uint32_t kEvtAssocDone = 9;
 constexpr uint32_t kEvtScanDone = 10;
+constexpr uint32_t kEvtRssiChanged = 39;
 
 constexpr uint32_t kChanFlag20MHz = 0x0002;
 constexpr uint32_t kChanFlag2GHz = 0x0008;
@@ -112,6 +114,26 @@ struct LinkChangedData {
 };
 static_assert(sizeof(LinkChangedData) == 32);
 
+struct RssiChangedData {
+  uint8_t has_rssi;
+  uint8_t pad0[3];
+  int32_t rssi;
+  uint8_t has_core_rssi;
+  int8_t core_rssi[2];
+  uint8_t has_snr;
+  int16_t snr;
+  uint8_t has_noise;
+  uint8_t pad1;
+  int16_t noise;
+  uint8_t pad2[0x90 - 0x12];
+  uint32_t tx_rate;
+  uint32_t tx_fallback_rate;
+  uint32_t rx_rate;
+  uint8_t pad3[0x250 - 0x9c];
+};
+static_assert(offsetof(RssiChangedData, snr) == 0x0c && offsetof(RssiChangedData, noise) == 0x10 &&
+              offsetof(RssiChangedData, tx_rate) == 0x90 && sizeof(RssiChangedData) == 0x250);
+
 struct A80211Req {
   char if_name[16];
   int32_t req_type;
@@ -128,7 +150,7 @@ struct A80211Channel {
 };
 static_assert(sizeof(A80211Channel) == 12);
 
-constexpr size_t kMaxEventData = 600;
+constexpr size_t kMaxEventData = 608;
 constexpr size_t kEventRingSize = 32;
 constexpr size_t kCmdRingSize = 16;
 constexpr size_t kMaxScanChannels = 64;
@@ -174,6 +196,7 @@ struct Shared {
   ScanEntry latest_scans[kMaxScanResults]{};
   bool has_active_scans = false;
   bool scan_enumerating = false;
+  bool deferred_scan_pending = false;
   uint32_t active_scan_count = 0;
   uint32_t scan_index = 0;
   uint32_t scan_channel_count = 0;
@@ -209,18 +232,16 @@ bool g_scoped_watching = false;
 std::atomic<uint32_t> g_kev_id_counter{1};
 
 uint32_t freq_to_channel(uint32_t freq) {
-  if (freq == 2484) return 14;
-  if (freq >= 2412 && freq <= 2472) return (freq - 2407) / 5;
-  if (freq >= 5180 && freq <= 5885) return (freq - 5000) / 5;
-  if (freq >= 5955 && freq <= 7115) return (freq - 5950) / 5;
-  return 36;
+  const Channel ch = channel_of(freq);
+  return ch.number ? ch.number : 36;
 }
 
 A80211Channel make_channel(uint32_t freq) {
   A80211Channel ch{};
   ch.version = 1;
-  ch.channel = freq_to_channel(freq);
-  if (freq >= 2400 && freq < 3000)
+  const Channel c = channel_of(freq);
+  ch.channel = c.number ? c.number : 36;
+  if (c.band == Band::k2GHz)
     ch.flags = kChanFlag2GHz | kChanFlag20MHz | kChanFlagActive;
   else
     ch.flags = kChanFlag5GHz | kChanFlag80MHz | kChanFlagActive;
@@ -360,6 +381,21 @@ void push_assoc_done_locked(int32_t result) {
   memcpy(b + 0x214, &result, 4);
   memcpy(b + 0x218, &given, 4);
   push_80211_event_locked(kEvtAssocDone, b, sizeof b);
+}
+
+RssiChangedData rssi_changed(const Report& r) {
+  RssiChangedData d{};
+  d.has_rssi = d.has_snr = d.has_noise = 1;
+  d.rssi = std::clamp(r.rssi, -100, -20);
+  d.noise = -95;
+  d.snr = static_cast<int16_t>(std::max(0, d.rssi + 95));
+  d.tx_rate = r.link_speed;
+  return d;
+}
+
+void push_rssi_changed_locked(const Report& r) {
+  const RssiChangedData d = rssi_changed(r);
+  push_80211_event_locked(kEvtRssiChanged, &d, sizeof d);
 }
 
 void push_dl_event_locked(uint32_t code) {
@@ -673,11 +709,26 @@ static constexpr uint16_t kSupportedFreqs[] = {
 };
 constexpr size_t kNumSupportedFreqs = sizeof(kSupportedFreqs) / sizeof(kSupportedFreqs[0]);
 
-void snapshot_scans_locked() {
-  g_shared->has_active_scans = g_shared->has_latest_scans;
-  g_shared->active_scan_count = g_shared->latest_scan_count;
+uint32_t reported_scan_count_locked() {
+  uint32_t offered = 0;
+  for (uint32_t i = 0; i < g_shared->latest_scan_count; ++i) {
+    if (band_reported_to_guest(channel_of(g_shared->latest_scans[i].frequency).band)) ++offered;
+  }
+  return offered;
+}
+
+void snapshot_scans_locked(const uint32_t* channels = nullptr, uint32_t count = 0) {
+  g_shared->active_scan_count = 0;
+  for (uint32_t i = 0; i < g_shared->latest_scan_count; ++i) {
+    const ScanEntry& e = g_shared->latest_scans[i];
+    if (!band_reported_to_guest(channel_of(e.frequency).band)) continue;
+    g_shared->active_scans[g_shared->active_scan_count++] = e;
+  }
+  g_shared->has_active_scans = g_shared->active_scan_count > 0;
   g_shared->scan_index = 0;
-  std::copy_n(g_shared->latest_scans, g_shared->active_scan_count, g_shared->active_scans);
+  g_shared->scan_channel_count = count;
+  if (count) std::copy_n(channels, count, g_shared->scan_channels);
+  g_shared->deferred_scan_pending = false;
 }
 
 bool channel_matches_scan_locked(uint32_t ch) {
@@ -876,9 +927,12 @@ Sys handle_get_a80211(uint64_t arg, A80211Req& req) {
           uint32_t cur_ch = freq_to_channel(r.frequency);
           bool matches = channel_matches_scan_locked(cur_ch);
           uint32_t idx = g_shared->scan_index++;
-          have_entry = assoc && matches && idx == 0;
+          have_entry = assoc && matches && idx == 0 &&
+                       band_reported_to_guest(channel_of(r.frequency).band);
         }
-        if (!have_entry && g_shared->scan_enumerating && !use_scan_table &&
+        if (!have_entry && g_shared->scan_enumerating &&
+            scan_batch_ends_enumeration(use_scan_table, g_shared->deferred_scan_pending,
+                                        reported_scan_count_locked()) &&
             g_shared->has_latest_scans && !g_shared->guest_off) {
           snapshot_scans_locked();
           push_80211_event_locked(kEvtScanDone);
@@ -911,6 +965,15 @@ Sys handle_get_a80211(uint64_t arg, A80211Req& req) {
   }
 }
 
+bool link_differs(const Report& prev, const Report& now) {
+  const bool prev_assoc = prev.powered && prev.associated;
+  const bool now_assoc = now.powered && now.associated;
+  return prev_assoc != now_assoc ||
+         (now_assoc && (prev.ssid_len != now.ssid_len ||
+                        memcmp(prev.ssid, now.ssid, std::min<uint32_t>(now.ssid_len, 32)) != 0 ||
+                        memcmp(prev.bssid, now.bssid, 6) != 0 || prev.security != now.security));
+}
+
 bool push_transition_locked(const Report& prev, const Report& now,
                             uint32_t prev_def, uint32_t prev_def_mask,
                             uint32_t def, uint32_t def_mask,
@@ -923,12 +986,7 @@ bool push_transition_locked(const Report& prev, const Report& now,
     push_80211_event_locked(kEvtPowerChanged);
     pushed = true;
   }
-  bool link_changed = (prev_assoc != now_assoc) ||
-                      (now_assoc &&
-                       ((prev.ssid_len != now.ssid_len) ||
-                        (memcmp(prev.ssid, now.ssid, std::min<uint32_t>(now.ssid_len, 32)) != 0) ||
-                        (memcmp(prev.bssid, now.bssid, 6) != 0) ||
-                        (prev.security != now.security)));
+  const bool link_changed = link_differs(prev, now);
   if (link_changed) {
     LinkChangedData lc{};
     lc.down = now_assoc ? 0 : 1;
@@ -939,6 +997,7 @@ bool push_transition_locked(const Report& prev, const Report& now,
     push_80211_event_locked(kEvtBssidChanged);
     if (now_assoc) push_assoc_done_locked(1);
     push_80211_event_locked(kEvtLinkChanged, &lc, sizeof lc);
+    if (now_assoc) push_rssi_changed_locked(now);
     pushed = true;
   }
   const bool prev_dl_up = prev_assoc || prev_def != 0;
@@ -979,10 +1038,8 @@ Sys handle_set_a80211(const A80211Req& req) {
         bool wake_evt = false;
         {
           shm::Hold hold(g_shared->lock);
-          snapshot_scans_locked();
+          snapshot_scans_locked(ch_list, ch_count);
           g_shared->scan_enumerating = true;
-          g_shared->scan_channel_count = ch_count;
-          if (ch_count) memcpy(g_shared->scan_channels, ch_list, ch_count * sizeof(uint32_t));
           push_80211_event_locked(kEvtScanDone);
           wake_evt = true;
           const uint64_t now_ms = static_cast<uint64_t>(
@@ -1218,6 +1275,15 @@ void set_bind_socket_path(const char* wifi_path) {
   memcpy(g_shared->bind_path + n, ".bind", sizeof ".bind");
 }
 
+bool set_remaining_timeout(int fd, int opt, std::chrono::steady_clock::time_point deadline) {
+  const auto left = std::chrono::duration_cast<std::chrono::microseconds>(
+      deadline - std::chrono::steady_clock::now());
+  if (left.count() <= 0) return false;
+  timeval tv{static_cast<time_t>(left.count() / 1000000),
+             static_cast<suseconds_t>(left.count() % 1000000)};
+  return setsockopt(fd, SOL_SOCKET, opt, &tv, sizeof tv) == 0;
+}
+
 BindResult bind_carplay_socket(int fd, const CarPlayLink& link) {
   const bool allowed = is_carplay_media_daemon(g_exe_path) || !strcmp(g_exe_path, "/usr/sbin/mDNSResponder");
   if (!link || !allowed || carplay_link() != link || vpn_route()) return BindResult::kNotSent;
@@ -1258,12 +1324,23 @@ BindResult bind_carplay_socket(int fd, const CarPlayLink& link) {
     c->cmsg_type = SCM_RIGHTS;
     c->cmsg_len = CMSG_LEN(sizeof fd);
     memcpy(CMSG_DATA(c), &fd, sizeof fd);
-    ssize_t sent = sendmsg(ctrl, &msg, MSG_NOSIGNAL);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    ssize_t sent;
+    do {
+      sent = sendmsg(ctrl, &msg, MSG_NOSIGNAL);
+    } while (sent < 0 && errno == EINTR && set_remaining_timeout(ctrl, SO_SNDTIMEO, deadline));
     if (sent > 0) {
       result = BindResult::kUnconfirmed;
       char answer;
-      if (sent == sizeof bytes && recv(ctrl, &answer, 1, 0) == 1 && answer == '1')
-        result = BindResult::kConfirmed;
+      if (sent == sizeof bytes) {
+        if (set_remaining_timeout(ctrl, SO_RCVTIMEO, deadline)) {
+          ssize_t got;
+          do {
+            got = recv(ctrl, &answer, 1, 0);
+          } while (got < 0 && errno == EINTR && set_remaining_timeout(ctrl, SO_RCVTIMEO, deadline));
+          if (got == 1 && answer == '1') result = BindResult::kConfirmed;
+        }
+      }
     }
   }
   close(ctrl);
@@ -1328,10 +1405,12 @@ void report_scans(uint32_t scan_seq, const ScanEntry* entries, size_t count) {
 
     if (!g_shared->scan_enumerating) {
       snapshot_scans_locked();
-      if (n > 0 && !g_shared->guest_off) {
+      if (g_shared->has_active_scans && !g_shared->guest_off) {
         push_80211_event_locked(kEvtScanDone);
         wake_evt = true;
       }
+    } else {
+      g_shared->deferred_scan_pending = (n > 0);
     }
   }
   if (wake_evt) shm::futex_wake_all(&g_shared->event_seq);
@@ -1344,6 +1423,7 @@ void report(const Report& r) {
   bool reply = false;
   bool first = false;
   bool notify_events = false;
+  bool notify_signal = false;
   {
     shm::Hold hold(g_shared->lock);
     first = !g_shared->has_report;
@@ -1389,10 +1469,15 @@ void report(const Report& r) {
       notify_events = push_transition_locked(prev, now_eff, prev_eff_addr, prev_eff_mask,
                                              eff_addr, eff_mask, prev_cp_addr, prev_cp_mask,
                                              cp_addr, cp_mask);
+      if (now_eff.powered && now_eff.associated && prev.rssi != now_eff.rssi &&
+          !link_differs(prev, now_eff)) {
+        push_rssi_changed_locked(now_eff);
+        notify_signal = true;
+      }
     }
   }
   shm::futex_wake_all(&g_shared->generation);
-  if (notify_events) shm::futex_wake_all(&g_shared->event_seq);
+  if (notify_events || notify_signal) shm::futex_wake_all(&g_shared->event_seq);
 
   if (reply) shm::futex_wake_all(&g_shared->cmd_wake_gen);
   if (first || notify_events) {
@@ -1425,15 +1510,15 @@ bool associated() {
 }
 
 int open_kev_socket() {
+  std::lock_guard<std::mutex> hold(g_kev_lock);
   int pair[2];
-  if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, pair) != 0) return -1;
+  if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0, pair) != 0) return -1;
   int write_fd = fcntl(pair[1], F_DUPFD_CLOEXEC, 920);
   close(pair[1]);
   if (write_fd < 0) {
     close(pair[0]);
     return -1;
   }
-  std::lock_guard<std::mutex> hold(g_kev_lock);
   g_kev_sockets.push_back(KevSocket{pair[0], write_fd, 0, 0, 0, false});
   ensure_kev_watcher_locked();
   return pair[0];

@@ -29,6 +29,7 @@
 
 namespace idroid {
 bool thread_ending() { return false; }
+bool guest_signal_has_pending(ThreadHost*) { return false; }
 
 ThreadHost* current_thread() { return nullptr; }
 

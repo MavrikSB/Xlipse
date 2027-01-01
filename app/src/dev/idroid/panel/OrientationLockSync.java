@@ -108,10 +108,33 @@ final class OrientationLockSync {
             settingsObserver = so;
             fileObserver = fo;
         }
-        if (uri != null) {
-            app.getContentResolver().registerContentObserver(uri, false, so);
+        boolean registered = false;
+        try {
+            if (uri != null) {
+                app.getContentResolver().registerContentObserver(uri, false, so);
+                registered = true;
+            }
+            fo.startWatching();
+        } catch (RuntimeException e) {
+            synchronized (STATE_LOCK) {
+                if (settingsObserver == so) {
+                    started = false;
+                    settingsObserver = null;
+                    fileObserver = null;
+                }
+            }
+            if (registered) app.getContentResolver().unregisterContentObserver(so);
+            fo.stopWatching();
+            throw e;
         }
-        fo.startWatching();
+        boolean stoppedConcurrently;
+        synchronized (STATE_LOCK) {
+            stoppedConcurrently = !started || settingsObserver != so;
+        }
+        if (stoppedConcurrently) {
+            if (registered) app.getContentResolver().unregisterContentObserver(so);
+            fo.stopWatching();
+        }
     }
 
     void stop() {
@@ -163,6 +186,12 @@ final class OrientationLockSync {
             seq = settleLocked(state, decision, now, "boot", guestReport);
         }
         applyDecision(state, decision, seq);
+    }
+
+    void onUserPress() {
+        synchronized (STATE_LOCK) {
+            if (sharedState != null && syncedDevice == device) sharedState.onUserPress();
+        }
     }
 
     void onHomeReady() {

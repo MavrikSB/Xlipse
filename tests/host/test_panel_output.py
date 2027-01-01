@@ -4,11 +4,10 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import panel
-
 
 class OutputDirectoryTest(unittest.TestCase):
     def run_command(self, argv, keep=()):
@@ -47,7 +46,6 @@ class OutputDirectoryTest(unittest.TestCase):
             self.assertTrue(str(png.call_args[0][0]).startswith(d))
             exit_, png = self.run_command(["watch", d])
             self.assertIsNone(exit_)
-
 
     def test_wake_says_when_the_panel_stays_off(self):
         with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames, \
@@ -121,6 +119,48 @@ class OutputDirectoryTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 panel._listen(FakeSock(struct.pack("<4I", panel.AUDIO, rate, channels, 16)), "out.wav", 0.1)
 
+class ShotTest(unittest.TestCase):
+    def shot(self, actions, redraws=1):
+        frames = panel.Frames(None)
+        frames.start = Mock()
+        frames.last = (1, 1, 1, b"old!")
+        now = 10.0
+        waits = []
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def wait(timeout):
+            if len(waits) < redraws:
+                timeout = min(timeout, 0.1)
+                frames.last = (1, 1, 2, b"new!")
+                frames.at = now + timeout
+            waits.append(timeout)
+            advance(timeout)
+
+        with patch.object(panel, "Frames", return_value=frames), patch.object(panel, "time") as clock, \
+             patch.object(frames.cond, "wait", wait), patch.object(panel, "write_png") as png:
+            clock.monotonic.side_effect = clock.time.side_effect = lambda: now
+            clock.sleep.side_effect = advance
+            panel._run_panel(Mock(), actions + [("shot", "out.png")])
+        return png.call_args.args[-1], sum(waits)
+
+    def test_waits_for_a_redraw_after_release(self):
+        pixels, waited = self.shot([("hold", 0.5, 0.5, 2)])
+        self.assertEqual(pixels, b"new!")
+        self.assertAlmostEqual(waited, 0.1 + 1.5)
+
+    def test_no_redraw_and_already_quiet_shots(self):
+        tap = ("tap", 0.5, 0.5)
+        self.assertEqual(self.shot([tap], redraws=0), (b"old!", 1.5))
+        self.assertEqual(self.shot([tap, ("sleep", 2)]), (b"old!", 0))
+        self.assertEqual(self.shot([]), (b"old!", 0))
+
+    def test_continuous_redraws_stop_at_the_deadline(self):
+        pixels, waited = self.shot([("key", "home")], redraws=50)
+        self.assertEqual(pixels, b"new!")
+        self.assertAlmostEqual(waited, 3.0)
 
 if __name__ == "__main__":
     unittest.main()

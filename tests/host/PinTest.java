@@ -63,6 +63,43 @@ public final class PinTest {
         check(Pin.hasMongooseM5() == Pin.hasMongooseM5(), "the device scan is stable");
     }
 
+    private static void testWrapVarargs() {
+        String[] unpinned = Pin.wrap(false, "/path/libfwprep.so", "watch-timer");
+        check(java.util.Arrays.equals(new String[]{"/path/libfwprep.so", "watch-timer"}, unpinned),
+            "unpinned varargs command stays unchanged");
+        String[] pinned = Pin.wrap(true, "/path/libfwprep.so", "watch-timer");
+        check(java.util.Arrays.equals(
+                new String[]{"/system/bin/taskset", "3f", "/path/libfwprep.so", "watch-timer"}, pinned),
+            "pinned varargs command prepends taskset 3f");
+    }
+
+    private static void testWrapList() {
+        java.util.List<String> unpinned = new java.util.ArrayList<>(
+            java.util.Arrays.asList("/path/libfwprep.so", "watch-timer"));
+        java.util.List<String> same = Pin.wrap(false, unpinned);
+        check(same == unpinned
+                && java.util.Arrays.asList("/path/libfwprep.so", "watch-timer").equals(unpinned),
+            "unpinned list command stays unchanged");
+        java.util.List<String> pinned = new java.util.ArrayList<>(
+            java.util.Arrays.asList("/path/libfwprep.so", "watch-timer"));
+        java.util.List<String> out = Pin.wrap(true, pinned);
+        check(out == pinned
+                && java.util.Arrays.asList("/system/bin/taskset", "3f", "/path/libfwprep.so", "watch-timer").equals(pinned),
+            "pinned list command prepends taskset 3f in place");
+    }
+
+    private static void testWrapOrWiden() {
+        java.util.List<String> cmd = java.util.Arrays.asList("/path/libikernel.so", "--root", "r");
+        check(java.util.Arrays.asList("/path/libikernel.so", "--all-cpus", "--root", "r").equals(
+                Pin.wrapOrWiden(false, true, new java.util.ArrayList<>(cmd), 1, "--all-cpus")),
+            "without an M5 core the command asks for every core");
+        check(java.util.Arrays.asList("/system/bin/taskset", "3f", "/path/libikernel.so", "--root", "r").equals(
+                Pin.wrapOrWiden(true, true, new java.util.ArrayList<>(cmd), 1, "--all-cpus")),
+            "with one it is held to the others");
+        check(cmd.equals(Pin.wrapOrWiden(true, false, new java.util.ArrayList<>(cmd), 1, "--all-cpus")),
+            "and where it cannot be held, it does not ask for the M5 cores");
+    }
+
     public static void main(String[] args) {
         testExynos990IsPinned();
         testOtherMongooseAreNotPinned();
@@ -70,6 +107,9 @@ public final class PinTest {
         testUnknownTextIsNotPinned();
         testFormattingVariants();
         testDeviceScanIsStable();
+        testWrapVarargs();
+        testWrapList();
+        testWrapOrWiden();
         if (failures != 0) {
             System.err.println(failures + " PinTest failure(s)");
             System.exit(1);

@@ -62,18 +62,20 @@ func TestHostOptions(t *testing.T) {
 		ldar    bool
 		noPauth bool
 		noLse2  bool
+		noLse   bool
 	}{
-		{"Android without RCpc, PAuth or LSE2", "android", "arm64", hw(), true, true, true},
-		{"Android with all", "android", "arm64", hw(hwcapLRCPC, hwcapPACA, hwcapUSCAT), false, false, false},
-		{"Android without RCpc", "android", "arm64", hw(hwcapPACA, hwcapUSCAT), true, false, false},
-		{"Android without PAuth", "android", "arm64", hw(hwcapLRCPC, hwcapUSCAT), false, true, false},
-		{"Android without LSE2", "android", "arm64", hw(hwcapLRCPC, hwcapPACA), false, false, true},
-		{"Linux without RCpc, PAuth or LSE2", "linux", "arm64", hw(), true, true, true},
-		{"a Mac: the defaults", "darwin", "arm64", hw(), false, false, false},
-		{"not arm64", "android", "386", hw(), false, false, false},
+		{"Android without RCpc, PAuth, LSE2 or LSE", "android", "arm64", hw(), true, true, true, true},
+		{"Android with all", "android", "arm64", hw(hwcapATOMICS, hwcapLRCPC, hwcapPACA, hwcapUSCAT), false, false, false, false},
+		{"Android without RCpc", "android", "arm64", hw(hwcapATOMICS, hwcapPACA, hwcapUSCAT), true, false, false, false},
+		{"Android without PAuth", "android", "arm64", hw(hwcapATOMICS, hwcapLRCPC, hwcapUSCAT), false, true, false, false},
+		{"Android without LSE2", "android", "arm64", hw(hwcapATOMICS, hwcapLRCPC, hwcapPACA), false, false, true, false},
+		{"Android with LSE alone", "android", "arm64", hw(hwcapATOMICS), true, true, true, false},
+		{"Linux without RCpc, PAuth, LSE2 or LSE", "linux", "arm64", hw(), true, true, true, true},
+		{"a Mac: the defaults", "darwin", "arm64", hw(), false, false, false, false},
+		{"not arm64", "android", "386", hw(), false, false, false, false},
 	} {
 		got := hostOptions(c.goos, c.goarch, c.hwcap)
-		if want := (Options{Ldar: c.ldar, NoPauth: c.noPauth, NoLse2: c.noLse2}); got != want {
+		if want := (Options{Ldar: c.ldar, NoPauth: c.noPauth, NoLse2: c.noLse2, NoLse: c.noLse}); got != want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, want)
 		}
 	}
@@ -359,6 +361,43 @@ func TestPlainLdapr(t *testing.T) {
 	} {
 		if got := plainLdapr(c.in); got != c.want {
 			t.Errorf("%s: %#08x -> %#08x, want %#08x", c.name, c.in, got, c.want)
+		}
+	}
+}
+
+func TestOTACacheTakesTheOptions(t *testing.T) {
+	le := binary.LittleEndian
+	for _, o := range []Options{{}, {Ldar: true}} {
+		b, m := pauthImage("/usr/lib/libexample.dylib")
+		copy(b, "dyld_v1  arm64e")
+		le.PutUint32(b[0x10:], 0x200)
+		le.PutUint32(b[0x14:], 1)
+		le.PutUint64(b[0x200:], m.addr)
+		le.PutUint64(b[0x208:], m.size)
+		le.PutUint64(b[0x210:], m.foff)
+		le.PutUint32(b[0x21c:], m.initp)
+		le.PutUint32(b[m.foff+0x1004:], 0xF8BFC020)
+		root := t.TempDir()
+		path := filepath.Join(root, iosCacheDir, "dyld_shared_cache_arm64e")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := otaInstallOptions(root, o).afterWrite(path); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := uint32(0xF8BFC020)
+		if o.Ldar {
+			want = 0xC8DFFC20
+		}
+		if w := le.Uint32(got[m.foff+0x1004:]); w != want {
+			t.Fatalf("%+v: %#x, want %#x", o, w, want)
 		}
 	}
 }
@@ -1495,5 +1534,188 @@ func TestCloneCachePreservesSource(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(b) != "original" {
 		t.Fatalf("copied cache: %q, %v", b, err)
+	}
+}
+
+func TestMacHFPDelay(t *testing.T) {
+	const base = 0x10000
+	text := make([]byte, 512)
+	put := func(i int, w uint32) { le.PutUint32(text[i:], w) }
+	put(0, 0xd2800000)
+	put(4, 0x52800001|(1_000_000_000&65535)<<5)
+	put(8, 0x72a00001|(1_000_000_000>>16)<<5)
+	put(12, 0x94000000)
+	put(64, branch(64, 128)|0x80000000)
+	put(68, branch(68, 0))
+	page, add := adrpAdd(base+148, 3, base+256)
+	put(148, page)
+	put(152, add)
+	copy(text[256:], "Error getting controller info to determine HFP support")
+	p, ok := macHFPDelay(text, base)
+	if !ok || p.addr != base+4 {
+		t.Fatal("missing retry delay")
+	}
+	delay := uint64(p.words[0]>>5&65535)<<16 | uint64(p.words[1]>>5&65535)<<32
+	if delay != 60_000_000_000&^65535 {
+		t.Fatalf("delay %d ns", delay)
+	}
+	oldPatches, oldAudio := activePatches, macBluetoothAudio
+	defer func() { activePatches, macBluetoothAudio = oldPatches, oldAudio }()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dyld_shared_cache_arm64e")
+	cache := make([]byte, 4096+len(text))
+	copy(cache, "dyld_v1  arm64e")
+	id, err := hex.DecodeString(macCacheUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(cache[0x58:], id)
+	le.PutUint32(cache[0x10:], 0x200)
+	le.PutUint32(cache[0x14:], 1)
+	le.PutUint64(cache[0x200:], base)
+	le.PutUint64(cache[0x208:], uint64(len(text)))
+	le.PutUint64(cache[0x210:], 4096)
+	le.PutUint32(cache[0x21c:], 5)
+	le.PutUint32(cache[0x1c0:], 0x300)
+	le.PutUint32(cache[0x1c4:], 1)
+	le.PutUint64(cache[0x300:], base)
+	le.PutUint32(cache[0x318:], 0x400)
+	copy(cache[0x400:], "/System/Library/PrivateFrameworks/BluetoothAudio.framework/Versions/A/BluetoothAudio")
+	copy(cache[4096:], text)
+	if err := os.WriteFile(path, cache, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass < 2; pass++ {
+		if err := patchCache(dir); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		le.PutUint32(cache[4100:], p.words[0])
+		le.PutUint32(cache[4104:], p.words[1])
+		if !bytes.Equal(got, cache) {
+			t.Fatalf("unexpected cache contents after pass %d", pass)
+		}
+	}
+	put(4, p.words[0])
+	put(8, p.words[1])
+	if q, ok := macHFPDelay(text, base); !ok || !slices.Equal(q.words, p.words) {
+		t.Fatal("not idempotent")
+	}
+	for _, i := range []int{0, 4, 8, 68, 152, 256} {
+		text[i] ^= 1
+		if _, ok := macHFPDelay(text, base); ok {
+			t.Fatalf("matched modified offset %d", i)
+		}
+		text[i] ^= 1
+	}
+}
+
+func TestCacheFlushedBeforeStamp(t *testing.T) {
+	const patched = 0x1846BA540
+	const text, foff, size = patched &^ 0xFFFF, 0x4000, 0x20000
+	const pacgaInsn, udfInsn = 0x9AC23020, 0x8820
+	flush := syncCache
+	defer func() { syncCache = flush }()
+	differ := func() []coreCode { return []coreCode{{0, 1 << 32, false}, {1, 2 << 32, false}} }
+	for _, c := range []struct {
+		name, product, dir, stamp, version string
+		refresh                            func(string) error
+		done                               func(b []byte) bool
+	}{
+		{"code patches", "iPhone OS", "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
+			"cache-patches.version", phoneCachePatchVersion, refreshCachePatches,
+			func(b []byte) bool { return le.Uint32(b[foff+patched-text:]) == 0xD2800000 }},
+		{"macOS code patches", "macOS", "System/Library/dyld",
+			"cache-patches.version", macCachePatchVersion, refreshMacCachePatches,
+			func(b []byte) bool { return le.Uint32(b[foff+patched-text:]) == 0xD2800000 }},
+		{"PACGA", "iPhone OS", "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
+			"soft-pacga.version", softPacgaVersion, func(root string) error { return refreshSoftPacga(root, differ) },
+			func(b []byte) bool { return le.Uint32(b[0x1000+foff:]) == udfInsn }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, c.dir)
+			state := filepath.Join(root, "System/Library/Caches/idroid")
+			for _, d := range []string{dir, state, filepath.Join(root, "System/Library/CoreServices")} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writePlist(filepath.Join(root, "System/Library/CoreServices/SystemVersion.plist"),
+				map[string]any{"ProductName": c.product}); err != nil {
+				t.Fatal(err)
+			}
+			b := make([]byte, foff+size)
+			base := uint64(text)
+			if c.name == "PACGA" {
+				var m mapping
+				b, m = pauthImage(pacgaImages[0])
+				base = m.addr
+				le.PutUint32(b[m.foff+0x1000:], pacgaInsn)
+				if m.foff != foff {
+					t.Fatalf("the image is at %#x", m.foff)
+				}
+				le.PutUint32(b[0x1C0:], 0x300)
+				le.PutUint32(b[0x1C4:], 1)
+				le.PutUint64(b[0x300:], m.addr)
+				le.PutUint32(b[0x318:], 0x400)
+				copy(b[0x400:], pacgaImages[0]+"\x00")
+			}
+			copy(b, "dyld_v1  arm64e")
+			le.PutUint32(b[0x10:], 0x200)
+			le.PutUint32(b[0x14:], 1)
+			le.PutUint64(b[0x200:], base)
+			le.PutUint64(b[0x208:], uint64(len(b)-foff))
+			le.PutUint64(b[0x210:], foff)
+			le.PutUint32(b[0x218:], 5)
+			le.PutUint32(b[0x21C:], 5)
+			main := filepath.Join(dir, "dyld_shared_cache_arm64e")
+			if err := os.WriteFile(main, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			stamp := filepath.Join(state, c.stamp)
+			if err := os.WriteFile(stamp, []byte("mac-6\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			flushes := 0
+			syncCache = func(d string) error {
+				flushes++
+				b, err := os.ReadFile(main)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if d != dir || !c.done(b) {
+					t.Errorf("flushed %s before it was changed", d)
+				}
+				if s, _ := os.ReadFile(stamp); string(s) == c.version {
+					t.Error("stamped before the flush")
+				}
+				if flushes > 1 {
+					return flush(d)
+				}
+				if err := os.Rename(d, d+".away"); err != nil {
+					t.Fatal(err)
+				}
+				defer os.Rename(d+".away", d)
+				return flush(d)
+			}
+			if err := c.refresh(root); err == nil {
+				t.Error("a cache that could not be flushed is not reported")
+			}
+			if s, _ := os.ReadFile(stamp); string(s) == c.version {
+				t.Error("stamped though the flush failed")
+			}
+			for range 2 {
+				if err := c.refresh(root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if s, _ := os.ReadFile(stamp); string(s) != c.version || flushes != 2 {
+				t.Errorf("stamp %q after %d flushes", s, flushes)
+			}
+		})
 	}
 }

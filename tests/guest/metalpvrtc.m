@@ -2,6 +2,8 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -23,13 +25,15 @@ int main(void) {
       return 1;
     }
     NSError* error = nil;
-    NSString* source = @"#include <metal_stdlib>\nusing namespace metal;\n"
-                       @"kernel void centres(texture2d<float> t [[texture(0)]], device uchar4* out [[buffer(0)]],"
-                       @" uint i [[thread_position_in_grid]]) { constexpr sampler s(coord::pixel, filter::nearest);"
-                       @" float2 p = float2(i % 2, i / 2) * 4.0f + 2.5f;"
-                       @" out[i] = uchar4(round(t.sample(s, p) * 255.0f)); }";
-    id<MTLLibrary> lib = [device newLibraryWithSource:source options:nil error:&error];
-    id<MTLFunction> fn = [lib newFunctionWithName:@"centres"];
+    unsigned long size = 0;
+    const uint8_t* bytes = getsectiondata(&_mh_execute_header, "__DATA", "__metallib", &size);
+    if (!bytes || !size) {
+      puts("metalpvrtc: missing metaltri.metallib");
+      return 1;
+    }
+    dispatch_data_t libraryData = dispatch_data_create(bytes, size, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    id<MTLLibrary> lib = [device newLibraryWithData:libraryData error:&error];
+    id<MTLFunction> fn = [lib newFunctionWithName:@"pvrtc_centres"];
     id<MTLComputePipelineState> pipeline = fn ? [device newComputePipelineStateWithFunction:fn error:&error] : nil;
     if (!pipeline) {
       printf("metalpvrtc: no pipeline: %s\n", error.localizedDescription.UTF8String);

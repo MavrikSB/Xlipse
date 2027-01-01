@@ -11,7 +11,6 @@ import tempfile
 
 LINE = re.compile(r"^(\S.*?)\s+(-?[0-9]+(?:\.[0-9]+)?|[+-]?(?i:inf(?:inity)?|nan)) ms$")
 
-
 def run(ikernel, root, scratch, expect=None):
     p = subprocess.run(
         [ikernel, "--root", root, "--scratch", scratch, "--panel-port", "0", "/usr/local/bin/bench"],
@@ -39,7 +38,6 @@ def run(ikernel, root, scratch, expect=None):
         stop(f"timings of {sorted(times)}, not of {sorted(expect)}")
     return times
 
-
 def summarize(name, samples):
     ordered = sorted(samples)
     n = len(ordered)
@@ -47,7 +45,6 @@ def summarize(name, samples):
     if not math.isfinite(sum(map(float, middle))):
         sys.exit(f"bench-compare.py: median for {name!r} is not finite")
     return sum(middle) / len(middle), ordered[0]
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -103,7 +100,6 @@ def main():
                 f.write("| " + " | ".join(r) + " |\n")
             f.write(f"\n{a.rounds} runs of each, in turn. {verdict[0].upper() + verdict[1:]}.\n")
     return 1 if slower else 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

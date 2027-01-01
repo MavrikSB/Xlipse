@@ -9,7 +9,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / 'gpu/host/gpu-host.cpp').read_text()
 
-
 def method(source):
     start = source.index('  template <typename Gone>\n  bool wait_for_surface_writers(')
     opening = source.index('{', start)
@@ -18,7 +17,6 @@ def method(source):
         depth += (source[end] == '{') - (source[end] == '}')
         end += 1
     return source[start:end]
-
 
 PREAMBLE = r"""
 #include <algorithm>
@@ -48,6 +46,7 @@ struct Host {
   bool completed = false, disconnected = false, timeout = false;
   unsigned waits = 0;
   bool still_runs(uint64_t, uint64_t) { return !completed; }
+  bool finished_alone(uint64_t, uint64_t) { return false; }
   struct Waiters {
     Host* host;
     void wait_until(std::unique_lock<TrackedMutex>& lock, uint64_t, uint64_t,
@@ -88,7 +87,6 @@ int main() {
 }
 """
 
-
 class SurfaceWaitPeer(unittest.TestCase):
     def run_harness(self, source, negative=False):
         code = PREAMBLE + method(source).replace('std::mutex', 'TrackedMutex') + TESTS
@@ -113,7 +111,6 @@ class SurfaceWaitPeer(unittest.TestCase):
         self.assertEqual(SOURCE.count('        return !gone();'), 1)
         self.run_harness(SOURCE.replace('        return !gone();',
                                        '        return true;', 1), negative=True)
-
 
 if __name__ == '__main__':
     unittest.main()

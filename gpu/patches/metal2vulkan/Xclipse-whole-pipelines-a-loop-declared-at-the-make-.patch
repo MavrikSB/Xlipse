@@ -1,0 +1,441 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Recreation7 <104385352+MavrikSB@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 12:43:47 +0200
+Subject: [PATCH] Xclipse: whole pipelines, a loop declared at the make, and
+ compressed images
+
+Samsung's driver shares AMD's backend, whose fast-linked pipeline libraries hang the
+queue, so every pipeline is made whole there. It offers the feedback loop's layout alone,
+so the loop takes that, its colour flag is given at a pipeline's make, and passes read
+their own pixels as input attachments. A colour image that shares its memory with no
+other leaves the loop's usage out and keeps the driver's compression; one in a heap does
+not, as it would show noise. Raster order groups run unordered, since the driver has no
+pixel interlock. On Android the runtime takes Samsung's driver and RADV.
+
+XLIPSE_GPU_FAST=1 uses barriers inside a rendering where the driver has local reads.
+XLIPSE_STATIC_LOOP=0 or 1 forces the loop's form.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Recreation7 <104385352+MavrikSB@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/src/device.rs     | 13 ++++---
+ .../metal2vulkan-runtime/src/driver_bugs.rs   |  6 +++
+ crates/metal2vulkan-runtime/src/floor.rs      | 38 ++++++++++++++++++-
+ crates/metal2vulkan-runtime/src/lib.rs        | 16 ++++++++
+ crates/metal2vulkan-runtime/src/render.rs     | 15 +++++++-
+ .../src/render_encoder.rs                     |  9 ++++-
+ .../src/tests/driver_bugs.rs                  |  6 ++-
+ .../metal2vulkan-runtime/src/tests/floor.rs   | 21 +++++++++-
+ .../src/tests/one_path.rs                     | 34 ++++++++++++++++-
+ crates/metal2vulkan-runtime/src/texture.rs    | 14 ++++++-
+ 10 files changed, 157 insertions(+), 15 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/device.rs b/crates/metal2vulkan-runtime/src/device.rs
+index b14acdbf225315b31dc0291f999a2784af7a5698..2ab4327bea302a88d0e5571ea2d13de78f50e33c 100644
+--- a/crates/metal2vulkan-runtime/src/device.rs
++++ b/crates/metal2vulkan-runtime/src/device.rs
+@@ -1082,7 +1082,7 @@ impl Device {
+             // SAFETY: the device was made from `vk_instance`, with the extension enabled.
+             .then(|| unsafe { crate::restart::load(vk_instance, device.handle()) })
+             .flatten();
+-        let loop_enable = (capabilities.feedback_loop).then(|| {
++        let loop_enable = (capabilities.feedback_loop && !capabilities.loop_static).then(|| {
+             ash::ext::attachment_feedback_loop_dynamic_state::Device::new(vk_instance, &device)
+         });
+         let sample_locations = (capabilities.extensions)
+@@ -1223,9 +1223,9 @@ impl Device {
+                 false => 0,
+             },
+         );
+-        if crate::render::spirv_dump_dir().is_some() {
++        if crate::render::spirv_dump_dir().is_some() || capabilities.loop_static {
+             eprintln!(
+-                "metal2vulkan: device: driver_id={} driver_version=0x{:08x} feedback_loop={} render_pass_inputs={} tile_image_color_read={} raster_order={} adreno_two_subpasses={} driver_bugs={} ({:?})",
++                "metal2vulkan: device: driver_id={} driver_version=0x{:08x} feedback_loop={} render_pass_inputs={} tile_image_color_read={} raster_order={} adreno_two_subpasses={} driver_bugs={} ({:?}) pipeline_libraries={} loop_static={}",
+                 driver_id,
+                 driver_version,
+                 capabilities.feedback_loop,
+@@ -1234,7 +1234,9 @@ impl Device {
+                 capabilities.raster_order,
+                 capabilities.driver_bugs.contains(&DriverBug::InputAttachmentReads),
+                 capabilities.driver_bugs.len(),
+-                capabilities.driver_bugs
++                capabilities.driver_bugs,
++                capabilities.pipeline_libraries,
++                capabilities.loop_static
+             );
+         }
+         let core = Arc::new(Core {
+@@ -2400,7 +2402,8 @@ unsafe fn description(
+     described
+         .and_then(|description| description.with_enabled(&floor::shader_enables(capabilities)))
+         .map(|mut description| {
+-            description.unordered_raster_order_groups = floor::small();
++            description.unordered_raster_order_groups =
++                floor::small() || capabilities.loop_static;
+             description.quantize_to_f16_unusable =
+                 (capabilities.driver_bugs).contains(&DriverBug::QuantizeToF16);
+             if capabilities
+diff --git a/crates/metal2vulkan-runtime/src/driver_bugs.rs b/crates/metal2vulkan-runtime/src/driver_bugs.rs
+index 7adcd9185c6836d9d30a22e4e60e45d25ffe70e2..df82f33841325704e3e1e6b49fb062b7166a65fb 100644
+--- a/crates/metal2vulkan-runtime/src/driver_bugs.rs
++++ b/crates/metal2vulkan-runtime/src/driver_bugs.rs
+@@ -126,6 +126,12 @@ const ROWS: &[Row] = rows! {
+         versions: 0..,
+         repro: "crates/metal2vulkan-devtools/examples/pipeline_library_repro/main.rs",
+     },
++    DriverBug {
++        bug: DriverBug::PipelineLibraries,
++        driver: vk::DriverId::SAMSUNG_PROPRIETARY,
++        versions: 0..,
++        repro: "https://github.com/MavrikSB/Xlipse",
++    },
+     // RADV: an explicit `DRM_FORMAT_MOD_LINEAR` image whose plane's pitch in texels times its
+     // rows is no multiple of the larger of 64 texels and 256 bytes' texels is taken, laid where
+     // asked and read at a larger pitch. On a Radeon RX 550 at Mesa 26.3.2 the repro's 8- and
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index 90dbcf1910ef116501dcdcbd5aef8e3a906e2473..db4e3e32577a454289d299ca6aa97674dc83f599 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -1408,6 +1408,10 @@ pub(crate) struct Group(
+     fn(&Queried) -> bool,
+ );
+ 
++fn static_loop(device: &Queried) -> bool {
++    crate::xlipse_static_loop(crate::xlipse_driver(device.vulkan12.driver_id))
++}
++
+ fn coherent_tile_reads(device: &Queried) -> bool {
+     device.offers(TILE_IMAGE_EXTENSIONS, TILE_IMAGE)
+         && device
+@@ -1421,7 +1425,21 @@ fn coherent_tile_reads(device: &Queried) -> bool {
+ 
+ /// Every group, in the order device creation enables their extensions.
+ pub(crate) const GROUPS: &[Group] = &[
+-    Group(ATTACHMENT_READ_EXTENSIONS, ATTACHMENT_READS, |_| true),
++    Group(ATTACHMENT_READ_EXTENSIONS, ATTACHMENT_READS, |device| {
++        !static_loop(device)
++    }),
++    Group(
++        &[ash::ext::attachment_feedback_loop_layout::NAME],
++        &[
++            feature!(feedback_loop.attachment_feedback_loop_layout => AttachmentFeedbackLoopLayout),
++        ],
++        static_loop,
++    ),
++    Group(
++        &[ash::khr::dynamic_rendering_local_read::NAME],
++        &[feature!(local_read.dynamic_rendering_local_read)],
++        |device| static_loop(device) && crate::xlipse_fast(),
++    ),
+     Group(RASTER_ORDER_EXTENSIONS, RASTER_ORDER, |device| {
+         !coherent_tile_reads(device)
+     }),
+@@ -1443,6 +1461,7 @@ pub(crate) const GROUPS: &[Group] = &[
+         library.graphics_pipeline_library_fast_linking == vk::TRUE
+             && library.graphics_pipeline_library_independent_interpolation_decoration == vk::TRUE
+             && !device.driver_bugs.contains(&DriverBug::PipelineLibraries)
++            && !crate::xlipse_static_loop(false)
+     }),
+     Group(PROVOKING_VERTEX_EXTENSIONS, PROVOKING_VERTEX, |device| {
+         (device.provoking_vertex).provoking_vertex_mode_per_pipeline == vk::TRUE
+@@ -1953,6 +1972,7 @@ pub struct Capabilities {
+     /// [`tile_image_color_read`](Self::tile_image_color_read), every pass renders through a render
+     /// pass object and draws can read through input attachments or a copy of the image.
+     pub feedback_loop: bool,
++    pub(crate) loop_static: bool,
+     /// The device reports `bufferDeviceAddressCaptureReplay`, and its driver is not one of
+     /// [`DriverBug::CaptureReplay`]: device creation enables the feature, every allocation of the
+     /// pool and its buffer are made with the capture-replay flags, and a block of the pool can be
+@@ -2094,7 +2114,8 @@ impl Capabilities {
+     /// input usage. Devices with coherent [`tile_image_color_read`](Self::tile_image_color_read)
+     /// always use dynamic rendering, with or without `feedback_loop`.
+     pub(crate) fn render_pass_inputs(&self) -> bool {
+-        !self.tile_image_color_read && (!self.feedback_loop || self.raster_order)
++        !self.tile_image_color_read
++            && (!self.feedback_loop || self.loop_static || self.raster_order)
+     }
+ }
+ 
+@@ -2114,6 +2135,7 @@ impl std::fmt::Debug for Capabilities {
+             robust_image_access2,
+             attachment_reads,
+             feedback_loop,
++            loop_static,
+             buffer_device_address_capture_replay,
+             primitive_restart_index,
+             primitive_restart_in_lists,
+@@ -2149,6 +2171,7 @@ impl std::fmt::Debug for Capabilities {
+             .field("robust_image_access2", robust_image_access2)
+             .field("attachment_reads", attachment_reads)
+             .field("feedback_loop", feedback_loop)
++            .field("loop_static", loop_static)
+             .field(
+                 "buffer_device_address_capture_replay",
+                 buffer_device_address_capture_replay,
+@@ -2335,6 +2358,15 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
+         });
+     }
+     let mut missing = Vec::new();
++    let driver = device.vulkan12.driver_id;
++    if cfg!(target_os = "android")
++        && !(crate::xlipse_driver(driver) || driver == vk::DriverId::MESA_RADV)
++    {
++        missing.push(Missing::Feature {
++            structure: "VkPhysicalDeviceDriverProperties",
++            member: "driverID SAMSUNG_PROPRIETARY".to_owned(),
++        });
++    }
+     for &extension in DEVICE_EXTENSIONS {
+         if !device.lists(extension) {
+             missing.push(Missing::Extension(extension));
+@@ -2421,6 +2453,8 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
+         // (`arrays::SAMPLED_ELEMENTS`): every device that meets it reads attachments.
+         attachment_reads: true,
+         feedback_loop: features.feedback_loop.attachment_feedback_loop_layout == vk::TRUE,
++        loop_static: features.feedback_loop.attachment_feedback_loop_layout == vk::TRUE
++            && static_loop(device),
+         buffer_device_address_capture_replay: features
+             .vulkan12
+             .buffer_device_address_capture_replay
+diff --git a/crates/metal2vulkan-runtime/src/lib.rs b/crates/metal2vulkan-runtime/src/lib.rs
+index 771773053c13e0289b51ec0595df269750b37faa..feea992c061ff5bfb519081e2192b6049f8ba3bd 100644
+--- a/crates/metal2vulkan-runtime/src/lib.rs
++++ b/crates/metal2vulkan-runtime/src/lib.rs
+@@ -9,6 +9,22 @@
+ 
+ #![warn(missing_docs)]
+ 
++pub(crate) fn xlipse_driver(driver: ash::vk::DriverId) -> bool {
++    driver == ash::vk::DriverId::SAMSUNG_PROPRIETARY
++}
++
++pub(crate) fn xlipse_static_loop(xclipse: bool) -> bool {
++    static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
++    FORCED
++        .get_or_init(|| std::env::var_os("XLIPSE_STATIC_LOOP").map(|v| v == "1"))
++        .unwrap_or(xclipse)
++}
++
++fn xlipse_fast() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("XLIPSE_GPU_FAST").is_some_and(|v| v == "1"))
++}
++
+ mod additions;
+ mod agreed;
+ mod alias;
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index a450c20c476e9c7534274865642a6dfaefd0b22b..51b42060ae97fd605d66094dda2385d23d018a54 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -777,6 +777,14 @@ pub(crate) struct Draws {
+     pub(crate) plain: bool,
+ }
+ 
++impl Draws {
++    fn reads_textures(&self) -> bool {
++        (self.textures.iter()).any(|&(_, _, access)| access.reads())
++            || !self.fetched.is_empty()
++            || self.reads_unbound
++    }
++}
++
+ /// Trimmed contents share draw metadata and release its constant buffers exactly
+ /// once, even if the last two contents are dropped by different threads.
+ pub(crate) struct SharedDraws {
+@@ -5168,8 +5176,8 @@ impl RenderCompiled {
+                     .then_some(vk::DynamicState::RASTERIZER_DISCARD_ENABLE),
+             )
+             .chain(
+-                core.capabilities
+-                    .feedback_loop
++                core.loop_enable
++                    .is_some()
+                     .then_some(vk::DynamicState::ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT),
+             )
+             .chain(
+@@ -5227,6 +5235,9 @@ impl RenderCompiled {
+             .color_blend_state(&blend)
+             .dynamic_state(&dynamic_states)
+             .layout(self.layout(inputs));
++        if core.capabilities.loop_static && self.draws.reads_textures() {
++            info = info.flags(vk::PipelineCreateFlags::COLOR_ATTACHMENT_FEEDBACK_LOOP_EXT);
++        }
+         // A mesh pipeline takes neither: Vulkan ignores both for one with a mesh stage.
+         if !mesh {
+             info = (info.vertex_input_state(&vertex_input)).input_assembly_state(&input_assembly);
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index 11dee8b81fab9015036cfc8fd14201a7c563975e..67b17dd264f19887214b88867b4ac2d1cdad6533 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -5090,6 +5090,13 @@ impl RenderCommandEncoder {
+     ///
+     /// Err: as [`pixel_ordered`](Self::pixel_ordered).
+     fn region_barrier(&mut self, barrier: vk::MemoryBarrier2<'_>) -> Result<(), Error> {
++        if self.pass.objects.is_none()
++            && self.core.capabilities.loop_static
++            && (self.core.capabilities.features.local_read).dynamic_rendering_local_read
++                != vk::TRUE
++        {
++            return self.ordered();
++        }
+         let core = &*self.core;
+         let building = recording(&mut self.building);
+         if self.results.counting() {
+@@ -7693,7 +7700,7 @@ impl RenderCommandEncoder {
+                 decided: looped,
+                 named,
+             });
+-            if core.capabilities.feedback_loop {
++            if core.loop_enable.is_some() {
+                 let held = building.loop_held();
+                 let bits = held.map(vk::ImageAspectFlags::as_raw);
+                 assert_eq!(
+diff --git a/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs b/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
+index 93149297335ba2e2b7e2fc09bd8f8f42a89dd0d0..790a29514dab1277ef8210a8d86953f6977b9241 100644
+--- a/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
++++ b/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
+@@ -23,7 +23,7 @@ fn samsung_capture_replay_covers_every_version_of_the_proprietary_driver() {
+         for info in [b"".as_slice(), b"another driver build"] {
+             assert_eq!(
+                 applying_to(vk::DriverId::SAMSUNG_PROPRIETARY, version, info),
+-                [DriverBug::CaptureReplay]
++                [DriverBug::PipelineLibraries, DriverBug::CaptureReplay]
+             );
+             for driver in [vk::DriverId::MESA_RADV, vk::DriverId::ARM_PROPRIETARY] {
+                 assert!(!applying_to(driver, version, info).contains(&DriverBug::CaptureReplay));
+@@ -175,7 +175,9 @@ fn rows_of(driver: vk::DriverId, version: u32, info: &[u8]) -> &'static [DriverB
+                 ],
+             }
+         }
+-        vk::DriverId::SAMSUNG_PROPRIETARY => &[DriverBug::CaptureReplay],
++        vk::DriverId::SAMSUNG_PROPRIETARY => {
++            &[DriverBug::PipelineLibraries, DriverBug::CaptureReplay]
++        }
+         vk::DriverId::AMD_OPEN_SOURCE => &[DriverBug::PipelineLibraries],
+         vk::DriverId::AMD_PROPRIETARY => &[DriverBug::PipelineLibraries, DriverBug::CaptureReplay],
+         vk::DriverId::MESA_RADV => &[DriverBug::LinearPlanePitch],
+diff --git a/crates/metal2vulkan-runtime/src/tests/floor.rs b/crates/metal2vulkan-runtime/src/tests/floor.rs
+index cba2a6e78194c58117ee2acb513f04045d7a3338..5e702cc71ae1f09e737947f0289c22c8d00f8eea 100644
+--- a/crates/metal2vulkan-runtime/src/tests/floor.rs
++++ b/crates/metal2vulkan-runtime/src/tests/floor.rs
+@@ -1723,7 +1723,10 @@ fn a_group_is_enabled_whole_or_not_at_all() {
+         }
+     };
+     let nothing = || (Vec::new(), Vec::new());
+-    for group in GROUPS {
++    let samsungs = |group: &&Group| {
++        group.0.len() == 1 && ATTACHMENT_READ_EXTENSIONS.contains(&group.0[0])
++    };
++    for group in GROUPS.iter().filter(|group| !samsungs(group)) {
+         // What the groups wait on beside their own extensions and features.
+         let bare = || {
+             let mut device = at_the_floor();
+@@ -1770,6 +1773,22 @@ fn a_group_is_enabled_whole_or_not_at_all() {
+     }
+ }
+ 
++#[test]
++fn samsungs_driver_takes_the_feedback_loop_with_its_layout_alone() {
++    let mut device = at_the_floor();
++    device.vulkan12.driver_id = vk::DriverId::SAMSUNG_PROPRIETARY;
++    assert!(!decide(&device).unwrap().feedback_loop);
++    (device.extensions).push(ash::ext::attachment_feedback_loop_layout::NAME.to_owned());
++    (device.features.feedback_loop).attachment_feedback_loop_layout = vk::TRUE;
++    (device.extensions).push(ash::ext::attachment_feedback_loop_dynamic_state::NAME.to_owned());
++    (device.features.feedback_loop_dynamic).attachment_feedback_loop_dynamic_state = vk::TRUE;
++    let capabilities = decide(&device).unwrap_or_else(|below| panic!("{below}"));
++    assert!(capabilities.feedback_loop && capabilities.loop_static);
++    assert!(capabilities.render_pass_inputs());
++    assert!(!(capabilities.extensions)
++        .contains(&ash::ext::attachment_feedback_loop_dynamic_state::NAME));
++}
++
+ /// Every device at the floor reads attachments, whose limits hold the sampled-texture array's
+ /// second elements: through the attachment feedback loop where it lists the three of
+ /// `VK_EXT_attachment_feedback_loop_layout`, `VK_EXT_attachment_feedback_loop_dynamic_state` and
+diff --git a/crates/metal2vulkan-runtime/src/tests/one_path.rs b/crates/metal2vulkan-runtime/src/tests/one_path.rs
+index 5a84b59b8ca047662ccfb8c18ad90c849c82e543..dc77eae618ea85632a7df0f1c8b48ac7ebbe1edf 100644
+--- a/crates/metal2vulkan-runtime/src/tests/one_path.rs
++++ b/crates/metal2vulkan-runtime/src/tests/one_path.rs
+@@ -83,6 +83,38 @@ const DEVICE_TYPE: &[&str] = &["device_type", "deviceType"];
+ /// The lines that may hold what the scan finds on them, each by its crate's path and its text
+ /// with the comment removed and trimmed.
+ const ALLOWED: &[(&str, &str)] = &[
++    (
++        "metal2vulkan-runtime/src/lib.rs",
++        "pub(crate) fn xlipse_driver(driver: ash::vk::DriverId) -> bool {",
++    ),
++    (
++        "metal2vulkan-runtime/src/floor.rs",
++        "member: \"driverID SAMSUNG_PROPRIETARY\".to_owned(),",
++    ),
++    (
++        "metal2vulkan-runtime/src/lib.rs",
++        "driver == ash::vk::DriverId::SAMSUNG_PROPRIETARY",
++    ),
++    (
++        "metal2vulkan-runtime/src/lib.rs",
++        ".get_or_init(|| std::env::var_os(\"XLIPSE_STATIC_LOOP\").map(|v| v == \"1\"))",
++    ),
++    (
++        "metal2vulkan-runtime/src/lib.rs",
++        "*ON.get_or_init(|| std::env::var_os(\"XLIPSE_GPU_FAST\").is_some_and(|v| v == \"1\"))",
++    ),
++    (
++        "metal2vulkan-runtime/src/floor.rs",
++        "crate::xlipse_static_loop(crate::xlipse_driver(device.vulkan12.driver_id))",
++    ),
++    (
++        "metal2vulkan-runtime/src/floor.rs",
++        "let driver = device.vulkan12.driver_id;",
++    ),
++    (
++        "metal2vulkan-runtime/src/floor.rs",
++        "&& !(crate::xlipse_driver(driver) || driver == vk::DriverId::MESA_RADV)",
++    ),
+     // The small floor (floor.rs, `small`): what the host asks for a guest that draws with less,
+     // a watch's. It names no device: which devices are over it is decided by Vulkan's queries.
+     (
+@@ -128,7 +160,7 @@ const ALLOWED: &[(&str, &str)] = &[
+     ),
+     (
+         "metal2vulkan-runtime/src/device.rs",
+-        "\"metal2vulkan: device: driver_id={} driver_version=0x{:08x} feedback_loop={} render_pass_inputs={} tile_image_color_read={} raster_order={} adreno_two_subpasses={} driver_bugs={} ({:?})\",",
++        "\"metal2vulkan: device: driver_id={} driver_version=0x{:08x} feedback_loop={} render_pass_inputs={} tile_image_color_read={} raster_order={} adreno_two_subpasses={} driver_bugs={} ({:?}) pipeline_libraries={} loop_static={}\",",
+     ),
+     ("metal2vulkan-runtime/src/device.rs", "driver_id,"),
+     ("metal2vulkan-runtime/src/device.rs", "driver_version,"),
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 529bd971a4fb8e41f6e7f986efe994f987f0f680..b61d04893f33c11ba73a18dda6d956a2898de549 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -4044,6 +4044,18 @@ impl Device {
+         // (`planed_end`, from the range's first byte).
+         let mut planed_end = None;
+         plane_read(&d, &plan)?;
++        let compressed = core.capabilities.loop_static
++            && matches!(source, Source::Plain)
++            && answered.is_none()
++            && plan.attachment_reads
++            && plan.aspects == vk::ImageAspectFlags::COLOR
++            && plan.samples == vk::SampleCountFlags::TYPE_1
++            && plan.second_of(&d).is_none()
++            && !matches!(d.pixel_format.as_raw(), 550..=556 | 631 | 632)
++            && plan.shadow_offered(core, &shape);
++        if compressed {
++            plan.usage &= !vk::ImageUsageFlags::ATTACHMENT_FEEDBACK_LOOP_EXT;
++        }
+         let plane = match plan.second_of(&d) {
+             Some(_) if answered.is_some() => None,
+             Some(_) if matches!(source, Source::Over(..) | Source::Fed) => {
+@@ -4340,7 +4352,7 @@ impl Device {
+         // (`plan`).
+         let looped = match laid_over {
+             true => plan.linear_loop,
+-            false => core.capabilities.feedback_loop,
++            false => core.capabilities.feedback_loop && !compressed,
+         };
+         let attachment_reads =
+             plan.attachment_reads && (looped || !laid_over || plan.shadow_offered(core, &shape));

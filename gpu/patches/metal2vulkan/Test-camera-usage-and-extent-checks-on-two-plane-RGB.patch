@@ -17,27 +17,23 @@ Upstream-Status: Inappropriate [camera usage and guard-byte checks]
 Signed-off-by: Xingjian <xingjian.zhang@qq.com>
 Signed-off-by: weishu <twsxtd@gmail.com>
 ---
- .../metal2vulkan-runtime/src/tests/labels.rs  |   1 +
- .../src/tests/ycbcr_planes.rs                 | 187 ++++++++++++++++++
- 2 files changed, 188 insertions(+)
+ .../src/tests/ycbcr_planes.rs                 | 190 +++++++++++++++++-
+ 1 file changed, 189 insertions(+), 1 deletion(-)
 
-diff --git a/crates/metal2vulkan-runtime/src/tests/labels.rs b/crates/metal2vulkan-runtime/src/tests/labels.rs
-index 63affc2cd3394f77b8334bcce17f17b17b3addec..e895dfcd329dfc72b1b5f27528c32ff387652985 100644
---- a/crates/metal2vulkan-runtime/src/tests/labels.rs
-+++ b/crates/metal2vulkan-runtime/src/tests/labels.rs
-@@ -1166,6 +1166,7 @@ labels! {
-     YcbcrPlanesMake = "ycbcr_planes_make",
-     YcbcrPlanesNearestHalves = "ycbcr_planes_nearest_halves",
-     YcbcrPlanesProbe = "ycbcr_planes_probe",
-+    YcbcrPlanesRender420 = "ycbcr_planes_render_420",
-     YcbcrPlanesRenderSubsampled = "ycbcr_planes_render_subsampled",
-     YcbcrPlanesRenderTarget = "ycbcr_planes_render_target",
-     YcbcrPlanesUnrendered = "ycbcr_planes_unrendered",
 diff --git a/crates/metal2vulkan-runtime/src/tests/ycbcr_planes.rs b/crates/metal2vulkan-runtime/src/tests/ycbcr_planes.rs
-index cf94d4fd532705d95187c2ca07adf987b950dc3e..133b04b0845a0da70635c1a6eb65df0bf4c43ac8 100644
+index 26d6e0ee91248d39470c6fcc6676ab2e10c137db..0a5cba7b224f439a1e56cddf23e3c74a9b1196c0 100644
 --- a/crates/metal2vulkan-runtime/src/tests/ycbcr_planes.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/ycbcr_planes.rs
-@@ -1224,4 +1224,191 @@ mod on_device {
+@@ -26,7 +26,7 @@
+ mod on_device {
+     use crate::tests::chroma_pairs::on_device::byte;
+     use crate::tests::command::on_device::{
+-        dispatched, dispatched_on, each_device, each_device_in_both_forms, ran,
++        dispatched, dispatched_on, each_device, each_device_in_both_forms, finished, ran,
+     };
+     use crate::tests::draw::on_device::{kernel_state, put, texels_of};
+     use crate::tests::skips::{other_form, skipped};
+@@ -1710,4 +1710,192 @@ mod on_device {
          let d = chroma.descriptor();
          (d.width, d.height)
      }
@@ -52,8 +48,9 @@ index cf94d4fd532705d95187c2ca07adf987b950dc3e..133b04b0845a0da70635c1a6eb65df0b
 +    #[test]
 +    fn every_device_renders_into_rgb8_420_2p_and_stores_both_planes() {
 +        use crate::error::{Error, Refusal};
-+        each_device(Label::YcbcrPlanesRender420, |name, _, device| {
++        each_device(|name, _, device| {
 +            if !device.core().translator.profile().second_planes() {
++                crate::tests::skips::skipped(name, "no second-plane array");
 +                return;
 +            }
 +            let _grant = device

@@ -128,7 +128,10 @@ struct MockWarmCtx {
   std::string smaps;
   bool allow_pagemap = true;
   bool einval_populate = false;
+  int advise_calls = 0;
+  bool fail_read_fallback = false;
   std::vector<std::tuple<uint64_t, uint64_t, int>> advised;
+  std::vector<std::pair<uint64_t, uint64_t>> read_populated;
 };
 
 void test_pagemap_and_fallback() {
@@ -164,6 +167,7 @@ void test_pagemap_and_fallback() {
   };
   seams.advise = [](uint64_t lo, uint64_t len, int advice, void* raw) -> int {
     auto* c = static_cast<MockWarmCtx*>(raw);
+    ++c->advise_calls;
     if (advice == kMadvPopulateRead && c->einval_populate) {
       errno = EINVAL;
       return -1;
@@ -208,6 +212,67 @@ void test_pagemap_and_fallback() {
   ctx.einval_populate = true;
   const Stats old = warm_swapped_pages(cfg, &cancel, seams);
   check(old.unsupported && ctx.advised.empty(), "EINVAL on MADV_POPULATE_READ aborts cleanly");
+
+  {
+    ctx.advised.clear();
+    ctx.read_populated.clear();
+    ctx.advise_calls = 0;
+    ctx.allow_pagemap = true;
+    ctx.smaps =
+        "200000-1200000 rw-p 00000000 fe:01 2 /System/Library/Caches/dyld_shared_cache_arm64e\n"
+        "Size: 16384 kB\nRss: 4096 kB\nSwap: 8 kB\n"
+        "2000000-2008000 rw-p 00000000 00:00 0 [anon:scudo:primary]\n"
+        "Size: 32 kB\nRss: 4 kB\nSwap: 8 kB\n";
+    Seams fb_seams = seams;
+    fb_seams.populate_read = [](uint64_t lo, uint64_t len, size_t, void* raw) -> int64_t {
+      auto* c = static_cast<MockWarmCtx*>(raw);
+      if (c->fail_read_fallback) {
+        errno = EPERM;
+        return -1;
+      }
+      c->read_populated.emplace_back(lo, len);
+      return static_cast<int64_t>(len);
+    };
+    Config fb_cfg{};
+    fb_cfg.min_vma_swap_kb = 4;
+    fb_cfg.max_warm_bytes = 64ULL << 10;
+    const Stats st_fb = warm_swapped_pages(fb_cfg, &cancel, fb_seams);
+    check(!st_fb.unsupported && !st_fb.cancelled && st_fb.bytes_advised == 16384 &&
+              st_fb.ranges_advised == 2 && ctx.advise_calls == 1 && ctx.read_populated.size() == 2,
+          "EINVAL switches to populate_read fallback on first probe and latches for later ranges");
+
+    ctx.read_populated.clear();
+    ctx.fail_read_fallback = true;
+    const Stats st_denied = warm_swapped_pages(fb_cfg, &cancel, fb_seams);
+    check(st_denied.unsupported && st_denied.bytes_advised == 0,
+          "denied populate_read fallback reports unsupported cleanly");
+    ctx.fail_read_fallback = false;
+  }
+
+  {
+    const size_t ps = static_cast<size_t>(sysconf(_SC_PAGESIZE) > 0 ? sysconf(_SC_PAGESIZE) : 4096);
+    void* region = mmap(nullptr, 4 * ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (region != MAP_FAILED) {
+      auto* bytes = static_cast<volatile uint8_t*>(region);
+      bytes[0] = 0x11;
+      bytes[2 * ps] = 0x22;
+      bytes[3 * ps] = 0x33;
+      munmap(static_cast<uint8_t*>(region) + ps, ps);
+      SysPopulateState st{};
+      const int64_t got = sys_populate_read_impl(reinterpret_cast<uint64_t>(region), 4 * ps, ps,
+                                                 &st, -1, 0);
+      check(got == static_cast<int64_t>(3 * ps),
+            "sys_populate_read_impl populates readable pages around an unmapped hole without SIGSEGV");
+      SysPopulateState proc_st{};
+      proc_st.vm_readv_blocked = true;
+      const int64_t got_proc = sys_populate_read_impl(reinterpret_cast<uint64_t>(region), 4 * ps,
+                                                      ps, &proc_st, -1, 0);
+      check(got_proc == static_cast<int64_t>(3 * ps),
+            "sys_populate_read_impl /proc/self/mem fallback skips unmapped hole without SIGSEGV");
+      munmap(region, ps);
+      munmap(static_cast<uint8_t*>(region) + 2 * ps, 2 * ps);
+    }
+  }
 
   ctx.advised.clear();
   ctx.einval_populate = false;
@@ -300,6 +365,53 @@ void test_warm_memfd_ranges() {
   m.fail_mincore = true;
   const Stats mc_fail = warm_memfd_ranges(99, kBase, kPages * 4096, ranges, cfg, &cancel, seams);
   check(mc_fail.bytes_advised == 0 && m.advised.empty(), "warm_memfd_ranges skips populate when mincore fails");
+
+  {
+    m.advised.clear();
+    m.fail_mincore = false;
+    m.einval_populate = true;
+    struct MemfdFallbackCtx {
+      MockMemfd* m;
+      int advise_calls = 0;
+      std::vector<std::pair<uint64_t, uint64_t>> populated;
+    } fctx{&m};
+    MemfdSeams fb = seams;
+    fb.ctx = &fctx;
+    fb.seek_data = [](int, uint64_t off, void* raw) -> int64_t {
+      auto* c = static_cast<MemfdFallbackCtx*>(raw)->m;
+      for (size_t p = static_cast<size_t>(off / 4096); p < kPages; ++p)
+        if (c->allocated[p]) return static_cast<int64_t>(p * 4096);
+      errno = ENXIO;
+      return -1;
+    };
+    fb.seek_hole = [](int, uint64_t off, void* raw) -> int64_t {
+      auto* c = static_cast<MemfdFallbackCtx*>(raw)->m;
+      for (size_t p = static_cast<size_t>(off / 4096); p < kPages; ++p)
+        if (!c->allocated[p]) return static_cast<int64_t>(p * 4096);
+      return static_cast<int64_t>(kPages * 4096);
+    };
+    fb.mincore_fn = [](uint64_t addr, uint64_t len, uint8_t* vec, void* raw) -> int {
+      auto* c = static_cast<MemfdFallbackCtx*>(raw)->m;
+      const size_t start = static_cast<size_t>((addr - kBase) / 4096);
+      const size_t n = static_cast<size_t>(len / 4096);
+      for (size_t i = 0; i < n; ++i) vec[i] = c->resident[start + i];
+      return 0;
+    };
+    fb.advise = [](uint64_t, uint64_t, int, void* raw) -> int {
+      ++static_cast<MemfdFallbackCtx*>(raw)->advise_calls;
+      errno = EINVAL;
+      return -1;
+    };
+    fb.populate_read = [](int, uint64_t, uint64_t lo, uint64_t len, size_t, void* raw) -> int64_t {
+      static_cast<MemfdFallbackCtx*>(raw)->populated.emplace_back(lo, len);
+      return static_cast<int64_t>(len);
+    };
+    const Stats fb_st = warm_memfd_ranges(99, kBase, kPages * 4096, ranges, cfg, &cancel, fb);
+    check(!fb_st.unsupported && fb_st.bytes_advised == 3 * 4096 && fctx.advise_calls == 1 &&
+              fctx.populated.size() == 2,
+          "warm_memfd_ranges latches onto populate_read fallback after EINVAL");
+    m.einval_populate = false;
+  }
 
   {
     m.advised.clear();
@@ -458,8 +570,8 @@ void test_cache_warm_and_visibility() {
   MemWarm::Policy policy{};
   std::atomic<bool> cancel{false};
   const auto st = MemWarm::warm_cache_dir(root, policy, &cancel);
-  check(!st.cancelled && st.files == 4 && st.bytes == 1024 + 4096 + 256 + 2048,
-        "warm_cache_dir warms answers + pipelines-* + youngest renders/translations and skips .tmp/old/symlinks");
+  check(!st.cancelled && st.files == 3 && st.bytes == 4096 + 256 + 2048,
+        "warm_cache_dir warms pipelines-* and young renders/translations, skipping obsolete answers, .tmp and symlinks");
 
   policy.max_cache_bytes = 2000;
   const auto capped = MemWarm::warm_cache_dir(root, policy, &cancel);
@@ -470,6 +582,7 @@ void test_cache_warm_and_visibility() {
     std::condition_variable cv;
     MemWarm::Clock::time_point now = MemWarm::Clock::now();
     bool block_swap_until_cancel = false;
+    bool pause_swap = false;
     bool in_swap = false;
     int swap_calls = 0;
     int surface_calls = 0;
@@ -500,12 +613,13 @@ void test_cache_warm_and_visibility() {
     idroid::swap_warm::Stats s{};
     bool should_block = false;
     {
-      std::lock_guard<std::mutex> hold(h->mu);
+      std::unique_lock<std::mutex> hold(h->mu);
       ++h->swap_calls;
       should_block = h->block_swap_until_cancel;
       h->in_swap = true;
+      h->cv.notify_all();
+      h->cv.wait_for(hold, std::chrono::seconds(2), [&] { return !h->pause_swap; });
     }
-    h->cv.notify_all();
     if (should_block) {
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
       while (!c->load(std::memory_order_relaxed) && std::chrono::steady_clock::now() < deadline) {
@@ -609,7 +723,28 @@ void test_cache_warm_and_visibility() {
     check(harness.wait_done(4), "post-cooldown resume pass completed");
     check(harness.swap_calls == 3 && harness.surface_calls == 2 && harness.cache_calls == 3,
           "post-cooldown resume ran full swap + surface + cache pass");
+
+    {
+      std::lock_guard<std::mutex> hold(harness.mu);
+      harness.pause_swap = true;
+      harness.now = t0 + std::chrono::seconds(40);
+    }
+    warm.on_visibility(false, t0 + std::chrono::seconds(36));
+    check(warm.on_visibility(true, t0 + std::chrono::seconds(40)), "schedule slow resume");
+    check(harness.wait_in_swap(), "slow resume entered swap");
+    warm.on_visibility(false, t0 + std::chrono::seconds(41));
+    check(warm.on_visibility(true, t0 + std::chrono::seconds(45)), "queue replacement resume");
+    {
+      std::lock_guard<std::mutex> hold(harness.mu);
+      harness.now = t0 + std::chrono::seconds(45);
+      harness.pause_swap = false;
+    }
+    harness.cv.notify_all();
+    check(harness.wait_done(6), "both passes finished");
     warm.stop();
+    check(harness.swap_calls == 5 && harness.surface_calls == 3 && harness.cache_calls == 4 &&
+              !harness.last_cancelled,
+          "only the replacement pass warms surfaces and cache");
   }
 
   const auto live = idroid::swap_warm::warm_swapped_pages();

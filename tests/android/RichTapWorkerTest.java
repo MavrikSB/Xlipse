@@ -6,9 +6,11 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class RichTapWorkerTest {
@@ -99,6 +101,22 @@ public final class RichTapWorkerTest {
         if (t.threads.size() < 3) throw new AssertionError(t.threads.size() + " threads");
     }
 
+    private static void drained(boolean throwing) throws InterruptedException, ExecutionException {
+        RichTapWorkerTest t = new RichTapWorkerTest();
+        AtomicBoolean cancelled = new AtomicBoolean();
+        t.tap();
+        t.guard.arm();
+        t.executor.execute(() -> {
+            try { Thread.sleep(50); } catch (InterruptedException e) { throw new AssertionError(e); }
+            cancelled.set(true);
+            if (throwing) throw new IllegalStateException("from the vibrator service");
+        });
+        t.guard.drain();
+        if (!cancelled.get()) throw new AssertionError("drained before the cancel");
+        t.end();
+        t.expect("drained", 1, throwing ? 1 : 0, 0, throwing);
+    }
+
     private static void unrelated() throws InterruptedException {
         RichTapWorkerTest t = new RichTapWorkerTest();
         Error error = new OutOfMemoryError("on the worker");
@@ -115,19 +133,22 @@ public final class RichTapWorkerTest {
         t.expect("unrelated failures", 0, 0, 0, false);
     }
 
-    public static void main(String[] args) throws InterruptedException {
+    public static void main(String[] args) throws InterruptedException, ExecutionException {
         Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> fatal.add(e));
         try {
             working();
             failing();
             queued();
+            drained(false);
+            drained(true);
             unrelated();
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(before);
         }
         RichTapWorker none = new RichTapWorker(null, e -> { throw new AssertionError(e); });
         none.arm();
+        none.drain();
         if (none.failed()) throw new AssertionError("failed without a worker");
         System.out.println("RichTapWorker OK");
     }

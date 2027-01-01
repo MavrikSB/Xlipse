@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import java.io.FileDescriptor;
+import java.util.Collections;
 import java.util.UUID;
 import android.os.ParcelFileDescriptor;
 import android.system.Os;
@@ -46,23 +47,39 @@ final class FirmwareInstall {
     private final Uri local;
     private volatile Process process;
     private volatile boolean stopped;
+    private final Device device;
 
     FirmwareInstall(Context c) {
-        this(c, null);
+        this(c, (Uri) null);
     }
 
     FirmwareInstall(Context c, Uri local) {
+        this(c, local, Device.current(c));
+    }
+
+    FirmwareInstall(Context c, Device device) {
+        this(c, null, device);
+    }
+
+    FirmwareInstall(Context c, Uri local, Device device) {
         context = c.getApplicationContext();
         this.local = local;
+        this.device = device;
     }
 
     static File staging(Context c) {
         return FirmwareStaging.dir(Kernel.home(c));
     }
 
-    static String stepName() {
-        int s = status.step;
-        return s >= 0 && s < STEPS.length ? STEPS[s] : null;
+    static String stepText(Context c, int step) {
+        switch (step >= 0 && step < STEPS.length ? STEPS[step] : "") {
+            case "system": return c.getString(R.string.install_system);
+            case "cryptex": return c.getString(R.string.install_cryptex);
+            case "cache": return c.getString(R.string.install_cache);
+            case "registry": return c.getString(R.string.install_registry);
+            case "data": return c.getString(R.string.install_data);
+            default: return c.getString(R.string.install_starting);
+        }
     }
 
     static String progressDetail(Context c) {
@@ -85,7 +102,7 @@ final class FirmwareInstall {
     }
 
     boolean run() {
-        final Device device = Device.current(context);
+        final Device device = this.device;
         final long[] WEIGHTS = weights = device.installWeights;
         status.step = -1;
         status.done = 0;
@@ -93,18 +110,21 @@ final class FirmwareInstall {
         status.error = null;
         status.phase = Phase.RUNNING;
         File home = Kernel.home(context), root = new File(home, "root"), staging = staging(context);
+        File firmware = FirmwareDownload.dir(context, device);
         String libs = context.getApplicationInfo().nativeLibraryDir;
         String lastError = null;
         File socketPath = local == null ? null : new File(home, "ipsw-" + UUID.randomUUID().toString().substring(0, 12) + ".sock");
         try (ParcelFileDescriptor fd = local == null ? null : context.getContentResolver().openFileDescriptor(local, "r")) {
             if (local != null && fd == null) throw new IOException("Cannot open local IPSW");
             ProcessBuilder b = new ProcessBuilder(Pin.wrap(libs + "/libfwprep.so", "install",
-                    "-firmware", FirmwareDownload.dir(context).getPath(),
+                    "-firmware", firmware.getPath(),
                     "-root", staging.getPath(),
                     "-ikernel", libs + "/libikernel.so",
                     "-device", device.model))
                     .directory(home)
                     .redirectError(new File(home, "fwprep.log"));
+            b.command().add("-keep");
+            if (!device.latest()) Collections.addAll(b.command(), "-version", device.version);
             if (fd != null) {
                 try { Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET); }
                 catch (android.system.ErrnoException e) { throw new IOException("Select a local, seekable IPSW file", e); }
@@ -142,9 +162,12 @@ final class FirmwareInstall {
             }
             if (exit != 0 || !finished) throw new IOException(lastError != null ? lastError : "fwprep exited with " + exit);
             AndroidFolder.stop(device);
-            GuestFiles.cancelAppCryptexBackfill(root);
+            if (!GuestFiles.cancelAppCryptexBackfill(root))
+                throw new IOException("the App cryptex download did not stop");
             if (root.exists() && !deleteTree(root)) throw new IOException("cannot remove the old " + root);
+            if (local == null) cleanupMarker(firmware).createNewFile();
             if (!staging.renameTo(root)) throw new IOException("cannot rename " + staging);
+            finishCleanup(device, firmware);
             status.done = total();
             status.phase = Phase.DONE;
             Log.i(TAG, "firmware installed");
@@ -167,6 +190,29 @@ final class FirmwareInstall {
                 new File(FirmwareDownload.dir(context), device.deviceTree() + ".local").delete();
             if (status.phase != Phase.DONE) deleteTree(staging);
         }
+    }
+
+    private static File cleanupMarker(File firmware) {
+        return new File(firmware, "installed");
+    }
+
+    static boolean cleanupPending(File firmware) {
+        return cleanupMarker(firmware).exists();
+    }
+
+    static void finishCleanup(Device device, File firmware) {
+        if (!cleanupPending(firmware)) return;
+        boolean gone = true;
+        for (String member : device.members) {
+            String name = member.substring(member.lastIndexOf('/') + 1);
+            if (name.equals(device.deviceTree())) continue;
+            for (File f : new File[] {new File(firmware, name), new File(firmware, name + ".key")}) {
+                if (f.delete() || !f.exists()) continue;
+                Log.w(TAG, "cannot delete " + f);
+                gone = false;
+            }
+        }
+        if (gone) cleanupMarker(firmware).delete();
     }
 
     private String integrityError(Device device, String error) {

@@ -175,7 +175,6 @@ KEY_CODES = {
     "home": (0x0C, 0x40),
 }
 
-
 def recv_exact(sock: socket.socket, n: int) -> bytes:
     buf = bytearray()
     while len(buf) < n:
@@ -184,7 +183,6 @@ def recv_exact(sock: socket.socket, n: int) -> bytes:
             raise EOFError("panel link closed")
         buf += chunk
     return bytes(buf)
-
 
 class PanelBridge:
     def __init__(self, host: str, port: int):
@@ -288,17 +286,13 @@ class PanelBridge:
                 self._send_touch(1, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
             self._send_touch(2, x1, y1)
 
-
 MAX_CONTROL_BODY = 1 << 20
-
 
 class InvalidContentLength(ValueError):
     pass
 
-
 class ContentTooLarge(ValueError):
     pass
-
 
 class InvalidControl(ValueError):
     pass
@@ -311,7 +305,6 @@ def control_number(data: dict, key: str, default, low: float, high: float):
     if not math.isfinite(value) or not low <= value <= high:
         raise InvalidControl(f"{key} is outside {low:g}..{high:g}")
     return value
-
 
 def parse_content_length(value: str | None) -> int:
     if value is None:
@@ -327,17 +320,14 @@ def parse_content_length(value: str | None) -> int:
         raise ContentTooLarge("control request body too large")
     return length
 
-
 def _host_matches(url_header: str, host_header: str) -> bool:
     parsed = urlparse(url_header)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return False
     return parsed.netloc.lower() == host_header.strip().lower()
 
-
 def _reject_constant(name: str):
     raise InvalidControl(f"{name} is not a number the panel can use")
-
 
 def make_handler(bridge: PanelBridge):
     class Handler(BaseHTTPRequestHandler):
@@ -483,7 +473,6 @@ def make_handler(bridge: PanelBridge):
 
     return Handler
 
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--panel-host", default="127.0.0.1")
@@ -497,7 +486,6 @@ def main():
     srv = ThreadingHTTPServer((args.listen_host, args.listen_port), make_handler(bridge))
     print(f"[web-panel] listening on http://{args.listen_host}:{args.listen_port}", flush=True)
     srv.serve_forever()
-
 
 if __name__ == "__main__":
     main()

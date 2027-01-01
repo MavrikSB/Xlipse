@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 final class Locales {
     private static final String TAG = "iDroid";
@@ -86,20 +87,76 @@ final class Locales {
         run(cmd, ProcessBuilder.Redirect.appendTo(new File(root.getParentFile(), "fwprep-locale.log")));
     }
 
+    private static final int TIMEOUT_SECONDS = 15;
+    private static final int REAP_SECONDS = 5;
+
     private static void run(List<String> cmd, ProcessBuilder.Redirect log) {
+        run(cmd, log, TIMEOUT_SECONDS, REAP_SECONDS);
+    }
+
+    static void run(List<String> cmd, ProcessBuilder.Redirect log, int timeoutSeconds, int reapSeconds) {
+        Process p = null;
         try {
             Pin.wrap(cmd);
-            Process p = new ProcessBuilder(cmd)
+            p = new ProcessBuilder(cmd)
                     .redirectErrorStream(true)
                     .redirectOutput(log)
                     .start();
-            if (!BootWait.exited(p, 15)) p.destroy();
-            else if (p.exitValue() != 0) Log.w(TAG, "fwprep locale failed (files/fwprep-locale.log)");
+            if (awaitHelper(p, timeoutSeconds, reapSeconds) && p.exitValue() != 0)
+                Log.w(TAG, "fwprep locale failed (files/fwprep-locale.log)");
         } catch (IOException e) {
             Log.w(TAG, "cannot hand Android's locale to iOS", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } finally {
+            if (p != null) closeStreams(p);
         }
+    }
+
+    static boolean awaitHelper(Process p, int timeoutSeconds, int reapSeconds) {
+        boolean interrupted = false;
+        boolean exited = false;
+        try {
+            exited = BootWait.exited(p, timeoutSeconds);
+        } catch (InterruptedException e) {
+            interrupted = true;
+        }
+        if (!exited) {
+            if (!interrupted) Log.w(TAG, "fwprep locale timed out");
+            if (!stopAndReap(p, reapSeconds))
+                Log.w(TAG, "fwprep locale did not exit after forced termination");
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        return exited;
+    }
+
+    private static boolean stopAndReap(Process p, int reapSeconds) {
+        p.destroyForcibly();
+        boolean interrupted = false;
+        boolean reaped = false;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(reapSeconds);
+        long maxStep = TimeUnit.MILLISECONDS.toNanos(100);
+        for (;;) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0) {
+                reaped = !p.isAlive();
+                break;
+            }
+            try {
+                if (p.waitFor(Math.min(left, maxStep), TimeUnit.NANOSECONDS)) {
+                    reaped = true;
+                    break;
+                }
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        return reaped;
+    }
+
+    private static void closeStreams(Process p) {
+        try { p.getInputStream().close(); } catch (IOException ignored) { }
+        try { p.getOutputStream().close(); } catch (IOException ignored) { }
+        try { p.getErrorStream().close(); } catch (IOException ignored) { }
     }
 
     private static Context host(Context c) {
@@ -143,8 +200,12 @@ final class Locales {
 
     private static String iosLang(Locale l) {
         String lang = l.getLanguage();
-        if (lang.isEmpty()) return "";
-        return "in".equals(lang) ? "id" : lang;
+        switch (lang) {
+            case "in": return "id";
+            case "iw": return "he";
+            case "ji": return "yi";
+            default: return lang;
+        }
     }
 
     static String iosLocale(Locale l) {

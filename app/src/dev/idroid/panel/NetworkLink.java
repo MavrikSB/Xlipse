@@ -34,22 +34,25 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 final class NetworkLink extends ConnectivityManager.NetworkCallback {
+    private static final int DNS_BRIDGE_ONLY = 0x80;
     private static NetworkLink current;
     private final ConnectivityManager cm;
     private final File file;
     private final File lockFile;
     private RandomAccessFile lockRaf;
     private FileLock publisherLock;
+    private boolean bridgeOnIpv4;
     private Network defaultNetwork;
     private LinkProperties defaultProperties;
     private final LinkedHashSet<Network> vpnNetworks = new LinkedHashSet<>();
+    private final HashMap<Network, LinkProperties> vpnProperties = new HashMap<>();
     private final HashMap<Network, NetworkCapabilities> capabilities = new HashMap<>();
 
     private final ConnectivityManager.NetworkCallback vpnCallback = new ConnectivityManager.NetworkCallback() {
         @Override public void onAvailable(Network network) {
             synchronized (NetworkLink.class) {
                 if (current != NetworkLink.this) return;
-                vpnNetworks.add(network);
+                if (vpnNetworks.add(network)) vpnProperties.remove(network);
                 refreshAll();
             }
         }
@@ -58,6 +61,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             synchronized (NetworkLink.class) {
                 if (current != NetworkLink.this) return;
                 vpnNetworks.add(network);
+                vpnProperties.put(network, properties);
                 refreshAll();
             }
         }
@@ -74,6 +78,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             synchronized (NetworkLink.class) {
                 if (current != NetworkLink.this) return;
                 vpnNetworks.remove(network);
+                vpnProperties.remove(network);
                 capabilities.remove(network);
                 refreshAll();
             }
@@ -112,9 +117,16 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         }
     }
 
-    static synchronized void start(Context context, File home) {
+    static synchronized void start(Context context, File home, boolean bridgeOnIpv4) {
         ConnectivityManager cm = context.getApplicationContext().getSystemService(ConnectivityManager.class);
-        if (cm == null || (current != null && current.file.getParentFile().equals(home))) return;
+        if (cm == null) return;
+        if (current != null && current.file.getParentFile().equals(home)) {
+            if (current.bridgeOnIpv4 != bridgeOnIpv4) {
+                current.bridgeOnIpv4 = bridgeOnIpv4;
+                current.refreshAll();
+            }
+            return;
+        }
         try {
             if (current != null) {
                 try { cm.unregisterNetworkCallback(current); } catch (RuntimeException ignored) { }
@@ -122,6 +134,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                 current.releaseLock();
             }
             current = new NetworkLink(cm, home);
+            current.bridgeOnIpv4 = bridgeOnIpv4;
             cm.registerDefaultNetworkCallback(current);
             NetworkRequest vpnReq = new NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
@@ -129,11 +142,11 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                     .build();
             cm.registerNetworkCallback(vpnReq, current.vpnCallback);
             if (current.defaultNetwork == null) {
-                current.defaultNetwork = cm.getActiveNetwork();
-                if (current.defaultNetwork != null) {
-                    try { current.defaultProperties = cm.getLinkProperties(current.defaultNetwork); }
-                    catch (RuntimeException ignored) { }
-                }
+                try {
+                    current.defaultNetwork = cm.getActiveNetwork();
+                    if (current.defaultNetwork != null)
+                        current.defaultProperties = cm.getLinkProperties(current.defaultNetwork);
+                } catch (RuntimeException ignored) { }
             }
             current.refreshAll();
             current.acquireLock();
@@ -152,7 +165,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         synchronized (NetworkLink.class) {
             if (current != this) return;
             if (!network.equals(defaultNetwork)) {
-                capabilities.remove(network);
+                if (!vpnNetworks.contains(network)) capabilities.remove(network);
                 defaultProperties = null;
             }
             defaultNetwork = network;
@@ -183,7 +196,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                 defaultNetwork = null;
                 defaultProperties = null;
             }
-            capabilities.remove(network);
+            if (!vpnNetworks.contains(network)) capabilities.remove(network);
             refreshAll();
         }
     }
@@ -199,10 +212,13 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             if (!isUsableRoute(r)) continue;
             if (!(r.getDestination().getAddress() instanceof Inet4Address)) continue;
             int prefix = r.getDestination().getPrefixLength();
+            if (prefix < 0 || prefix > 32) continue;
             if (prefix == 0) return true;
             byte[] bytes = r.getDestination().getAddress().getAddress();
             long start = 0;
             for (byte b : bytes) start = (start << 8) | (b & 0xff);
+            long mask = (-1L << (32 - prefix)) & 0xffffffffL;
+            start &= mask;
             ranges.add(new long[] {start, start + (1L << (32 - prefix))});
         }
         ranges.sort((left, right) -> Long.compare(left[0], right[0]));
@@ -215,6 +231,18 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         return false;
     }
 
+    private static boolean hasV4Address(LinkProperties lp) {
+        if (lp == null) return false;
+        for (LinkAddress a : lp.getLinkAddresses()) {
+            InetAddress ip = a.getAddress();
+            if (!(ip instanceof Inet4Address)) continue;
+            if (ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isLinkLocalAddress()
+                    || ip.isMulticastAddress()) continue;
+            return true;
+        }
+        return false;
+    }
+
     private List<LinkSnapshot> collectOrderedLinkProperties() {
         List<LinkSnapshot> out = new ArrayList<>();
         LinkedHashSet<Network> seen = new LinkedHashSet<>();
@@ -222,34 +250,37 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             if (vpn == null || seen.contains(vpn)) continue;
             try {
                 LinkProperties lp = vpn.equals(defaultNetwork)
-                        ? defaultProperties : cm.getLinkProperties(vpn);
+                        ? (defaultProperties != null ? defaultProperties : vpnProperties.get(vpn))
+                        : (vpnProperties.containsKey(vpn) ? vpnProperties.get(vpn) : cm.getLinkProperties(vpn));
                 if (hasFullV4Default(lp)) {
                     seen.add(vpn);
-                    out.add(snapshot(vpn, lp));
+                    out.add(snapshot(vpn, lp, false));
                 }
             } catch (RuntimeException ignored) {
             }
         }
         if (defaultProperties != null && !seen.contains(defaultNetwork))
-            out.add(snapshot(defaultNetwork, defaultProperties));
+            out.add(snapshot(defaultNetwork, defaultProperties, !vpnNetworks.contains(defaultNetwork)));
         return out;
     }
 
     private static final class LinkSnapshot {
         final LinkProperties properties;
         final int flags;
-        LinkSnapshot(LinkProperties properties, int flags) {
+        final boolean systemDefault;
+        LinkSnapshot(LinkProperties properties, int flags, boolean systemDefault) {
             this.properties = properties;
             this.flags = flags;
+            this.systemDefault = systemDefault;
         }
     }
 
-    private LinkSnapshot snapshot(Network network, LinkProperties properties) {
+    private LinkSnapshot snapshot(Network network, LinkProperties properties, boolean systemDefault) {
         int value = indexBits(properties.getInterfaceName());
         try { value |= flags(capabilities.containsKey(network)
                 ? capabilities.get(network) : cm.getNetworkCapabilities(network)); }
         catch (RuntimeException ignored) { }
-        return new LinkSnapshot(properties, value);
+        return new LinkSnapshot(properties, value, systemDefault);
     }
 
     private static int flags(NetworkCapabilities caps) {
@@ -301,17 +332,60 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         return halfGateway != null ? halfGateway : new byte[4];
     }
 
+    private static boolean alreadyPublished(File file, byte[] next) {
+        try {
+            return Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && file.length() == next.length
+                    && Arrays.equals(next, Files.readAllBytes(file.toPath()));
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private boolean useDnsBridge(LinkSnapshot link, boolean hasDefault) {
+        if (!bridgeOnIpv4 || !hasDefault || defaultNetwork == null || !vpnNetworks.isEmpty())
+            return false;
+        int transport = link.flags & (2 | 8 | 16);
+        if (transport != 2 && transport != 16) return false;
+        LinkProperties lp = link.properties;
+        if (privateDnsActive(lp)) return false;
+        boolean ipv4 = false;
+        for (LinkAddress address : lp.getLinkAddresses()) {
+            InetAddress ip = address.getAddress();
+            if (ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isLinkLocalAddress()
+                    || ip.isMulticastAddress()) continue;
+            if (!(ip instanceof Inet4Address)) return false;
+            byte[] b = ip.getAddress();
+            if ((b[0] & 255) == 192 && b[1] == 0 && b[2] == 0 && (b[3] & 248) == 0) return false;
+            ipv4 = true;
+        }
+        if (!ipv4) return false;
+        for (RouteInfo route : lp.getRoutes()) {
+            if (!isUsableRoute(route)) continue;
+            InetAddress dst = route.getDestination().getAddress();
+            if (!(dst instanceof Inet4Address) && !dst.isLinkLocalAddress()
+                    && !dst.isLoopbackAddress() && !dst.isMulticastAddress()) return false;
+        }
+        for (InetAddress server : lp.getDnsServers())
+            if (!(server instanceof Inet4Address)) return false;
+        return true;
+    }
+
     private void refreshAll() {
         List<LinkSnapshot> snapshots = collectOrderedLinkProperties();
         List<LinkProperties> allProps = new ArrayList<>();
         for (LinkSnapshot snapshot : snapshots) allProps.add(snapshot.properties);
         File tmp = new File(file.getParentFile(), "network-v4.tmp");
+        byte[] next = null;
         try {
             LinkedHashSet<Integer> writtenAddrs = new LinkedHashSet<>();
-            try (DataOutputStream out = new DataOutputStream(new FileOutputStream(tmp))) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(bytes)) {
                 for (LinkSnapshot snapshot : snapshots) {
                     LinkProperties properties = snapshot.properties;
-                    boolean hasDefault = hasFullV4Default(properties);
+                    boolean hasDefault = hasFullV4Default(properties)
+                            || (snapshot.systemDefault && hasV4Address(properties));
+                    int routeFlags = snapshot.flags | (hasDefault ? 1 : 0);
+                    if (useDnsBridge(snapshot, hasDefault)) routeFlags |= DNS_BRIDGE_ONLY;
                     byte[] gateway = hasDefault ? selectDefaultGateway(properties.getRoutes()) : new byte[4];
                     for (LinkAddress a : properties.getLinkAddresses()) {
                         if (!(a.getAddress() instanceof Inet4Address)) continue;
@@ -324,15 +398,27 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                         out.write(addrBytes);
                         out.writeInt(mask);
                         out.write(gateway);
-                        out.writeInt(snapshot.flags | (hasDefault ? 1 : 0));
+                        out.writeInt(routeFlags);
                     }
                 }
             }
+            next = bytes.toByteArray();
+            boolean publish = next.length == 0 || !alreadyPublished(file, next);
+            if (publish) {
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write(next);
+                }
+            }
             writeDns(allProps);
-            if (!tmp.renameTo(file)) throw new IOException("Cannot publish IPv4 routes");
+            if (publish && !tmp.renameTo(file)) throw new IOException("Cannot publish IPv4 routes");
             WifiLink.refresh();
         } catch (IOException e) {
             tmp.delete();
+            if (next != null && alreadyPublished(file, next)) {
+                writeDns(allProps);
+                WifiLink.refresh();
+                return;
+            }
             file.delete();
             writeDns(null);
             Log.w("iDroid", "Cannot update network-v4", e);
@@ -376,11 +462,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                 }
             }
             byte[] next = bytes.toByteArray();
-            try {
-                if (Files.isRegularFile(dns.toPath(), LinkOption.NOFOLLOW_LINKS) && dns.length() == next.length
-                        && Arrays.equals(next, Files.readAllBytes(dns.toPath()))) return;
-            } catch (IOException ignored) {
-            }
+            if (alreadyPublished(dns, next)) return;
             try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(next);
             }

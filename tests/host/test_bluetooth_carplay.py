@@ -5,7 +5,6 @@ import subprocess
 import tempfile
 import unittest
 
-
 PANEL = Path(__file__).resolve().parents[2] / "app/src/dev/idroid/panel"
 
 STUBS = {
@@ -84,8 +83,14 @@ STUBS = {
         public BluetoothDevice(String addr) { this.addr = addr; }
         public String getAddress() { return addr; }
         public String getName() { return "OEM"; }
-        public int getBondState() { return bondState; }
-        public Object getBondStatus(int transport) { return bredrBond; }
+        public int bondStateCalls, bredrCalls;
+        public boolean bredrOnceNull;
+        public int getBondState() { ++bondStateCalls; return bondState; }
+        public Object getBondStatus(int transport) {
+            ++bredrCalls;
+            if (bredrOnceNull && bredrCalls == 1) return null;
+            return bredrBond;
+        }
         public EncryptionStatus getEncryptionStatus(int transport) { return encStatus; }
         public BluetoothClass getBluetoothClass() { return btClass; }
         @Override public boolean equals(Object o) { return o instanceof BluetoothDevice && addr.equals(((BluetoothDevice) o).addr); }
@@ -146,7 +151,16 @@ STUBS = {
         public boolean enabled = true;
         public volatile BluetoothServerSocket lastServer;
         public volatile int listenCount;
+        public static final int SCAN_MODE_NONE = 0, SCAN_MODE_CONNECTABLE = 1, SCAN_MODE_CONNECTABLE_DISCOVERABLE = 2;
+        public int scanMode = SCAN_MODE_CONNECTABLE;
+        public final java.util.List<String> scanModeCalls = new java.util.ArrayList<>();
         public boolean isEnabled() { return enabled; }
+        public int getScanMode() { return scanMode; }
+        public boolean setScanMode(int mode, int seconds) {
+            scanModeCalls.add(mode + ":" + seconds);
+            scanMode = mode;
+            return true;
+        }
         public BluetoothServerSocket listenUsingRfcommWithServiceRecord(String name, java.util.UUID uuid) {
             ++listenCount;
             lastServer = new BluetoothServerSocket();
@@ -167,6 +181,12 @@ STUBS = {
             return new MacAddress(b);
         }
         public byte[] toByteArray() { return bytes.clone(); }
+    """,
+    "android.util.Log": """
+        public static final java.util.List<String> lines = new java.util.ArrayList<>();
+        public static int i(String tag, String msg) { lines.add(msg); return 0; }
+        public static int w(String tag, String msg) { lines.add(msg); return 0; }
+        public static int w(String tag, String msg, Throwable t) { lines.add(msg + ": " + t); return 0; }
     """,
     "android.os.Build": "public static class VERSION { public static int SDK_INT = 36; }",
     "android.os.MessageQueue": """
@@ -240,6 +260,7 @@ STUBS = {
         static volatile Object activeRoute;
         static volatile int pendingSession;
         static volatile boolean requestApproved;
+        static volatile boolean failNextHandoff;
         static int targetCreations;
         static int handoffCalls;
         static int cancels;
@@ -255,13 +276,18 @@ STUBS = {
                     if (used || port < 1 || port > 65535 || CarPlayRoute.ipv4(h) == null) return;
                     used = true;
                     ++handoffCalls;
+                    boolean fail = failNextHandoff;
+                    failNextHandoff = false;
                     new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-                        pendingSession = 1;
-                        joined = true;
+                        if (!fail) {
+                            pendingSession = 1;
+                            joined = true;
+                        }
                         requested = true;
                     });
                 }
                 @Override public boolean requested() { return requested; }
+                @Override public boolean requestSpent() { return requested && !joined; }
                 @Override public void cancel() { ++cancels; }
                 @Override public boolean joining() {
                     return joined && requestApproved && (pendingSession != 0 || activeRoute != null);
@@ -274,6 +300,7 @@ STUBS = {
             void handoff(String s, String p, String h, int port);
             default boolean joining() { return false; }
             default boolean requested() { return false; }
+            default boolean requestSpent() { return false; }
             default void cancel() {}
         }
         private final Target target;
@@ -289,6 +316,7 @@ STUBS = {
 DRIVER = """package dev.idroid.panel;
 
 import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothServerSocket;
 import android.bluetooth.BluetoothSocket;
@@ -363,6 +391,25 @@ public class BluetoothCarPlaySessionTest {
         Handler.queue.clear();
         SystemClock.nowMs = 1_000L;
         Activity act = new Activity();
+        // 16. The window makes the adapter discoverable for its length and puts the mode that was
+        //     there before back when the last listener closes, instead of assuming it was OFF.
+        BluetoothAdapter radio = BluetoothLink.adapter(act);
+        radio.scanMode = BluetoothAdapter.SCAN_MODE_CONNECTABLE;
+        radio.scanModeCalls.clear();
+        String window = "[2:" + BluetoothDiscovery.BondWindow.VISIBLE_SECONDS + "]";
+        BluetoothCarPlay.Discoverable.acquire(radio);
+        check(radio.scanModeCalls.toString().equals(window),
+                "the window makes the adapter discoverable for its length: " + radio.scanModeCalls);
+        BluetoothCarPlay.Discoverable.acquire(radio);
+        check(radio.scanModeCalls.toString().equals(window),
+                "a second listener does not reprogram the adapter: " + radio.scanModeCalls);
+        BluetoothCarPlay.Discoverable.release();
+        check(radio.scanModeCalls.toString().equals(window),
+                "the adapter stays discoverable while a listener is still live: " + radio.scanModeCalls);
+        BluetoothCarPlay.Discoverable.release();
+        check(radio.scanModeCalls.toString().equals("[2:" + BluetoothDiscovery.BondWindow.VISIBLE_SECONDS + ", 1:0]"),
+                "the mode from before the window comes back when the last listener closes: " + radio.scanModeCalls);
+
         BluetoothDevice car = new BluetoothDevice("AA:BB:CC:DD:EE:01");
         BluetoothDevice stranger = new BluetoothDevice("AA:BB:CC:DD:EE:02");
 
@@ -834,11 +881,135 @@ public class BluetoothCarPlaySessionTest {
         // Now close the session: secondSrv must still be tracked and closed cleanly!
         raceSession.close();
         check(secondSrv.closed, "close() must still close successor listener after old thread unwinds");
+
+        // 12. When both the retiring socket and a staged replacement are connected and bonded on
+        // API 36, keySize() must report the staged replacement's observed key size (matching
+        // active), not the retiring socket's stale size; unbonded pending falls back to socket.
+        SystemClock.nowMs = 800_000L;
+        Build.VERSION.SDK_INT = 36;
+        GatedInputStream dualKeyIn = new GatedInputStream(null);
+        BluetoothSocket liveOld = new BluetoothSocket(car);
+        liveOld.in = dualKeyIn;
+        BluetoothCarPlay.Session dualKeySession = new BluetoothCarPlay.Session(act, liveOld, 16);
+        dualKeySession.open(new BluetoothRfcomm.GuestPort() {
+            @Override public void send(byte[] d) {}
+            @Override public void disconnected() {}
+        });
+        check(dualKeyIn.readEntered.await(2, TimeUnit.SECONDS), "liveOld reader entered read()");
+        BluetoothSocket pendingZero = new BluetoothSocket(car);
+        pendingZero.in = new ByteArrayInputStream(new byte[]{0x01});
+        check(dualKeySession.tryReattach(pendingZero, 0), "staged replacement with unknown keySize=0");
+        check(dualKeySession.keySize() == 0,
+                "keySize() must report pendingSocket keySize=0 while retiring socket is still bonded");
+        BluetoothSocket pendingEight = new BluetoothSocket(car);
+        pendingEight.in = new ByteArrayInputStream(new byte[]{0x02});
+        check(dualKeySession.tryReattach(pendingEight, 8), "newer replacement supersedes with keySize=8");
+        check(dualKeySession.keySize() == 8,
+                "keySize() must report newer pendingSocket keySize=8 while retiring socket is still bonded");
+        pendingEight.connected = false;
+        check(dualKeySession.keySize() == 16,
+                "keySize() falls back to retiring socket's observedSize when pendingSocket is no longer bonded");
+        dualKeySession.close();
+
+        // Reverse case: retiring socket had unknown keySize=0 and staged replacement reports 16.
+        GatedInputStream zeroOldIn = new GatedInputStream(null);
+        BluetoothSocket liveZero = new BluetoothSocket(car);
+        liveZero.in = zeroOldIn;
+        BluetoothCarPlay.Session reverseKeySession = new BluetoothCarPlay.Session(act, liveZero, 0);
+        reverseKeySession.open(new BluetoothRfcomm.GuestPort() {
+            @Override public void send(byte[] d) {}
+            @Override public void disconnected() {}
+        });
+        check(zeroOldIn.readEntered.await(2, TimeUnit.SECONDS), "liveZero reader entered read()");
+        BluetoothSocket pendingSixteen = new BluetoothSocket(car);
+        pendingSixteen.in = new ByteArrayInputStream(new byte[]{0x03});
+        check(reverseKeySession.tryReattach(pendingSixteen, 16), "staged replacement with keySize=16");
+        check(reverseKeySession.keySize() == 16,
+                "keySize() must report pendingSocket keySize=16 when retiring socket had unknown keySize=0");
+        // On API 37+, live EncryptionStatus remains authoritative over observed broadcast sizes.
+        Build.VERSION.SDK_INT = 37;
+        car.encStatus.keySize = 12;
+        check(reverseKeySession.keySize() == 12, "API 37+ EncryptionStatus overrides observed sizes");
+        Build.VERSION.SDK_INT = 36;
+        car.encStatus.keySize = 16;
+        reverseKeySession.close();
+
+        // 13. A failed handoff must be marked spent even when an unrelated CarPlay session
+        // and route remain active, and keySize() must not extend reattachUntil for it.
+        CarPlay.pendingSession = 99;
+        CarPlay.activeRoute = new Object();
+        CarPlay.failNextHandoff = true;
+        BluetoothSocket failedSock = new BluetoothSocket(car);
+        PipedOutputStream failedOut = new PipedOutputStream();
+        failedSock.in = new PipedInputStream(failedOut);
+        BluetoothCarPlay.Session failedSession = new BluetoothCarPlay.Session(act, failedSock, 16);
+        failedSession.attachOwner();
+        Handler.drain();
+        int[] failedDisc = {0};
+        failedSession.open(new BluetoothRfcomm.GuestPort() {
+            @Override public void send(byte[] d) {}
+            @Override public void disconnected() { ++failedDisc[0]; }
+        });
+        int callsBefore = CarPlay.handoffCalls;
+        failedOut.write(new byte[]{0x7f});
+        failedOut.flush();
+        for (int i = 0; i < 200 && CarPlay.handoffCalls == callsBefore; ++i) {
+            failedSession.pump();
+            Thread.sleep(2);
+        }
+        Handler.drain();
+        check(failedSession.isHandoffSpent(),
+                "failed handoff must be spent even while an unrelated CarPlay session and route remain active");
+        failedOut.close();
+        for (int i = 0; i < 200 && failedDisc[0] == 0; ++i) { failedSession.pump(); Thread.sleep(2); }
+        check(failedSession.keySize() == -1,
+                "keySize() must return -1 for a spent failed handoff despite an unrelated active route");
+        failedSession.close();
+        CarPlay.pendingSession = 0;
+        CarPlay.activeRoute = null;
+
+        // 14. A bond refusal logs the values from the single check, even when a later lookup would differ.
+        Build.VERSION.SDK_INT = 37;
+        BluetoothDevice flaky = new BluetoothDevice("AA:BB:CC:DD:EE:99");
+        flaky.bredrBond = new Object();
+        flaky.bredrOnceNull = true;
+        BluetoothSocket flakySock = new BluetoothSocket(flaky);
+        String refused = BluetoothCarPlay.bondRefusal(flakySock);
+        check(refused != null && refused.contains("getBondStatus(BREDR)=null"),
+                "refusal log reports the BREDR status that rejected the socket");
+        check(flaky.bondStateCalls == 1 && flaky.bredrCalls == 1,
+                "refusal keeps the bond values read during the original check");
+        check(BluetoothCarPlay.bondRefusal(flakySock) == null,
+                "the next check sees the later bond result");
+        Build.VERSION.SDK_INT = 36;
+
+        // 15. The listener's own window outlasts the guest's J cadence (a J arrives about 47.5 s
+        //     after an accepted one, issue #5920), and continued inquiries renew it: an accepted
+        //     request is still bounded, and each later inquiry moves the deadline and the
+        //     scheduled timeout together instead of only the separate renewal window.
+        long window = 90_000L;  // BluetoothCarPlay.LISTENER_WINDOW_MS
+        check(window > 47_500L, "the listener window outlasts the guest's J cadence");
+        SystemClock.nowMs = 1_000L;
+        BluetoothCarPlay bounded = new BluetoothCarPlay(act, new LocalSocket(), () -> true);
+        check(bounded.active(), "an accepted listener is inside its window");
+        SystemClock.nowMs = 1_000L + window - 1;
+        check(bounded.active(), "the listener answers up to its 90-second boundary");
+        SystemClock.nowMs = 1_000L + window;
+        check(!bounded.active(), "an unrenewed listener closes at the 90-second boundary");
+
+        SystemClock.nowMs = 1_000L;
+        BluetoothCarPlay renewed = new BluetoothCarPlay(act, new LocalSocket(), () -> true);
+        long renewedAt = 1_000L + window - 1;
+        renewed.renew(renewedAt);
+        SystemClock.nowMs = renewedAt + window - 1;
+        check(renewed.active(), "continued inquiries keep the listener open past the 90-second boundary");
+        SystemClock.nowMs = renewedAt + window;
+        check(!renewed.active(), "a renewed listener is still a window, not a permanent one");
+
         System.out.println("BluetoothCarPlaySessionTest: ok");
     }
 }
 """
-
 
 class BluetoothCarPlayTest(unittest.TestCase):
     def test_reconnect_session_lifecycle(self):

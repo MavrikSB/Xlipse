@@ -792,7 +792,7 @@ class FrameHint {
            comm == "PineBoard" || comm == "PineBoard\n";
   }
 
-  std::vector<int32_t> ranked_guests() const {
+  std::vector<int32_t> ranked_guests(int64_t now) const {
     std::vector<int32_t> ranked;
     ranked.reserve(guests_.size());
     for (auto it = guests_.rbegin(); it != guests_.rend(); ++it)
@@ -805,8 +805,17 @@ class FrameHint {
         break;
       }
     }
+    const size_t first_app = ranked.size();
     for (auto it = guests_.rbegin(); it != guests_.rend(); ++it)
       if (!it->compositor && it->tid != shell_tid) ranked.push_back(it->tid);
+
+    if (ranked.size() > kMaxSessionThreads && first_app + 1 < kMaxSessionThreads) {
+      if (const int32_t busy = guest_work_.busy_id(now)) {
+        auto end = ranked.begin() + kMaxSessionThreads;
+        auto it = std::find(end, ranked.end(), busy);
+        if (it != ranked.end()) std::rotate(end - 1, it, it + 1);
+      }
+    }
     return ranked;
   }
 
@@ -850,7 +859,7 @@ class FrameHint {
     guests_changed_ = false;
     guests_at_ = now;
     prune_guests();
-    std::vector<int32_t> ranked = ranked_guests();
+    std::vector<int32_t> ranked = ranked_guests(now);
     if (ranked == guest_asked_) return;
     guest_asked_ = ranked;
     if (ranked.empty()) {
@@ -864,7 +873,7 @@ class FrameHint {
     if (try_guests(ranked, n)) return;
 
     prune_guests();
-    std::vector<int32_t> fresh = ranked_guests();
+    std::vector<int32_t> fresh = ranked_guests(now);
     if (fresh != ranked) {
       const size_t fresh_n = std::min(fresh.size(), kMaxSessionThreads);
       const bool prefix_changed =

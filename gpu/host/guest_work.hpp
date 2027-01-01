@@ -85,6 +85,15 @@ class GuestWork {
 
   int32_t active_id() const { return active_; }
 
+  int32_t busy_id(int64_t now) const {
+    if (!active_) return 0;
+    for (const Counter& c : apps_) {
+      if (c.id == active_ && c.valid && c.load >= kMinLoad && c.at <= now && now - c.at <= kStaleNs)
+        return active_;
+    }
+    return 0;
+  }
+
   void prioritize(int32_t id, int64_t now, Read read_ns) {
     for (Counter& c : apps_) {
       if (c.id != id) continue;
@@ -145,7 +154,7 @@ class GuestWork {
       scan.ns = count;
       scan.at = now;
       scan.valid = valid;
-      int best = 127;
+      int best = kMinLoad - 1;
       int32_t selected = 0;
       for (const Counter& c : apps_) {
         if (c.load > best && now - c.at <= kStaleNs) {
@@ -188,6 +197,7 @@ class GuestWork {
     previous_ = 0;
   }
 
+  static constexpr int kMinLoad = 1024 / 8;
   static constexpr int64_t kScanNs = 500000000, kStaleNs = 2000000000;
   static constexpr int64_t kLaunchScanNs = 48000000, kLaunchWindowNs = 1500000000;
   struct Counter {

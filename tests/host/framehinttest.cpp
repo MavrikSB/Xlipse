@@ -920,6 +920,54 @@ void test_guest_resume_and_refusal() {
   check(fake.workload_increases.size() == 2, "idle resume notifies both sessions");
 }
 
+void test_guest_busy_app_at_session_limit() {
+  Fake fake;
+  g = &fake;
+  fake.threads = {101};
+  fake.self = 101;
+  auto seams = test_seams();
+  seams.guest_runtime = seam_runtime;
+  FrameHint hint(seam_say, seams, &fake);
+  fake.guests[400] = "WindowServer";
+  hint.add_guest(400, true);
+  for (int tid = 500; tid < 530; ++tid) {
+    fake.guests[tid] = "App";
+    fake.runtime[tid] = 0;
+    hint.add_guest(tid);
+  }
+  constexpr int64_t period = 8333333;
+  auto draw = [&] {
+    fake.now += period;
+    fake.runtime[500] += 6000000;
+    hint.report(2000000, period);
+  };
+  for (int i = 0; i < 100; ++i) draw();
+  check(fake.reports.back() == 6000000, "older busy app supplies the measured guest work");
+
+  fake.guests[530] = "Helper";
+  fake.runtime[530] = 0;
+  hint.add_guest(530, false, true);
+  auto holds = [&](int tid) {
+    return !fake.set_to.empty() && std::binary_search(fake.set_to.back().begin(), fake.set_to.back().end(), tid);
+  };
+  check(holds(400) && holds(500) && holds(530) && !holds(501) && fake.set_to.back().size() == 31,
+        "at the cap keep the compositor, the busy app and the new launch");
+  fake.now += period;
+  fake.guests[531] = "Helper2";
+  fake.runtime[531] = 0;
+  hint.add_guest(531, false, true);
+  check(holds(400) && holds(500) && holds(530) && holds(531) && !holds(502),
+        "a burst of helpers keeps the measured guest thread");
+
+  for (int i = 0; i < 16; ++i) draw();
+  check(fake.reports.back() == 6000000, "busy app still bounds guest work after the launch boost");
+
+  fake.now += 2100000000;
+  hint.report(2000000, period);
+  check(holds(400) && holds(502) && holds(530) && holds(531) && !holds(500),
+        "a stale CPU sample no longer reserves a guest slot");
+}
+
 void test_guest_capped_session_follows() {
   Fake fake;
   g = &fake;
@@ -2472,6 +2520,7 @@ int main() {
   test_guest_session();
   test_guest_with_placement_scans();
   test_guest_resume_and_refusal();
+  test_guest_busy_app_at_session_limit();
   test_guest_capped_session_follows();
   test_guest_no_retry_while_threads_stand();
   test_guest_compositor_stays();

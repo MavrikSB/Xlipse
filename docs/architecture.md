@@ -228,6 +228,10 @@ and the phone's code patches (chosen by the cache's UUID; the functions are the 
   `set_properties` runs in forked children, so the published value lives in shm; the
   process that serves the panel link copies it for IDPW. An opt-in setting applies it to
   the Xlipse window only, leaving Android system brightness alone.
+  iOS 18.6.2 turns nits into that position with `backlight-marketing-table`, and looks for it on
+  the driver itself, not on the node above: `ikernel` gives the driver a copy there. Without it
+  every level is sent as position 1 of 65536. It also sends the position only when the display
+  wakes; while the slider moves, the position comes as `brightness`, beside `backlight-level`.
 
 From the shell, boot an iPad's root with `ikernel` itself, as the app does:
 

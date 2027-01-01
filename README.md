@@ -70,7 +70,7 @@ processor down and there are short hitches. How this was measured is in [XLIPSE.
 - **Internet access.** iOS apps share the phone's network connection.
 - **Install `.ipa` apps.** Share an unencrypted `.ipa` file to Xlipse, or open it with *"Install in
   iOS"*. App Store downloads are encrypted and will not run.
-- **Tweaks.** The package environment is installed from iOS itself, through **Settings → Packages**,
+- **Tweaks.** The package environment is installed from iOS itself, through **Settings → Device → Package environment**,
   and is off until you choose it.
 - **Several systems.** iOS 27.2.1 (iPhone 14) is the default and the most complete. iOS 18.6.2 is a
   second iPhone beside it, without Bluetooth, CarPlay, the Apple Watch link, AirDrop, packages,

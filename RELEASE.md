@@ -8,8 +8,8 @@ HOLY CRAP, this is the biggest Xlipse update yet! A whole new look, 514 changes 
 
 - **A brand new look!** The setup guide, Settings, the start menu and every dialog are redrawn, in light and dark.
 - **iOS 18 is here!** iOS 18.6.2 runs as a second iPhone next to iOS 27.2.1, with its own apps and data. Add it in **Settings → Device**. It is a 9 GB download and needs 39 GB free. Bluetooth, CarPlay, AirDrop, tweaks and the Dynamic Island are for iOS 27.2.1 only.
-- **iOS starts again with Sileo on!** Sileo's background jobs were written into the list iOS reads before anything else. One bad job there, and iOS stays at the Apple logo. Xlipse now cleans that list at every start and never writes to it again.
-- **A new way to get tweaks.** Start iOS, then open **Settings → Package environment** and install it from there. If you had Sileo from 48, Xlipse shows it as an older one with a button to delete it. Remove it first, then install the new one.
+- **No more stuck Apple logo with a package manager!** Sileo's background jobs were written into the list iOS reads before anything else, and one bad job there keeps iOS at the Apple logo. Xlipse now cleans that list at every start and never writes to it again. Tested on a Galaxy S24: iOS 27.2.1 starts with the new package manager installed (tweaks off).
+- **Irisin replaces Sileo.** Start iOS, then open **Settings → Device → Package environment** and press **Install Bootstrap**. It takes under a minute. If you had Sileo from 48, Xlipse may show it as an older one with a button to delete it: do that first. A Sileo icon that stays on the Home Screen no longer works, and you can remove it. Change the package account's password when Xlipse asks.
 - **SBWC switch.** Samsung's own picture compression, like UBWC on Snapdragon phones, in **Settings → Display and graphics**. It lets the screen's pictures be compressed where the phone's GPU driver offers it. The Galaxy S24's driver on Android 15 does not offer it so far, so the switch changes nothing there yet.
 - **Smoother where it counts!** iOS's background work now stays on the phone's small cores, so the fast ones are free for what you see. Apps open with less work, shaders load in the order they are needed, and GPU memory nobody uses goes back after 2 seconds.
 - **The Dynamic Island sits right on the S24,** clear of the camera and the edge.
@@ -38,8 +38,8 @@ Everything from 48 and earlier is included.
 
 - **全新界面！** 设置向导、设置、启动菜单和所有对话框都重新设计，支持浅色和深色。
 - **iOS 18 来了！** iOS 18.6.2 作为第二部 iPhone 与 iOS 27.2.1 并存，应用和数据各自独立。在 **设置 → 设备** 中添加，下载约 9 GB，需要 39 GB 可用空间。蓝牙、CarPlay、隔空投送、插件和灵动岛仅限 iOS 27.2.1。
-- **打开 Sileo 后 iOS 又能启动了！** 以前 Sileo 的后台任务会写进 iOS 最先读取的列表，只要有一个出错，iOS 就会停在苹果标志。现在 Xlipse 每次启动都会清理这个列表，并且不再写入。
-- **安装插件的新方式。** 先启动 iOS，再打开 **设置 → 软件包环境** 安装。如果您用过 48 的 Sileo，Xlipse 会把它显示为旧版并提供删除按钮。请先删除旧的，再安装新的。
+- **安装包管理器后不再卡在苹果标志！** 以前 Sileo 的后台任务会写进 iOS 最先读取的列表，只要有一个出错，iOS 就会停在苹果标志。现在 Xlipse 每次启动都会清理这个列表，并且不再写入。已在 Galaxy S24 上测试：安装新的包管理器后（未开启插件注入），iOS 27.2.1 正常启动。
+- **Irisin 取代 Sileo。** 先启动 iOS，再打开 **设置 → 设备 → 软件包环境**，点按安装，不到一分钟即可完成。如果您用过 48 的 Sileo，Xlipse 可能会把它显示为旧版并提供删除按钮，请先删除。主屏幕上残留的 Sileo 图标已无法使用，可以移除。Xlipse 提示时，请修改软件包账户的密码。
 - **SBWC 开关。** 三星自己的画面压缩，类似骁龙手机上的 UBWC，位于 **设置 → 显示与图形**。手机的 GPU 驱动支持时，屏幕画面可以压缩。Android 15 上 Galaxy S24 的驱动目前不提供，所以该开关在这款手机上暂时没有效果。
 - **更流畅！** iOS 的后台工作现在留在小核心上，快核心留给您看到的内容。打开应用的工作更少，着色器按需要的顺序加载，闲置的显存 2 秒后归还。
 - **灵动岛在 S24 上位置正确，** 避开摄像头和屏幕边缘。

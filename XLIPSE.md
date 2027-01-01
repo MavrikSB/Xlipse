@@ -1253,7 +1253,10 @@ reads it before anything else, so one job it cannot start is enough to stay at t
 cache kept the entries. Which job it was has not been proven: there was no log from the phone. Every
 start now takes those entries out, with packages on or off, and none are written any more. Packages
 are installed from inside a running iOS (Settings → Packages), and a broken one can no longer stop
-the start through that cache. A Sileo of 48 shows as an older bootstrap with a button to delete it.
+the start through that cache. A Sileo of 48 shows as an older bootstrap with a button to delete it. Measured on the S24: Irisin
+(RootHide, OwnGoal and tweaks off) installs in under 25 seconds into `.jbroot-*`, leaves `launchd`'s
+cache as it was, iOS starts with it, and it opens. Where 48's `/var/jb` is already gone, its Sileo
+icon stays. Tweaks and the uninstall button have not been tried there.
 
 **Faster GPU paths** now only allows barriers inside a rendering, for a driver with
 `VK_KHR_dynamic_rendering_local_read`. Samsung's on the S24 has none, so the switch does nothing

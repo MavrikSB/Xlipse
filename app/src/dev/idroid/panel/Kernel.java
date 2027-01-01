@@ -73,7 +73,11 @@ final class Kernel {
     }
 
     static boolean hasFirmware(Context c) {
-        return new File(home(c), "root/sbin/launchd").exists();
+        return hasFirmware(c, Device.current(c));
+    }
+
+    static boolean hasFirmware(Context c, Device device) {
+        return new File(device.home(c), "root/sbin/launchd").exists();
     }
 
     static synchronized State boot(Context c) {

@@ -46,6 +46,7 @@ final class FirmwareDownload {
 
     static final class Status {
         volatile Phase phase = Phase.IDLE;
+        volatile long total;
         volatile long done;
         volatile double speed;
         volatile int retryIn;
@@ -106,24 +107,40 @@ final class FirmwareDownload {
         return new File(Kernel.home(c), "firmware");
     }
 
+    static File dir(Context c, Device device) {
+        return new File(device.home(c), "firmware");
+    }
+
     static File file(Context c, String member) {
-        return new File(dir(c), member.substring(member.lastIndexOf('/') + 1));
+        return file(dir(c), member);
+    }
+
+    private static File file(File dir, String member) {
+        return new File(dir, member.substring(member.lastIndexOf('/') + 1));
     }
 
     private static File part(Context c, String member) {
-        return new File(file(c, member).getPath() + ".part");
+        return part(dir(c), member);
+    }
+
+    private static File part(File dir, String member) {
+        return new File(file(dir, member).getPath() + ".part");
     }
 
     private static File chunks(Context c, String member) {
-        return new File(file(c, member).getPath() + ".part.chunks");
+        return chunks(dir(c), member);
+    }
+
+    private static File chunks(File dir, String member) {
+        return new File(file(dir, member).getPath() + ".part.chunks");
     }
 
     private static long chunkSize(long size, int i) {
         return Math.min(size, (i + 1) * CHUNK) - i * CHUNK;
     }
 
-    private static long[] chunksGot(Context c, String member, long size) throws Failed {
-        File part = part(c, member), list = chunks(c, member);
+    private static long[] chunksGot(File dir, String member, long size) throws Failed {
+        File part = part(dir, member), list = chunks(dir, member);
         long[] got = new long[(int) ((size + CHUNK - 1) / CHUNK)];
         if (!part.exists()) return got;
         long have = part.length();
@@ -167,28 +184,44 @@ final class FirmwareDownload {
         return false;
     }
 
+    static boolean downloaded(Context c, Device device) {
+        File dir = dir(c, device);
+        for (String m : device.members) if (!file(dir, m).exists()) return false;
+        return true;
+    }
+
     static boolean downloaded(Context c) {
         for (String m : Device.current(c).members) if (!file(c, m).exists()) return false;
         return true;
     }
 
     static long have(Context c) {
+        return have(Device.current(c), dir(c));
+    }
+
+    private static long have(Device device, File dir) {
         long n = 0;
-        Device d = Device.current(c);
-        for (int i = 0; i < d.members.length; i++) {
-            String m = d.members[i];
-            long size = d.sizes[i];
+        for (int i = 0; i < device.members.length; i++) {
+            String m = device.members[i];
+            long size = device.sizes[i];
             try {
-                n += file(c, m).exists() ? size : bytes(chunksGot(c, m, size));
+                n += file(dir, m).exists() ? size : bytes(chunksGot(dir, m, size));
             } catch (Failed unreadable) {
             }
         }
         return n;
     }
 
+    File firmwareDir() {
+        if (context == null)
+            throw new IllegalStateException("a download built for one member has no firmware directory");
+        return dir(context, device);
+    }
+
     static void delete(Context c) {
         for (String m : Device.current(c).members) deleteMember(c, m);
         status.phase = Phase.IDLE;
+        status.total = 0;
         status.done = 0;
     }
 
@@ -240,19 +273,21 @@ final class FirmwareDownload {
     }
 
     void run() {
+        status.total = device.downloadTotal();
         status.error = null;
         status.noSpace = false;
         status.speed = 0;
-        status.done = have(context);
+        status.done = have(device, firmwareDir());
         int wait = 2;
         while (true) {
             status.phase = Phase.CONNECTING;
-            status.done = have(context);
+            File dir = firmwareDir();
+            status.done = have(device, dir);
             try {
-                dir(context).mkdirs();
+                dir.mkdirs();
                 List<Member> plan = plan();
                 for (Member m : plan) {
-                    if (file(context, m.name).exists()) continue;
+                    if (file(dir, m.name).exists()) continue;
                     fetch(m);
                     wait = 2;
                 }
@@ -522,9 +557,10 @@ final class FirmwareDownload {
     void fetch(Member m) throws IOException {
         if (m.method == 8 && m.size > (256L << 20))
             throw new Failed("deflated member of " + m.size + " bytes", false);
-        File part = part(context, m.name), whole = file(context, m.name), list = chunks(context, m.name);
+        File dir = firmwareDir();
+        File part = part(dir, m.name), whole = file(dir, m.name), list = chunks(dir, m.name);
         long size = m.compressedSize;
-        long[] got = chunksGot(context, m.name, size);
+        long[] got = chunksGot(dir, m.name, size);
         long have = bytes(got);
         if (have == 0) {
             part.delete();
@@ -565,7 +601,7 @@ final class FirmwareDownload {
                 inflated.delete();
                 part.delete();
                 list.delete();
-                status.done = have(context);
+                status.done = have(device, dir);
                 throw corrupt;
             } catch (IOException e) {
                 inflated.delete();

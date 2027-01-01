@@ -34,6 +34,7 @@ public final class DownloadService extends Service {
     private static volatile boolean localRun;
     private static volatile boolean cancelled;
     private static boolean cleaning;
+    private volatile Device device;
     private static long cleanupRequestedUntil;
     static boolean cleaning() {
         return cleaning || android.os.SystemClock.uptimeMillis() < cleanupRequestedUntil;
@@ -93,10 +94,13 @@ public final class DownloadService extends Service {
         final Uri local = intent == null ? null : intent.getData();
         final boolean cleanup = CLEAN.equals(action);
         if (cleanup) cleanupRequestedUntil = 0;
+        final Device pinned = device = Device.current(this);
         if (running == null) {
             cleaning = cleanup;
             localRun = !cleanup && local != null;
         }
+        if (running == null && !cleanup && local == null)
+            FirmwareDownload.status.total = pinned.downloadTotal();
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
                 startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -120,13 +124,14 @@ public final class DownloadService extends Service {
                     int notice = clearStaging(intent.getStringExtra("model"));
                     main.post(() -> Toast.makeText(this, notice, Toast.LENGTH_LONG).show());
                 } else if (local != null) {
-                    installing = new FirmwareInstall(this, local);
+                    installing = new FirmwareInstall(this, local, pinned);
                     if (!cancelled && !Kernel.hasFirmware(this)) installing.run();
                 } else {
-                    if (!FirmwareDownload.downloaded(this)) d.run();
+                    if (!FirmwareDownload.downloaded(this, pinned)) d.run();
                     else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
-                    if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
-                        installing = new FirmwareInstall(this);
+                    if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE
+                            && !Kernel.hasFirmware(this, pinned)) {
+                        installing = new FirmwareInstall(this, pinned);
                         if (!cancelled) installing.run();
                     }
                 }
@@ -178,6 +183,14 @@ public final class DownloadService extends Service {
         @Override
         public void run() {
             if (running == null) return;
+            if (Device.current(DownloadService.this) != device) {
+                Log.w("iDroid", "firmware work stopped: the app became another device");
+                FirmwareDownload download = running;
+                FirmwareInstall install = installing;
+                if (download != null) download.stop();
+                if (install != null) install.stop();
+                return;
+            }
             getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
             main.postDelayed(this, 1000);
         }
@@ -202,12 +215,13 @@ public final class DownloadService extends Service {
             permille = 0;
             text = Device.current(this).words(getString(R.string.local_install)).toString();
         } else {
-            permille = (int) (s.done * 1000 / FirmwareDownload.total(this));
+            long total = s.total;
+            permille = total > 0 ? (int) (s.done * 1000 / total) : 0;
             if (s.phase == FirmwareDownload.Phase.WAITING && s.metered) text = Setup.waitingForWifi(this);
-            else text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(FirmwareDownload.total(this)));
+            else text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(total));
             if (s.phase == FirmwareDownload.Phase.DOWNLOADING && s.speed > 0)
                 text += " · " + getString(R.string.firmware_speed, Setup.bytes((long) s.speed),
-                        Setup.duration(this, (long) ((FirmwareDownload.total(this) - s.done) / s.speed)));
+                        Setup.duration(this, (long) ((total - s.done) / s.speed)));
         }
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, SetupActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),

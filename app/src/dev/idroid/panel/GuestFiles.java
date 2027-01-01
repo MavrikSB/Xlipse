@@ -40,7 +40,8 @@ final class GuestFiles {
     private GuestFiles() { }
 
     static boolean prepareVision(Context c, File root) {
-        if (!daemonJobs(c, root, false, null, null) || !registry(c, root)) return false;
+        if (!daemonJobs(c, root, false, null, null, Device.VISION) || !registry(c, root, Device.VISION))
+            return false;
         shallowFramebuffer(root);
         timeZone(root, Device.VISION);
         return true;
@@ -53,9 +54,9 @@ final class GuestFiles {
             copyCached(c, "assets/audio-mac/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
             copyCached(c, "assets/daemons-mac/", new File(root, "usr/libexec"));
             appCryptex(c, root, device);
-            daemonJobs(c, root, false, null, null);
+            daemonJobs(c, root, false, null, null, device);
             timeZone(root, device);
-            registry(c, root);
+            registry(c, root, device);
             return;
         }
         if (device == Device.TV) {
@@ -69,8 +70,8 @@ final class GuestFiles {
         }
         if (!device.ios()) {
             timeZone(root, device);
-            daemonJobs(c, root, false, null, null);
-            registry(c, root);
+            daemonJobs(c, root, false, null, null, device);
+            registry(c, root, device);
             return;
         }
         if (device == Device.PHONE) MicLink.prepare(c, root.getParentFile());
@@ -90,14 +91,14 @@ final class GuestFiles {
         appCryptex(c, root, device);
         boolean jobsReady = daemonJobs(c, root, false,
                 device == Device.PHONE ? (islandFill ? "yes" : "no") : null,
-                device == Device.PHONE ? (lockScreen ? "yes" : "no") : null);
+                device == Device.PHONE ? (lockScreen ? "yes" : "no") : null, device);
         if (!jobsReady && CarPlay.enabled(c)) {
             Log.w(TAG, "CarPlay disabled for this boot: the guest services could not be prepared");
             CarPlay.stop();
         }
         shallowFramebuffer(root);
         timeZone(root, device);
-        registry(c, root);
+        registry(c, root, device);
         if (enableCamera) camera(c, root);
     }
 
@@ -400,10 +401,10 @@ final class GuestFiles {
         }
     }
 
-    private static boolean registry(Context c, File root) {
+    private static boolean registry(Context c, File root, Device device) {
         File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
         if (!fwprep.exists()) return false;
-        File tree = new File(FirmwareDownload.dir(c), Device.current(c).deviceTree());
+        File tree = new File(FirmwareDownload.dir(c, device), device.deviceTree());
         java.util.List<String> cmd = new java.util.ArrayList<>(
                 Arrays.asList(fwprep.getPath(), "registry", "-root", root.getPath()));
         if (tree.exists()) cmd.add(tree.getPath());
@@ -443,7 +444,8 @@ final class GuestFiles {
         }
     }
 
-    private static boolean daemonJobs(Context c, File root, boolean packages, String islandFill, String lockScreen) {
+    private static boolean daemonJobs(Context c, File root, boolean packages, String islandFill,
+                                      String lockScreen, Device device) {
         if (!new File(root, "System/Library/xpc/launchd.plist").exists()
                 && !new File(root, "System/Library/xpc/launchd.plist.orig").exists()) return false;
         try {
@@ -455,9 +457,9 @@ final class GuestFiles {
             java.util.List<String> command = new java.util.ArrayList<>(
                     java.util.Arrays.asList(fwprep.getPath(), "job", "-root", root.getPath()));
             if (packages) command.add("-packages");
-            if (Device.current(c) == Device.VISION) command.add("-vision");
+            if (device == Device.VISION) command.add("-vision");
             if (CarPlay.enabled(c)) command.add("-carplay");
-            if (Device.current(c) == Device.PHONE && Device.WATCH.installed(c))
+            if (device == Device.PHONE && Device.WATCH.installed(c))
                 command.add("-watch-companion");
             if (islandFill != null) {
                 command.add("-island-fill");

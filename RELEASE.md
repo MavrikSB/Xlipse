@@ -1,3 +1,61 @@
+# Xlipse 0.15-xlipse49
+
+HOLY CRAP, this is the biggest Xlipse update yet! A whole new look, 508 changes from iDroid, 39 more that iDroid itself does not even have yet, and the Sileo bug that stopped iOS from starting is out of the way!
+
+**Test build.** Only for Exynos phones with an Xclipse GPU.
+
+## New in 49
+
+- **A brand new look!** The setup guide, Settings, the start menu and every dialog are redrawn, in light and dark.
+- **iOS starts again with Sileo on!** Sileo's background jobs were written into the list iOS reads before anything else. One bad job there, and iOS stays at the Apple logo. Xlipse now cleans that list at every start and never writes to it again.
+- **A new way to get tweaks.** Start iOS, then open **Settings → Package environment** and install it from there. If you had Sileo from 48, Xlipse shows it as an older one with a button to delete it. Remove it first, then install the new one.
+- **SBWC switch!** Samsung's own picture compression, like UBWC on Snapdragon phones. It is on by default, in **Settings → Display and graphics**. Turn it off if colors look wrong.
+- **Smoother where it counts!** iOS's background work now stays on the phone's small cores, so the fast ones are free for what you see. Apps open with less work, shaders load in the order they are needed, and GPU memory nobody uses goes back after 2 seconds.
+- **The Dynamic Island sits right on the S24,** clear of the camera and the edge.
+- **Pull your headphones out and iOS pauses,** like a real iPhone.
+- **AirDrop, screen mirroring and controller rumble:** the parts inside iOS are now iDroid's newest, so these are finally in.
+- **RADV, for the brave!** An open-source driver for Xclipse GPUs, as an experimental choice. It is off. It can draw wrong or freeze the phone until you hold the power button, so save your work first. If iOS does not reach the Home Screen with it, the next start goes back to Samsung's driver by itself.
+- Everything else in iDroid's main branch up to v0.15.1.
+
+## Good to know
+
+- **Faster GPU paths** does nothing on the Galaxy S24 now. What it used to do is either always on, or needs something Samsung's driver does not have.
+- Heat still matters. When the phone gets hot, Android slows it down. Xlipse never lowers the frame rate itself.
+- The first start after this update takes longer: graphics caches are made again.
+
+Everything from 48 and earlier is included.
+
+---
+
+# Xlipse 0.15-xlipse49（中文）
+
+太激动了，这是 Xlipse 迄今最大的一次更新！全新界面、iDroid 的 508 项改动、39 项连 iDroid 自己都还没合并的改动，而且 Sileo 导致 iOS 无法启动的问题也解决了！
+
+**测试版。** 仅适用于搭载 Xclipse GPU 的 Exynos 手机。
+
+## 49 的新内容
+
+- **全新界面！** 设置向导、设置、启动菜单和所有对话框都重新设计，支持浅色和深色。
+- **打开 Sileo 后 iOS 又能启动了！** 以前 Sileo 的后台任务会写进 iOS 最先读取的列表，只要有一个出错，iOS 就会停在苹果标志。现在 Xlipse 每次启动都会清理这个列表，并且不再写入。
+- **安装插件的新方式。** 先启动 iOS，再打开 **设置 → 软件包环境** 安装。如果您用过 48 的 Sileo，Xlipse 会把它显示为旧版并提供删除按钮。请先删除旧的，再安装新的。
+- **SBWC 开关！** 三星自己的画面压缩，类似骁龙手机上的 UBWC。默认开启，位于 **设置 → 显示与图形**。如果颜色不对，请关闭它。
+- **更流畅！** iOS 的后台工作现在留在小核心上，快核心留给您看到的内容。打开应用的工作更少，着色器按需要的顺序加载，闲置的显存 2 秒后归还。
+- **灵动岛在 S24 上位置正确，** 避开摄像头和屏幕边缘。
+- **拔下耳机时 iOS 会暂停，** 和真正的 iPhone 一样。
+- **隔空投送、屏幕镜像和手柄振动：** iOS 内部的组件现在来自最新的 iDroid，这些功能终于可用。
+- **RADV，勇者之选！** 面向 Xclipse GPU 的开源驱动，作为实验性选项，默认关闭。它可能画面出错，或让手机卡死直到长按电源键，请先保存工作。如果 iOS 用它没有进入主屏幕，下次启动会自动换回三星驱动。
+- 以及 iDroid 主分支截至 v0.15.1 的其他全部改动。
+
+## 须知
+
+- **更快的 GPU 路径** 现在在 Galaxy S24 上不起作用。它原来的内容要么已始终开启，要么需要三星驱动没有的功能。
+- 温度仍然重要。手机变热时 Android 会降低速度，Xlipse 自己从不降低帧率。
+- 更新后第一次启动会更久：需要重新生成图形缓存。
+
+包含 48 及更早版本的全部内容。
+
+---
+
 # Xlipse 0.12-xlipse48
 
 HOLY CRAP, this one goes after the big one: iOS that starts out smooth and then gets slower and slower! 48 brings 285 changes from iDroid, and the best of them are about exactly that.

@@ -161,42 +161,18 @@ test phone is a Galaxy S24, SM-S921B: Exynos 2400, Xclipse 940, Android 15.
 - **Build:** `python scripts/build-xlipse.py` gives `build/xlipse/xlipse.apk`, signed with
   `build/xlipse.keystore` (keep it: every update must be signed with the same key). After every
   build, also copy the APK raw to `C:\Users\asser\OneDrive\Desktop\Android projects\` named
-  `Xlipse-<VERSION_NAME>.apk` (for example `Xlipse-0.7-xlipse27.apk`), so the owner can grab it
-  without digging through `build/`. The script
-  builds ikernel, fwprep, the display relay, the Java app, `libreims_vgpu.so` and `gpu-host` from
-  this tree, and takes the parts that run inside iOS, iPadOS, watchOS and macOS (the Metal bundles,
-  the audio drivers, the DNS helper, the camera, the clipboard app) from iDroid's v0.7.1 APK in
-  `build/upstream/`, since they need Xcode 26, except the phone and iPad's Metal bundle, which is
-  v0.5's: v0.7.1's made iOS laggy on the S24 (0.7-xlipse21); the share-extension assistant and the
-  `idroid-sensors`/`idroid-map-snapshot` dylibs come from v0.9's APK since 33 (v0.7.1 has neither,
-  and the app code since 31 expected the assistant). The bundle-to-host wire is version 3 in all, and the
-  script checks it. `idroid-installd` and `idroid-pkgclient` are built here with Theos in WSL
-  (jailbreak, #1442), and `jb.tar.gz` by `scripts/build-sileo.sh`.
-- **Pending, start only when the owner says so:** take the parts that run inside iOS, the phone and
-  iPad's Metal bundle included, from iDroid's newest APK (v0.12.0; downloading it needs the owner's
-  OK) in place of v0.5, v0.7.1 and v0.9. The owner reports that newer bundles no longer make iOS lag.
-  Check the wire version and the feel on the S24 first. v0.12's SIM status, screen mirroring encoder
-  and controller feedback need these parts.
-- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.7-xlipse26`
-  and `380`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
+  `Xlipse-<VERSION_NAME>.apk`, so the owner can grab it without digging through `build/`. The script
+  builds the kernel, fwprep, the native helpers, the GPU libraries and `gpu-host` from this tree,
+  stages them in `build/apk` and runs Gradle (`GRADLE=` names a local one). Every part that runs
+  inside iOS, iPadOS, watchOS, tvOS and macOS comes from iDroid's v0.15.1 APK in `build/upstream/`
+  (they need Xcode), and its wire version must match `reims-vgpu`'s. RADV goes in when
+  `build/radv/libvulkan_radeon.so` exists.
+- **Versions:** `VERSION_NAME`/`VERSION_CODE` in `scripts/build-xlipse.py`, e.g. `0.15-xlipse49`
+  and `610`; each release adds 10 to the code. Write each release in `XLIPSE.md` and
   `RELEASE.md` (English, then Chinese).
-- **The Xclipse GPU:** the Xlipse patches are `metal2vulkan/0042` to `0044` (XR10 blends,
-  unordered raster order groups, BGRA10_XR shader blend) and `reims-vgpu/0024` (six compile
-  threads). Left out of v0.7 on purpose: Turnip and its driver order, and the Qualcomm-only
-  two-subpass own inputs (#890); since 26 also PanVK (#730) and `gpu/patches/mesa`. Upstream's
-  newest render paths (`metal2vulkan` 0045 to 0050, `reims-vgpu` 0025 to 0028) run only with
-  `XLIPSE_GPU_FAST=1` (`metal2vulkan` 0051, `reims-vgpu` 0029,
-  `metal2vulkan_runtime::xlipse_fast`), which Settings → Faster GPU paths passes to gpu-host with
-  `--env`; a boot that never reaches the Home Screen turns it off (`Gpu.fastPathsThisBoot`,
-  `HomeReady`). Since 27 the #1676/#1375 paths (`metal2vulkan` 0053 to 0057, `reims-vgpu` 0030 to
-  0032) also run only on a Samsung Xclipse 920+ by Vulkan vendor/device/driver (`metal2vulkan`
-  0052, `metal2vulkan_runtime::xlipse_fast_bit`, bits in `lib.rs`; a `files/gpu-fast-mask` number
-  selects single bits for A/B tests, read by `Gpu.java` and gpu-host's size-direct gate), measured
-  on the S24 in 27 (33.1 vs 26.2 fps, delivery max 82 vs 983 ms, no corruption); on by default
-  since 28 (no `ios-gpu-fast-off` marker), with the same trial fallback writing that marker. #1676's `!feedback_loop`-only patches
-  and #1375's metal patches never run on an Xclipse (`feedback_loop=true` in the S24 device log)
-  and are not taken. Never ship a Vulkan feature path that has not run on an Xclipse turned on: fast pipeline linking (`VK_EXT_graphics_pipeline_library`, 0.5-xlipse13) passed on
-  an RTX 3050 and froze the S24 to a black screen.
+- **The Xclipse GPU:** see "The GPU drivers since 49" below. Never ship a Vulkan feature path that has
+  not run on an Xclipse turned on: fast pipeline linking (`VK_EXT_graphics_pipeline_library`,
+  0.5-xlipse13) passed on an RTX 3050 and froze the S24 to a black screen.
 - **Files the app writes into the iOS root must be readable by iOS.** ikernel answers `access()`
   from the guest's owner and mode bits (v0.7, #887), and the app's files are 0600 by default.
   Use `GuestFiles.readableByAll` (0.7-xlipse17: a 0600 Metal bundle left iOS with no GPU: a dark
@@ -375,8 +351,7 @@ Load only the document that matches your current task:
 
 ## Merging upstream since 48
 
-- The base is iDroid's `3c04cea3` (December 26), on the branch `xlipse48`. `gpu/patches` and
-  `gpu/sources.lock` stay at 47's until a newer pin has been measured on the S24.
+- The base is iDroid's `6f3c0a6f` (v0.15.1), on the branch `xlipse49`.
 - Strip the comments from the old and the new upstream trees, bring blank lines in ours in line with
   the old one, then `git merge-tree --merge-base=OLD OURS NEW`: 185 conflicts became 20. The cgo
   preamble counts as a comment to a stripper, so upstream's changes there are lost, and a blank line
@@ -392,3 +367,31 @@ Load only the document that matches your current task:
   Clock icon's second hand. Read the `jetsam` lines in `ikernel.log` for names that come back: that is
   a loop. Turning the phone's screen off locks it, and only the owner can unlock it.
 - `run-as` refuses to work when `/data/user/0` is not 771 (it was found at 777 once, not by Xlipse).
+
+## The GPU drivers since 49
+
+- Pins: `reims-vgpu` `54088c08`, `metal2vulkan` `9d1c797c` (branch `x49` in both, base
+  `refs/xlipse/base49`). `series` holds iDroid's patches first, then Xlipse's, then pull requests.
+  One commit in `metal2vulkan` is Xlipse's ("Xclipse: whole pipelines, a loop declared at the make, and
+  compressed images"): on Samsung's driver no pipeline libraries, the feedback loop by layout and declared
+  when a pipeline is made (`loop_static`), a pass's own pixels through input attachments, images with
+  their own memory compressed and heap images never.
+- `XLIPSE_GPU_FAST=1` only allows barriers inside a rendering, for drivers with
+  `dynamic_rendering_local_read`: nothing on the S24. The mask (`XLIPSE_GPU_FAST_MASK`,
+  `files/gpu-fast-mask`) is gone. `XLIPSE_STATIC_LOOP=0|1` still forces the loop's form.
+- SBWC: `XLIPSE_SBWC=0|1` from Settings. In `gpu-host.log`, `AHB usage query: compression=...` says
+  whether Samsung's driver gives a usage for compressed buffers.
+- RADV (`C:\xlipse-tools\radv`) is a driver choice for iOS, never automatic. The marker
+  `files/ios-gpu-radv-trial` left from a start sends the next one back to Samsung's driver.
+- On a PC the tests' path counts differ in Samsung's mode (`safe` in `build/chk/rtx.py`) and many
+  compare those before the picture: make the counts print only, in a throwaway edit, to see the pixels.
+- crates.io is slow here and cargo cannot resume: fetch a large crate with `curl -C -`, compare it with
+  the hash in `Cargo.lock`, and put it in `~/.cargo/registry/cache`.
+
+## Packages since 49
+
+- iOS's `launchd` start-up cache must carry no `dev.idroid.package.` entries: 48 wrote them there and iOS
+  stayed at the logo with Sileo on. Every start strips them. The environment (Irisin, RootHide or
+  rootless) is installed from inside a running iOS through Settings.
+- After a merge, list Xlipse's own lines that are gone (ours minus the old base, minus the result). In
+  49 that found root by hand broken and the Shizuku hints missing.

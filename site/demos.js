@@ -81,7 +81,7 @@
       return "<h6>" + T.inbox + "</h6><ul>" + T.mails.map(function (m) { return "<li><b>" + m[0] + "</b>" + m[1] + "<small>" + m[2] + "</small></li>"; }).join("") + "</ul>";
     },
     safari: function (sys) {
-      return "<b>" + T.web[0].replace("iOS", VERSION[sys] ? VERSION[sys][0].split(" ")[0] : "iOS") + "</b><span>idroid.run</span>";
+      return "<b>" + T.web[0].replace("iOS", VERSION[sys] ? VERSION[sys][0].split(" ")[0] : "iOS") + "</b><span>mavriksb.github.io</span>";
     },
     calendar: function () {
       var d = new Date(), first = new Date(d.getFullYear(), d.getMonth(), 1).getDay(), n = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), s = "<tr>";

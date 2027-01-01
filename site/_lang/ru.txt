@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The Russian pages of idroid.run: what each English text of theirs is in Russian
+# The Russian pages of mavriksb.github.io: what each English text of theirs is in Russian
 # (scripts/build-site.py says how the file is read, docs/settings-and-translations.md how to
 # work on it). The app's own words are those of app/res/values-ru/.
 

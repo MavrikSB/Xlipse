@@ -52,26 +52,26 @@ Chosen in the setup guide or added later in Settings → Device. They are instal
 
 ## Pages
 
-- [Website](https://idroid.run/): overview, how it works, setup steps, requirements and FAQ. In Chinese: https://idroid.run/zh/ In Russian: https://idroid.run/ru/
-- [Download](https://idroid.run/download/): the latest release's APK, its SHA-256, and the only official source; also the newest [beta build](https://idroid.run/download/#beta), made from every change and published untested. In Russian: https://idroid.run/ru/download/
-- [Apple systems you can run on Android](https://idroid.run/systems/): what works and what does not in iOS, iPadOS, macOS, watchOS, tvOS and HomeView Software, with each one's download and storage. In Chinese: https://idroid.run/zh/systems/
-- [Which phones run iDroid](https://idroid.run/devices/): requirements, the GPUs tested and phones it has run on.
-- [Install IPA apps](https://idroid.run/install-ipa/): what can be installed, from Android or from inside iOS, and what an install's errors mean.
-- [Guides](https://idroid.run/docs/): how to use iDroid. In Chinese: https://idroid.run/zh/docs/
-- [Install and first start](https://idroid.run/docs/install/): the setup guide step by step, lifting Android's child-process limit, the first boot. In Russian: https://idroid.run/ru/docs/install/
-- [Storage, firmware, systems](https://idroid.run/docs/storage/): IPSW files, updates, switching and deleting.
-- [Gestures and display](https://idroid.run/docs/controls/): Home, back, the floating button and picture settings.
-- [Files and clipboard](https://idroid.run/docs/files/): move files and text between Android and iOS.
-- [Camera, sound, Bluetooth](https://idroid.run/docs/hardware/): permissions, and what to check.
-- [Keyboards, mice, controllers](https://idroid.run/docs/accessories/): connect them to Android and use them in iOS.
-- [macOS](https://idroid.run/docs/macos/): sign in, trackpad, external display and apps.
-- [Apple TV, HomeView, iPad, Watch](https://idroid.run/docs/tv/): how each one is controlled.
-- [Network problems](https://idroid.run/docs/network/) on iOS and macOS, including apps that work only on Wi-Fi.
-- [How it works](https://idroid.run/docs/how-it-works/): iOS on Android without an emulator.
-- [iOS does not start or closes](https://idroid.run/docs/startup/): what to try, by symptom.
-- [GPU support and drawing problems](https://idroid.run/docs/gpu/): what the GPU check means and the driver choices.
-- [Share logs and report a problem](https://idroid.run/docs/logs/): when to take logs, what is in them, where to send them.
-- [Releases](https://idroid.run/releases/): every version's notes, newest first.
+- [Website](https://mavriksb.github.io/): overview, how it works, setup steps, requirements and FAQ. In Chinese: https://mavriksb.github.io/zh/ In Russian: https://mavriksb.github.io/ru/
+- [Download](https://mavriksb.github.io/download/): the latest release's APK, its SHA-256, and the only official source; also the newest [beta build](https://mavriksb.github.io/download/#beta), made from every change and published untested. In Russian: https://mavriksb.github.io/ru/download/
+- [Apple systems you can run on Android](https://mavriksb.github.io/systems/): what works and what does not in iOS, iPadOS, macOS, watchOS, tvOS and HomeView Software, with each one's download and storage. In Chinese: https://mavriksb.github.io/zh/systems/
+- [Which phones run iDroid](https://mavriksb.github.io/devices/): requirements, the GPUs tested and phones it has run on.
+- [Install IPA apps](https://mavriksb.github.io/install-ipa/): what can be installed, from Android or from inside iOS, and what an install's errors mean.
+- [Guides](https://mavriksb.github.io/docs/): how to use iDroid. In Chinese: https://mavriksb.github.io/zh/docs/
+- [Install and first start](https://mavriksb.github.io/docs/install/): the setup guide step by step, lifting Android's child-process limit, the first boot. In Russian: https://mavriksb.github.io/ru/docs/install/
+- [Storage, firmware, systems](https://mavriksb.github.io/docs/storage/): IPSW files, updates, switching and deleting.
+- [Gestures and display](https://mavriksb.github.io/docs/controls/): Home, back, the floating button and picture settings.
+- [Files and clipboard](https://mavriksb.github.io/docs/files/): move files and text between Android and iOS.
+- [Camera, sound, Bluetooth](https://mavriksb.github.io/docs/hardware/): permissions, and what to check.
+- [Keyboards, mice, controllers](https://mavriksb.github.io/docs/accessories/): connect them to Android and use them in iOS.
+- [macOS](https://mavriksb.github.io/docs/macos/): sign in, trackpad, external display and apps.
+- [Apple TV, HomeView, iPad, Watch](https://mavriksb.github.io/docs/tv/): how each one is controlled.
+- [Network problems](https://mavriksb.github.io/docs/network/) on iOS and macOS, including apps that work only on Wi-Fi.
+- [How it works](https://mavriksb.github.io/docs/how-it-works/): iOS on Android without an emulator.
+- [iOS does not start or closes](https://mavriksb.github.io/docs/startup/): what to try, by symptom.
+- [GPU support and drawing problems](https://mavriksb.github.io/docs/gpu/): what the GPU check means and the driver choices.
+- [Share logs and report a problem](https://mavriksb.github.io/docs/logs/): when to take logs, what is in them, where to send them.
+- [Releases](https://mavriksb.github.io/releases/): every version's notes, newest first.
 - [GitHub Releases](https://github.com/tiann/iDroid/releases/latest): where the APK is published, with each release's notes.
 - [Source code](https://github.com/tiann/iDroid): `ikernel`, the Android app, firmware preparation and the GPU path.
 

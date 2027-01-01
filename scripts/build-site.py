@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Makes idroid.run from site/: what .github/workflows/site.yml publishes.
+"""Makes mavriksb.github.io from site/: what .github/workflows/site.yml publishes.
 
 A page in site/ is an index.html (site/index.html is /, site/devices/index.html is /devices/)
 that holds both of its languages: an element whose class is "en" or "zh" is in that language
@@ -58,7 +58,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "site"
-BASE = "https://idroid.run"
+BASE = "https://mavriksb.github.io"
 ADSENSE = "pub-2610070972052494"
 REPO = "tiann/iDroid"
 
@@ -313,7 +313,7 @@ def head(page, lang, title, description):
         f'<meta name="twitter:description" content="{d}">',
         f'<meta name="twitter:image" content="{image}">',
         '<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">',
-        '<link rel="alternate" type="text/plain" href="https://idroid.run/llms.txt" title="iDroid for language models (llms.txt)">',
+        '<link rel="alternate" type="text/plain" href="https://mavriksb.github.io/llms.txt" title="iDroid for language models (llms.txt)">',
     ]
     h.append('<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js'
              f'?client=ca-{ADSENSE}" crossorigin="anonymous"></script>')
@@ -550,7 +550,7 @@ def clear(out):
     (out / MARK).write_text("Made by scripts/build-site.py, which clears this directory to build again.\n")
 
 def main():
-    ap = argparse.ArgumentParser(description="Makes idroid.run from site/.")
+    ap = argparse.ArgumentParser(description="Makes mavriksb.github.io from site/.")
     ap.add_argument("--out", default=str(ROOT / "build" / "site"))
     ap.add_argument("--releases", help="read GitHub's releases from this file instead of its API")
     ap.add_argument("--save-releases", help="write GitHub's releases to this file")

@@ -27,8 +27,13 @@ int wait_helper(int pid, int* status, bool nohang = false);
 void* shared_slot(const char* name, size_t size);
 inline constexpr unsigned kMaxPtys = 1024;
 void set_pty_owner(unsigned n, uint32_t uid);
+void set_pty_ids(unsigned n, uint32_t uid, uint32_t gid);
+bool set_pty_mode(unsigned n, uint32_t mode);
 void forget_pty_owner(unsigned n);
+void pty_ids(unsigned n, uint32_t* uid_out, uint32_t* gid_out);
 uint32_t pty_owner(unsigned n);
+uint32_t pty_gid(unsigned n);
+bool pty_mode(unsigned n, uint16_t* out);
 
 std::atomic<uint32_t>* events_word();
 struct ExitWatch;

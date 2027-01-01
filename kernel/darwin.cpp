@@ -123,6 +123,22 @@ void stat_from_linux(const struct ::stat& s, stat64_* o) {
   o->blksize = static_cast<int32_t>(s.st_blksize);
 }
 
+}
+
+namespace idroid::proc {
+void pty_ids(unsigned n, uint32_t* uid_out, uint32_t* gid_out) __attribute__((weak));
+uint32_t pty_owner(unsigned n) __attribute__((weak));
+uint32_t pty_gid(unsigned n) __attribute__((weak));
+bool pty_mode(unsigned n, uint16_t* out) __attribute__((weak));
+bool set_pty_mode(unsigned n, uint32_t mode) __attribute__((weak));
+}
+
+namespace idroid::darwin {
+
+static bool is_devpts(const struct ::stat& st) {
+  return S_ISCHR(st.st_mode) && major(st.st_rdev) == 136;
+}
+
 int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow) {
   if (host_path ? is_read_only_host_path(host_path) : is_read_only_fd(fd)) return EROFS_;
   struct ::stat st;
@@ -132,6 +148,15 @@ int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow) {
   if (S_ISLNK(st.st_mode)) {
     if (g_set_symlink_mode)
       g_set_symlink_mode(st.st_dev, st.st_ino, static_cast<uint16_t>(perms));
+    return 0;
+  }
+  if (is_devpts(st)) {
+    uint32_t host_perms = (perms & 0777) | 0600;
+    r = fd >= 0 ? fchmod(fd, host_perms) : chmod(host_path, host_perms);
+    if (r != 0 && errno != EACCES && errno != EPERM) return err(errno);
+    const int saved_errno = r != 0 ? errno : 0;
+    const bool stored = proc::set_pty_mode && proc::set_pty_mode(minor(st.st_rdev), perms);
+    if (r != 0 && !stored) return err(saved_errno);
     return 0;
   }
   uint32_t host_perms = (perms & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600);
@@ -702,14 +727,6 @@ int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool fo
   return 0;
 }
 
-}
-
-namespace idroid::proc {
-uint32_t pty_owner(unsigned n) __attribute__((weak));
-}
-
-namespace idroid::darwin {
-
 static ssize_t open_file_xattr(int fd, const char* key, void* data, size_t size) {
   ssize_t n = fgetxattr(fd, key, data, size);
   if (n >= 0 || errno != EBADF) return n;
@@ -738,9 +755,22 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
     }
   }
   if (!need_owner && !need_mode) return;
-  if (need_owner && proc::pty_owner && S_ISCHR(st.st_mode) && major(st.st_rdev) == 136) {
-    st.st_uid = proc::pty_owner(minor(st.st_rdev));
-    st.st_gid = 4;
+  if (is_devpts(st)) {
+    const unsigned ptn = minor(st.st_rdev);
+    if (need_owner) {
+      if (proc::pty_ids) {
+        uint32_t u = 0, g = 4;
+        proc::pty_ids(ptn, &u, &g);
+        st.st_uid = u;
+        st.st_gid = g;
+      } else if (proc::pty_owner) {
+        st.st_uid = proc::pty_owner(ptn);
+        st.st_gid = proc::pty_gid ? proc::pty_gid(ptn) : 4;
+      }
+    }
+    uint16_t m = 0;
+    if (need_mode && proc::pty_mode && proc::pty_mode(ptn, &m))
+      st.st_mode = (st.st_mode & S_IFMT) | (m & 07777);
     return;
   }
   if (immutable) {

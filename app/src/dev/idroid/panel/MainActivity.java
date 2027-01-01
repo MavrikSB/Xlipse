@@ -435,7 +435,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        pinAttemptedThisVisit = savedInstanceState != null && savedInstanceState.getBoolean("pin_attempted");
+        pinAttemptedThisVisit = restorePinAttempted(savedInstanceState != null,
+                savedInstanceState != null && savedInstanceState.getBoolean("pin_attempted"));
+        unpinnedThisVisit = savedInstanceState != null && savedInstanceState.getBoolean("pin_unpinned");
         if (WatchActivity.companion && (!WatchActivity.available(this) || Setup.needed(this))) {
             finish();
             return;
@@ -974,10 +976,15 @@ public class MainActivity extends Activity {
     static final String RIGHT_EDGE_HOME = "right-edge-home";
     static final String PIN_SCREEN = "pin-screen";
     private boolean pinAttemptedThisVisit;
+    private boolean unpinnedThisVisit;
 
     static boolean rightEdgeForwardsToIos(android.content.Context c) {
         return Device.current(c) == Device.PHONE
                 && !c.getSharedPreferences("panel", MODE_PRIVATE).getBoolean(RIGHT_EDGE_HOME, true);
+    }
+
+    static boolean restorePinAttempted(boolean saved, boolean attempted) {
+        return saved && attempted;
     }
 
     private boolean wantsScreenPin() {
@@ -988,10 +995,13 @@ public class MainActivity extends Activity {
     private void maybePinScreen() {
         if (!resumed || !hasWindowFocus() || pinAttemptedThisVisit || isFinishing()
                 || isInPictureInPictureMode() || !wantsScreenPin()) return;
-        pinAttemptedThisVisit = true;
-        if (isScreenPinned()) return;
+        if (isScreenPinned()) {
+            pinAttemptedThisVisit = true;
+            return;
+        }
         try {
             startLockTask();
+            pinAttemptedThisVisit = true;
         } catch (IllegalArgumentException | IllegalStateException | SecurityException e) {
             android.util.Log.w("iDroid", "auto startLockTask unavailable", e);
         }
@@ -1014,10 +1024,13 @@ public class MainActivity extends Activity {
     void toggleScreenPin() {
         if (isScreenPinned()) {
             unpinIfPinned();
+            unpinnedThisVisit = true;
             return;
         }
         try {
             startLockTask();
+            pinAttemptedThisVisit = true;
+            unpinnedThisVisit = false;
         } catch (IllegalArgumentException | IllegalStateException | SecurityException e) {
             android.util.Log.w("iDroid", "startLockTask unavailable", e);
             android.widget.Toast.makeText(this, R.string.nav_pin_unavailable,
@@ -1281,6 +1294,7 @@ public class MainActivity extends Activity {
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
         pinAttemptedThisVisit = false;
+        unpinnedThisVisit = false;
         if (Build.VERSION.SDK_INT >= 31 || panel == null || watch || isFinishing()
                 || isInPictureInPictureMode() || !hasPip(this) || !wantsPip()) return;
         try { enterPictureInPictureMode(pipParams()); }
@@ -1479,6 +1493,7 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(android.os.Bundle out) {
         super.onSaveInstanceState(out);
         out.putBoolean("pin_attempted", pinAttemptedThisVisit);
+        out.putBoolean("pin_unpinned", unpinnedThisVisit);
         out.putBoolean("pending_quick_actions", pendingQuickActions || recreatePendingQuickActions);
         if (openedSize != null) out.putParcelable("desktop_opened_size", openedSize);
         out.putInt("desktop_opened_display", openedDisplay);

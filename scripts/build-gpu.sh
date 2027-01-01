@@ -15,7 +15,7 @@ build_lib() {
             RANLIB="$NDK_BIN/llvm-ranlib" &&
         cargo rustc --release --target $T -p reims-vgpu-c --lib --crate-type cdylib \
             --no-default-features -- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
-        cargo build --release --target $T -p reims-vgpu-c -p reims-vgpu-vulkan \
+        cargo build --release --target $T -p reims-vgpu \
             --no-default-features --bin reims-vgpu-compile)
     rm -rf "$DIST/include/kext"
     mkdir -p "$DIST/lib" "$DIST/bin" "$DIST/include/kext"
@@ -130,6 +130,16 @@ PY
     mv "$tmp" "$out"
 }
 
+bundle_shader() {
+    local file=$1 source=$2 out=$OBJ/$3 symbol=$4
+    sed -n '/^static NSString .*'"$source"' = @R"(/,/^)";/ { /^static NSString /d; /^)";/d; p; }' \
+        "$SRC/src/$file.mm" > "$out.metal"
+    test -s "$out.metal"
+    xcrun -sdk iphoneos metal -mios-version-min="$MIN" -c "$out.metal" -o "$out.air"
+    xcrun -sdk iphoneos metallib "$out.air" -o "$out.metallib"
+    xxd -i -n "$symbol" "$out.metallib" | sed 's/^unsigned/static const unsigned/; /_len =/d' > "$out.inc"
+}
+
 build_bundle() {
     local SRC=$RVG/guest/bundle OUT=$GPU_OUT/bundle COMPAT=$REPO/gpu/bundle/compat
     local SDK MIN=${IOS_MIN:-27.0} JOBS=${JOBS:-10} OBJ=$GPU_OUT/bundle/obj
@@ -141,19 +151,16 @@ build_bundle() {
       -Wno-objc-protocol-method-implementation -include $COMPAT/RgfxIOSPrefix.h \
       -Wno-protocol -Wno-incomplete-implementation -Wno-objc-protocol-property-synthesis"
     if xcrun -sdk iphoneos metal -v >/dev/null 2>&1; then
-        sed -n '/^static NSString .*kRgfxRotateSource = @R"(/,/^)";/ { /^static NSString /d; /^)";/d; p; }' \
-            "$SRC/src/RgfxRotatedSurface.mm" > "$OBJ/turn.metal"
-        test -s "$OBJ/turn.metal"
-        xcrun -sdk iphoneos metal -mios-version-min="$MIN" -c "$OBJ/turn.metal" -o "$OBJ/turn.air"
-        xcrun -sdk iphoneos metallib "$OBJ/turn.air" -o "$OBJ/turn.metallib"
-        xxd -i -n rgfxTurn "$OBJ/turn.metallib" | sed 's/^unsigned/static const unsigned/; /rgfxTurn_len/d' > "$OBJ/RgfxTurn.inc"
-        OBJC="$OBJC -DRGFX_EMBED_TURN -I $OBJ"
+        bundle_shader RgfxRotatedSurface kRgfxRotateSource RgfxTurn rgfxTurn
+        bundle_shader RgfxPvrtc kRgfxPvrtcSource RgfxPvrtc rgfxPvrtcShaders
+        OBJC="$OBJC -DRGFX_EMBED_TURN -DRGFX_EMBED_PVRTC -I $OBJ"
     fi
-    local CORE="RgfxObjectModel RgfxCaps RgfxRingWriter RgfxSerializer RgfxEncoder RgfxWireLayout RgfxRegion
+    local CORE="RgfxObjectModel RgfxCaps RgfxRingWriter RgfxSerializer RgfxEncoder RgfxPassState RgfxPieces
+      RgfxWireLayout RgfxRegion
       RgfxReplyReader RgfxLibraryKey RgfxCompletionThread RgfxFunctionConstants RgfxBinaryArchiveFile
       RgfxAirArguments RgfxKnownPipelines RgfxSlabs RgfxIcbSlotTable RgfxLibraryStream
       RgfxMetallibWriter RgfxGLLowering RgfxClMode RgfxLog RgfxFilePages RgfxMemoryShadow RgfxFiles
-      RgfxVideoDriver RgfxVideoH264 RgfxVideoH265 RgfxMpsCaller"
+      RgfxVideoDriver RgfxVideoH264 RgfxVideoH265 RgfxMpsCaller RgfxGLCaller RgfxAngleCaller"
     compile() {
         local src=$1 name
         name=$(basename "${src%.*}")
@@ -165,9 +172,14 @@ build_bundle() {
     }
     rm -f "$OBJ"/*.o
     : > "$OBJ/status.txt"
-    local running=0 name src
+    local running=0 name src flags gl_digest
+    gl_digest=$(cat "$SRC"/src/{RgfxGLLowering,RgfxMetallibWriter}.{cpp,hpp} | shasum -a 256 | cut -c1-32)
     for name in $CORE; do
-        compile "$SRC/src/$name.cpp" "" >> "$OBJ/status.txt" &
+        flags=
+        if [ "$name" = RgfxGLLowering ]; then
+            flags="-DRGFX_GL_LOWERING_DIGEST=\"$gl_digest\""
+        fi
+        compile "$SRC/src/$name.cpp" "$flags" >> "$OBJ/status.txt" &
         running=$((running + 1)); [ "$running" -lt "$JOBS" ] || { wait; running=0; }
     done
     for src in "$SRC"/src/*.mm; do
@@ -430,4 +442,3 @@ for part in "$@"; do
         *) echo "build-gpu.sh: no part '$part' (lib, bundle, host, record, driver, shim)" >&2; exit 2 ;;
     esac
 done
-

@@ -2,6 +2,8 @@
 
 package dev.idroid.panel;
 
+import java.util.List;
+
 final class CameraSelection<T> {
     enum Request { INVENTORY, FRONT, BACK, WIDE, PREFER_WIDE }
 
@@ -44,6 +46,52 @@ final class CameraSelection<T> {
             case PREFER_WIDE: return wide != null ? wide : back;
             default: throw new IllegalStateException("inventory has no single camera");
         }
+    }
+
+    static final class Lens {
+        final String id;
+        final float factor;
+        final float closestDiopters;
+        final boolean standalone;
+        final boolean hasFlash;
+
+        Lens(String id, float factor, float closestDiopters, boolean standalone, boolean hasFlash) {
+            this.id = id;
+            this.factor = factor;
+            this.closestDiopters = closestDiopters;
+            this.standalone = standalone;
+            this.hasFlash = hasFlash;
+        }
+    }
+
+    static float relativeField(float focal, float width, float height) {
+        if (!(focal > 0 && width > 0 && height > 0)
+                || !Float.isFinite(focal) || !Float.isFinite(width) || !Float.isFinite(height)) return 0;
+        return focal / Math.max(width, height);
+    }
+
+    static float maximum(List<Lens> lenses) {
+        float max = 1;
+        for (Lens lens : lenses) max = Math.max(max, lens.factor);
+        return max;
+    }
+
+    static Lens selectLens(List<Lens> lenses, float requested, Lens active, float focusDiopters) {
+        return selectLens(lenses, requested, active, focusDiopters, false);
+    }
+
+    static Lens selectLens(List<Lens> lenses, float requested, Lens active, float focusDiopters,
+                           boolean requireFlash) {
+        if (!Float.isFinite(requested) || requested <= 1) return null;
+        Lens best = null;
+        for (Lens lens : lenses) {
+            if (requireFlash && !lens.hasFlash) continue;
+            if (lens.closestDiopters > 0 && focusDiopters > lens.closestDiopters * 1.1f) continue;
+            float threshold = lens == active ? lens.factor * 0.98f : lens.factor;
+            if (requested >= threshold && (best == null || lens.factor > best.factor))
+                best = lens;
+        }
+        return best;
     }
 
     static Float effectiveZoomRatio(Float baseZoom, Float guestZoom, Float minZoom, Float maxZoom) {

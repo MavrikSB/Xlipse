@@ -312,6 +312,14 @@ final class IosFileTree {
         return visible;
     }
 
+    static String share(File f) {
+        boolean readable = f.setReadable(true, false);
+        boolean writable = f.setWritable(true, false);
+        if (f.isDirectory()) f.setExecutable(true, false);
+        if (readable && writable) return null;
+        return !readable && !writable ? "readable or writable" : !readable ? "readable" : "writable";
+    }
+
     static boolean delete(File f) {
         if (Files.isDirectory(f.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             File[] all = f.listFiles();

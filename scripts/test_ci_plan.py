@@ -10,7 +10,6 @@ import unittest
 
 WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/test.yml'
 
-
 class TestPlan(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -70,7 +69,7 @@ class TestPlan(unittest.TestCase):
         actual = self.gates('guest/installer/adhoc_sign.h')
         for gate in ('guest', 'bench', 'host'):
             self.assertEqual(actual[gate], 'true')
-        other = self.gates('guest/installer/pkg_spawn.h')
+        other = self.gates('guest/installer/jb_sync.h')
         self.assertEqual(other['bench'], 'false')
 
     def test_a_docker_script_selects_the_bash_32_check(self):
@@ -83,7 +82,6 @@ class TestPlan(unittest.TestCase):
 
     def test_existing_test_file_still_selects_host_python(self):
         self.assertEqual(self.gates('tests/host/test_cpu_refresh_limit.py')['host_py'], 'true')
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -95,6 +95,7 @@ class MemWarm {
       std::lock_guard<std::mutex> hold(lock_);
       if (!started_) return;
       stop_ = true;
+      pending_ = false;
       cancel_.store(true, std::memory_order_relaxed);
       started_ = false;
       join_me = std::move(worker_);
@@ -106,7 +107,6 @@ class MemWarm {
   void trigger_start() {
     std::lock_guard<std::mutex> hold(lock_);
     if (!started_ || stop_) return;
-    cancel_.store(false, std::memory_order_relaxed);
     pending_ = true;
     pending_reason_ = Reason::kStart;
     cv_.notify_one();
@@ -141,7 +141,6 @@ class MemWarm {
       has_last_resume_ = true;
       return true;
     }
-    cancel_.store(false, std::memory_order_relaxed);
     pending_ = true;
     pending_reason_ = Reason::kResume;
     cv_.notify_one();
@@ -236,7 +235,6 @@ class MemWarm {
       closedir(d);
     };
 
-    warm_dir(cache_dir + "/reims-vgpu-pipeline-answers", nullptr);
     const std::string rt_dir = cache_dir + "/reims-vgpu-rt";
     warm_dir(rt_dir, "pipelines-");
     const std::string gen = youngest_generation(rt_dir);
@@ -263,6 +261,7 @@ class MemWarm {
         std::unique_lock<std::mutex> hold(lock_);
         cv_.wait(hold, [&] { return stop_ || pending_; });
         if (stop_) return;
+        cancel_.store(false, std::memory_order_relaxed);
         pending_ = false;
         reason = pending_reason_;
         cache_dir = cache_dir_;

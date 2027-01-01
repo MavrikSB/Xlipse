@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "fileport.h"
+#include "fileport_io.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 #include "ipc.h"
 #include "kevent.h"
@@ -33,6 +35,7 @@ struct Entry {
   int fd;
   int task;
   bool queued;
+  uint64_t started;
 };
 struct Table {
   shm::Lock lock;
@@ -68,10 +71,10 @@ struct Held {
   int fd;
 };
 Held held[kSlots];
-constexpr timeval timeout{5, 0};
 
 std::mutex local_lock;
 std::unordered_map<uint64_t, int> owned;
+uint64_t started;
 void release(int fd) {
   kevent::fd_gone(fd);
   trap::net_fd_closed(fd);
@@ -85,7 +88,8 @@ struct Packet {
   int error;
 };
 
-bool send_packet(int socket, Packet packet, int first = -1, int second = -1, int flags = 0) {
+bool send_packet(int socket, Packet packet, int first = -1, int second = -1, int flags = 0,
+                 int64_t deadline_us = fileport_io::kNoDeadline) {
   iovec iov{&packet, sizeof packet};
   msghdr msg{};
   msg.msg_iov = &iov;
@@ -102,8 +106,7 @@ bool send_packet(int socket, Packet packet, int first = -1, int second = -1, int
     c->cmsg_len = CMSG_LEN(len);
     memcpy(CMSG_DATA(c), fds, len);
   }
-  ssize_t n;
-  do n = sendmsg(socket, &msg, flags | MSG_NOSIGNAL); while (n < 0 && errno == EINTR);
+  const ssize_t n = fileport_io::sendmsg_deadline(socket, &msg, flags | MSG_NOSIGNAL, deadline_us);
   return n == sizeof packet;
 }
 
@@ -113,7 +116,7 @@ struct Received {
   ~Received() {
     for (int fd : fds) if (fd >= 0) close(fd);
   }
-  bool read(int socket, int flags) {
+  bool read(int socket, int flags, int64_t deadline_us = fileport_io::kNoDeadline) {
     iovec iov{&packet, sizeof packet};
     alignas(cmsghdr) char control[CMSG_SPACE(sizeof fds)]{};
     msghdr msg{};
@@ -121,8 +124,7 @@ struct Received {
     msg.msg_iovlen = 1;
     msg.msg_control = control;
     msg.msg_controllen = sizeof control;
-    ssize_t n;
-    do n = recvmsg(socket, &msg, flags); while (n < 0 && errno == EINTR);
+    const ssize_t n = fileport_io::recvmsg_deadline(socket, &msg, flags, deadline_us);
     if (n < 0) return false;
     auto* c = CMSG_FIRSTHDR(&msg);
     if (c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
@@ -146,11 +148,36 @@ int queue_file(int fd) {
 
 int peek_file(int socket) {
   Received r;
-  if (!r.read(socket, MSG_PEEK | MSG_DONTWAIT)) return -1;
+  if (!r.read(socket, MSG_PEEK | MSG_DONTWAIT | MSG_CMSG_CLOEXEC)) return -1;
   int fd = r.fds[0];
   r.fds[0] = -1;
   if (fd < 0) errno = EBADF;
   return fd;
+}
+
+int peek_file(int socket, int slot) {
+  if (slot < 0) return peek_file(socket);
+  std::unique_lock relay(server_lock, std::defer_lock);
+  if (server >= 0) relay.lock();
+  std::vector<int> holes;
+  int minimum = 0;
+  int result = -1;
+  while (true) {
+    int fd = fcntl(socket, F_DUPFD_CLOEXEC, minimum);
+    if (fd < 0) break;
+    if (fd >= slot) {
+      close(fd);
+      if (fd == slot) result = peek_file(socket);
+      else errno = EBUSY;
+      break;
+    }
+    holes.push_back(fd);
+    minimum = fd + 1;
+  }
+  int error = errno;
+  for (int fd : holes) close(fd);
+  errno = error;
+  return result;
 }
 
 void* serve(void*) {
@@ -197,13 +224,13 @@ void* serve(void*) {
 int request(uint64_t key, Op op, int fd = -1) {
   int pair[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) < 0) return -1;
-  bool sent = setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0 &&
-              send_packet(client, {key, op, 0}, pair[1], fd);
+  const int64_t deadline = fileport_io::deadline_after(fileport_io::kRelayTimeoutUs);
+  bool sent = send_packet(client, {key, op, 0}, pair[1], fd, 0, deadline);
   int error = errno;
   close(pair[1]);
   Received reply;
   if (sent) {
-    if (!reply.read(pair[0], 0)) error = errno;
+    if (!reply.read(pair[0], MSG_CMSG_CLOEXEC, deadline)) error = errno;
     else if (reply.packet.key != key || reply.packet.op != op) error = EIO;
     else error = reply.packet.error;
   }
@@ -227,7 +254,8 @@ bool can_duplicate() {
     close(policy);
     if (restricted) return false;
   }
-  int probe = pidfd::duplicate(getpid(), kLogFd);
+  const uint64_t self = pidfd::start_time(getpid());
+  int probe = pidfd::duplicate(getpid(), kLogFd, &self);
   if (probe < 0) return false;
   close(probe);
   return true;
@@ -288,8 +316,7 @@ void init(bool try_pidfd) {
   if (try_pidfd && can_duplicate()) return;
   if (private_pair(client, server)) {
     pthread_t t;
-    if (!setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) &&
-        !create_host_thread(&t, nullptr, serve, nullptr)) {
+    if (!create_host_thread(&t, nullptr, serve, nullptr)) {
       pthread_detach(t);
       return;
     }
@@ -321,6 +348,7 @@ void after_fork(bool child) {
   if (child) {
     for (auto [key, fd] : owned) close(fd);
     owned.clear();
+    started = 0;
   }
   local_lock.unlock();
 }
@@ -348,7 +376,7 @@ uint64_t keep(int fd) {
       auto& e = table->entries[i];
       if (e.key) continue;
       uint64_t key = ++table->next * kSlots + i;
-      e = {key, 0, shared[i].receive, -1, true};
+      e = {key, 0, shared[i].receive, -1, true, 0};
       if (!send_packet(shared[i].send, {key, Op::Store, 0}, fd, -1, MSG_DONTWAIT)) {
         e = {};
         return 0;
@@ -362,6 +390,7 @@ uint64_t keep(int fd) {
     return 0;
   }
   std::lock_guard<std::mutex> lock(local_lock);
+  if (client < 0 && !started && !(started = pidfd::start_time(getpid()))) return 0;
   int copy = queued ? queue_file(fd) : fcntl(fd, F_DUPFD_CLOEXEC, kPrivate);
   if (copy < 0) return 0;
   uint64_t key = 0;
@@ -373,14 +402,15 @@ uint64_t keep(int fd) {
       auto& e = table->entries[slot];
       if (e.key) continue;
       key = next * kSlots + slot;
-      e = {key, getpid(), copy, task, queued};
+      e = {key, getpid(), copy, task, queued, started};
       break;
     }
   }
   if (!key || (client >= 0 && request(key, Op::Store, copy) < 0)) {
     int error = key ? errno : ENFILE;
     if (key) {
-      send_packet(client, {key, Op::Drop, 0});
+      send_packet(client, {key, Op::Drop, 0}, -1, -1, 0,
+                  fileport_io::deadline_after(fileport_io::kRelayTimeoutUs));
       shm::Hold hold(table->lock);
       table->entries[key % kSlots] = {};
     }
@@ -396,10 +426,17 @@ uint64_t keep(int fd) {
   return key;
 }
 
-int copy(uint64_t key) {
+int copy(uint64_t key, bool* duplicated, int exec_slot) {
+  if (duplicated) *duplicated = false;
   std::lock_guard<std::mutex> lock(local_lock);
+  auto finish = [](int fd) {
+    if (fd >= 0 && trap::record_exec_cloexec) trap::record_exec_cloexec(fd);
+    return fd;
+  };
+  const bool mine = owned.contains(key);
   Entry e;
   int remote = -1;
+  int shared_fd = -1;
   {
     shm::Hold hold(table->lock);
     e = table->entries[key % kSlots];
@@ -407,25 +444,34 @@ int copy(uint64_t key) {
       errno = EBADF;
       return -1;
     }
-    if (!e.owner) return peek_file(e.fd);
-    if (e.owner != getpid() && client < 0) remote = pidfd::duplicate(e.owner, e.fd);
+    if (!e.owner) shared_fd = peek_file(e.fd, exec_slot);
+    else if (!mine && client < 0) remote = pidfd::duplicate(e.owner, e.fd, &e.started);
   }
-  if (e.owner != getpid()) {
+  if (!e.owner) return finish(shared_fd);
+  if (!mine) {
     if (client >= 0) remote = request(key, Op::Copy);
-    if (remote < 0 || !e.queued) return remote;
-    int fd = peek_file(remote);
+    if (remote < 0 || !e.queued) return finish(remote);
+    if (remote == exec_slot) {
+      int moved = fcntl(remote, F_DUPFD_CLOEXEC, 0);
+      int error = errno;
+      close(remote);
+      if (moved < 0) { errno = error; return -1; }
+      remote = moved;
+    }
+    int fd = peek_file(remote, exec_slot);
     int error = errno;
     close(remote);
     errno = error;
-    return fd;
+    return finish(fd);
   }
-  if (e.queued) return peek_file(e.fd);
-  int fd = fcntl(e.fd, F_DUPFD, 0);
+  if (e.queued) return finish(peek_file(e.fd, exec_slot));
+  int fd = fcntl(e.fd, F_DUPFD_CLOEXEC, 0);
   if (fd >= 0) {
     kevent::fd_duplicated(e.fd, fd);
     trap::necp_duplicated(e.fd, fd);
+    if (duplicated) *duplicated = true;
   }
-  return fd;
+  return finish(fd);
 }
 
 void port_gone(uint64_t key) {
@@ -444,7 +490,10 @@ void port_gone(uint64_t key) {
     }
     slot = {};
   }
-  if (client >= 0) send_packet(client, {key, Op::Drop, 0});
+  if (client >= 0) {
+    send_packet(client, {key, Op::Drop, 0}, -1, -1, 0,
+                fileport_io::deadline_after(fileport_io::kRelayTimeoutUs));
+  }
   if (e.owner != getpid()) {
     ipc::notify_fileport_drop(e.task);
   } else {

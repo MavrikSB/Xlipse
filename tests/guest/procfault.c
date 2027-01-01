@@ -141,6 +141,13 @@ int main(int argc, char** argv) {
   errno = 0;
   assert(sys_posix_spawn(&out_pid, argv[0], ad, good_argv, good_envp) == -1 && errno == EFAULT);
 
+  memset(ad, 0, sizeof ad);
+  ad[12] = 340;
+  ad[13] = (uint64_t)bad;
+  errno = 0;
+  assert(sys_posix_spawn(&out_pid, argv[0], ad, good_argv, good_envp) == -1 &&
+         errno == (geteuid() == 0 ? EFAULT : EPERM));
+
   assert(sys_posix_spawn(bad, argv[0], NULL, good_argv, good_envp) == 0);
   st = 0;
   assert(waitpid(-1, &st, 0) > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);

@@ -9,7 +9,7 @@
 
 namespace idroid::mig {
 
-enum class Kobj : uint8_t { kNone, kTask, kHost, kHostPriv, kThread, kClock, kSemaphore, kIoMain, kMemEntry, kIoObject, kIoIterator, kIoConnect, kFileport, kIoSurface, kVoucher, kWorkInterval, kIoInterest, kEventlink, kTaskIdentityToken, kAuditSession, kTaskInfo, kProcessorSet, kTaskName, kCount };
+enum class Kobj : uint8_t { kNone, kTask, kHost, kHostPriv, kThread, kClock, kSemaphore, kIoMain, kMemEntry, kIoObject, kIoIterator, kIoConnect, kFileport, kIoSurface, kVoucher, kWorkInterval, kIoInterest, kEventlink, kTaskIdentityToken, kAuditSession, kTaskInfo, kProcessorSet, kTaskName, kKcdata, kCount };
 inline constexpr int kKobjCount = static_cast<int>(Kobj::kCount);
 
 Kobj kobject(uint32_t name);
@@ -61,6 +61,7 @@ struct ReplySpec {
 uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_t cap,
                uint32_t* out_size, uint64_t* reply_notifier);
 
+uint64_t task_limit_bytes();
 uint64_t self_limit_bytes_remaining();
 
 void before_fork();

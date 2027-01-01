@@ -1,11 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
 
 #define IDROID_DISPLAY_LINK_NAME "idroid-display"
 #define IDROID_COMPANION_DISPLAY_NAME "idroid-display-watch"
 #define IDROID_COMPANION_DISPLAY_ENV "IDROID_COMPANION_DISPLAY"
+
+static inline size_t idroid_display_socket_name_for(char* out, size_t size, const char* base) {
+  if (!out || size == 0 || !base) return 0;
+  int n = snprintf(out, size, "%s-%u", base, (unsigned)getuid());
+  if (n <= 0 || (size_t)n >= size) return 0;
+  return (size_t)n;
+}
+
+#define idroid_display_socket_name(out, size, companion) \
+  idroid_display_socket_name_for((out), (size), (companion) ? IDROID_COMPANION_DISPLAY_NAME : IDROID_DISPLAY_LINK_NAME)
 
 enum {
   kDisplayBuffer = 0x46424449,
@@ -16,6 +29,7 @@ enum {
   kDisplaySlack = 0x4c534449,
   kDisplayOnGlass = 0x54504449,
   kDisplayFrameTime = 0x4d544449,
+  kDisplayFrameColor = 0x43464449,
 };
 
 enum {
@@ -24,10 +38,12 @@ enum {
   kDisplayGlassTime = 1u << 2,
   kDisplayTimeline = 1u << 3,
   kDisplayMeasure = 1u << 4,
+  kDisplayColorApplied = 1u << 5,
   kDisplayReleaseFence = 1u << 0,
   kDisplayShowingHidden = 1u << 0,
   kDisplayTellsGlassTimes = 1u << 1,
   kDisplayPacesFrames = 1u << 2,
+  kDisplayDefersColor = 1u << 3,
 };
 
 enum { kDisplayVersion = 1 };
@@ -45,6 +61,11 @@ enum {
 struct DisplayPacket {
   uint32_t magic;
   uint32_t a, b, c, d;
+};
+
+struct DisplayColorPacket {
+  uint32_t magic;
+  float m[9];
 };
 
 static inline int64_t display_refresh_period_ns(float hz) {

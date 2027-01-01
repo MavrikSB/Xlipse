@@ -3,14 +3,25 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <iterator>
 #include <map>
 
+struct DisplayColorState {
+  bool applied = false;
+  float matrix[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+
+  bool same_as(const DisplayColorState& o) const {
+    return applied == o.applied && memcmp(matrix, o.matrix, sizeof matrix) == 0;
+  }
+};
+
 class SwapImages {
  public:
-  void posted(uint32_t swap, int64_t now_ns, uint64_t not_before_ns) {
-    presents_.push_back({swap, now_ns, not_before_ns, 0});
+  void posted(uint32_t swap, int64_t now_ns, uint64_t not_before_ns,
+              const DisplayColorState& color = {}) {
+    presents_.push_back({swap, now_ns, not_before_ns, 0, color});
     if (presents_.size() > kKept) {
       ++forgotten_;
       presents_.pop_front();
@@ -30,9 +41,11 @@ class SwapImages {
       if (present.swap == swap) present.drawn_ns = now_ns;
   }
 
-  uint32_t image(int64_t queued_ns, int64_t now_ns, uint64_t* not_before_ns, bool* sure) {
+  uint32_t image(int64_t queued_ns, int64_t now_ns, uint64_t* not_before_ns, bool* sure,
+                 DisplayColorState* out_color = nullptr) {
     *not_before_ns = 0;
     *sure = false;
+    if (out_color) *out_color = {};
     const bool timed = presents_.empty() ||
                        (queued_ns >= presents_.front().posted_ns - 1000000000LL && queued_ns <= now_ns);
     size_t may = presents_.size();
@@ -52,6 +65,17 @@ class SwapImages {
       return 0;
     }
     if (may == 0) return 0;
+    if (out_color) {
+      const DisplayColorState first_color = presents_.front().color;
+      bool color_unanimous = true;
+      for (size_t i = 1; i < may; ++i) {
+        if (!presents_[i].color.same_as(first_color)) {
+          color_unanimous = false;
+          break;
+        }
+      }
+      if (color_unanimous) *out_color = first_color;
+    }
     const uint32_t swap = presents_.front().swap;
     const uint64_t time = presents_.front().not_before_ns;
     presents_.pop_front();
@@ -70,6 +94,7 @@ class SwapImages {
     int64_t posted_ns;
     uint64_t not_before_ns;
     int64_t drawn_ns;
+    DisplayColorState color;
   };
   static constexpr size_t kKept = 16;
   std::deque<Present> presents_;

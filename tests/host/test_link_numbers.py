@@ -14,10 +14,8 @@ KERNEL_DIR = "kernel"
 
 MAGIC = re.compile(r"\b0x([0-9a-fA-F]{8})\b[^\n]*?(?://|#)\s*'(I[A-Z][A-Z0-9]{2})'")
 
-
 def magic_value(tag):
     return int.from_bytes(tag.encode("ascii"), "little")
-
 
 def declared_magics():
     found = []
@@ -30,7 +28,6 @@ def declared_magics():
                 found.append((match.group(2), int(match.group(1), 16), path.relative_to(ROOT).as_posix()))
     return found
 
-
 def enum_members(header, name):
     text = (ROOT / header).read_text(encoding="utf-8")
     body = re.search(r"\benum\s+(?:class\s+)?%s\b[^{]*\{(.*?)\n\};" % re.escape(name), text, re.S)
@@ -38,7 +35,6 @@ def enum_members(header, name):
         raise AssertionError(f"{header}: no enum {name}")
     plain = re.sub(r"//[^\n]*", "", body.group(1))
     return {m.group(1): int(m.group(2), 0) for m in re.finditer(r"\b(k\w+)\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*,", plain)}
-
 
 class LinkNumbers(unittest.TestCase):
     @classmethod
@@ -106,7 +102,6 @@ class LinkNumbers(unittest.TestCase):
         count = re.search(r"\bkSensors\s*=\s*(\d+)\s*;", text)
         self.assertIsNotNone(count, "kernel/hostlink.h: no kSensors")
         self.assertEqual(int(count.group(1)), max(self.registry["sensor"].values()))
-
 
 if __name__ == "__main__":
     unittest.main()

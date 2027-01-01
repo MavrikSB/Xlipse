@@ -11,10 +11,6 @@ rm -rf "$O/idroid-installd.dSYM"
 codesign -f -s - --entitlements guest/installer/entitlements.plist "$O/idroid-installd" 2>/dev/null
 ls -l "$O/idroid-installd"
 
-xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall   guest/installer/idroid-pkgclient.c -o "$O/idroid-pkgclient"
-codesign -f -s - "$O/idroid-pkgclient" 2>/dev/null
-ls -l "$O/idroid-pkgclient"
-
 xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -Os -fobjc-arc -Wall \
   -dynamiclib -install_name /usr/libexec/idroid-map-snapshot.dylib -framework Foundation \
   guest/maps/MapSnapshot.m -o "$O/idroid-map-snapshot.dylib"
@@ -66,7 +62,7 @@ codesign -f -s - "$O/idroid-sensors.dylib"
 
 xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=16.0 -Os -Wall \
   -dynamiclib -install_name /usr/libexec/idroid-status-bar.dylib -framework Foundation \
-  guest/panel/StatusBar.m guest/panel/HomeLayout.m guest/panel/IconEditing.m -o "$O/idroid-status-bar.dylib"
+  guest/panel/StatusBar.m guest/panel/HomeLayout.m guest/panel/IconEditing.m guest/panel/IconKeeping.m -o "$O/idroid-status-bar.dylib"
 codesign -f -s - "$O/idroid-status-bar.dylib"
 
 xcrun -sdk macosx clang -arch arm64 -mmacosx-version-min=14.0 -Os -Wall \

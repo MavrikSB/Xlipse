@@ -205,7 +205,37 @@ int unpack(const char* image, const char* dest, std::string* name, uint64_t* siz
     *error = std::string("cannot run fwprep: ") + strerror(r);
     return d::err(r);
   }
-  std::string out;
+  constexpr size_t kMaxLine = 4096;
+  std::string line, last_line;
+  bool line_cut = false;
+  bool named = false;
+  auto consume_line = [&]() {
+    if (!line_cut) {
+      unsigned long long s = 0, f = 0;
+      if (line.compare(0, 9, "capacity ") == 0 && sscanf(line.c_str() + 9, "%llu %llu", &s, &f) == 2) {
+        *size = s;
+        *free = f;
+      } else if (line.compare(0, 7, "volume ") == 0 && line.size() > 7) {
+        *name = line.substr(7);
+        named = true;
+      }
+    }
+    if (!line.empty()) last_line = line;
+    line.clear();
+    line_cut = false;
+  };
+  auto feed_output = [&](const char* data, size_t len) {
+    for (size_t i = 0; i < len; ++i) {
+      const char ch = data[i];
+      if (ch == '\n') {
+        consume_line();
+      } else if (line.size() < kMaxLine) {
+        line.push_back(ch);
+      } else {
+        line_cut = true;
+      }
+    }
+  };
   int status = -1;
   bool ended = false;
   for (;;) {
@@ -215,7 +245,7 @@ int unpack(const char* image, const char* dest, std::string* name, uint64_t* siz
       char buf[4096];
       ssize_t n = read(pfd[0], buf, sizeof buf);
       if (n > 0) {
-        if (out.size() < 65536) out.append(buf, static_cast<size_t>(n));
+        feed_output(buf, static_cast<size_t>(n));
         continue;
       }
       if (n == 0) break;
@@ -234,6 +264,7 @@ int unpack(const char* image, const char* dest, std::string* name, uint64_t* siz
     }
   }
   close(pfd[0]);
+  if (!line.empty()) consume_line();
   if (!ended) {
     int st;
     pid_t w;
@@ -242,24 +273,8 @@ int unpack(const char* image, const char* dest, std::string* name, uint64_t* siz
     } while (w < 0 && errno == EINTR);
     if (w == pid) status = st;
   }
-  bool named = false;
-  for (size_t pos = 0; pos < out.size();) {
-    size_t nl = out.find('\n', pos);
-    std::string line = out.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
-    pos = nl == std::string::npos ? out.size() : nl + 1;
-    unsigned long long s = 0, f = 0;
-    if (line.compare(0, 9, "capacity ") == 0 && sscanf(line.c_str() + 9, "%llu %llu", &s, &f) == 2) {
-      *size = s;
-      *free = f;
-    } else if (line.compare(0, 7, "volume ") == 0 && line.size() > 7) {
-      *name = line.substr(7);
-      named = true;
-    }
-  }
   if (named && status <= 0) return 0;
-  while (!out.empty() && out.back() == '\n') out.pop_back();
-  size_t nl = out.rfind('\n');
-  *error = nl == std::string::npos ? out : out.substr(nl + 1);
+  *error = last_line;
   if (error->compare(0, 6, "error ") == 0) error->erase(0, 6);
   if (error->empty()) *error = "the image could not be read";
   if (error->find("not enough space") != std::string::npos) return d::ENOSPC_;

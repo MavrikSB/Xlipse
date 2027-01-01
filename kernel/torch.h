@@ -19,6 +19,8 @@ inline constexpr uint32_t kFlagOn = 1u << 1;
 inline constexpr uint32_t kFlagHasFlash = 1u << 2;
 inline constexpr uint32_t kFlagKnown = 1u << 3;
 inline constexpr uint32_t kFlagBridgeEnabled = 1u << 4;
+inline constexpr uint32_t kFlagOwnershipKnown = 1u << 5;
+inline constexpr uint32_t kFlagRequestOwned = 1u << 6;
 inline constexpr uint32_t kFlagsMask =
     kFlagAvailable | kFlagOn | kFlagHasFlash | kFlagKnown | kFlagBridgeEnabled;
 inline constexpr uint32_t kMaxStrengthBound = 1024;
@@ -68,6 +70,8 @@ int open_device(int accmode, bool cloexec, bool nonblock);
 bool is_inherited_writable(int fd);
 
 bool is_writable_fd(int fd);
+
+bool is_internal_fd(int fd);
 
 void before_fork();
 void after_fork(bool child);

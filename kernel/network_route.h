@@ -4,6 +4,7 @@
 
 namespace idroid::trap {
 struct NetworkRoute {
+  static constexpr uint32_t kDnsBridgeOnly = 0x80;
   uint32_t addr = 0, mask = 0, gateway = 0;
   uint32_t flags = 0;
   bool published = false;

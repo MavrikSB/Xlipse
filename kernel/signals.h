@@ -74,6 +74,8 @@ struct ThreadHost {
   uint64_t cpu_register;
   int32_t startup_lock;
   int32_t unstarted;
+  uint32_t cancel_flags;
+  int32_t suspend_holds;
 };
 static_assert(__builtin_offsetof(ThreadHost, host_x18) == 8);
 static_assert(__builtin_offsetof(ThreadHost, host_tpidr) == 48);
@@ -99,12 +101,14 @@ struct LiveThread {
   uint64_t key;
 };
 uint32_t live_threads(LiveThread* out, uint32_t max);
+bool live_thread_named(uint32_t port);
 void thread_retire();
 void threads_retired_reset();
 ThreadHost* current_thread();
 ThreadHost* self_thread();
 bool thread_with_port(uint32_t port, void (*fn)(ThreadHost* th, void* ctx), void* ctx);
 bool thread_with_port_key(uint32_t port, void (*fn)(ThreadHost* th, uint64_t key, void* ctx), void* ctx);
+void each_live_thread(void (*fn)(ThreadHost* th));
 void thread_mark_started(ThreadHost* th);
 void thread_startup_enter(ThreadHost* th);
 void thread_startup_leave(ThreadHost* th);
@@ -113,8 +117,10 @@ inline constexpr int kDumpSignal = 30;
 
 inline constexpr int kSuspendSignal = 63;
 inline constexpr int kTerminateSignal = 62;
+inline constexpr int kCancelSignal = 61;
 int thread_suspend_port(uint32_t port);
 int thread_resume_port(uint32_t port);
+bool thread_markcancel_port(uint32_t port);
 int thread_terminate_port(uint32_t port);
 bool thread_ending();
 void end_if_terminating();
@@ -123,6 +129,8 @@ int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_
 int thread_info_port(uint32_t port, int32_t flavor, uint32_t* out, uint32_t* count);
 void set_dispatchqueue_offset(uint64_t off);
 bool try_heal_zero_x18_tsd_fault(ucontext_t* uc, uint64_t faddr, uint64_t tsd);
+bool is_guest_null_pc_fault(int sig, int si_code, uint64_t pc, uint64_t fault_addr,
+                            const ThreadHost* th, uint64_t sp, uint64_t lr, bool from_guest);
 void stop_if_suspended(ThreadHost* th, ucontext_t* uc);
 
 struct TaskHold {
@@ -141,11 +149,14 @@ void wait_task_hold();
 int guest_sigaction(int dsig, uint64_t nsa_addr, uint64_t osa_addr);
 int guest_sigprocmask(ThreadHost* th, int how, uint64_t set_addr, uint64_t oset_addr);
 int guest_sigsuspend(ThreadHost* th, uint32_t dmask);
-int guest_sigwait(ThreadHost* th, uint64_t set_addr, uint64_t sig_addr);
+int guest_sigwait(ThreadHost* th, uint64_t set_addr, uint64_t sig_addr, bool cancelable = false);
 int guest_masked_poll(ThreadHost* th, uint32_t dmask, pollfd* fds, nfds_t count, int timeout);
+bool guest_cancelable_sleep(ThreadHost* th, const struct timespec* ts);
+int guest_cancelable_poll(ThreadHost* th, pollfd* fds, nfds_t count, int timeout);
 int guest_sigaltstack(ThreadHost* th, uint64_t nss_addr, uint64_t oss_addr);
 bool guest_sigreturn(ThreadHost* th, ucontext_t* uc, uint64_t uctx_addr, int infostyle, int* err_out);
 bool guest_signal_is_caught(int dsig);
+bool guest_signal_for_host(int dsig);
 bool guest_signal_has_pending(ThreadHost* th);
 uint32_t guest_sigpending(ThreadHost* th);
 bool guest_sigchld_autoreap();
@@ -181,6 +192,13 @@ extern "C" int idroid_guest_write(void* dst, const void* src, size_t n);
 extern "C" int idroid_guest_cas32(uint32_t* addr, uint32_t* expected, uint32_t desired);
 extern "C" int idroid_guest_load_acq(const void* addr, uint64_t* out, unsigned size);
 extern "C" int idroid_guest_store_rel(void* addr, uint64_t val, unsigned size);
+extern "C" int idroid_guest_cas(void* addr, uint64_t* expected, uint64_t desired, unsigned size);
+extern "C" int idroid_guest_cas_pair(void* addr, uint64_t* expected, const uint64_t* desired, unsigned size);
 extern "C" char idroid_guest_word_fault_lo[];
 extern "C" char idroid_guest_word_fault_hi[];
 extern "C" char idroid_guest_word_recover[];
+extern "C" long idroid_cancel_syscall(const uint32_t* cancel_flags, long num,
+                                      long a0, long a1, long a2, long a3, long a4, long a5);
+extern "C" char idroid_cancel_syscall_lo[];
+extern "C" char idroid_cancel_syscall_hi[];
+extern "C" char idroid_cancel_syscall_eintr[];

@@ -58,7 +58,7 @@ public final class AndroidFolderStreamTest {
             Thread writer = new Thread(() -> {
                 try (Socket s = server.accept();
                      DataOutputStream out = new DataOutputStream(s.getOutputStream())) {
-                    AndroidFolder.streamFile(source, out, () -> true);
+                    FolderStream.write(source, out, () -> true);
                     out.flush();
                 } catch (Throwable t) {
                     writerError.set(t);
@@ -100,12 +100,42 @@ public final class AndroidFolderStreamTest {
         ByteArrayOutputStream revokedOut = new ByteArrayOutputStream();
         boolean revokedThrew = false;
         try {
-            AndroidFolder.streamFile(new ScriptedInputStream(0),
+            FolderStream.write(new ScriptedInputStream(0),
                     new DataOutputStream(revokedOut), () -> false);
         } catch (IOException e) {
             revokedThrew = "revoked".equals(e.getMessage());
         }
         check(revokedThrew && revokedOut.size() == 0,
                 "revocation on zero-byte read aborts without emitting EOF frame");
+
+        Object[] stalled = new Object[1025];
+        Arrays.fill(stalled, 0);
+        stalled[0] = part1;
+        ByteArrayOutputStream partial = new ByteArrayOutputStream();
+        boolean failed = false;
+        try {
+            FolderStream.write(new ScriptedInputStream(stalled), new DataOutputStream(partial), () -> true);
+        } catch (IOException e) {
+            failed = true;
+        }
+        check(failed && partial.size() == 4 + part1.length,
+                "a stalled provider aborts without committing a partial file");
+
+        Object[] intermittent = new Object[128];
+        for (int i = 0; i < intermittent.length; i++) intermittent[i] = i % 2 == 0 ? 0 : new byte[]{1};
+        check(transferOverLoopback(new ScriptedInputStream(intermittent)).length == 64,
+                "progress resets the zero-byte read count");
+
+        int[] checks = {0};
+        partial.reset();
+        failed = false;
+        try {
+            FolderStream.write(new ScriptedInputStream(part1),
+                    new DataOutputStream(partial), () -> ++checks[0] == 1);
+        } catch (IOException e) {
+            failed = "revoked".equals(e.getMessage());
+        }
+        check(failed && partial.size() == 4 + part1.length,
+                "revocation during the final read prevents the EOF frame");
     }
 }

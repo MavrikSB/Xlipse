@@ -10,10 +10,12 @@
 struct Box { double x, y, width, height; };
 static const double kWidth = 402, kIsland = 95, kCentre = 74.5, kFont = 16, kHeight = 36.67;
 static const double kGap = 2, kContent = 28;
+static const double kStockIslandWidth = 126, kStockIslandAreaY = 13.16;
 static Class (*originalProvider)(id, SEL, id, id);
 static struct Box (*originalNotch)(id, SEL);
 static double (*originalLeading)(id, SEL), (*originalTrailing)(id, SEL);
-static Class split, islandBar;
+static double (*originalIslandFontSize)(id, SEL);
+static Class split, dynamicSplit, islandBar;
 static bool besideIsland;
 static double across;
 static double line;
@@ -34,11 +36,27 @@ static bool hasIsland(void) {
   return answer && answer(@"DeviceSupportsDynamicIsland");
 }
 
+static bool isDynamicSplit(Class cls) {
+  if (!cls) return false;
+  if (dynamicSplit) {
+    for (Class c = cls; c; c = class_getSuperclass(c))
+      if (c == dynamicSplit) return true;
+    return false;
+  }
+  return cls == islandBar || strstr(class_getName(cls), "DynamicSplit") != NULL;
+}
+
 static Class provider(id self, SEL cmd, id screen, id info) {
-  besideIsland = line > 0 && islandBar && hasIsland();
+  bool island = hasIsland();
+  besideIsland = line > 0 && islandBar && island;
   if (besideIsland) return ourProvider(screen), islandBar;
-  if (line > 0 && !hasIsland()) return ourProvider(screen);
-  return originalProvider(self, cmd, screen, info) ?: ourProvider(screen);
+  if (line > 0 && !island) return ourProvider(screen);
+  Class orig = originalProvider(self, cmd, screen, info);
+  if (island && islandBar && !isDynamicSplit(orig)) {
+    besideIsland = true;
+    return ourProvider(screen), islandBar;
+  }
+  return orig ?: ourProvider(screen);
 }
 
 static struct Box notch(id self, SEL cmd) {
@@ -57,6 +75,10 @@ static double trailing(id self, SEL cmd) {
 }
 
 static double fontSize(id self, SEL cmd) { return across > 0 ? kFont * across / kWidth : 15; }
+
+static double islandFontSize(id self, SEL cmd) {
+  return across > 0 ? kFont * across / kWidth : originalIslandFontSize(self, cmd);
+}
 
 struct Extent { double width, height; };
 struct Insets { double top, leading, bottom, trailing; };
@@ -84,7 +106,7 @@ static struct Extent sensors(id self, SEL cmd) {
   double scale = sensorScale(self), wide = points.width < points.height ? points.width : points.height;
   if (!(scale > 0 && wide > 0)) return originalSensors(self, cmd);
   struct Extent size = island(wide, scale);
-  contentScale = size.height / kHeight;
+  contentScale = size.height < kHeight ? size.height / kHeight : 1;
   return size;
 }
 
@@ -116,7 +138,7 @@ static void content(id self, SEL cmd) {
   originalContent(self, cmd);
   id element = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("elementView"));
   BOOL card = element && ((id (*)(id, SEL))objc_msgSend)(element, sel_registerName("customTransformView")) == self;
-  double by = card || contentScale <= 0 ? 1 : contentScale;
+  double by = card || contentScale <= 0 || contentScale > 1 ? 1 : contentScale;
   struct Transform t = {{by, 0, 0, 0, 0, by, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
   id layer = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("layer"));
   ((void (*)(id, SEL, struct Transform))objc_msgSend)(layer, sel_registerName("setSublayerTransform:"), t);
@@ -127,8 +149,15 @@ static struct Box (*originalArea)(id, SEL);
 static struct Box area(id self, SEL cmd) {
   struct Box r = originalArea(self, cmd);
   if (!besideIsland || !(r.x > 0) || r.width < r.height || r.y + r.height > 80) return r;
-  struct Extent size = island(across, areaScale);
-  return (struct Box){(across - size.width) / 2, line + 3.4 - size.height / 2, size.width, size.height};
+  if (line > 0) {
+    struct Extent size = island(across, areaScale);
+    return (struct Box){(across - size.width) / 2, line + 3.4 - size.height / 2, size.width, size.height};
+  }
+  double w = r.y > 0 ? r.width : kStockIslandWidth;
+  double h = r.y > 0 ? r.height : kHeight;
+  double y = r.y > 0 ? r.y : kStockIslandAreaY;
+  double x = across > w ? (across - w) / 2 : r.x;
+  return (struct Box){x, y, w, h};
 }
 
 static bool returns(Class cls, const char *name, const char *type) {
@@ -156,10 +185,24 @@ __attribute__((constructor)) static void installStatusBar(void) {
     hole[i] = strtod(camera, &end);
     camera = *end == ',' ? end + 1 : NULL;
   }
-  if (hole[0] >= 12 && hole[0] <= 36 && hole[1] > 0 && hole[1] <= 130 && hole[2] > 0 && hole[2] <= 48) {
+  double minIsland = hole[2] + 2 * kGap;
+  if (minIsland < kContent) minIsland = kContent;
+  if (hole[0] >= 12 && hole[0] <= 36 && hole[1] > 0 && hole[1] <= 130 &&
+      hole[2] > 0 && hole[2] <= kHeight && minIsland <= 2 * (hole[0] - kGap) + 0.02) {
     line = hole[0];
     holeWidth = hole[1];
     holeHeight = hole[2];
+  }
+  Class island = objc_lookUpClass("STUIStatusBarVisualProvider_DynamicSplitMediumSmallIsland");
+  Class shape = objc_lookUpClass("UISDisplaySingleRectShape");
+  if (island && shape && returns(object_getClass(island), "baseFontSize", "d16@0:8") &&
+      returns(shape, "rect", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")) {
+    dynamicSplit = objc_lookUpClass("STUIStatusBarVisualProvider_DynamicSplit");
+    islandBar = island;
+    originalArea = replace(shape, "rect", area);
+    Method font = class_getInstanceMethod(object_getClass(island), sel_registerName("baseFontSize"));
+    originalIslandFontSize = (double (*)(id, SEL))method_getImplementation(font);
+    class_replaceMethod(object_getClass(island), sel_registerName("baseFontSize"), (IMP)islandFontSize, "d16@0:8");
   }
   originalNotch = replace(fixed, "notchRect", notch);
   originalLeading = replace(fixed, "leadingCenteringEdgeInset", leading);
@@ -167,14 +210,6 @@ __attribute__((constructor)) static void installStatusBar(void) {
   class_addMethod(object_getClass(split), sel_registerName("baseFontSize"), (IMP)fontSize, "d16@0:8");
   originalProvider = replace(object_getClass(fixed), select, provider);
   if (!(line > 0)) return;
-  Class island = objc_lookUpClass("STUIStatusBarVisualProvider_DynamicSplitMediumSmallIsland");
-  Class shape = objc_lookUpClass("UISDisplaySingleRectShape");
-  if (island && shape && returns(object_getClass(island), "baseFontSize", "d16@0:8") &&
-      returns(shape, "rect", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")) {
-    islandBar = island;
-    originalArea = replace(shape, "rect", area);
-    class_replaceMethod(object_getClass(island), sel_registerName("baseFontSize"), (IMP)fontSize, "d16@0:8");
-  }
   Class metrics = objc_lookUpClass("SBUISystemApertureLayoutMetrics");
   if (!metrics || !returns(metrics, "sensorRegionSize", "{CGSize=dd}16@0:8") ||
       !returns(metrics, "minimumScreenEdgeInsets", "{NSDirectionalEdgeInsets=dddd}16@0:8") ||

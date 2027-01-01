@@ -21,7 +21,7 @@ void after_fork(bool child);
 void collect();
 
 uint64_t keep(int fd);
-int copy(uint64_t key);
+int copy(uint64_t key, bool* duplicated = nullptr, int exec_slot = -1);
 void port_gone(uint64_t key);
 
 }

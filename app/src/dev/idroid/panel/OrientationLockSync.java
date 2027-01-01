@@ -165,6 +165,12 @@ final class OrientationLockSync {
         applyDecision(state, decision, seq);
     }
 
+    void onUserPress() {
+        synchronized (STATE_LOCK) {
+            if (sharedState != null && syncedDevice == device) sharedState.onUserPress();
+        }
+    }
+
     void onHomeReady() {
         boolean settled = orientationSettled.getAsBoolean();
         long now = SystemClock.uptimeMillis();

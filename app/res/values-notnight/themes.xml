@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
+    <!-- Settings and setup in explicit/system light mode. The iOS panel itself stays black. -->
     <style name="Theme.Idroid" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorBackground">@color/bg</item>
@@ -14,8 +16,5 @@
         <item name="android:colorControlNormal">@color/text_secondary</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
-        <item name="android:alertDialogTheme">@style/Idroid.Dialog</item>
     </style>
-
-    <style name="Theme.Idroid.Monet" parent="@style/Theme.Idroid" />
 </resources>

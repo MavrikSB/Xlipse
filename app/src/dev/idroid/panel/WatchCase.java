@@ -77,7 +77,7 @@ final class WatchCase extends View {
     private float detent;
     private int touching;
     private float lastY, moved;
-    private boolean turning, held, buttonDown, crownDown;
+    private boolean turning, held, buttonDown, crownDown, releasePending;
     private long downAt;
     private VelocityTracker velocity;
     private float coast;
@@ -87,6 +87,10 @@ final class WatchCase extends View {
             held = true;
             press(true);
         }
+    };
+    private final Runnable releaseCrown = () -> {
+        releasePending = false;
+        press(false);
     };
     private final Choreographer.FrameCallback coasting = this::coast;
 
@@ -583,8 +587,10 @@ final class WatchCase extends View {
                             coast = 0;
                         }
                     } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                        if (releasePending && crownDown) press(false);
                         press(true);
-                        postDelayed(() -> press(false), 90);
+                        releasePending = postDelayed(releaseCrown, 90);
+                        if (!releasePending) press(false);
                     }
                     if (velocity != null) velocity.recycle();
                     velocity = null;
@@ -647,6 +653,10 @@ final class WatchCase extends View {
     }
 
     private void press(boolean down) {
+        if (releasePending) {
+            removeCallbacks(releaseCrown);
+            releasePending = false;
+        }
         crownDown = down;
         key(PanelLink.USAGE_HOME, down);
         if (down) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
@@ -663,6 +673,13 @@ final class WatchCase extends View {
         stopCoasting();
         removeCallbacks(hold);
         removeCallbacks(flat);
+        if (releasePending) {
+            if (crownDown) press(false);
+            else {
+                removeCallbacks(releaseCrown);
+                releasePending = false;
+            }
+        }
         if (straighten != null) straighten.cancel();
         super.onDetachedFromWindow();
     }

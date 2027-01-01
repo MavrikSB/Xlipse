@@ -9,11 +9,46 @@ final class PenState {
     enum Click { PENCIL_TAP, RIGHT_CLICK, NOTHING }
 
     static final long CLICK_MS = 600;
+    static final long TAP_DEBOUNCE_MS = 150;
     static final int LEFT = 1, RIGHT = 2;
 
+    private static final class ButtonPress {
+        long downAt = -1;
+        boolean touched;
+
+        boolean active() {
+            return downAt >= 0;
+        }
+
+        void noteTouch() {
+            if (downAt >= 0) touched = true;
+        }
+
+        void cancel() {
+            downAt = -1;
+            touched = false;
+        }
+
+        boolean sample(long timeMs, boolean down, boolean touching) {
+            if (down && downAt < 0) {
+                downAt = timeMs;
+                touched = touching;
+            } else if (down) {
+                touched |= touching;
+            } else if (downAt >= 0) {
+                boolean click = !touched && !touching && timeMs - downAt <= CLICK_MS;
+                cancel();
+                return click;
+            }
+            return false;
+        }
+    }
+
     final Target target;
-    private long buttonDownAt = -1;
-    private boolean buttonTouched;
+    private final ButtonPress motionButton = new ButtonPress();
+    private final ButtonPress keyButton = new ButtonPress();
+    private final ButtonPress broadcastButton = new ButtonPress();
+    private long lastTapAt = -1;
     private int rightId = -1;
 
     PenState(Target target) {
@@ -28,19 +63,50 @@ final class PenState {
         return target == Target.MOUSE;
     }
 
+    void noteTipContact() {
+        motionButton.noteTouch();
+        keyButton.noteTouch();
+        broadcastButton.noteTouch();
+    }
+
     boolean button(long timeMs, boolean down, boolean touching) {
         if (target == Target.NONE) return false;
-        if (down && buttonDownAt < 0) {
-            buttonDownAt = timeMs;
-            buttonTouched = touching;
-        } else if (down) {
-            buttonTouched |= touching;
-        } else if (buttonDownAt >= 0) {
-            boolean click = !buttonTouched && !touching && timeMs - buttonDownAt <= CLICK_MS;
-            buttonDownAt = -1;
-            return click;
+        if (touching) {
+            keyButton.noteTouch();
+            broadcastButton.noteTouch();
         }
-        return false;
+        return motionButton.sample(timeMs, down, touching);
+    }
+
+    boolean keyButton(long timeMs, boolean down, boolean touching) {
+        if (target != Target.PENCIL) return false;
+        if (touching) {
+            motionButton.noteTouch();
+            broadcastButton.noteTouch();
+        }
+        return keyButton.sample(timeMs, down, touching);
+    }
+
+    void cancelKeyButton() {
+        keyButton.cancel();
+    }
+
+    boolean broadcastClick(long timeMs, boolean doubleClick, String actionExtra, boolean touching) {
+        if (target != Target.PENCIL) return false;
+        if (touching) noteTipContact();
+        if (doubleClick) {
+            return !touching;
+        }
+        if ("down".equalsIgnoreCase(actionExtra)) {
+            return broadcastButton.sample(timeMs, true, touching);
+        }
+        if ("up".equalsIgnoreCase(actionExtra)) {
+            if (broadcastButton.active()) {
+                return broadcastButton.sample(timeMs, false, touching);
+            }
+            return !touching;
+        }
+        return actionExtra == null && !touching;
     }
 
     Click click() {
@@ -86,6 +152,20 @@ final class PenState {
         }
     }
 
+    boolean allowTap(long timeMs) {
+        if (target != Target.PENCIL) return false;
+        if (lastTapAt >= 0) {
+            long delta = timeMs - lastTapAt;
+            if (delta < 0 || delta < TAP_DEBOUNCE_MS) return false;
+        }
+        lastTapAt = timeMs;
+        return true;
+    }
+
+    void cancelButton() {
+        motionButton.cancel();
+    }
+
     boolean cancelStroke() {
         boolean held = rightId >= 0;
         rightId = -1;
@@ -94,7 +174,9 @@ final class PenState {
 
     boolean reset() {
         boolean held = cancelStroke();
-        buttonDownAt = -1;
+        motionButton.cancel();
+        keyButton.cancel();
+        broadcastButton.cancel();
         return held;
     }
 }

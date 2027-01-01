@@ -264,6 +264,12 @@ struct Controller {
   bool inquiring() const { return inquiry != never && results[inquiry_mode]; }
 };
 
+ssize_t send_panel(int fd, const void* p, size_t n) {
+  ssize_t k;
+  do { k = send(fd, p, n, MSG_NOSIGNAL); } while (k < 0 && errno == EINTR);
+  return k;
+}
+
 int connect_panel(char notice = 0, const uint8_t* target = nullptr) {
   sockaddr_un addr{};
   addr.sun_family = AF_UNIX;
@@ -283,7 +289,7 @@ int connect_panel(char notice = 0, const uint8_t* target = nullptr) {
   ssize_t length = notice == 'C' ? 7 : target ? 8 : 1;
   if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) ||
       getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid != getuid() ||
-      (notice && send(fd, request, length, MSG_NOSIGNAL) != length)) {
+      (notice && send_panel(fd, request, length) != length)) {
     close(fd);
     return -1;
   }
@@ -405,7 +411,7 @@ struct ClassicPairing {
       return true;
     }
     if (!encrypted && (pdu[3] || (pdu[2] != 1 && pdu[2] != 0x40))) return finish(events);
-    return send(panel, pdu, total, MSG_NOSIGNAL) == total || finish(events);
+    return send_panel(panel, pdu, total) == static_cast<ssize_t>(total) || finish(events);
   }
 
   bool receive(int events, int panel) {
@@ -426,8 +432,8 @@ struct ClassicPairing {
       stage = Audio;
       deadline = never;
     } else if (!finish(events, true)) return false;
-    return stage != Audio || !info[0] || send(panel, info, sizeof info, MSG_NOSIGNAL) == sizeof info
-           || finish(events);
+    return stage != Audio || !info[0] ||
+           send_panel(panel, info, sizeof info) == static_cast<ssize_t>(sizeof info) || finish(events);
   }
 
   bool connected(int events) {
@@ -626,9 +632,11 @@ struct ClassicPairing {
     if (op == 0x040b && outgoing) resume = true;
     if (op == 0x042c || (op == 0x040b && resume)) {
       uint8_t extra;
-      if (recv(panel, &extra, 1, MSG_PEEK) >= 0 || errno != EAGAIN) return finish(events);
+      ssize_t peek;
+      do { peek = recv(panel, &extra, 1, MSG_PEEK); } while (peek < 0 && errno == EINTR);
+      if (peek >= 0 || errno != EAGAIN) return finish(events);
       stage = Verify;
-      if (send(panel, "?", 1, MSG_NOSIGNAL) == 1) return true;
+      if (send_panel(panel, "?", 1) == 1) return true;
     }
     return finish(events);
   }
@@ -723,7 +731,7 @@ struct Central {
     if ((p[2] != 0 && p[2] != 0x20) || p[3] < 5 || p[3] > 27 ||
         p[5] + 4 != p[3] || p[6]) return end(events, 0x13);
     if (p[7] != 4 || p[8]) return true;
-    return send(panel, p + 9, p[5], MSG_NOSIGNAL) == p[5] || end(events, 0x13);
+    return send_panel(panel, p + 9, p[5]) == static_cast<ssize_t>(p[5]) || end(events, 0x13);
   }
 };
 
@@ -755,7 +763,7 @@ void* serve(void* opaque) {
         constexpr uint8_t complete[] = {4, 1, 1, 0};
         if (state.inquiry_complete && !send_event(events, complete, sizeof complete)) break;
         state.inquiry = never;
-        if (waiting && send(visibility, "D", 1, MSG_NOSIGNAL) != 1) end_offer();
+        if (waiting && send_panel(visibility, "D", 1) != 1) end_offer();
         waiting = false;
       } else timeout = std::chrono::ceil<std::chrono::milliseconds>(state.inquiry - now).count();
     }

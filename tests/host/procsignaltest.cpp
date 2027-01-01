@@ -4,15 +4,24 @@
 
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 
 #include <new>
+#include <tuple>
 
 static bool g_grant_memstat_entitlement = false;
+static bool g_mac = false;
 
 namespace idroid {
+namespace identity { bool vision() { return false; } }
 bool guest_signal_is_caught(int) { return false; }
+bool guest_signal_for_host(int dsig) { return dsig != 11; }
+namespace identity {
+bool mac() { return g_mac; }
+}
 }
 
 namespace idroid::trap {
@@ -23,23 +32,49 @@ bool copy_in(void* dst, uint64_t src, size_t n) {
   iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
   return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
 }
+bool copy_out(uint64_t dst, const void* src, size_t n) {
+  iovec local{const_cast<void*>(src), n}, remote{reinterpret_cast<void*>(dst), n};
+  return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
+}
+
+namespace idroid::mig {
+uint64_t task_limit_bytes() { return 3ull << 30; }
 }
 
 namespace p = idroid::proc;
 static int calls;
 static pid_t target;
 static int signo;
+static bool to_self;
 
 extern "C" int __wrap_kill(pid_t pid, int sig) {
   ++calls;
   target = pid;
   signo = sig;
+  if (to_self && pid == getpid()) return static_cast<int>(syscall(SYS_kill, pid, sig));
   return 0;
+}
+
+static int64_t fake_now;
+static char fake_meminfo[160];
+extern "C" int __real_clock_gettime(clockid_t id, timespec* t);
+extern "C" int __wrap_clock_gettime(clockid_t id, timespec* t) {
+  if (!fake_now) return __real_clock_gettime(id, t);
+  *t = {static_cast<time_t>(fake_now / 1000000000), static_cast<long>(fake_now % 1000000000)};
+  return 0;
+}
+extern "C" FILE* __real_fopen(const char* path, const char* mode);
+extern "C" FILE* __wrap_fopen(const char* path, const char* mode) {
+  if (fake_now && !strcmp(path, "/proc/meminfo"))
+    return fmemopen(fake_meminfo, strlen(fake_meminfo), "r");
+  return __real_fopen(path, mode);
 }
 
 int main() {
   if (::kill(getpid(), 0) != 0 || calls != 1) return 1;
   calls = 0;
+  idroid::shm::init();
   static p::Table table{};
   p::g = &table;
   p::self().pid = 1;
@@ -107,6 +142,55 @@ int main() {
   puts("ok reserved and published child signals");
 
   {
+    p::Proc& me = p::self();
+    const auto was = std::tuple(me.used, me.pid, me.host_pid, me.pgid);
+    me.used = true;
+    me.host_pid = 4321;
+    me.pgid = 40;
+    auto sent = [&](int32_t to, int sig) {
+      calls = 0;
+      uint64_t args[] = {static_cast<uint64_t>(static_cast<int64_t>(to)), static_cast<uint64_t>(sig), 1};
+      const int err = p::kill(ctx, args).err;
+      return err ? -err : calls;
+    };
+    bool good = true;
+    for (int32_t pid : {40, 1}) {
+      me.pid = pid;
+      for (int32_t to : {pid, 0}) {
+        if (to == 0 && pid == 1) continue;
+        const int want = pid != 1;
+        good &= sent(to, 15) == want && (!want || (target == 4321 && signo == SIGTERM));
+        good &= sent(to, 30) == want && (!want || (target == 4321 && signo == SIGUSR1));
+        good &= sent(to, 11) == 0;
+        good &= sent(to, 0) == 0;
+      }
+    }
+    for (int32_t pid : {40, 1}) {
+      me.pid = pid;
+      for (int sig : {15, 30, 11}) {
+        calls = 0;
+        p::signal_self(sig);
+        good &= calls == (pid != 1 && sig != 11);
+      }
+    }
+    me.pid = 40;
+    p::Proc& member = table.procs[9];
+    member.used = true;
+    member.pid = 41;
+    member.host_pid = 4322;
+    member.pgid = 40;
+    good &= sent(0, 15) == 2 && target == 4321;
+    member.used = false;
+    std::tie(me.used, me.pid, me.host_pid, me.pgid) = was;
+    calls = 0;
+    if (!good) {
+      fprintf(stderr, "an uncaught signal to the own process\n");
+      return 1;
+    }
+    puts("ok an uncaught signal to the own process reaches the host");
+  }
+
+  {
     using D = p::DirtyState;
     namespace d = idroid::darwin;
     const uint32_t kDaemon = D::kTracked | D::kIdleExit | D::kDefer;
@@ -172,9 +256,10 @@ int main() {
     calls = 0;
     bool ok = p::shed_tier(child.path, 5, levels, child.dirty.busy(kNow)) == 1;
     child.dirty.set(true, true, kNow);
-    ok &= !p::shed_picked(2, host, 1, 5, levels, kNow) && !p::shed_picked(2, host, 1, 3, levels, kNow);
+    ok &= !p::shed_picked(2, host, 1, 5, levels, kNow) && !p::shed_picked(2, host, 1, 3, levels, kNow) &&
+          !p::shed_picked(2, host, 2, 3, levels, kNow);
     ok &= calls == 0 && child.killed_by == 0;
-    ok &= p::shed_picked(2, host, 2, 3, levels, kNow) && calls == 1 && target == host && signo == SIGKILL;
+    ok &= p::shed_picked(2, host, 3, 3, levels, kNow) && calls == 1 && target == host && signo == SIGKILL;
     child.dirty.set(true, false, 0);
     child.killed_by = 0;
     ok &= !p::shed_picked(2, host + 1, 1, 5, levels, kNow) && !p::shed_picked(99999, host, 1, 5, levels, kNow);
@@ -275,7 +360,35 @@ int main() {
     chk("non-root without entitlement -> EPERM",
         p::memorystatus_control(M::kCmdSetProcessIsManaged, 2, 0, 0, 0).err ==
             idroid::darwin::EPERM_);
+    int32_t limits[7];
+    auto get_limits = [&](int32_t pid, size_t size) {
+      std::fill(std::begin(limits), std::end(limits), -7);
+      return p::memorystatus_control(M::kCmdGetMemlimitProperties, pid, 0,
+                                     reinterpret_cast<uint64_t>(limits), size).err;
+    };
+    auto set_limits = [&](int32_t active, int32_t active_attr, int32_t inactive, int32_t inactive_attr) {
+      int32_t in[4] = {active, active_attr, inactive, inactive_attr};
+      return p::memorystatus_control(M::kCmdSetMemlimitProperties, 2, 0,
+                                     reinterpret_cast<uint64_t>(in), sizeof in).err;
+    };
+    auto limits_are = [&](int32_t active, int32_t active_attr, int32_t inactive, int32_t inactive_attr) {
+      return get_limits(2, 16) == 0 && limits[0] == active && limits[1] == active_attr &&
+             limits[2] == inactive && limits[3] == inactive_attr && limits[4] == -7;
+    };
+    chk("memory limits without entitlement -> EPERM",
+        get_limits(2, 16) == idroid::darwin::EPERM_ && limits[0] == -7);
     g_grant_memstat_entitlement = true;
+    chk("memory limits", limits_are(3072, 1, 3072, 1));
+    chk("memory limits, second form", get_limits(2, 24) == 0 && limits[0] == 3072 && limits[2] == 3072 &&
+                                          limits[4] == 0 && limits[5] == 0 && limits[6] == -7);
+    chk("memory limits, bad requests -> EINVAL",
+        get_limits(2, 12) == idroid::darwin::EINVAL_ && get_limits(0, 16) == idroid::darwin::EINVAL_ &&
+            limits[0] == -7);
+    chk("memory limits of nobody -> ESRCH", get_limits(77, 16) == idroid::darwin::ESRCH_);
+    chk("memory limits, bad buffer -> EFAULT",
+        p::memorystatus_control(M::kCmdGetMemlimitProperties, 2, 0, 8, 16).err == idroid::darwin::EFAULT_);
+    chk("memory limits that were set", set_limits(500, 0, 200, 1) == 0 && limits_are(500, 0, 200, 1));
+    chk("the system-wide limit stays fatal", set_limits(3072, 0, -1, 0) == 0 && limits_are(3072, 1, 3072, 1));
     chk("non-root with entitlement -> ok",
         p::memorystatus_control(M::kCmdGetProcessIsManaged, 2, 0, 0, 0).v0 == 1);
     g_grant_memstat_entitlement = false;
@@ -345,6 +458,193 @@ int main() {
       return 1;
     }
     puts("ok jetsam leaves a daemon that went to work after it was picked");
+  }
+
+  {
+    using D = p::DirtyState;
+    constexpr int64_t kSec = 1000000000LL;
+    const auto dirty_before = child.dirty;
+    const auto memstat_before = child.memstat;
+    const int64_t start = 1000000 * kSec;
+    auto host_memory = [&](long avail_pct, long swap_free_kb = 4677402) {
+      snprintf(fake_meminfo, sizeof fake_meminfo,
+               "MemTotal: 7422412 kB\nMemAvailable: %ld kB\nSwapTotal: 8388608 kB\nSwapFree: %ld kB\n",
+               7422412 * avail_pct / 100 + 1, swap_free_kb);
+    };
+    auto started = [&](int64_t at, int busy = 0) {
+      child.killed_by = 0;
+      child.dirty = {};
+      child.dirty.track(D::kTracked | D::kIdleExit, at);
+      if (busy) {
+        child.dirty.set(true, true, at);
+        child.dirty.set(true, false, at + busy * kSec);
+      }
+    };
+    auto run = [&](int from, int to, int back, int busy = 0) {
+      calls = 0;
+      for (int s = from; s < to; ++s) {
+        fake_now = start + s * kSec;
+        const int before = calls;
+        p::shed_under_pressure();
+        if (calls != before) started(fake_now + back * kSec, busy);
+      }
+      return calls;
+    };
+    child.memstat = {};
+    snprintf(child.path, sizeof child.path, "/usr/libexec/remindd");
+    started(start);
+    host_memory(18);
+    const int grace = run(0, 60, 5);
+    auto tight_swap = [&](long available) {
+      snprintf(fake_meminfo, sizeof fake_meminfo,
+               "MemTotal: 7504588 kB\nMemAvailable: %ld kB\nSwapTotal: 3752288 kB\nSwapFree: 800000 kB\n", available);
+    };
+    for (int i = 100; i < 260; ++i) {
+      table.procs[i].used = true;
+      table.procs[i].pid = table.procs[i].host_pid = 100000 + i;
+    }
+    tight_swap(1350900);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/healthd");
+    started(start);
+    const int daemon = run(60, 75, 5);
+    using M = p::MemoryStatus;
+    child.killed_by = 0;
+    child.dirty = {};
+    child.memstat.state = M::kManaged | M::kEffectiveInit;
+    child.memstat.effective_priority = M::kPrioIdle;
+    child.memstat.idle_since_ns = child.held_since_ns = start;
+    child.hold.held = 1;
+    snprintf(child.path, sizeof child.path,
+             "/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex/CollectionsPoster");
+    const int extension = run(75, 90, 5);
+    child.hold.held = 0;
+    child.held_since_ns = 0;
+    child.memstat = {};
+    for (int i = 100; i < 260; ++i) {
+      table.procs[i].used = false;
+      table.procs[i].pid = table.procs[i].host_pid = 0;
+    }
+    if (daemon != 1 || extension) {
+      fprintf(stderr, "tight swap at 60-90s: daemon=%d managed extension=%d\n", daemon, extension);
+      return 1;
+    }
+    puts("ok tight swap accelerates only the opted-in daemon at 60-90s");
+    snprintf(child.path, sizeof child.path, "/usr/libexec/remindd");
+    started(start);
+    host_memory(18);
+    const int high_swap = run(90, 1260, 5);
+    host_memory(10);
+    const int low = run(1260, 1261, 5);
+    g_mac = true;
+    const int low_mac = run(1290, 1291, 5);
+    g_mac = false;
+    host_memory(5);
+    const int severe = run(1320, 1321, 5);
+    host_memory(18);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/dmd");
+    started(start + 1330 * kSec);
+    const int later = run(1350, 1750, 310);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/searchpartyd");
+    started(start + 1750 * kSec);
+    const int busy = run(1770, 2770, 5, 305);
+    for (int i = 100; i < 190; ++i) {
+      table.procs[i].used = true;
+      table.procs[i].pid = table.procs[i].host_pid = 100000 + i;
+    }
+    host_memory(40, 8388608);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/routined");
+    started(start + 2770 * kSec);
+    const int idle_exit = run(2771, 2900, 5);
+    host_memory(18);
+    const int then_swap = run(2900, 3300, 5);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/duetexpertd");
+    started(start + 3300 * kSec);
+    const int swap = run(3301, 3315, 5);
+    host_memory(40, 8388608);
+    const int then_idle_exit = run(3315, 3900, 5);
+    for (int i = 190; i < 260; ++i) {
+      table.procs[i].used = true;
+      table.procs[i].pid = table.procs[i].host_pid = 100000 + i;
+    }
+    tight_swap(1250700);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/tipsd");
+    started(start + 3900 * kSec);
+    const int too_recent = run(3900, 3930, 5);
+    const int small_swap = run(3930, 4010, 5);
+    const int restarted = run(4010, 4140, 5);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/itunesstored");
+    started(start + 4140 * kSec);
+    child.dirty.flags &= ~D::kIdleExit;
+    const int no_idle_exit = run(4140, 4210, 5);
+    if (too_recent || small_swap != 1 || restarted || no_idle_exit) {
+      fprintf(stderr, "small swap: recent=%d idle=%d restarted=%d not opted in=%d\n",
+              too_recent, small_swap, restarted, no_idle_exit);
+      return 1;
+    }
+    puts("ok tight swap permits earlier idle-exit once, only for opted-in daemons");
+    for (int i = 100; i < 260; ++i) {
+      table.procs[i].used = false;
+      table.procs[i].pid = table.procs[i].host_pid = 0;
+    }
+    fake_now = 0;
+    child.dirty = dirty_before;
+    child.memstat = memstat_before;
+    child.killed_by = 0;
+    child.path[0] = 0;
+    calls = 0;
+    if (grace || high_swap != 1 || low != 1 || low_mac != 1 || severe != 1 || later != 2 || table.lock.s_.load()) {
+      fprintf(stderr, "high swap: %d kills in the boot grace, %d of a daemon in use, %d with low memory, %d on a Mac, %d at severe, %d of a rare one\n",
+              grace, high_swap, low, low_mac, severe, later);
+      return 1;
+    }
+    puts("ok jetsam sheds a daemon that comes straight back only once for high swap use");
+    if (busy != 1 || idle_exit != 1 || then_swap || swap != 1 || then_idle_exit) {
+      fprintf(stderr, "in use: %d kills of one that is busy at first, %d by idle-exit and %d for swap use after it, %d for swap use and %d by idle-exit after it\n",
+              busy, idle_exit, then_swap, swap, then_idle_exit);
+      return 1;
+    }
+    puts("ok jetsam knows such a daemon by its start, and idle-exit and swap use spare the same ones");
+
+    snprintf(child.path, sizeof child.path,
+             "/System/Library/PrivateFrameworks/PosterBoard.framework/PlugIns/"
+             "MercuryPosterExtension.appex/MercuryPosterExtension");
+    auto start_appex = [&](int64_t at) {
+      child.killed_by = 0;
+      child.dirty = {};
+      child.memstat = {};
+      child.started_ns = at;
+    };
+    auto run_appex = [&](int from, int to, int back) {
+      calls = 0;
+      for (int s = from; s < to; ++s) {
+        fake_now = start + s * kSec;
+        const int before = calls;
+        p::shed_under_pressure();
+        if (calls != before) start_appex(fake_now + back * kSec);
+      }
+      return calls;
+    };
+    snprintf(fake_meminfo, sizeof fake_meminfo,
+             "MemTotal: 5585744 kB\nMemAvailable: %ld kB\nSwapTotal: 4194304 kB\nSwapFree: %ld kB\n",
+             5585744L * 15 / 100 + 1, 4194304L - 5585744L * 35 / 100);
+    start_appex(start + 3900 * kSec);
+    const int appex_ondemand = run_appex(3901, 4500, 3);
+    snprintf(fake_meminfo, sizeof fake_meminfo,
+             "MemTotal: 5585744 kB\nMemAvailable: %ld kB\nSwapTotal: 4194304 kB\nSwapFree: %ld kB\n",
+             5585744L * 10 / 100 + 1, 4194304L - 5585744L * 35 / 100);
+    const int appex_low = run_appex(4500, 4501, 3);
+    fake_now = 0;
+    child.dirty = dirty_before;
+    child.memstat = memstat_before;
+    child.killed_by = 0;
+    child.started_ns = 0;
+    child.path[0] = 0;
+    calls = 0;
+    if (appex_ondemand != 1 || appex_low != 1 || table.lock.s_.load()) {
+      fprintf(stderr, "appex respawn pin: ondemand=%d low=%d\n", appex_ondemand, appex_low);
+      return 1;
+    }
+    puts("ok jetsam pins fast-respawning tier-0 appexes above low_pct");
   }
 
   {
@@ -587,7 +887,7 @@ int main() {
   expect("mixed group, POSIX", -60, 9, 1, 0, 1);
   sender.pgid = 60;
   peer.used = false;
-  expect("own group with only itself allowed", 0, 15, 1, 0, 0);
+  expect("own group with only itself allowed", 0, 15, 1, 0, 1);
   sender.pgid = 50;
 
   auto& init = perm.procs[3];
@@ -616,6 +916,84 @@ int main() {
   other.used = true;
   other.host_pid = 0;
   expect("group of one reservation", -60, 9, 1, esrch, 0);
+  for (const char how : {'r', 's', 'p'}) {
+    int ready[2];
+    if (pipe(ready)) return 1;
+    const pid_t host = fork();
+    if (host < 0) {
+      perror("fork");
+      return 1;
+    }
+    if (host == 0) {
+      prctl(PR_SET_PDEATHSIG, SIGKILL);
+      if (how == 'p') {
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGTSTP);
+        sigprocmask(SIG_BLOCK, &set, nullptr);
+        raise(SIGTSTP);
+      }
+      (void)!write(ready[1], "", 1);
+      if (how == 's') raise(SIGSTOP);
+      for (;;) sleep(1);
+    }
+    char byte;
+    int status = 0;
+    bool there = read(ready[0], &byte, 1) == 1;
+    if (how == 's') there &= waitpid(host, &status, WUNTRACED) == host && WIFSTOPPED(status);
+    close(ready[0]);
+    close(ready[1]);
+    require("the child is there", there);
+    other.host_pid = 0;
+    expect("SIGTERM to a group of one reservation", -60, 15, 1, esrch, 0);
+    calls = 0;
+    p::record_host_pid(other, host);
+    require("a signal kept for a reservation", calls == 0);
+    other.host_pid = 0;
+    expect("SIGCONT to a group of one reservation", -60, kContinue, 1, esrch, 0);
+    calls = 0;
+    p::record_host_pid(other, host);
+    if (how == 'r') require("no SIGCONT from before the child was forked", calls == 0);
+    else require("the group's SIGCONT to a stopped new child", calls == 1 && target == host && signo == SIGCONT);
+    calls = 0;
+    p::record_host_pid(other, host);
+    require("the group's SIGCONT, once", calls == 0);
+    syscall(SYS_kill, host, SIGKILL);
+    waitpid(host, nullptr, 0);
+  }
+  for (const bool pending : {false, true}) {
+    other.host_pid = 0;
+    expect("SIGCONT to a group of one reservation", -60, kContinue, 1, esrch, 0);
+    const pid_t host = fork();
+    if (host < 0) {
+      perror("fork");
+      return 1;
+    }
+    if (host == 0) {
+      idroid::shm::reset_after_fork();
+      setpgid(0, 0);
+      sigset_t set;
+      sigemptyset(&set);
+      sigaddset(&set, SIGTSTP);
+      sigprocmask(SIG_BLOCK, &set, nullptr);
+      if (pending) raise(SIGTSTP);
+      calls = 0;
+      to_self = true;
+      p::claim_reservation_or_exit(static_cast<int>(&other - perm.procs), other.pid);
+      const bool ok = calls == pending && other.host_pid == getpid() && !other.cont_owed;
+      sigprocmask(SIG_UNBLOCK, &set, nullptr);
+      _exit(ok ? 0 : 3);
+    }
+    int status = -1;
+    waitpid(host, &status, WUNTRACED);
+    if (WIFSTOPPED(status)) {
+      syscall(SYS_kill, host, SIGKILL);
+      waitpid(host, nullptr, 0);
+    }
+    if (status) fprintf(stderr, "child first, a stop %s: status %#x\n", pending ? "pending" : "not pending", status);
+    require("a child that records itself first", status == 0);
+    other.cont_owed = false;
+  }
   other.host_pid = 1000060;
   expect("missing group", -4000, 0, 1, esrch, 0);
 

@@ -4,10 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <vector>
 
 #include "cred.h"
+#include "path.h"
 #include "trap.h"
 
 struct rusage;
@@ -44,16 +48,20 @@ struct EventState {
 void event_states(EventState* st, int n);
 
 void post_signal(int32_t pid, int dsig);
+void signal_self(int dsig);
 uint32_t signal_posts(int32_t pid, int dsig);
 void signal_posts_all(int32_t pid, uint32_t (&out)[32]);
 void set_signal_watched(bool on);
 uint32_t watch_signal(int32_t dsig);
 
 void record_exec_image(const char* guest_path, char* canonical_out, size_t canonical_cap,
-                       int argc = 0, const char* const* argv = nullptr);
+                       int argc = 0, const char* const* argv = nullptr, bool own_responsibility = false);
 
 int read_spawn_attr(uint64_t attr, uint64_t attr_size, uint8_t out[16], uint32_t& proc_type,
                     uint16_t* jetsam_flags = nullptr, int32_t* jetsam_priority = nullptr);
+
+int read_spawn_posix_cred(uint64_t addr, uint64_t size, bool privileged,
+                          idroid::cred::SpawnPosixCred* out, bool* present);
 
 int resolve_spawn_path(const char* gpath, uint64_t fa, uint64_t fa_size,
                        char* host_out, char* canonical_out,
@@ -64,6 +72,8 @@ int resolve_spawn_path(const char* gpath, uint64_t fa, uint64_t fa_size,
                              const char* const* envp);
 
 void on_exit(int status);
+void leave(int32_t pid);
+void wait_for_leaving();
 void note_tweak_culprit(const char* dylib_name, bool from_backtrace);
 
 bool ending();
@@ -71,7 +81,10 @@ void stay_if_ending();
 
 trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a);
 bool spawned_as_app();
+bool is_ui_shell(const char* path);
+bool interactive_main_thread();
 bool frame_thread_sent();
+bool should_send_frame_thread();
 trap::Sys execve(trap::Ctx& c, const uint64_t* a);
 [[noreturn]] void exec_replace(const char* path, const char* const* argv);
 trap::Sys fork();
@@ -90,6 +103,7 @@ struct DirtyState {
   bool by_self;
   bool by_other;
   int64_t clean_at_ns;
+  int64_t tracked_at_ns;
 
   bool dirty() const { return by_self || by_other; }
   bool busy(int64_t now_ns) const {
@@ -122,6 +136,7 @@ struct MemoryStatus {
   static constexpr uint32_t kPriorityAssertion = 1u << 2;
   static constexpr uint32_t kElevatedInactive = 1u << 3;
   static constexpr uint32_t kEffectiveInit = 1u << 4;
+  static constexpr uint32_t kMemlimitSet = 1u << 5;
 
   static constexpr uint16_t kSpawnJetsamSet = 0x8000;
   static constexpr uint16_t kSpawnJetsamUseEffective = 0x0001;
@@ -133,6 +148,9 @@ struct MemoryStatus {
   static constexpr uint32_t kCmdGetPriorityList = 1;
   static constexpr uint32_t kCmdSetPriorityProperties = 2;
   static constexpr uint32_t kCmdGetJetsamSnapshot = 3;
+  static constexpr uint32_t kCmdSetMemlimitProperties = 7;
+  static constexpr uint32_t kCmdGetMemlimitProperties = 8;
+  static constexpr uint32_t kMemlimitFatal = 1;
   static constexpr uint32_t kCmdElevatedInactiveEnable = 14;
   static constexpr uint32_t kCmdElevatedInactiveDisable = 15;
   static constexpr uint32_t kCmdSetProcessIsManaged = 16;
@@ -144,10 +162,14 @@ struct MemoryStatus {
   int32_t requested_priority;
   int32_t effective_priority;
   int32_t assertion_priority;
+  int32_t memlimit_active;
+  int32_t memlimit_inactive;
   int64_t idle_since_ns;
   uint64_t user_data;
   uint32_t state;
   uint8_t relaunch_flags;
+  bool memlimit_active_fatal;
+  bool memlimit_inactive_fatal;
 
   bool managed() const { return (state & kManaged) != 0; }
   bool has_assertion() const {
@@ -181,10 +203,14 @@ struct MemoryStatus {
 trap::Sys memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, uint64_t buffer,
                                uint64_t buffersize);
 trap::Sys getppid();
+int32_t responsible_of(int32_t pid);
+bool set_responsible(int32_t pid, int32_t responsible);
 bool path_of(int32_t pid, char* out, size_t cap);
 bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out, size_t cap,
              size_t* len);
 struct ExecImage {
+  uint8_t uuid[16];
+  uint64_t min_address;
   uint64_t dev, ino, size;
   int64_t mtime_ns;
   int32_t host_pid;
@@ -230,11 +256,14 @@ struct ShedLevels {
 ShedLevels shed_levels(long total_kb);
 int oom_score_adj(const char* path, bool suspended);
 int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy = false);
+int oom_score_adj(const char* path, bool suspended);
 int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                 int early_appex);
 struct SwapPressurePolicy {
   int keep_suspended_apps = -1;
+  int keep_suspended_helpers = -1;
   int64_t min_suspended_ns = 0;
+  bool expedite_idle_exit = false;
   bool shed_idle_daemons = false;
   int early_appex_limit = 16;
   int swap_budget = 0;
@@ -245,14 +274,18 @@ SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_
                                         int live_procs = 0);
 bool is_sheddable_suspended_app(const char* path, bool held, int64_t held_since_ns,
                                 int64_t now_ns, int64_t min_suspended_ns);
+bool is_sheddable_suspended_helper_app(const char* path, bool held, int64_t held_since_ns,
+                                       int64_t now_ns, int64_t min_suspended_ns);
 bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_t now_ns,
                                const MemoryStatus& memstat = {});
+inline constexpr long kLowRamTotalKb = 13L * 512 * 1024;
 struct IdleExitPolicy {
   int64_t min_idle_ns = 0;
   int budget = 0;
 };
 IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int live_procs,
-                                bool is_mac);
+                                bool is_mac, long total_kb = 0);
+int effective_idle_exit_budget(const IdleExitPolicy& iep, const SwapPressurePolicy& sp);
 bool is_reapable_idle_exit(const char* path, const DirtyState& dirty, const MemoryStatus& memstat,
                            int64_t now_ns, int64_t min_idle_ns, bool allow_early_appex = true);
 bool is_reapable_idle_managed_appex(const char* path, const DirtyState& dirty,
@@ -261,7 +294,7 @@ bool is_reapable_idle_managed_appex(const char* path, const DirtyState& dirty,
 class IdleExitHistory {
  public:
   static constexpr int64_t kFastRespawnNs = 300000000000LL;
-  bool may_reap(const char* path, int64_t clean_at_ns);
+  bool may_reap(const char* path, int64_t back_ns);
   void reaped(const char* path, int64_t now_ns);
 
  private:
@@ -317,6 +350,9 @@ DiskIO disk_io(int host_pid);
 
 void set_cwd(const char* guest_cwd);
 bool cwd_of(int32_t pid, char* out, size_t cap);
+void set_root();
+void sync_root();
+bool root_of(int32_t pid, char* out, size_t cap);
 
 bool coalition_of_pid(int32_t pid, uint64_t (&ids)[2]);
 struct CoalitionEntry {
@@ -393,8 +429,14 @@ inline bool in_group(const Cred& cr, uint32_t gid, uint32_t primary) {
     if (list[i] == gid) return true;
   return false;
 }
+inline int granted_access(const Cred& cr, uint32_t uid, uint32_t gid, const struct stat& st) {
+  if (uid == 0) return R_OK | W_OK | (S_ISREG(st.st_mode) && !(st.st_mode & 0111) ? 0 : X_OK);
+  const int shift = st.st_uid == uid ? 6 : in_group(cr, st.st_gid, gid) ? 3 : 0;
+  return (st.st_mode >> shift) & 7;
+}
 Cred& cred();
 int set_groups(const uint32_t* gids, uint32_t n);
+void adopt_posix_cred(Cred& cr, const idroid::cred::SpawnPosixCred& info);
 bool set_ids(bool gid, idroid::cred::Which which, uint32_t a, uint32_t b, Cred* result);
 inline constexpr uint32_t kAuthIdNone = UINT32_MAX - 100;
 int assume_identity(uint32_t uid, uint32_t gid);
@@ -404,12 +446,15 @@ extern bool g_guest_env_all[16];
 extern int g_nguest_env;
 extern const char* g_p_core_programs;
 extern const char* g_e_core_programs;
-extern bool g_sileo_enabled;
+extern bool g_packages_enabled;
 extern bool g_tweaks_enabled;
+bool safe_mode_active();
+void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes);
 extern const char* g_panel_env;
 inline constexpr uint32_t kNoPersona = 0xffffffffu;
 inline constexpr uint32_t kSystemPersona = 99;
 uint32_t persona_of_pid(int32_t pid);
+uint32_t self_persona();
 int32_t asid();
 void set_asid(int32_t id);
 int32_t asid_of_pid(int32_t pid);
@@ -431,6 +476,18 @@ bool dyld_info_of_pid(int32_t pid, uint64_t* addr, uint64_t* size);
 void issue_container(int32_t pid, const char* path);
 bool consume_container(const char* path);
 bool cred_of_pid(int32_t pid, Cred* out);
+struct ResponsibleProcess {
+  int32_t pid, asid;
+  Cred cred;
+  char path[path::kMax];
+};
+bool responsible_process_of(int32_t pid, ResponsibleProcess* out);
+struct PeerIdentity {
+  int32_t pid;
+  Cred cred;
+  bool exited;
+};
+bool peer_identity_of_host_pid(int32_t host_pid, PeerIdentity* out);
 void children_usage(struct rusage* out);
 struct Info {
   int32_t pid;

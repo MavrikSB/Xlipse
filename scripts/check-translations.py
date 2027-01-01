@@ -13,11 +13,10 @@ LOCALE = re.compile(r'values-(?!car$)(?:[a-z]{2,3}(?:-r(?:[A-Z]{2}|[0-9]{3}))?'
                     r'|b\+[a-z]{2,3}(?:\+[A-Za-z0-9]+)*)')
 FORMAT = re.compile(r'%%|%n|%(?:([1-9][0-9]*)\$)?([bBhHsScCdoxXeEfgGaA])')
 
-
 def arguments(node, *, expect_format=False):
     text = ''.join(node.itertext())
-    escapes = {r'\\': '\\', r'\n': '\n', r'\t': '\t'}
-    text = re.sub(r'\\(?:[\\nt]|u([0-9a-fA-F]{4}))',
+    escapes = {r'\\': '\\', r'\n': '\n', r'\t': '\t', r'\"': '"', '"': ''}
+    text = re.sub(r'\\(?:[\\"nt]|u([0-9a-fA-F]{4}))|"',
                   lambda m: chr(int(m[1], 16)) if m[1] else escapes[m[0]], text)
     if not text.strip():
         raise ValueError('empty text (omit an untranslated resource to allow fallback)')
@@ -38,7 +37,6 @@ def arguments(node, *, expect_format=False):
         raise ValueError('number each argument, e.g. %1$s and %2$d')
     return sorted((i or 1, kind) for i, kind in args)
 
-
 def plural_arguments(node, *, expect_format=False):
     forms = {}
     for item in node.findall('item'):
@@ -56,7 +54,6 @@ def plural_arguments(node, *, expect_format=False):
     if not expect_format and any(forms.values()):
         return plural_arguments(node, expect_format=True)
     return forms
-
 
 def read(folder, formatted_plurals=()):
     entries = {}
@@ -84,7 +81,6 @@ def read(folder, formatted_plurals=()):
                 raise ValueError(f'{path}: {name}: {e}') from e
             entries[key] = (path, signature, node.get('translatable') != 'false')
     return entries
-
 
 def check(res, missing, required):
     defaults = read(res / 'values')
@@ -125,7 +121,6 @@ def check(res, missing, required):
             errors.append(f'{folder.name}: {len(absent)} missing resources')
     if errors:
         raise ValueError('\n'.join(errors))
-
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

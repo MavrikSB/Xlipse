@@ -6,7 +6,7 @@ RVG=$GPU_SRC/reims-vgpu
 M2V=$GPU_SRC/metal2vulkan
 GPU_OUT=$REPO/build/gpu
 GPU_DEV=/data/local/tmp/idroid-gpu
-NDK=${ANDROID_NDK:-$HOME/dev/env/android-sdk/ndk/29.0.14206865}
+NDK=${ANDROID_NDK:-$HOME/dev/env/android-sdk/ndk/30.0.16248370}
 NDK_BIN=$(echo "$NDK"/toolchains/llvm/prebuilt/*/bin)
 case ${IDROID_HOST_OS:-$(uname -s)} in
     MINGW*|MSYS*|CYGWIN*|Windows_NT)

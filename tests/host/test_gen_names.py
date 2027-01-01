@@ -8,7 +8,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import gen_mig_names
 import gen_trap_names
 
-
 class GenMigNamesTest(unittest.TestCase):
     def test_strip_removes_block_and_line_comments(self):
         src = "/* header\ncomment */ routine foo(); // trailing\n"
@@ -40,7 +39,6 @@ class GenMigNamesTest(unittest.TestCase):
             p = Path(d) / "empty.defs"
             p.write_text("// no subsystem here\n")
             self.assertEqual(gen_mig_names.parse(p), (None, []))
-
 
 class GenTrapNamesTest(unittest.TestCase):
     def test_bsd_parses_syscalls_skips_nosys_and_strips_sys_prefix(self):
@@ -78,7 +76,6 @@ class GenTrapNamesTest(unittest.TestCase):
             26: ("mach_reply_port", 0),
             31: ("mach_msg_trap", 7),
         })
-
 
 if __name__ == "__main__":
     unittest.main()

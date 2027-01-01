@@ -47,16 +47,18 @@ emulation:
   (`libfwprep.so`) and computer-side scripts run `tools/fwprep`. Put new shared-cache code
   patches in `codePatches` in `tools/fwprep/cache.go` (apply incrementally with
   `fwprep cache -patch-only DIR`).
-- **GPU patches live in `gpu/patches/`,** a series per upstream source
-  (`gpu/patches/NAME/NNNN-*.patch`, one change a patch). Work in `work/src/reims-vgpu` and
-  `work/src/metal2vulkan` on the branch `idroid`, where each patch is a commit: a new change is
-  a new commit, a change to an existing patch a `--fixup` of its commit squashed in
-  (`git rebase -i --autosquash refs/idroid/base`). Then run `scripts/gpu-sources.sh save` to
-  export the patches ([gpu/README.md](gpu/README.md), "The patches"). Never commit anything
-  under `work/` or `build/`.
-- **Android app execution model.** `app/` (package `dev.xlipse.panel`, Java classes still in
-  `dev.idroid.panel`) is plain Java with no Gradle
-  (`scripts/build-apk.sh`). The app itself can only execute binaries packaged as native
+- **GPU patches live in `gpu/patches/`,** a series per upstream source: unnumbered
+  `<slug>.patch` files (one change a patch) listed in apply order in `gpu/patches/NAME/series`.
+  Work in `work/src/reims-vgpu` and `work/src/metal2vulkan` on the branch `idroid`, where each
+  patch is a commit: a new change is a new commit, a change to an existing patch a `--fixup` of
+  its commit squashed in (`git rebase -i --autosquash refs/idroid/base`). Then run
+  `scripts/gpu-sources.sh save` to export the patches and update `series`
+  ([gpu/README.md](gpu/README.md), "The patches"). Never commit anything under `work/` or
+  `build/`.
+- **Android app execution model.** `app/` (package `dev.xlipse.panel`, classes still in
+  `dev.idroid.panel`) is Java 8, its screens moving to
+  Kotlin and Compose (`app/src/dev/idroid/panel/ui/`), built by Gradle;
+  `scripts/build-apk.sh` prepares what the APK carries and runs it. The app itself can only execute binaries packaged as native
   libraries (`lib/arm64/lib*.so`); however, `adb shell run-as dev.xlipse.panel` can execute
   binaries placed in `files/dev/` for fast iteration without rebuilding the APK.
 
@@ -65,7 +67,7 @@ emulation:
 | Path | Role |
 | --- | --- |
 | `kernel/` | `ikernel` (C++20 static arm64 binary): traps, BSD, Mach/IPC/MIG, VM, IOKit, IOSurface, host links; `kernel/gen/` holds generated tables |
-| `app/` | Android app (`dev.xlipse.panel`, plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
+| `app/` | Android app (`dev.xlipse.panel`, Java, Kotlin with Compose, JNI; built by Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
 | `gpu/` | Hardware rendering: `gpu-host`, patches to `reims-vgpu`/`metal2vulkan`, iOS Metal bundle compat stubs, device records, GPU tests & perf scripts |
 | `guest/` | iDroid code running inside iOS (arm64e, iOS SDK): AirDrop to Quick Share (`guest/airdrop/`), HEVC encoder for screen mirroring (`guest/airplay/`), speaker audio and haptics plugin (`guest/audio/`), Camera2 capture provider (`guest/camera/`), mobile signal in the status bar (`guest/cellular/`), clipboard helper (`guest/clipboard/`), IPv4 DNS bridge (`guest/dns/`), GameController HID feedback plugin (`guest/gamepad/`), IPA installer daemon (`guest/installer/`), location daemon (`guest/location/`), Maps widget snapshot adapter (`guest/maps/`), Core Motion from host sensors (`guest/panel/`), IPA share sheet and Android Files provider (`guest/share/`) |
 | `tools/fwprep/` | Firmware preparation tool (Go + cgo LZFSE), built for both Android and host |
@@ -74,8 +76,6 @@ emulation:
 | `scripts/` | Build, deploy, boot, test, and symbolication scripts (`device.sh` defines `IDROID_TARGET`) |
 | `tests/` | `tests/guest/` (arm64e iOS self-checking tests), `tests/abi/` (programs run on both XNU and ikernel, whose records must agree) and `tests/host/` (ikernel unit tests on device) |
 | `docs/` | Developer documentation (`architecture.md`, `building.md`, `development.md`, `gpu/`) |
-| `site/` | Project website ([idroid.run](https://idroid.run/)) |
-| `site/` | Project website ([idroid.run](https://idroid.run/)) |
 | `spikes/` | Host capability probes (`p0probe.c`) and Camera2 stream smoke test (`camera/`) |
 | `work/`, `build/` | Git-ignored working files (firmware, rootfs, `work/src/` reference repos) and build outputs |
 

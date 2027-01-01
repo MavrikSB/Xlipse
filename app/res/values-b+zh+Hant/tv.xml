@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="tv_remote">遙控器</string>
     <string name="tv_remote_hint">輕掃移動 · 輕點選取</string>

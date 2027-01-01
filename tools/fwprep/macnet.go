@@ -49,11 +49,8 @@ func readMacIPv4(home string, ipv4Source func() net.IP) (*macIPv4, error) {
 	if len(raw)%16 != 0 {
 		return nil, fmt.Errorf("network-v4 has %d trailing bytes", len(raw)%16)
 	}
-	var candidates []macIPv4
+	var candidates, partial []macIPv4
 	for ; len(raw) >= 16; raw = raw[16:] {
-		if binary.BigEndian.Uint32(raw[12:16])&1 == 0 {
-			continue
-		}
 		addr := net.IP(append([]byte(nil), raw[0:4]...))
 		if addr.Equal(net.IPv4zero.To4()) {
 			continue
@@ -65,7 +62,21 @@ func readMacIPv4(home string, ipv4Source func() net.IP) (*macIPv4, error) {
 		if gw := net.IP(append([]byte(nil), raw[8:12]...)); !gw.Equal(net.IPv4zero.To4()) {
 			cand.router = gw
 		}
+		if binary.BigEndian.Uint32(raw[12:16])&1 == 0 {
+			partial = append(partial, cand)
+			continue
+		}
 		candidates = append(candidates, cand)
+	}
+	if len(candidates) == 0 && len(partial) > 0 && ipv4Source != nil {
+		if src := ipv4Source(); src != nil {
+			for _, cand := range partial {
+				if cand.addr.Equal(src) {
+					candidates = append(candidates, cand)
+					break
+				}
+			}
+		}
 	}
 	if len(candidates) == 0 {
 		return nil, nil
@@ -136,14 +147,16 @@ func syncMacEthernetWithSource(root string, ipv4Source func() net.IP) error {
 		if method != "DHCP" && !managed {
 			continue
 		}
+		router := v.router
+		if router == nil {
+			router = v.addr
+		}
 		want := map[string]any{
 			"ConfigMethod": "Manual",
 			"Addresses":    []any{v.addr.String()},
 			"SubnetMasks":  []any{v.mask.String()},
+			"Router":       router.String(),
 			macAutoIPv4Key: true,
-		}
-		if v.router != nil {
-			want["Router"] = v.router.String()
 		}
 		if !reflect.DeepEqual(ipv4, want) {
 			svc["IPv4"] = want

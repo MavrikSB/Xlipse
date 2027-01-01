@@ -29,10 +29,8 @@ BELLY_X, BELLY_Y, APPLE_SCALE = 0, 22, 0.47
 
 UNIT, MIDDLE_Y = 0.24, -38
 
-
 def lerp(a, b, u):
     return tuple(p + (q - p) * u for p, q in zip(a, b))
-
 
 def split(curve, t):
     p0, p1, p2, p3 = curve
@@ -40,7 +38,6 @@ def split(curve, t):
     d, e = lerp(a, b, t), lerp(b, c, t)
     f = lerp(d, e, t)
     return (p0, a, d, f), (f, e, c, p3)
-
 
 def crossing(curve):
     def outside(t):
@@ -55,14 +52,11 @@ def crossing(curve):
             hi = mid
     return lo
 
-
 def n(v):
     return f"{v:.2f}".rstrip("0").rstrip(".")
 
-
 def cubic_to(curve):
     return "C" + " ".join(f"{n(x)},{n(y)}" for x, y in curve[1:])
-
 
 def apple():
     out = [f"M{n(START[0])},{n(START[1])}"]
@@ -82,10 +76,8 @@ def apple():
         at = end
     return "".join(out) + "Z"
 
-
 def circle(x, y, r):
     return f"M{n(x - r)},{n(y)}A{n(r)},{n(r)} 0 1 0 {n(x + r)},{n(y)}A{n(r)},{n(r)} 0 1 0 {n(x - r)},{n(y)}Z"
-
 
 HEAD = f"M{-HALF},{HEAD_Y}A{HALF},{HALF} 0 0 1 {HALF},{HEAD_Y}Z"
 BODY = (f"M{-HALF},{BODY_TOP}L{HALF},{BODY_TOP}L{HALF},{BOTTOM - CORNER}"
@@ -96,27 +88,22 @@ def arm(side):
     return (f"M{n(x - r)},{n(BODY_TOP + r)}A{n(r)},{n(r)} 0 0 1 {n(x + r)},{n(BODY_TOP + r)}L{n(x + r)},{n(ARM_BOTTOM - r)}"
             f"A{n(r)},{n(r)} 0 0 1 {n(x - r)},{n(ARM_BOTTOM - r)}Z")
 
-
 ARMS = arm(-1) + arm(1)
 EYES = circle(-EYE_X, EYE_Y, EYE) + circle(EYE_X, EYE_Y, EYE)
 ANTENNAE = "".join(f"M{n(s * a[0])},{n(a[1])}L{n(s * b[0])},{n(b[1])}" for s in (-1, 1) for a, b in (ANTENNA,))
-
 
 def fill(colour, data, even_odd=False):
     rule = ' android:fillType="evenOdd"' if even_odd else ""
     return f'<path android:fillColor="{colour}"{rule} android:pathData="{data}" />'
 
-
 def stroke(colour, data):
     return (f'<path android:strokeColor="{colour}" android:strokeWidth="{n(ANTENNA_WIDTH)}"'
             f' android:strokeLineCap="round" android:pathData="{data}" />')
-
 
 def on_belly(lines):
     inner = "\n".join("            " + line for line in lines)
     return (f'<group android:translateX="{n(BELLY_X)}" android:translateY="{n(BELLY_Y)}"'
             f' android:scaleX="{APPLE_SCALE}" android:scaleY="{APPLE_SCALE}">\n{inner}\n        </group>')
-
 
 def drawable(what, lines):
     body = "\n".join("        " + line for line in lines)
@@ -136,7 +123,6 @@ def drawable(what, lines):
 </vector>
 """
 
-
 def placed(data):
     out = []
     for cmd, args in re.findall(r"([MLCAZ])([^MLCAZ]*)", data):
@@ -150,7 +136,6 @@ def placed(data):
             pts = [(v[k] * APPLE_SCALE + BELLY_X, v[k + 1] * APPLE_SCALE + BELLY_Y) for k in range(0, len(v), 2)]
             out.append(cmd + " ".join(f"{n(x)},{n(y)}" for x, y in pts))
     return "".join(out)
-
 
 BLACK = "#000000"
 CREDIT = ("The Android robot is reproduced or modified from work created and shared by Google and used "
@@ -178,31 +163,24 @@ PAN, PANNED = 2.75, 3.6
 DARK, CYCLE = 8.4, 9.0
 RATE = 120
 
-
 def seg(t, a, b):
     return max(0.0, min(1.0, (t - a) / (b - a)))
-
 
 def smooth(u):
     return u * u * (3 - 2 * u)
 
-
 def cubic_out(u):
     return 1 - (1 - u) ** 3
-
 
 def back_out(u):
     v = u - 1
     return 1 + v * v * (2.7 * v + 1.7)
 
-
 def ring(dt, damping, speed):
     return 0.0 if dt < 0 or dt > 0.8 else math.exp(-damping * dt) * math.cos(speed * dt)
 
-
 def mix(a, b, u):
     return a + (b - a) * u
-
 
 def left_arm(t):
     if t < WIND:
@@ -215,11 +193,9 @@ def left_arm(t):
         return mix(HOLD - 12, THROWN, smooth(seg(t, FLICK, HOP)))
     return THROWN * (1 - smooth(seg(t, HOP, SHUT_END)))
 
-
 def in_hand(t):
     a = math.radians(left_arm(t))
     return (-ARM_X - ARM_LENGTH * math.sin(a) + ON_HAND[0], BODY_TOP + ARM / 2 + ARM_LENGTH * math.cos(a) + ON_HAND[1])
-
 
 def approach(t):
     t = min(max(t, APPLE_IN), SWALLOWED)
@@ -237,7 +213,6 @@ def approach(t):
         turn = -24 * math.sin(math.pi * u)
     return (x, y), turn, APPLE_SCALE
 
-
 def lid(t):
     if t < SHUT:
         return LID_OPEN * back_out(seg(t, OPEN, OPENED))
@@ -246,22 +221,18 @@ def lid(t):
         return LID_OPEN * (1 - seg(t, SHUT, SHUT_END) ** 2)
     return 5 * math.exp(-9 * dt) * abs(math.sin(17 * dt)) if dt < 0.5 else 0.0
 
-
 def eyes_open(t):
     blink = 1.0 if t < INTRO else abs((t - INTRO) % BLINK_EVERY - BLINK_EVERY / 2)
     blink = min([blink] + [abs(t - at) for at in BLINKS])
     return smooth(blink / 0.08) if blink < 0.08 else 1.0
 
-
 def robot_scale(t):
     grow, gulp = 0.94 + 0.06 * cubic_out(seg(t, 0, ROBOT_IN)), ring(t - SHUT_END, 7, 16)
     return grow * (1 + 0.035 * gulp), grow * (1 - 0.05 * gulp)
 
-
 def belly_opacity(t):
     breath = 0 if t < INTRO else 0.5 - 0.5 * math.cos(2 * math.pi * (t - INTRO) / BREATH)
     return smooth(seg(t, SHOW, SHOW + 0.3)) * (1 - 0.22 * breath)
-
 
 TRACKS = {
     "fade": (lambda t: 1 - smooth(seg(t, DARK, CYCLE - 0.1)), 0.004),
@@ -280,7 +251,6 @@ TRACKS = {
     "belly-scale": (lambda t: mix(0.7, 1, back_out(seg(t, SHOW, SHOWN))) * APPLE_SCALE, 0.002),
     "belly-opacity": (belly_opacity, 0.004),
 }
-
 
 def keyframes(name):
     f, tolerance = TRACKS[name]
@@ -302,7 +272,6 @@ def keyframes(name):
         i = j
     return [k / last for k in kept], [samples[k] for k in kept]
 
-
 def animate(name, attribute=None, kind=None, wrap=lambda v: v):
     times, values = keyframes(name)
     digits = 4 if TRACKS[name][1] < 0.001 else 3 if TRACKS[name][1] < 0.02 else 1
@@ -315,18 +284,14 @@ def animate(name, attribute=None, kind=None, wrap=lambda v: v):
         return f'<animateTransform attributeName="transform" type="{kind}" {common}/>'
     return f'<animate attributeName="{attribute}" {common}/>'
 
-
 def svg_fill(colour, data):
     return f'<path fill="{colour}" d="{data}"/>'
-
 
 def apple_svg():
     return svg_fill(WHITE, apple() + STALK + LEAF)
 
-
 def antennae_svg():
     return f'<path stroke="{GREEN}" stroke-width="{n(ANTENNA_WIDTH)}" stroke-linecap="round" fill="none" d="{ANTENNAE}"/>'
-
 
 def svg(label, body):
     half = FRAME // 2
@@ -338,7 +303,6 @@ def svg(label, body):
 </svg>
 """
 
-
 def logo_svg():
     return svg("iDroid: an Android robot with an apple on its belly", f"""<g transform="translate(0 {REST_Y})">
 {antennae_svg()}
@@ -346,7 +310,6 @@ def logo_svg():
 {svg_fill(WHITE, EYES)}
 <g transform="translate({n(BELLY_X)} {n(BELLY_Y)}) scale({APPLE_SCALE})">{apple_svg()}</g>
 </g>""")
-
 
 def boot_svg():
     def arm_svg(side):
@@ -379,7 +342,6 @@ def boot_svg():
 </g>
 </g>""")
 
-
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = os.path.join(root, "app/res/drawable")
@@ -398,7 +360,6 @@ def main():
             stroke(WHITE, ANTENNAE), fill(WHITE, HEAD + EYES, True), fill(WHITE, ARMS),
             fill(WHITE, BODY + placed(apple()) + placed(STALK) + placed(LEAF), True),
         ]))
-
 
 if __name__ == "__main__":
     main()

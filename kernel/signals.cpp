@@ -35,16 +35,20 @@
 #include "commpage.h"
 #include "cpu_topo.h"
 #include "darwin.h"
+#include "gpu.h"
 #include "ipc.h"
+#include "kcdata.h"
 #include "home_cores.h"
 #include "isa_compat.h"
 #include "kevent.h"
 #include "launch_boost.h"
+#include "start_boost.h"
 #include "loader.h"
 #include "lock.h"
 #include "log.h"
 #include "memobj.h"
 #include "proc.h"
+#include "pthread_cancel.h"
 #include "shm.h"
 #include "sigwait.h"
 #include "sigpending.h"
@@ -82,7 +86,7 @@ static bool is_deliverable_darwin_sig(int dsig) {
 static int deliverable_linux_to_darwin(int lsig) {
   if (lsig == SIGSYS || lsig == SIGSEGV || lsig == SIGBUS || lsig == SIGILL ||
       lsig == SIGTRAP || lsig == SIGFPE || lsig == kDumpSignal || lsig == kSuspendSignal ||
-      lsig == kTerminateSignal)
+      lsig == kTerminateSignal || lsig == kCancelSignal)
     return 0;
   int dsig = proc::linux_signal_to_darwin(lsig);
   return is_deliverable_darwin_sig(dsig) ? dsig : 0;
@@ -114,6 +118,7 @@ static int create_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)
   sigaddset(&set, kDumpSignal);
   sigaddset(&set, kSuspendSignal);
   sigaddset(&set, kTerminateSignal);
+  sigaddset(&set, kCancelSignal);
   for (int dsig : kDeliverableDarwinSigs) {
     int lsig = proc::darwin_signal_to_linux(dsig);
     if (lsig > 0) sigaddset(&set, lsig);
@@ -123,6 +128,7 @@ static int create_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)
   {
     auto placement = home_cores::before_clone();
     launch_boost::CloneGuard boost_guard;
+    start_boost::ThreadGuard start_guard;
     HostStart* start = helper && threads::g_nice_reset_new_thread ? new HostStart{main, arg} : nullptr;
     r = start ? pthread_create(t, attr, host_start, start) : pthread_create(t, attr, main, arg);
     if (r) delete start;
@@ -145,6 +151,7 @@ static void dump_signal_mask(int how) {
   sigaddset(&set, kDumpSignal);
   sigaddset(&set, kSuspendSignal);
   sigaddset(&set, kTerminateSignal);
+  sigaddset(&set, kCancelSignal);
   pthread_sigmask(how, &set, nullptr);
 }
 extern char g_exe_path[1024];
@@ -403,6 +410,19 @@ fpsimd_context* find_fpsimd(mcontext_t& m) {
   return nullptr;
 }
 
+uint32_t find_esr(const mcontext_t& m) {
+  const auto* p = m.__reserved;
+  const auto* end = p + sizeof m.__reserved;
+  while (static_cast<size_t>(end - p) >= sizeof(_aarch64_ctx)) {
+    const auto* hdr = reinterpret_cast<const _aarch64_ctx*>(p);
+    if (hdr->size < sizeof *hdr || (hdr->size & 15) || hdr->size > end - p) break;
+    if (hdr->magic == ESR_MAGIC && hdr->size >= sizeof(esr_context))
+      return static_cast<uint32_t>(reinterpret_cast<const esr_context*>(p)->esr);
+    p += hdr->size;
+  }
+  return 0;
+}
+
 void sync_host_sigmask(uint32_t dmask) {
   sigset_t add{}, del{};
   sigemptyset(&add);
@@ -471,6 +491,10 @@ bool deliver_guest_signal_frame(ThreadHost* th, ucontext_t* uc, int dsig, const 
   if (lsi && is_fault_darwin_sig(dsig) && lsi->si_code > 0) {
     frame.si.code = lsi->si_code;
     frame.si.addr = reinterpret_cast<uint64_t>(lsi->si_addr);
+    if (dsig == 10  || dsig == 11 ) {
+      frame.mc.es.far = frame.si.addr;
+      frame.mc.es.esr = find_esr(m);
+    }
   } else if (lsi) {
     frame.si.err = lsi->si_errno ? d::err(lsi->si_errno) : 0;
     frame.si.code = lsi->si_code;
@@ -539,6 +563,87 @@ bool deliver_guest_signal_frame(ThreadHost* th, ucontext_t* uc, int dsig, const 
   return true;
 }
 
+constexpr uint32_t kThreadStateFlags = 0x1 | 0x4 | 0x8;
+
+uint64_t strip_pac(uint64_t p) {
+  register uint64_t lr asm("x30") = p;
+  asm("hint #7" : "+r"(lr));
+  return lr;
+}
+
+inline void call_enter(ThreadHost* th, ucontext_t* uc);
+inline void call_stop(ThreadHost* th, ucontext_t* uc);
+inline void call_leave(ThreadHost* th, ucontext_t* uc);
+
+bool deliver_guest_exception(ThreadHost* th, int sig, const siginfo_t* si, ucontext_t* uc) {
+  auto& m = uc->uc_mcontext;
+  uint32_t type = 0;
+  int64_t code[2] = {1, static_cast<int64_t>(reinterpret_cast<uint64_t>(si->si_addr))};
+  auto insn = [&] {
+    uint32_t word = 0;
+    read_guest(m.pc, &word, sizeof word);
+    return static_cast<int64_t>(word);
+  };
+  switch (sig) {
+    case SIGSEGV: type = 1; break;
+    case SIGBUS:
+      type = 1;
+      code[0] = si->si_code == BUS_ADRALN ? 0x101 : 2;
+      break;
+    case SIGILL:
+      type = 2;
+      code[1] = insn();
+      break;
+    case SIGFPE:
+      type = 3;
+      code[0] = si->si_code == FPE_FLTINV   ? 1
+                : si->si_code == FPE_FLTDIV ? 2
+                : si->si_code == FPE_FLTOVF ? 3
+                : si->si_code == FPE_FLTUND ? 4
+                : si->si_code == FPE_FLTRES ? 5
+                                            : 0;
+      code[1] = insn();
+      break;
+    case SIGTRAP:
+      type = 6;
+      code[1] = static_cast<int64_t>(m.pc);
+      break;
+    default: return false;
+  }
+  const uint64_t key = __atomic_load_n(&th->thread_port_key, __ATOMIC_ACQUIRE);
+  if (!ipc::exception_has_handler(key, type)) return false;
+
+  DarwinThreadState64 ss{};
+  static_assert(sizeof ss == 4 * ipc::kThreadState64Words);
+  for (int i = 0; i < 29; ++i) ss.x[i] = m.regs[i];
+  ss.fp = m.regs[29];
+  ss.lr = m.regs[30];
+  ss.sp = m.sp;
+  ss.pc = m.pc;
+  ss.cpsr = static_cast<uint32_t>(m.pstate);
+  ss.pad = kThreadStateFlags;
+  uint32_t words[ipc::kThreadState64Words];
+  memcpy(words, &ss, sizeof ss);
+  call_enter(th, uc);
+  const bool handled = ipc::exception_raise(key, static_cast<uint64_t>(th->host_tid), type, code, words);
+  proc::stay_if_ending();
+  if (handled) {
+    memcpy(&ss, words, sizeof ss);
+    for (int i = 0; i < 29; ++i) m.regs[i] = ss.x[i];
+    m.regs[29] = ss.fp;
+    m.regs[30] = ss.lr;
+    m.sp = ss.sp;
+    m.pc = strip_pac(ss.pc);
+    m.pstate = (m.pstate & ~0xf0000000ull) | (ss.cpsr & 0xf0000000u);
+    call_leave(th, uc);
+    apply_darwin_mask_to_sigset(th->guest_sigmask, &uc->uc_sigmask);
+  } else {
+    call_stop(th, uc);
+  }
+  end_if_terminating();
+  return handled;
+}
+
 bool deliver_guest_fault(int sig, siginfo_t* si, ucontext_t* uc) {
   siginfo_t as_bus;
   const uint64_t fault_addr = reinterpret_cast<uint64_t>(si->si_addr);
@@ -553,6 +658,7 @@ bool deliver_guest_fault(int sig, siginfo_t* si, ucontext_t* uc) {
   if (!is_fault_darwin_sig(dsig)) return false;
   ThreadHost* th = current_thread();
   if (!th) th = g_tls_th;
+  if (th && !sent && deliver_guest_exception(th, sig, si, uc)) return true;
   if (!th || (th->guest_sigmask & (1u << (dsig - 1)))) return false;
   GuestSigAction act{};
   {
@@ -633,10 +739,14 @@ inline void call_enter(ThreadHost* th, ucontext_t* uc) {
   __atomic_store_n(&th->call_state, 1, __ATOMIC_SEQ_CST);
 }
 
-inline void call_leave(ThreadHost* th, ucontext_t* uc) {
+inline void call_stop(ThreadHost* th, ucontext_t* uc) {
   int32_t was = __atomic_exchange_n(&th->call_state, 0, __ATOMIC_SEQ_CST);
   if (__builtin_expect(was == 2 || load(&th->suspend_count) > 0 || task_held(), 0)) park(th, uc);
   th->in_call = nullptr;
+}
+
+inline void call_leave(ThreadHost* th, ucontext_t* uc) {
+  call_stop(th, uc);
   const uint32_t work =
       __atomic_load_n(&th->pending_sigs, __ATOMIC_RELAXED) |
       __atomic_load_n(&g_pending_guest_sigs, __ATOMIC_RELAXED) |
@@ -663,30 +773,42 @@ void wait_task_hold() {
 
 namespace {
 
-int wait_thread_suspended(ThreadHost* th, int32_t tid, bool fail_if_gone) {
+void lower_suspend_count(ThreadHost* th) {
+  if (__atomic_fetch_sub(&th->suspend_count, 1, __ATOMIC_SEQ_CST) == 1)
+    futex(&th->suspend_count, FUTEX_WAKE_PRIVATE, INT32_MAX);
+}
+
+bool thread_hold(ThreadHost* th) {
+  ++th->suspend_holds;
+  return __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST) == 0;
+}
+
+void thread_release(ThreadHost* th) {
+  --th->suspend_holds;
+  lower_suspend_count(th);
+}
+
+int32_t guest_suspends(ThreadHost* th) { return load(&th->suspend_count) - th->suspend_holds; }
+
+int wait_thread_suspended(ThreadHost* th, int32_t tid, bool first, bool fail_if_gone) {
   auto gone = [&] { return !live_has(th) || th->host_tid != tid; };
-  for (int tries = 0; tries < 500; ++tries) {
+  for (int tries = 0; !thread_ending(); ++tries) {
     {
       RetiredHold h;
       if (gone()) return fail_if_gone ? 4 : 0;
-      if (load(&th->stopped)) return 0;
+      if (load(&th->stopped) || load(&th->suspend_count) == 0) return 0;
       int32_t in = 1;
       if (__atomic_compare_exchange_n(&th->call_state, &in, 2, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ||
           in == 2)
         return 0;
-      if (syscall(SYS_tgkill, getpid(), tid, kSuspendSignal) != 0 && errno == ESRCH)
+      const bool send = first ? tries < 50 || tries % 10 == 0 : tries % 50 == 49;
+      if (send && syscall(SYS_tgkill, getpid(), tid, kSuspendSignal) != 0 && errno == ESRCH)
         return fail_if_gone ? 4 : 0;
     }
     struct timespec ts = {0, 2 * 1000 * 1000};
     futex(&th->stopped, FUTEX_WAIT_PRIVATE, 0, &ts);
+    if (tries == 5000) logf("ikernel: thread_suspend: thread %d has not stopped in 10 seconds", tid);
   }
-  {
-    RetiredHold h;
-    if (gone()) return fail_if_gone ? 4 : 0;
-    __atomic_fetch_sub(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
-    futex(&th->suspend_count, FUTEX_WAKE_PRIVATE, INT32_MAX);
-  }
-  logf("ikernel: thread_suspend: thread %d did not stop in a second", tid);
   return 5;
 }
 
@@ -695,6 +817,7 @@ int wait_thread_suspended(ThreadHost* th, int32_t tid, bool fail_if_gone) {
 int thread_suspend_port(uint32_t port) {
   ThreadHost* th = nullptr;
   int32_t tid = 0;
+  bool first = false;
   {
     RetiredHold h;
     th = live_find_locked(port);
@@ -703,7 +826,7 @@ int thread_suspend_port(uint32_t port) {
         __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
         return 0;
       }
-      if (__atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST) > 0) return 0;
+      first = __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST) == 0;
       tid = th->host_tid;
     }
   }
@@ -711,7 +834,7 @@ int thread_suspend_port(uint32_t port) {
     logf("ikernel: thread_suspend: no thread of port %#x", port);
     return 4;
   }
-  return wait_thread_suspended(th, tid, false);
+  return wait_thread_suspended(th, tid, first, false);
 }
 
 int thread_terminate_port(uint32_t port) {
@@ -726,7 +849,7 @@ int thread_terminate_port(uint32_t port) {
     int32_t none = 0;
     if (!__atomic_compare_exchange_n(&th->terminating, &none, 1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
       return 37;
-    __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
+    thread_hold(th);
     futex(&th->suspend_count, FUTEX_WAKE_PRIVATE, INT32_MAX);
     tid = th->host_tid;
   }
@@ -749,8 +872,7 @@ int thread_terminate_port(uint32_t port) {
     if (ended()) return 0;
     int32_t asked = 1;
     if (__atomic_compare_exchange_n(&th->terminating, &asked, 0, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
-      __atomic_fetch_sub(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
-      futex(&th->suspend_count, FUTEX_WAKE_PRIVATE, INT32_MAX);
+      thread_release(th);
       logf("ikernel: thread_terminate: thread %d did not stop in a second", tid);
       return 5;
     }
@@ -783,7 +905,7 @@ bool stop_exec_siblings() {
     alone = false;
     int32_t none = 0;
     if (__atomic_compare_exchange_n(&th->terminating, &none, 1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
-      __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
+      thread_hold(th);
       futex(&th->suspend_count, FUTEX_WAKE_PRIVATE, INT32_MAX);
     }
     if (load(&th->terminating) == 2) continue;
@@ -794,29 +916,62 @@ bool stop_exec_siblings() {
   return alone;
 }
 
-int thread_resume_locked(ThreadHost* th) {
-  for (int32_t c = load(&th->suspend_count);;) {
-    if (c <= 0) return 5;
-    if (c == 1) {
-      while (__atomic_exchange_n(&th->startup_lock, 1, __ATOMIC_ACQUIRE) != 0) sched_yield();
-      const bool resumed = __atomic_compare_exchange_n(&th->suspend_count, &c, 0, false,
-                                                       __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-      if (resumed) __atomic_store_n(&th->unstarted, 0, __ATOMIC_RELEASE);
-      __atomic_store_n(&th->startup_lock, 0, __ATOMIC_RELEASE);
-      if (!resumed) continue;
-      futex(&th->suspend_count, FUTEX_WAKE_PRIVATE, INT32_MAX);
-      return 0;
-    }
-    if (__atomic_compare_exchange_n(&th->suspend_count, &c, c - 1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
-      return 0;
-  }
-}
-
 int thread_resume_port(uint32_t port) {
   RetiredHold h;
   ThreadHost* th = live_find_locked(port);
   if (!th) return 4;
-  return thread_resume_locked(th);
+  const int32_t suspends = guest_suspends(th);
+  if (suspends <= 0) return 5;
+  if (suspends == 1) thread_mark_started(th);
+  lower_suspend_count(th);
+  return 0;
+}
+
+static void wait_cancel_wake(uint32_t* cancel_flags, uint32_t expected) {
+  const int saved = errno;
+  syscall(SYS_futex, cancel_flags, FUTEX_WAIT_PRIVATE, expected, nullptr, nullptr, 0);
+  errno = saved;
+}
+
+static void notify_cancel_wake(uint32_t* cancel_flags) {
+  const int saved = errno;
+  syscall(SYS_futex, cancel_flags, FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
+  errno = saved;
+}
+
+static void drain_cancel_signal() {
+  const int saved = errno;
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, kCancelSignal);
+  const timespec zero{0, 0};
+  for (;;) {
+    const int r = sigtimedwait(&set, nullptr, &zero);
+    if (r == kCancelSignal) continue;
+    if (r < 0 && errno == EINTR) continue;
+    break;
+  }
+  errno = saved;
+}
+
+bool thread_markcancel_port(uint32_t port) {
+  return thread_with_port(
+      port,
+      [](ThreadHost* th, void*) {
+        if (!pthread_cancel::mark_cancel(&th->cancel_flags)) return;
+        struct WakeDone {
+          uint32_t* flags;
+          ~WakeDone() { pthread_cancel::finish_cancel_wake(flags); }
+        } wake_done{&th->cancel_flags};
+        if (auto* word = __atomic_load_n(&th->location_wait, __ATOMIC_SEQ_CST)) {
+          word->fetch_add(1, std::memory_order_release);
+          syscall(SYS_futex, word, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+        }
+        if (th != g_tls_th && th->host_tid > 0) {
+          syscall(SYS_tgkill, getpid(), th->host_tid, kCancelSignal);
+        }
+      },
+      nullptr);
 }
 
 static std::atomic<bool> g_get_state_zero_seen{false};
@@ -843,13 +998,14 @@ int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_
   constexpr uint32_t kNeonWords = 132;
   constexpr uint32_t kDebugWords = 130;
   const uint32_t head = flavor == 1 ? 2 : 0;
+  constexpr int kNoFrame = -1;
 
   auto copy_state = [&](ThreadHost* th, bool is_self, uint32_t* written) -> int {
     ucontext_t* uc = is_self
                          ? th->in_call
                          : (load(&th->stopped) ? th->stopped_uc
                                                : __atomic_load_n(&th->in_call, __ATOMIC_ACQUIRE));
-    if (!uc) return 5;
+    if (!uc) return is_self ? 5 : kNoFrame;
     auto& m = uc->uc_mcontext;
     if (flavor == 17) {
       fpsimd_context* fp = find_fpsimd(m);
@@ -874,7 +1030,7 @@ int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_
     st[30] = m.regs[30];
     st[31] = m.sp;
     st[32] = m.pc;
-    uint32_t tail[2] = {static_cast<uint32_t>(m.pstate), 1};
+    uint32_t tail[2] = {static_cast<uint32_t>(m.pstate), kThreadStateFlags};
     memcpy(&st[33], tail, 8);
     if (head) {
       out[0] = 6;
@@ -889,6 +1045,7 @@ int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_
   uint32_t bad_count = 0;
   ThreadHost* target_th = nullptr;
   int32_t target_tid = 0;
+  bool first = false;
   {
     RetiredHold h;
     ThreadHost* th = live_find_locked(port);
@@ -907,20 +1064,13 @@ int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_
       memset(out, 0, kDebugWords * sizeof(uint32_t));
       *count = kDebugWords;
       return 0;
-    } else if (th == g_tls_th || load(&th->suspend_count) > 0) {
+    } else if (th == g_tls_th) {
       uint32_t written = 0;
-      int rc = copy_state(th, th == g_tls_th, &written);
+      int rc = copy_state(th, true, &written);
       if (rc == 0) *count = written;
       return rc;
     } else {
-      const int32_t prev = __atomic_fetch_add(&th->suspend_count, 1, __ATOMIC_SEQ_CST);
-      if (prev > 0) {
-        uint32_t written = 0;
-        int rc = copy_state(th, false, &written);
-        thread_resume_locked(th);
-        if (rc == 0) *count = written;
-        return rc;
-      }
+      first = thread_hold(th);
       target_th = th;
       target_tid = th->host_tid;
     }
@@ -931,19 +1081,15 @@ int thread_get_state_port(uint32_t port, uint32_t flavor, uint32_t* out, uint32_
     return 4;
   }
 
-  int sr = wait_thread_suspended(target_th, target_tid, true);
-  if (sr != 0) return sr == 4 ? 4 : 5;
   uint32_t written = 0;
-  int rc = 0;
-  {
+  int rc;
+  do {
+    const int sr = wait_thread_suspended(target_th, target_tid, first, true);
     RetiredHold h;
-    if (!live_has(target_th) || target_th->host_tid != target_tid) {
-      rc = 4;
-    } else {
-      rc = copy_state(target_th, false, &written);
-      thread_resume_locked(target_th);
-    }
-  }
+    if (!live_has(target_th) || target_th->host_tid != target_tid) return 4;
+    rc = sr != 0 ? sr : copy_state(target_th, false, &written);
+    if (rc != kNoFrame) thread_release(target_th);
+  } while (rc == kNoFrame);
   if (rc != 0) return rc;
   *count = written;
   return 0;
@@ -1040,7 +1186,7 @@ int thread_info_port(uint32_t port, int32_t flavor, uint32_t* out, uint32_t* cou
     self = (th == g_tls_th);
     host_tid = th->host_tid;
     tsd = __atomic_load_n(&th->tsd, __ATOMIC_RELAXED);
-    susp = load(&th->suspend_count);
+    susp = guest_suspends(th);
   }
 
   if (flavor == 4) {
@@ -1191,6 +1337,26 @@ uint32_t live_threads(LiveThread* out, uint32_t max) {
   return n;
 }
 
+bool live_thread_named(uint32_t port) {
+  if (g_unregistered.load()) return true;
+  for (auto& slot : g_live) {
+    uint64_t tsd = 0;
+    {
+      RetiredHold h;
+      ThreadHost* th = slot.load(std::memory_order_acquire);
+      if (!th) continue;
+      if (__atomic_load_n(&th->thread_port, __ATOMIC_ACQUIRE) == port) return true;
+      tsd = __atomic_load_n(&th->tsd, __ATOMIC_RELAXED);
+    }
+    const uint64_t at = tsd + threads::g_reg.mach_thread_self_offset;
+    uint64_t name = 0;
+    if (vm::range_in_guest(at, sizeof port) &&
+        !idroid_guest_load_acq(reinterpret_cast<const void*>(at), &name, sizeof port) && name == port)
+      return true;
+  }
+  return false;
+}
+
 ThreadHost* thread_prepare() {
   constexpr uint64_t kSize = ThreadHost::kStackSize;
   uint64_t base = take_retired();
@@ -1214,7 +1380,7 @@ ThreadHost* thread_prepare() {
   asm volatile("mrs %0, tpidr_el0" : "=r"(tpidr));
   th->host_tpidr = tpidr;
   th->host_tid = static_cast<int32_t>(gettid());
-  th->suspend_count = 0;
+  th->suspend_count = th->suspend_holds = 0;
   th->terminating = 0;
   th->pthread_made = 0;
   th->stopped = 0;
@@ -1239,6 +1405,7 @@ ThreadHost* thread_prepare() {
   th->cpu_register = cpu_topo::cpu_register(topo, cpu_topo::thread_cpu(topo, threads.fetch_add(1)));
   th->startup_lock = 0;
   th->unstarted = 0;
+  th->cancel_flags = pthread_cancel::kInitialFlags;
   g_tls_th = th;
   live_add(th);
   stack_t ss{};
@@ -1301,6 +1468,12 @@ bool thread_with_port(uint32_t port, void (*fn)(ThreadHost* th, void* ctx), void
         wp->fn(th, wp->ctx);
       },
       &w);
+}
+
+void each_live_thread(void (*fn)(ThreadHost* th)) {
+  RetiredHold h;
+  for (auto& slot : g_live)
+    if (ThreadHost* th = slot.load(std::memory_order_acquire)) fn(th);
 }
 
 void thread_mark_started(ThreadHost* th) {
@@ -1656,6 +1829,44 @@ void crash_report(int sig, siginfo_t* si, ucontext_t* uc, const char* why) {
   log_guest_frames(m.regs[29]);
   identify_tweak_culprit(m.pc, m.regs[30], m.regs[29]);
   log_crash_messages();
+
+  kcdata::CrashInfo ci{};
+  ci.fault_addr = reinterpret_cast<uint64_t>(si->si_addr);
+  const bool prot_fault = (sig == SIGSEGV) && vm::fault_is_protection(si->si_code, ci.fault_addr);
+  ci.darwin_sig = proc::linux_signal_to_darwin(prot_fault ? SIGBUS : sig);
+  if (sig == SIGSEGV) {
+    ci.exc_type = 1;
+    ci.code0 = prot_fault ? 2 : 1;
+    ci.code1 = static_cast<int64_t>(ci.fault_addr);
+  } else if (sig == SIGBUS) {
+    ci.exc_type = 1;
+    ci.code0 = 2;
+    ci.code1 = static_cast<int64_t>(ci.fault_addr);
+  } else if (sig == SIGILL) {
+    ci.exc_type = 2;
+    ci.code0 = 1;
+    ci.code1 = 0;
+  } else if (sig == SIGFPE) {
+    ci.exc_type = 3;
+    ci.code0 = 1;
+    ci.code1 = 0;
+  } else if (sig == SIGTRAP) {
+    ci.exc_type = 6;
+    ci.code0 = 1;
+    ci.code1 = static_cast<int64_t>(m.pc);
+  } else {
+    ci.exc_type = 10;
+  }
+  for (int i = 0; i < 29; ++i) ci.x[i] = m.regs[i];
+  ci.fp = m.regs[29];
+  ci.lr = m.regs[30];
+  ci.sp = m.sp;
+  ci.pc = m.pc;
+  ci.cpsr = static_cast<uint32_t>(m.pstate);
+  if (ThreadHost* th = current_thread()) {
+    ci.thread_id = th->guest_tid;
+  }
+  kcdata::report_crash(ci);
 }
 
 bool emulate_sysreg(ucontext_t* uc) {
@@ -1755,7 +1966,7 @@ bool try_heal_zero_x18_tsd_fault(ucontext_t* uc, uint64_t faddr, uint64_t tsd) {
   uint64_t expected_val = 0;
   bool masked_low3 = false;
   for (uint32_t k = 1; k <= 6; ++k) {
-    if (pc < vm::kGuestLo + 4ull * k || !vm::range_in_guest(pc - 4ull * k, 4)) break;
+    if (pc < vm::guest_lo() + 4ull * k || !vm::range_in_guest(pc - 4ull * k, 4)) break;
     uint32_t prev = 0;
     if (!read_guest(pc - 4ull * k, &prev, sizeof prev)) break;
     if ((prev & 0x7c000000u) == 0x14000000u || (prev & 0xfe000000u) == 0x54000000u ||
@@ -1788,7 +1999,17 @@ bool try_heal_zero_x18_tsd_fault(ucontext_t* uc, uint64_t faddr, uint64_t tsd) {
   return false;
 }
 
-extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
+bool is_guest_null_pc_fault(int sig, int si_code, uint64_t pc, uint64_t fault_addr,
+                            const ThreadHost* th, uint64_t sp, uint64_t lr, bool from_guest) {
+  if (!from_guest || !th || th->in_call != nullptr) return false;
+  if (sig != SIGSEGV || si_code <= 0) return false;
+  const uint64_t raw_pc = pc & 0x0000ffffffffffffull;
+  const uint64_t raw_addr = fault_addr & 0x0000ffffffffffffull;
+  if (raw_pc != 0 || raw_addr != 0) return false;
+  return vm::in_guest(sp) || vm::in_guest(lr & 0x0000ffffffffffffull);
+}
+
+extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx, int from_guest) {
   struct KeepErrno {
     int e = errno;
     ~KeepErrno() { errno = e; }
@@ -1797,6 +2018,23 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
   uint64_t pc = uc->uc_mcontext.pc;
   if (sig == kDumpSignal) {
     dump_guest_threads(si, uc);
+    return;
+  }
+  if (sig == kCancelSignal) {
+    shm::t_signals.fetch_add(1, std::memory_order_relaxed);
+    if (ThreadHost* th = current_thread()) {
+      if (auto* word = __atomic_load_n(&th->location_wait, __ATOMIC_ACQUIRE)) {
+        const int saved = errno;
+        word->fetch_add(1, std::memory_order_release);
+        syscall(SYS_futex, word, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+        errno = saved;
+      }
+      if (pc >= reinterpret_cast<uint64_t>(idroid_cancel_syscall_lo) &&
+          pc < reinterpret_cast<uint64_t>(idroid_cancel_syscall_hi) &&
+          pthread_cancel::should_cancel_active(&th->cancel_flags)) {
+        uc->uc_mcontext.pc = reinterpret_cast<uint64_t>(idroid_cancel_syscall_eintr);
+      }
+    }
     return;
   }
   if (sig == kSuspendSignal || sig == kTerminateSignal) {
@@ -1863,7 +2101,8 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
     const int saved_errno = errno;
     const uint64_t faddr = reinterpret_cast<uint64_t>(si->si_addr);
     const bool handled = vm::write_held(faddr) || memobj::on_remote_fault(faddr) ||
-                         memobj::handle_write_fault(sig, si->si_code, pc, faddr);
+                         memobj::handle_write_fault(sig, si->si_code, pc, faddr) ||
+                         gpu::handle_pool_write_fault(sig, si->si_code, pc, faddr);
     errno = saved_errno;
     if (handled) return;
   }
@@ -1873,7 +2112,10 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
     uc->uc_mcontext.pc = reinterpret_cast<uint64_t>(idroid_guest_word_recover);
     return;
   }
-  if (!vm::in_guest(pc)) {
+  const bool guest_null_pc = is_guest_null_pc_fault(
+      sig, si->si_code, pc, reinterpret_cast<uint64_t>(si->si_addr), current_thread(),
+      uc->uc_mcontext.sp, uc->uc_mcontext.regs[30], from_guest != 0);
+  if (!vm::in_guest(pc) && !guest_null_pc) {
     logf("ikernel: host fault signal %d pc %#llx lr %#llx addr %#llx (%s)", sig, (unsigned long long)pc,
          (unsigned long long)uc->uc_mcontext.regs[30],
          (unsigned long long)reinterpret_cast<uint64_t>(si->si_addr), g_exe_path);
@@ -1903,6 +2145,12 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
     return;
   }
   proc::stay_if_ending();
+  siginfo_t access;
+  if (sig == SIGILL && si->si_code == ILL_ILLOPC) {
+    access = {};
+    if (isa_compat::emulate(uc, &access)) return;
+    if (access.si_signo) sig = access.si_signo, si = &access;
+  }
   switch (sig) {
     case SIGSYS: {
       ThreadHost* th = current_thread();
@@ -1915,7 +2163,6 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
       return;
     }
     case SIGILL:
-      if (si->si_code == ILL_ILLOPC && isa_compat::emulate(uc)) return;
       if (emulate_sysreg(uc)) return;
       if (deliver_guest_fault(sig, si, uc)) return;
       crash_report(sig, si, uc, "illegal instruction");
@@ -2040,11 +2287,30 @@ void install_signal_handlers() {
   sigemptyset(&sa.sa_mask);
   for (int s : {SIGSYS, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE})
     if (sigaction(s, &sa, nullptr) != 0) fatal("sigaction %d", s);
-  if (sigaction(kTerminateSignal, &sa, nullptr) != 0) fatal("sigaction %d", kTerminateSignal);
+  struct sigaction one = sa;
+  one.sa_flags &= ~SA_NODEFER;
+  if (sigaction(kTerminateSignal, &one, nullptr) != 0) fatal("sigaction %d", kTerminateSignal);
+  if (sigaction(kCancelSignal, &one, nullptr) != 0) fatal("sigaction %d", kCancelSignal);
+  one.sa_flags |= SA_RESTART;
+  if (sigaction(kSuspendSignal, &one, nullptr) != 0) fatal("sigaction %d", kSuspendSignal);
+  pthread_cancel::g_cancel_syscall = idroid_cancel_syscall;
+  pthread_cancel::g_wait_cancel_wake = wait_cancel_wake;
+  pthread_cancel::g_notify_cancel_wake = notify_cancel_wake;
+  pthread_cancel::g_drain_cancel_signal = drain_cancel_signal;
   sa.sa_flags |= SA_RESTART;
   if (sigaction(kDumpSignal, &sa, nullptr) != 0) fatal("sigaction %d", kDumpSignal);
-  if (sigaction(kSuspendSignal, &sa, nullptr) != 0) fatal("sigaction %d", kSuspendSignal);
   dump_signal_mask(SIG_BLOCK);
+}
+
+static GuestSigAction current_action(int dsig) {
+  GuestSigAction act = g_guest_actions[dsig];
+  if (act.handler == 0 && is_deliverable_darwin_sig(dsig)) {
+    int lsig = proc::darwin_signal_to_linux(dsig);
+    struct sigaction cur{};
+    if (lsig > 0 && sigaction(lsig, nullptr, &cur) == 0 && cur.sa_handler == SIG_IGN)
+      act.handler = 1;
+  }
+  return act;
 }
 
 int guest_sigaction(int dsig, uint64_t nsa_addr, uint64_t osa_addr) {
@@ -2062,22 +2328,11 @@ int guest_sigaction(int dsig, uint64_t nsa_addr, uint64_t osa_addr) {
     new_act.mask &= ~kUncatchableDarwinMask;
   }
 
-  auto read_old_act = [dsig]() {
-    GuestSigAction act = g_guest_actions[dsig];
-    if (act.handler == 0 && is_deliverable_darwin_sig(dsig)) {
-      int lsig = proc::darwin_signal_to_linux(dsig);
-      struct sigaction cur{};
-      if (lsig > 0 && sigaction(lsig, nullptr, &cur) == 0 && cur.sa_handler == SIG_IGN)
-        act.handler = 1;
-    }
-    return act;
-  };
-
   if (osa_addr) {
     GuestSigAction old_act{};
     {
       SigActHold h;
-      old_act = read_old_act();
+      old_act = current_action(dsig);
     }
     uint8_t dst[16] = {};
     memcpy(dst + 0, &old_act.handler, 8);
@@ -2088,7 +2343,7 @@ int guest_sigaction(int dsig, uint64_t nsa_addr, uint64_t osa_addr) {
 
   if (nsa_addr) {
     SigActHold h;
-    GuestSigAction prev_act = read_old_act();
+    GuestSigAction prev_act = current_action(dsig);
     g_guest_actions[dsig] = new_act;
     if (is_deliverable_darwin_sig(dsig)) {
       int lsig = proc::darwin_signal_to_linux(dsig);
@@ -2160,6 +2415,7 @@ static int masked_wait(ThreadHost* th, uint32_t dmask, pollfd* fds, nfds_t count
   const uint32_t old_dmask = th ? th->guest_sigmask : read_host_sigmask_darwin();
   sigset_t all_deliv{}, saved_lmask{}, lmask{};
   sigemptyset(&all_deliv);
+  sigaddset(&all_deliv, kCancelSignal);
   for (int dsig : kDeliverableDarwinSigs) {
     int lsig = proc::darwin_signal_to_linux(dsig);
     if (lsig > 0) sigaddset(&all_deliv, lsig);
@@ -2169,7 +2425,7 @@ static int masked_wait(ThreadHost* th, uint32_t dmask, pollfd* fds, nfds_t count
   apply_darwin_mask_to_sigset(dmask, &lmask);
 
   for (;;) {
-    if (th && load(&th->terminating)) {
+    if (th && (load(&th->terminating) || pthread_cancel::should_cancel_active(&th->cancel_flags))) {
       pthread_sigmask(SIG_SETMASK, &saved_lmask, nullptr);
       errno = EINTR;
       return -1;
@@ -2212,7 +2468,51 @@ int guest_masked_poll(ThreadHost* th, uint32_t dmask, pollfd* fds, nfds_t count,
   return masked_wait(th, dmask, fds, count, timeout);
 }
 
-int guest_sigwait(ThreadHost* th, uint64_t set_addr, uint64_t sig_addr) {
+bool guest_cancelable_sleep(ThreadHost* th, const struct timespec* ts) {
+  sigset_t cancel_set{}, saved{};
+  sigemptyset(&cancel_set);
+  sigaddset(&cancel_set, kCancelSignal);
+  pthread_sigmask(SIG_BLOCK, &cancel_set, &saved);
+  if (th && pthread_cancel::should_cancel_active(&th->cancel_flags)) {
+    pthread_sigmask(SIG_SETMASK, &saved, nullptr);
+    return true;
+  }
+  int r;
+  int err = 0;
+  {
+    threads::BlockingGuard bg;
+    r = ppoll(nullptr, 0, ts, &saved);
+    err = errno;
+  }
+  pthread_sigmask(SIG_SETMASK, &saved, nullptr);
+  return r < 0 && err == EINTR;
+}
+
+int guest_cancelable_poll(ThreadHost* th, pollfd* fds, nfds_t count, int timeout) {
+  if (timeout == 0 || !th) return poll(fds, count, timeout);
+  sigset_t cancel_set{}, saved{};
+  sigemptyset(&cancel_set);
+  sigaddset(&cancel_set, kCancelSignal);
+  pthread_sigmask(SIG_BLOCK, &cancel_set, &saved);
+  if (pthread_cancel::should_cancel_active(&th->cancel_flags)) {
+    pthread_sigmask(SIG_SETMASK, &saved, nullptr);
+    errno = EINTR;
+    return -1;
+  }
+  timespec ts{timeout / 1000, (timeout % 1000) * 1000000L};
+  int r;
+  int err = 0;
+  {
+    threads::BlockingGuard bg;
+    r = ppoll(fds, count, timeout < 0 ? nullptr : &ts, &saved);
+    err = errno;
+  }
+  pthread_sigmask(SIG_SETMASK, &saved, nullptr);
+  if (r < 0) errno = err;
+  return r;
+}
+
+int guest_sigwait(ThreadHost* th, uint64_t set_addr, uint64_t sig_addr, bool cancelable) {
   if (!set_addr) return d::EINVAL_;
   uint32_t set = 0;
   if (!trap::copy_in(&set, set_addr, sizeof set)) return d::EFAULT_;
@@ -2236,7 +2536,10 @@ int guest_sigwait(ThreadHost* th, uint64_t set_addr, uint64_t sig_addr) {
           handler == 0 && lsig > 0 && sigaction(lsig, nullptr, &cur) == 0 && cur.sa_handler == SIG_IGN;
       return sigwait::ignores(dsig, handler, host_ignores);
     }
-    bool interrupted() const { return th && load(&th->terminating) != 0; }
+    bool interrupted() const {
+      return th && (load(&th->terminating) != 0 ||
+                    pthread_cancel::should_cancel_active(&th->cancel_flags));
+    }
     void dequeued(int dsig) const {
       if (dsig == 20 && g_sigchld_autoreap.load(std::memory_order_acquire))
         proc::reap_auto_reaped_children();
@@ -2245,6 +2548,7 @@ int guest_sigwait(ThreadHost* th, uint64_t set_addr, uint64_t sig_addr) {
 
   sigset_t all_deliv, saved_lmask;
   sigemptyset(&all_deliv);
+  if (cancelable) sigaddset(&all_deliv, kCancelSignal);
   for (int dsig : kDeliverableDarwinSigs) {
     int lsig = proc::darwin_signal_to_linux(dsig);
     if (lsig > 0) sigaddset(&all_deliv, lsig);
@@ -2253,7 +2557,8 @@ int guest_sigwait(ThreadHost* th, uint64_t set_addr, uint64_t sig_addr) {
   int dsig;
   {
     threads::BlockingGuard bg;
-    dsig = sigwait::take(set, th ? &th->pending_sigs : nullptr, &g_pending_guest_sigs, env);
+    dsig = sigwait::take(set, th ? &th->pending_sigs : nullptr, &g_pending_guest_sigs, env,
+                         cancelable ? kCancelSignal : 0);
   }
   pthread_sigmask(SIG_SETMASK, &saved_lmask, nullptr);
   if (dsig < 0) return d::err(-dsig);
@@ -2349,6 +2654,14 @@ bool guest_signal_is_caught(int dsig) {
   return g_guest_actions[dsig].handler > 1 && g_guest_actions[dsig].tramp != 0;
 }
 
+bool guest_signal_for_host(int dsig) {
+  if (!is_deliverable_darwin_sig(dsig)) return false;
+  SigActHold h;
+  const uint64_t handler = current_action(dsig).handler;
+  const bool stops = handler == 0 && (dsig == 18  || dsig == 21  || dsig == 22 );
+  return !stops && !sigwait::ignores(dsig, handler, false);
+}
+
 bool guest_signal_has_pending(ThreadHost* th) {
   uint32_t mask = th ? th->guest_sigmask : 0;
   uint32_t th_pend = th ? __atomic_load_n(&th->pending_sigs, __ATOMIC_ACQUIRE) : 0;
@@ -2405,12 +2718,13 @@ void guest_signals_on_fork(ThreadHost* th) {
     th->can_restart = 0;
     th->thread_port_key = 0;
     th->pthread_made = 0;
-    th->terminating = th->suspend_count = th->stopped = 0;
+    th->terminating = th->suspend_count = th->suspend_holds = th->stopped = 0;
     th->stopped_uc = nullptr;
     th->call_state = th->in_call ? 1 : 0;
     th->location_wait = nullptr;
     th->startup_lock = 0;
     th->unstarted = 0;
+    th->cancel_flags = pthread_cancel::kInitialFlags;
   }
 }
 
@@ -2448,13 +2762,18 @@ void guest_signals_on_exec(ThreadHost* th) {
     th->location_wait = nullptr;
     th->startup_lock = 0;
     th->unstarted = 0;
+    th->cancel_flags = pthread_cancel::kInitialFlags;
   }
 }
 
 void install_seccomp() {
+  const uint64_t lo = vm::reserved_lo();
+  const uint8_t skip_low = lo == vm::kGuestLo ? 4 : 0;
   struct sock_filter f[] = {
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, instruction_pointer) + 4),
-      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, static_cast<uint32_t>(vm::kGuestLo >> 32), 0, 2),
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 1, 2, skip_low),
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, instruction_pointer)),
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, static_cast<uint32_t>(lo), 1, 2),
       BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, static_cast<uint32_t>(vm::guest_hi() >> 32), 1, 0),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),

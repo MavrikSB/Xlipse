@@ -8,7 +8,6 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("cpu.sh")
 
-
 class CpuTest(unittest.TestCase):
     def sample(self, before, after, failure=""):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,7 +96,6 @@ esac
                 self.assertTrue(result.stderr)
                 self.assertNotIn("the system:", result.stdout)
                 self.assertNotIn("battery fixture", result.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

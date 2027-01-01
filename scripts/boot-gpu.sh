@@ -25,6 +25,7 @@ adb shell "sh $M/kill-fast.sh; host() { grep -q gpu-host /proc/\$1/cmdline 2>/de
 [ "${1:-}" = stop ] && exit 0
 GPU="--gpu $SOCKET --gpu-not cameracaptured --system-env CA_DISABLE_PRECOMPILED_PIPELINES=1 --system-env CA_DISABLE_COMPRESSED_CG_IMAGES=1 --system-env RB_DISABLE_GPU=1 --system-env CA_DISABLE_COMPUTE_BLUR=1 --system-env CA_DISABLE_BACKDROP_COMPUTE=1 --system-env CA_DISABLE_COMPUTE_COPY_BASE_MIP=1 --system-env CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1"
 GPU="$GPU --system-env CA_VIBRANT_CLAMP_LIMIT=1"
+GPU="$GPU --system-env CA_DISPLAY_EDR_HEADROOM=1.0 --system-env CA_DISABLE_HDR_DISPLAY_COMPENSATION=1"
 if [ "${1:-}" = --sw ]; then GPU=; shift; fi
 if [ -n "$GPU" ]; then
     R=${REFRESH:-$(adb shell dumpsys display 2>/dev/null | grep -a -o 'supportedRefreshRates \[[^]]*' | head -1 |
@@ -50,7 +51,7 @@ if [ -z "$IDROID_ISLAND_SCRATCH" ]; then
     island_arg=no
     [ -n "$IDROID_ISLAND_FILL" ] && island_arg=yes
     pkg_arg=""
-    [ -n "$IDROID_ISLAND_SILEO" ] && pkg_arg="-packages"
+    [ -n "$IDROID_ISLAND_PACKAGES" ] && pkg_arg="-packages"
     "$REPO/scripts/build-fwprep.sh" android >/dev/null
     dput "$REPO/build/android/fwprep" "$DEV/fwprep"
     adb shell "$DEV/fwprep job -root $D/root $pkg_arg -island-fill $island_arg" >/dev/null

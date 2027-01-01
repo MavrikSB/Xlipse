@@ -58,6 +58,7 @@ final class InstallJobs {
     }
 
     void discardPreviews() {
+        if (!Files.isDirectory(shares.toPath(), LinkOption.NOFOLLOW_LINKS)) return;
         File[] files = shares.listFiles();
         if (files != null) for (File file : files)
             if (file.getName().matches(UUID_PATTERN + "\\.part")) deletePart(file);
@@ -150,10 +151,13 @@ final class InstallJobs {
     }
 
     void save(Job job, String stage, String detail) throws IOException {
+        if (!absentOrRealDir(jobs)) throw new IOException("Job directory is not a real directory");
         Files.createDirectories(jobs.toPath());
         job.stage = stage;
         job.detail = clean(detail);
         File tmp = new File(jobs, job.id + ".tmp");
+        if (Files.isDirectory(tmp.toPath(), LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Job temporary path is a directory");
         String value = clean(job.name) + "\n" + job.bytes + "\n" + stage + "\n" + job.detail;
         Files.deleteIfExists(tmp.toPath());
         Files.write(tmp.toPath(), value.getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE_NEW);
@@ -161,8 +165,12 @@ final class InstallJobs {
     }
 
     void fail(Job job, File staging, String reason) throws IOException {
+        fail(job, staging, "unpack_failed", reason);
+    }
+
+    void fail(Job job, File staging, String stage, String reason) throws IOException {
         if (staging != null) deletePart(staging);
-        save(job, "unpack_failed", reason);
+        save(job, stage, reason);
     }
 
     static File clipboardCache(File apps, File selected) throws IOException {
@@ -170,11 +178,25 @@ final class InstallJobs {
         if (fields.length != 2 || !("dev.idroid.install".equals(fields[0]) || "dev.idroid.clip".equals(fields[0]))
                 || !fields[1].toLowerCase(Locale.ROOT).matches(UUID_PATTERN)) return null;
         File container = new File(apps, fields[1]);
-        File dir = new File(container, "Library/Caches");
-        if (!dir.equals(dir.getCanonicalFile())) return null;
+        File library = new File(container, "Library");
+        File dir = new File(library, "Caches");
         File metadata = new File(container, ".com.apple.mobile_container_manager.metadata.plist");
-        if (!metadata.isFile() || metadata.length() > 65536 || !metadata.equals(metadata.getCanonicalFile())) return null;
-        String record = new String(Files.readAllBytes(metadata.toPath()), StandardCharsets.ISO_8859_1);
+        if (!Files.isDirectory(container.toPath(), LinkOption.NOFOLLOW_LINKS)
+                || (Files.exists(library.toPath(), LinkOption.NOFOLLOW_LINKS)
+                        && !Files.isDirectory(library.toPath(), LinkOption.NOFOLLOW_LINKS))
+                || (Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)
+                        && !Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS))
+                || !Files.isRegularFile(metadata.toPath(), LinkOption.NOFOLLOW_LINKS)) return null;
+        String appsCanon = RealPath.canonical(apps);
+        File expectedContainer = new File(appsCanon, fields[1]);
+        File expectedDir = new File(expectedContainer, "Library/Caches");
+        File expectedMeta = new File(expectedContainer, ".com.apple.mobile_container_manager.metadata.plist");
+        if (!RealPath.canonical(container).equals(expectedContainer.getPath())
+                || !RealPath.canonical(dir).equals(expectedDir.getPath())
+                || !RealPath.canonical(metadata).equals(expectedMeta.getPath())) return null;
+        byte[] raw = readBounded(metadata, 65536);
+        if (raw == null) return null;
+        String record = new String(raw, StandardCharsets.ISO_8859_1);
         return record.contains(fields[0]) ? dir : null;
     }
 
@@ -195,7 +217,7 @@ final class InstallJobs {
         File entry(File staging, String name) throws IOException {
             File file = payloadFile(staging, name);
             if (file != null && file.getName().equals("Info.plist") && file.getParentFile().getName().endsWith(".app")
-                    && file.getParentFile().getParentFile().equals(new File(staging.getCanonicalFile(), "Payload"))) {
+                    && file.getParentFile().getParentFile().equals(new File(RealPath.canonical(staging), "Payload"))) {
                 if (metadata) throw new IOException("Multiple application Info.plist entries");
                 metadata = true;
             }
@@ -204,15 +226,30 @@ final class InstallJobs {
     }
 
     static File payloadFile(File staging, String name) throws IOException {
+        if (name == null || name.indexOf('\0') >= 0) throw new IOException("Invalid IPA payload path");
         int start = 0;
         while (name.startsWith("./", start)) start += 2;
         name = name.substring(start);
         if (!name.startsWith("Payload/") || name.equals("Payload/")) return null;
-        File root = new File(staging.getCanonicalFile(), "Payload");
-        File file = new File(staging, name).getCanonicalFile();
+        File root = new File(RealPath.canonical(staging), "Payload");
+        File file = new File(RealPath.canonical(new File(staging, name)));
         if (!file.getPath().startsWith(root.getPath() + File.separator))
             throw new IOException("Invalid IPA payload path");
         return file;
+    }
+
+    private static byte[] readBounded(File f, int limit) throws IOException {
+        if (!Files.isRegularFile(f.toPath(), LinkOption.NOFOLLOW_LINKS)) return null;
+        byte[] buf = new byte[limit + 1];
+        int n = 0;
+        try (InputStream in = Files.newInputStream(f.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            while (n < buf.length) {
+                int i = in.read(buf, n, buf.length - n);
+                if (i <= 0) break;
+                n += i;
+            }
+        }
+        return n > limit ? null : Arrays.copyOf(buf, n);
     }
 
     private static String read(File f) throws IOException {
@@ -230,11 +267,16 @@ final class InstallJobs {
     }
 
     private boolean published(String id) {
-        return new File(inbox, id).isDirectory() || new File(transactions, id).isDirectory();
+        return Files.isDirectory(new File(inbox, id).toPath(), LinkOption.NOFOLLOW_LINKS)
+                || Files.isDirectory(new File(transactions, id).toPath(), LinkOption.NOFOLLOW_LINKS);
     }
 
     boolean guestBusy() {
         for (File dir : new File[]{inbox, transactions}) {
+            if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                if (Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return true;
+                continue;
+            }
             File[] entries = dir.listFiles();
             if (entries == null) {
                 if (dir.exists()) return true;
@@ -242,7 +284,8 @@ final class InstallJobs {
             }
             for (File entry : entries) {
                 String name = entry.getName();
-                if (!name.startsWith(".") && !name.endsWith(".part") && entry.isDirectory()) return true;
+                if (!name.startsWith(".") && !name.endsWith(".part")
+                        && Files.isDirectory(entry.toPath(), LinkOption.NOFOLLOW_LINKS)) return true;
             }
         }
         return false;
@@ -250,6 +293,7 @@ final class InstallJobs {
 
     List<Job> list() {
         List<Job> all = new ArrayList<>();
+        if (!Files.isDirectory(jobs.toPath(), LinkOption.NOFOLLOW_LINKS)) return all;
         String[] ids = jobs.list();
         if (ids == null) return all;
         Arrays.sort(ids, Collections.reverseOrder());
@@ -264,10 +308,12 @@ final class InstallJobs {
                 j.detail = row[3];
                 if ("waiting".equals(j.stage)) {
                     boolean pending = isPartDirectory(new File(inbox, id + ".part")) || published(id);
-                    String[] receipt = read(new File(results, id)).split("\n", 2);
-                    if (receipt.length == 2) {
-                        j.stage = receipt[0];
-                        j.detail = clean(receipt[1]);
+                    if (Files.isDirectory(results.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        String[] receipt = read(new File(results, id)).split("\n", 2);
+                        if (receipt.length == 2) {
+                            j.stage = receipt[0];
+                            j.detail = clean(receipt[1]);
+                        }
                     }
                     if (!pending && !j.finished()) j.stage = "unknown";
                 }
@@ -278,7 +324,10 @@ final class InstallJobs {
     }
 
     void recover() throws IOException {
-        String[] keys = pendingShares.list();
+        if (Files.exists(inbox.toPath(), LinkOption.NOFOLLOW_LINKS)
+                && !Files.isDirectory(inbox.toPath(), LinkOption.NOFOLLOW_LINKS)) return;
+        boolean pendingReal = Files.isDirectory(pendingShares.toPath(), LinkOption.NOFOLLOW_LINKS);
+        String[] keys = pendingReal ? pendingShares.list() : null;
         boolean canTrim = keys != null || Files.notExists(pendingShares.toPath(), LinkOption.NOFOLLOW_LINKS);
         Set<String> claimed = new HashSet<>();
         if (keys != null) for (String key : keys)
@@ -286,6 +335,8 @@ final class InstallJobs {
 
         int keep = 0;
         for (Job j : list()) {
+            if (Files.exists(inbox.toPath(), LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isDirectory(inbox.toPath(), LinkOption.NOFOLLOW_LINKS)) return;
             File part = new File(inbox, j.id + ".part");
             if ("queued".equals(j.stage) || "unpacking".equals(j.stage) ||
                     ("waiting".equals(j.stage) && isPartDirectory(part))) {
@@ -298,13 +349,17 @@ final class InstallJobs {
             if (canTrim && j.finished() && ++keep > 32 && !published(j.id)
                     && !claimed.contains(j.id.substring(j.id.length() - UUID_LENGTH))) {
                 Files.deleteIfExists(new File(jobs, j.id).toPath());
-                Files.deleteIfExists(new File(results, j.id).toPath());
+                if (Files.isDirectory(results.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    Files.deleteIfExists(new File(results, j.id).toPath());
+                }
             }
         }
-        File[] files = inbox.listFiles();
-        if (files != null) for (File f : files) {
-            if (f.getName().matches(STAMP + "(-[0-9a-f-]{36})?\\.part") &&
-                    System.currentTimeMillis() - f.lastModified() > 86400000L) deletePart(f);
+        if (Files.isDirectory(inbox.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            File[] files = inbox.listFiles();
+            if (files != null) for (File f : files) {
+                if (f.getName().matches(STAMP + "(-[0-9a-f-]{36})?\\.part") &&
+                        System.currentTimeMillis() - f.lastModified() > 86400000L) deletePart(f);
+            }
         }
     }
 

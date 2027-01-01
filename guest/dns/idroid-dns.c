@@ -67,9 +67,31 @@ static void start_udp(void* unused) {
                    dispatch_get_main_queue(), NULL, start_udp);
 }
 
+#ifdef IDROID_DNS_EMBEDDED
+void idroid_dns_bridge_start(void) {
+  static xpc_connection_t g_dns_listener;
+  start_udp(NULL);
+  g_dns_listener = mach_listener("com.apple.dnssd.service", NULL, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+  if (!g_dns_listener) return;
+  xpc_connection_set_event_handler(g_dns_listener, ^(xpc_object_t peer) {
+    if (xpc_get_type(peer) != XPC_TYPE_CONNECTION) return;
+    xpc_connection_set_event_handler(peer, ^(xpc_object_t request) {
+      xpc_type_t type = xpc_get_type(request);
+      if (type == XPC_TYPE_DICTIONARY) answer(peer, request);
+      else if (type == XPC_TYPE_ERROR) xpc_connection_cancel(peer);
+    });
+    xpc_connection_resume(peer);
+  });
+  xpc_connection_resume(g_dns_listener);
+}
+#else
 int main(void) {
   start_udp(NULL);
   xpc_connection_t listener = mach_listener("com.apple.dnssd.service", NULL, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+  if (!listener) {
+    fprintf(stderr, "idroid-dns: no DNS-SD service\n");
+    dispatch_main();
+  }
   xpc_connection_set_event_handler(listener, ^(xpc_object_t peer) {
     if (xpc_get_type(peer) != XPC_TYPE_CONNECTION) return;
     xpc_connection_set_event_handler(peer, ^(xpc_object_t request) {
@@ -82,6 +104,7 @@ int main(void) {
   xpc_connection_resume(listener);
   dispatch_main();
 }
+#endif
 
 static void add_record(xpc_object_t results, const char* name, int type, const void* addr, size_t len) {
   xpc_object_t rr = xpc_dictionary_create(NULL, NULL, 0);
@@ -276,7 +299,23 @@ extern int necp_client_action(int necp_fd, uint32_t action, uint8_t* client_id,
 #define SERVICE_KEY "State:/Network/Service/dev.idroid.en0/"
 #define PROXY_KEY "State:/Network/Global/Proxies"
 
-enum { kNetRtFlags = 2, kRtfGateway = 0x2, kRtaxDst = 0, kRtaxGateway = 1, kRtaxMax = 8 };
+enum {
+  kNetRtDump = 1,
+  kRtfUp = 0x1,
+  kRtfHost = 0x4,
+  kAfInet = 2,
+  kAfLink = 18,
+  kRtaxDst = 0,
+  kRtaxGateway = 1,
+  kRtaxNetmask = 2,
+  kRtaxMax = 8,
+  kNecpActionAdd = 1,
+  kNecpActionCopyUpdatedResult = 16,
+  kNecpTlvInterfaceIndex = 5,
+  kNecpTlvFlags = 7,
+  kNecpFlagHasIpv4 = 0x4u,
+  kNecpFlagSatisfied = 0x20u,
+};
 struct RouteMessage {
   uint16_t msglen;
   uint8_t version, type;
@@ -309,7 +348,87 @@ static void read_host_dns4(struct DnsServers* out) {
   }
 }
 
-static int read_lease(struct Lease* lease) {
+static bool is_zero_netmask(const uint8_t* sa) {
+  if (!sa) return false;
+  size_t len = sa[0];
+  if (len > 8) len = 8;
+  for (size_t i = 4; i < len; ++i) {
+    if (sa[i] != 0) return false;
+  }
+  return true;
+}
+
+static int parse_default_router(const uint8_t* table, size_t size, unsigned index,
+                                struct in_addr local_addr, struct in_addr* out_router) {
+  bool direct = false;
+  for (size_t off = 0; off + sizeof(struct RouteMessage) <= size;) {
+    struct RouteMessage rtm;
+    memcpy(&rtm, table + off, sizeof rtm);
+    if (rtm.msglen < sizeof rtm || off + rtm.msglen > size) break;
+    size_t end = off + rtm.msglen;
+    const uint8_t* found[kRtaxMax] = {0};
+    size_t sa = off + sizeof rtm;
+    for (int bit = 0; bit < kRtaxMax && sa + 2 <= end; ++bit) {
+      if (!(rtm.addrs & (1 << bit))) continue;
+      size_t sa_len = table[sa];
+      size_t need = sa_len ? sa_len : 4;
+      if (sa + need > end) break;
+      found[bit] = table + sa;
+      size_t step = sa_len ? ((sa_len + 3) & ~(size_t)3) : 4;
+      if (sa + step > end) {
+        sa = end;
+        break;
+      }
+      sa += step;
+    }
+    const uint8_t* dst = found[kRtaxDst];
+    const uint8_t* gw = found[kRtaxGateway];
+    const uint8_t* mask = found[kRtaxNetmask];
+    if (rtm.index == index && (rtm.flags & kRtfUp) && !(rtm.flags & kRtfHost) && dst &&
+        dst[0] >= 8 && dst[1] == kAfInet && is_zero_netmask(mask) && gw && gw[0] >= 2) {
+      uint32_t dst_ip = 0;
+      memcpy(&dst_ip, dst + 4, sizeof dst_ip);
+      if (dst_ip == 0) {
+        if (gw[1] == kAfInet && gw[0] >= 8) {
+          uint32_t gw_ip = 0;
+          memcpy(&gw_ip, gw + 4, sizeof gw_ip);
+          if (gw_ip != 0) {
+            out_router->s_addr = gw_ip;
+            return 1;
+          }
+        } else if (gw[1] == kAfLink) {
+          direct = true;
+        }
+      }
+    }
+    off = end;
+  }
+  if (direct) {
+    *out_router = local_addr;
+    return 1;
+  }
+  return 0;
+}
+
+static unsigned necp_result_routed_ifindex(const uint8_t* buf, size_t len) {
+  uint32_t flags = 0, ifindex = 0;
+  for (size_t off = 0; off + 5 <= len;) {
+    uint8_t type = buf[off];
+    uint32_t vlen = 0;
+    memcpy(&vlen, buf + off + 1, sizeof vlen);
+    if (vlen > len - off - 5) break;
+    if (type == kNecpTlvFlags && vlen == sizeof flags)
+      memcpy(&flags, buf + off + 5, sizeof flags);
+    else if (type == kNecpTlvInterfaceIndex && vlen == sizeof ifindex)
+      memcpy(&ifindex, buf + off + 5, sizeof ifindex);
+    off += 5 + vlen;
+  }
+  if ((flags & (kNecpFlagHasIpv4 | kNecpFlagSatisfied)) == (kNecpFlagHasIpv4 | kNecpFlagSatisfied))
+    return ifindex;
+  return 0;
+}
+
+static int read_lease(struct Lease* lease, unsigned necp_routed_ifindex) {
   memset(lease, 0, sizeof *lease);
   struct ifaddrs* list = NULL;
   if (getifaddrs(&list) != 0) return -1;
@@ -322,38 +441,19 @@ static int read_lease(struct Lease* lease) {
   freeifaddrs(list);
   if (!lease->addr.s_addr) return 0;
   unsigned index = if_nametoindex("en0");
-  int mib[6] = {CTL_NET, PF_ROUTE, 0, AF_INET, kNetRtFlags, kRtfGateway};
+  int mib[6] = {CTL_NET, PF_ROUTE, 0, AF_INET, kNetRtDump, 0};
   size_t size = 0;
   if (!index || sysctl(mib, 6, NULL, &size, NULL, 0) != 0) return -1;
-  if (!size) return 1;
-  char* table = malloc(size);
-  if (!table || sysctl(mib, 6, table, &size, NULL, 0) != 0) {
+  if (size) {
+    uint8_t* table = malloc(size);
+    if (!table || sysctl(mib, 6, table, &size, NULL, 0) != 0) {
+      free(table);
+      return -1;
+    }
+    parse_default_router(table, size, index, lease->addr, &lease->router);
     free(table);
-    return -1;
   }
-  for (char* at = table; at + sizeof(struct RouteMessage) <= table + size;) {
-    struct RouteMessage* rtm = (struct RouteMessage*)at;
-    if (rtm->msglen < sizeof *rtm || at + rtm->msglen > table + size) break;
-    char* end = at + rtm->msglen;
-    struct sockaddr* found[kRtaxMax] = {0};
-    char* sa = (char*)(rtm + 1);
-    for (int bit = 0; bit < kRtaxMax && sa + 2 <= end; ++bit) {
-      if (!(rtm->addrs & (1 << bit))) continue;
-      size_t sa_len = (uint8_t)sa[0];
-      if (sa + (sa_len ? sa_len : 4) > end) break;
-      found[bit] = (struct sockaddr*)sa;
-      sa += sa_len ? ((sa_len + 3) & ~(size_t)3) : 4;
-    }
-    struct sockaddr* dst = found[kRtaxDst];
-    struct sockaddr* gw = found[kRtaxGateway];
-    if (rtm->index == index && dst && dst->sa_family == AF_INET && dst->sa_len >= 8 && gw &&
-        gw->sa_family == AF_INET && gw->sa_len >= 8 && !((struct sockaddr_in*)dst)->sin_addr.s_addr) {
-      lease->router = ((struct sockaddr_in*)gw)->sin_addr;
-      break;
-    }
-    at = end;
-  }
-  free(table);
+  if (!lease->router.s_addr && necp_routed_ifindex == index) lease->router = lease->addr;
   return 1;
 }
 
@@ -620,13 +720,35 @@ static int still_published(SCDynamicStoreRef store, const struct DnsServers* dns
 
 static void publish_service(void) {
   dispatch_queue_t queue = dispatch_queue_create("dev.idroid.dns.service", NULL);
+  static uint8_t client_id[16];
+  int necp_fd = necp_open(0);
+  dispatch_source_t necp_src = NULL;
+  if (necp_fd >= 0) {
+    uint8_t dummy = 0;
+    if (necp_client_action(necp_fd, kNecpActionAdd, client_id, sizeof client_id, &dummy, 1) == 0) {
+      necp_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)necp_fd, 0, queue);
+    }
+    if (!necp_src) {
+      close(necp_fd);
+      necp_fd = -1;
+    }
+  }
   __block SCDynamicStoreRef store = NULL;
   __block struct Lease last;
   __block struct DnsServers last_dns;
   memset(&last, 0, sizeof last);
   memset(&last_dns, 0, sizeof last_dns);
   __block int have = -1;
+  __block unsigned necp_routed_ifindex = 0;
   void (^sync_now)(void) = ^{
+    if (necp_fd >= 0) {
+      uint8_t buf[512];
+      int n;
+      while ((n = necp_client_action(necp_fd, kNecpActionCopyUpdatedResult, client_id,
+                                     sizeof client_id, buf, sizeof buf)) > 0) {
+        necp_routed_ifindex = necp_result_routed_ifindex(buf, (size_t)n);
+      }
+    }
     if (!store && !(store = store_create(NULL, CFSTR("dev.idroid.dns"), NULL, NULL))) {
       fprintf(stderr, "idroid-dns: no configd store: %s\n", sc_error_string(sc_error()));
       return;
@@ -635,7 +757,7 @@ static void publish_service(void) {
     (void)publish_proxy(store);
 #endif
     struct Lease now;
-    int up = read_lease(&now);
+    int up = read_lease(&now, necp_routed_ifindex);
     if (up < 0) return;
     struct DnsServers dns;
     memset(&dns, 0, sizeof dns);
@@ -662,27 +784,8 @@ static void publish_service(void) {
                             NSEC_PER_SEC);
   dispatch_resume(timer);
 
-  int necp_fd = necp_open(0);
-  if (necp_fd >= 0) {
-    static uint8_t client_id[16];
-    uint8_t dummy = 0;
-    if (necp_client_action(necp_fd, 1 , client_id, sizeof client_id, &dummy, 1) == 0) {
-      dispatch_source_t necp_src =
-          dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)necp_fd, 0, queue);
-      if (necp_src) {
-        dispatch_source_set_event_handler(necp_src, ^{
-          uint8_t buf[128];
-          while (necp_client_action(necp_fd, 16 , client_id,
-                                    sizeof client_id, buf, sizeof buf) > 0) {
-          }
-          sync_now();
-        });
-        dispatch_resume(necp_src);
-      } else {
-        close(necp_fd);
-      }
-    } else {
-      close(necp_fd);
-    }
+  if (necp_src) {
+    dispatch_source_set_event_handler(necp_src, sync_now);
+    dispatch_resume(necp_src);
   }
 }

@@ -60,6 +60,12 @@ final class Gamepad {
         return null;
     }
 
+    static boolean samePairSources(int leftBefore, int leftAfter,
+                                   boolean hasRight, int rightBefore, int rightAfter) {
+        return GamepadPairing.sameSources(leftBefore, leftAfter)
+                && (!hasRight || GamepadPairing.sameSources(rightBefore, rightAfter));
+    }
+
     private static Slot[] devices(Slot[] previous, Handler handler) {
         List<GamepadPairing.Device> pool = new ArrayList<>();
         int[] ids = InputDevice.getDeviceIds();
@@ -78,8 +84,13 @@ final class Gamepad {
         for (int i = 0; i < SLOTS; i++) {
             GamepadPairing pair = groups[i];
             if (pair == null) continue;
-            if (old != null && old[i] == pair && GamepadPairing.sameSources(
-                    previous[i].first.device.getSources(), pair.first.input.getSources())) {
+            if (old != null && old[i] == pair
+                    && (pair.right == null) == (previous[i].right == null)
+                    && samePairSources(
+                            previous[i].first.device.getSources(), pair.first.input.getSources(),
+                            pair.right != null,
+                            pair.right == null ? 0 : previous[i].right.device.getSources(),
+                            pair.right == null ? 0 : pair.right.input.getSources())) {
                 Slot s = previous[i];
                 s.first.refresh(pair.first.input);
                 if (s.right != null) s.right.refresh(pair.right.input);
@@ -115,14 +126,19 @@ final class Gamepad {
         }
     }
 
-    synchronized void devicesChanged() {
-        Slot[] next = devices(slots, handler);
-        if (slots != null) for (Slot old : slots) {
+    private void stopReplaced(Slot[] previous, Slot[] next, boolean notify) {
+        if (previous == null) return;
+        for (Slot old : previous) {
             if (old == null || next[old.index] == old) continue;
             old.extras.stop(null);
             old.closeOutputs(false);
-            if (online) link.gamepadDevice(old.index, 0, 0, null, null, 0);
+            if (notify) link.gamepadDevice(old.index, 0, 0, null, null, 0);
         }
+    }
+
+    synchronized void devicesChanged() {
+        Slot[] next = devices(slots, handler);
+        stopReplaced(slots, next, online);
         slots = next;
         publish(false);
     }
@@ -152,7 +168,9 @@ final class Gamepad {
 
     synchronized void connected(PanelLink source) {
         if (source != link || slots == null) return;
-        slots = devices(slots, handler);
+        Slot[] next = devices(slots, handler);
+        stopReplaced(slots, next, false);
+        slots = next;
         online = true;
         publish(true);
     }
@@ -389,6 +407,7 @@ final class Gamepad {
         boolean paddleCandidate, paddles;
         private static final Executor lightsWorker = Executors.newSingleThreadExecutor(r -> new Thread(r, "pad-lights"));
         private LightsManager.LightsSession lights;
+        private InputDevice lightsOwner;
         private InputDevice lightDevice;
         private int requestedPlayer = -1, requestedColor = -1;
         private boolean queued;
@@ -404,7 +423,7 @@ final class Gamepad {
             refresh(d.input);
         }
 
-        void refresh(InputDevice d) {
+        synchronized void refresh(InputDevice d) {
             if (device == d) return;
             device = d;
             configureMotors();
@@ -414,6 +433,13 @@ final class Gamepad {
             else if (!paddles) try {
                 for (boolean present : d.hasKeys(EXTRA_KEYS)) if (present) paddles = true;
             } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
+            }
+            if (Build.VERSION.SDK_INT >= 31 && !nintendo && lightDevice != null && lightDevice != d) {
+                lightDevice = d;
+                if (!queued) {
+                    queued = true;
+                    lightsWorker.execute(this::applyLights);
+                }
             }
         }
 
@@ -451,10 +477,12 @@ final class Gamepad {
         }
 
         synchronized void playerLights(int playerMask, int rgb) {
-            if (Build.VERSION.SDK_INT < 31 || nintendo || (requestedPlayer == playerMask && requestedColor == rgb)) return;
+            InputDevice want = playerMask < 0 && rgb < 0 ? null : device;
+            if (Build.VERSION.SDK_INT < 31 || nintendo
+                    || (requestedPlayer == playerMask && requestedColor == rgb && lightDevice == want)) return;
             requestedPlayer = playerMask;
             requestedColor = rgb;
-            lightDevice = playerMask < 0 && rgb < 0 ? null : device;
+            lightDevice = want;
             if (queued) return;
             queued = true;
             lightsWorker.execute(this::applyLights);
@@ -473,6 +501,7 @@ final class Gamepad {
                 closeLights();
                 return;
             }
+            if (lights != null && lightsOwner != target) closeLights();
             try {
                 LightsManager manager = target.getLightsManager();
                 LightsRequest.Builder request = null;
@@ -488,7 +517,10 @@ final class Gamepad {
                     request.addLight(light, state);
                 }
                 if (request == null) return;
-                if (lights == null) lights = manager.openSession();
+                if (lights == null) {
+                    lights = manager.openSession();
+                    lightsOwner = target;
+                }
                 lights.requestLights(request.build());
             } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
                 Log.w("iDroid", "Controller lights unavailable", e);
@@ -565,6 +597,7 @@ final class Gamepad {
                 Log.w("iDroid", "Cannot release controller lights", e);
             }
             lights = null;
+            lightsOwner = null;
         }
 
         void closeOutputs(boolean keepLevels) {

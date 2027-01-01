@@ -32,11 +32,12 @@ public final class OrientationLockSyncTest {
     }
 
     private static OrientationLockSyncState synced(boolean pad, boolean androidLocked, long now) {
+        long at = now - OrientationLockSyncState.BOOT_RESTORE_WINDOW_MS - 100;
         OrientationLockSyncState s = new OrientationLockSyncState(pad, androidLocked);
         s.onFreshBoot(androidLocked);
-        s.onHomeReady(true, now);
-        s.onPushSent(now);
-        s.onGuestReport(androidLocked, now + 50);
+        s.onHomeReady(true, at);
+        s.onPushSent(at);
+        s.onGuestReport(androidLocked, at + 50);
         return s;
     }
 
@@ -322,7 +323,8 @@ public final class OrientationLockSyncTest {
         check(!late.shouldPush && !s.hasPendingPush() && late.activityMode == PORTRAIT,
                 "a late echo confirms the push");
         check(s.syncedAndroid() == 1, "and records Android's setting");
-        OrientationLockSyncState.Decision cc = s.onGuestReport(false, 1000L + ECHO + 3000L);
+        OrientationLockSyncState.Decision cc = s.onGuestReport(false,
+                1000L + ECHO + 2000L + OrientationLockSyncState.BOOT_RESTORE_WINDOW_MS + 1);
         check(cc.activityMode == OVERRIDE, "a Control Center unlock after it takes effect");
 
         OrientationLockSyncState d = new OrientationLockSyncState(false, true);
@@ -507,6 +509,83 @@ public final class OrientationLockSyncTest {
         check(OrientationLockSyncState.parseReport("abc") == -1, "parse 'abc' -> -1");
     }
 
+    private static void testBootRestore() {
+        long restore = OrientationLockSyncState.BOOT_RESTORE_WINDOW_MS;
+        OrientationLockSyncState s = new OrientationLockSyncState(false, false);
+        s.onHomeReady(true, 1000L);
+        s.onPushSent(1000L);
+        s.onGuestReport(false, 1050L);
+        s.onGuestReport(false, 1090L);
+        OrientationLockSyncState.Decision back = s.onGuestReport(true, 2890L);
+        check(pushes(back, false, 0L, false) && back.activityMode == FOLLOW,
+                "SpringBoard's kept lock right after the Home Screen's push gets the push again");
+        s.onPushSent(2900L);
+        s.onGuestReport(false, 2950L);
+        check(!s.hasPendingPush() && !s.effectiveLocked(), "the second push's echo settles it");
+        OrientationLockSyncState.Decision again = s.onGuestReport(true, 3200L);
+        check(!again.shouldPush && s.effectiveLocked(), "only once: a lock after that is iOS's own");
+
+        OrientationLockSyncState late = new OrientationLockSyncState(false, false);
+        late.onHomeReady(true, 1000L);
+        late.onPushSent(1000L);
+        late.onGuestReport(false, 1050L);
+        OrientationLockSyncState.Decision cc = late.onGuestReport(true, 1050L + restore + 1);
+        check(!cc.shouldPush && late.effectiveLocked(), "a lock after the restore window is iOS's own");
+
+        OrientationLockSyncState touched = new OrientationLockSyncState(false, false);
+        touched.onHomeReady(true, 1000L);
+        touched.onPushSent(1000L);
+        touched.onGuestReport(false, 1050L);
+        touched.onUserPress();
+        OrientationLockSyncState.Decision own = touched.onGuestReport(true, 4500L);
+        check(!own.shouldPush && touched.effectiveLocked() && own.activityMode == OrientationLockSyncState.MODE_LOCKED_PORTRAIT,
+                "a lock within the window after a press on iOS is the person's");
+
+        OrientationLockSyncState early = new OrientationLockSyncState(false, false);
+        early.onHomeReady(true, 1000L);
+        early.onPushSent(1000L);
+        early.onUserPress();
+        early.onGuestReport(false, 1050L);
+        OrientationLockSyncState.Decision first = early.onGuestReport(true, 1500L);
+        check(!first.shouldPush && early.effectiveLocked(), "no restore window after an early press");
+
+        OrientationLockSyncState live = synced(false, false, 100L);
+        live.onAndroidChanged(true, true, 10000L);
+        live.onPushSent(10000L);
+        live.onGuestReport(true, 10050L);
+        OrientationLockSyncState.Decision lc = live.onGuestReport(false, 10500L);
+        check(!lc.shouldPush && !live.effectiveLocked(), "a change after a live push is iOS's own");
+
+        OrientationLockSyncState away = new OrientationLockSyncState(false, false);
+        away.onHomeReady(true, 1000L);
+        away.onPushSent(1000L);
+        away.onGuestReport(false, 1050L);
+        OrientationLockSyncState.Decision resumed = away.onResumeRunning(false, 1, true, 1700L);
+        check(pushes(resumed, false, 0L, false) && resumed.activityMode == FOLLOW,
+                "SpringBoard's kept lock first seen on resume gets the push again");
+        away.onPushSent(1710L);
+        away.onGuestReport(false, 1760L);
+        check(!away.hasPendingPush() && !away.effectiveLocked(), "and its echo settles it");
+
+        OrientationLockSyncState re = new OrientationLockSyncState(false, false);
+        re.onReattach(false, 1, 1);
+        re.onHomeReady(true, 1000L);
+        re.onPushSent(1000L);
+        re.onGuestReport(false, 1050L);
+        OrientationLockSyncState.Decision ccRe = re.onGuestReport(true, 1300L);
+        check(!ccRe.shouldPush && re.effectiveLocked(),
+                "after a reattach's push, an immediate Control Center lock is iOS's own");
+
+        OrientationLockSyncState spring = synced(false, false, 100L);
+        spring.onAndroidChanged(true, true, 5000L);
+        spring.onPushFailed();
+        spring.onHomeReady(true, 6000L);
+        spring.onPushSent(6000L);
+        spring.onGuestReport(true, 6050L);
+        check(!spring.onGuestReport(false, 6300L).shouldPush && !spring.effectiveLocked(),
+                "after a respring's push, a change is iOS's own");
+    }
+
     public static void main(String[] args) {
         testColdBootPhone();
         testPadLandscapeBootWaitsForOrientation();
@@ -515,6 +594,7 @@ public final class OrientationLockSyncTest {
         testPadOtherBoots();
         testLiveAndroidToggle();
         testIosToggles();
+        testBootRestore();
         testPadRelockAfterOverride();
         testEchoWindow();
         testEchoWindowExpiryWithoutReport();

@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -61,6 +62,8 @@ func unpackMacApps(home, name string) error {
 	if !dmgName(out) {
 		return errors.New("invalid destination name")
 	}
+	oldMask := syscall.Umask(0)
+	defer syscall.Umask(oldMask)
 	const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	dir, err := unix.Open(home, dirFlags, 0)
 	if err != nil {

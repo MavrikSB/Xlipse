@@ -11,12 +11,10 @@ import subprocess
 import sys
 import zlib
 
-
 FPS, COUNT = 24, 144
 FORMATS = {"yuv420p": ("34323076", "nv12", 1), "yuv420p10le": ("78343230", "p010le", 2)}
 FRAME = re.compile(r"frame=(\d+) pos=(\d+\.\d{4}) pts=(\d+\.\d{4}) y=([0-9a-f]{8}) "
                    r"range=(\d+) format=([0-9a-f]{8}) crc32uv=([0-9a-f]{8})")
-
 
 def probe(movie):
     info = json.loads(subprocess.check_output([
@@ -38,7 +36,6 @@ def probe(movie):
             or levels != "tv" or fmt not in FORMATS):
         raise ValueError("expected even dimensions and limited-range 8- or 10-bit 4:2:0")
     return w, h, *FORMATS[fmt]
-
 
 def parse(log, fourcc):
     lines = log.read_text(encoding="utf-8-sig").splitlines()
@@ -66,7 +63,6 @@ def parse(log, fourcc):
         raise ValueError("invalid AVPlayer summary or insufficient playback coverage")
     return samples
 
-
 def compare(movie, samples, w, h, pix, size):
     cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-noautorotate", "-i", movie,
            "-map", "0:v:0", "-fps_mode", "passthrough", "-pix_fmt", pix, "-f", "rawvideo", "-"]
@@ -89,7 +85,6 @@ def compare(movie, samples, w, h, pix, size):
         if decoder.stdout.read(1) or decoder.wait():
             raise ValueError("unexpected FFmpeg frame count or decoder failure")
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("movie", type=Path)
@@ -103,7 +98,6 @@ def main():
     print(f"{w}x{h} {pix} matched={len(samples)}/{COUNT} unsampled={COUNT - len(samples)}")
     if args.complete and len(samples) != COUNT:
         raise ValueError("incomplete frame coverage")
-
 
 if __name__ == "__main__":
     try:

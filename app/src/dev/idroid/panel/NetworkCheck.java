@@ -2,7 +2,6 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
@@ -26,7 +25,7 @@ import java.util.ArrayList;
 final class NetworkCheck {
     private static NetworkCheck current;
     private final Device device;
-    private final ArrayList<WeakReference<AlertDialog>> dialogs = new ArrayList<>();
+    private final ArrayList<WeakReference<Dialogs.Modal>> dialogs = new ArrayList<>();
     private String unseen;
 
     private NetworkCheck(Device device) { this.device = device; }
@@ -66,7 +65,7 @@ final class NetworkCheck {
             current.observe(a);
             return;
         }
-        AlertDialog.Builder dialog = Dialogs.builder(a).setTitle(R.string.net_check)
+        Dialogs.Builder dialog = Dialogs.builder(a).setTitle(R.string.net_check)
                 .setNegativeButton(android.R.string.cancel, null);
         if (current != null && current.device == device) {
             selectable(dialog.setMessage(a.getString(R.string.net_previous, current.unseen)).show());
@@ -82,7 +81,7 @@ final class NetworkCheck {
     }
 
     private void observe(Activity a) {
-        AlertDialog dialog = Dialogs.builder(a).setTitle(R.string.net_check)
+        Dialogs.Modal dialog = Dialogs.builder(a).setTitle(R.string.net_check)
                 .setMessage(host(a) + a.getString(R.string.net_in_progress, device.system))
                 .setPositiveButton(android.R.string.ok, null).show();
         dialog.setOwnerActivity(a);
@@ -112,15 +111,15 @@ final class NetworkCheck {
         }, "guest network check").start();
     }
 
-    private static void selectable(AlertDialog dialog) {
+    private static void selectable(Dialogs.Modal dialog) {
         android.widget.TextView text = dialog.findViewById(android.R.id.message);
         if (text != null) text.setTextIsSelectable(true);
     }
 
     private void finish(String message) {
         boolean shown = false;
-        for (WeakReference<AlertDialog> ref : dialogs) {
-            AlertDialog dialog = ref.get();
+        for (WeakReference<Dialogs.Modal> ref : dialogs) {
+            Dialogs.Modal dialog = ref.get();
             if (dialog == null || !dialog.isShowing()) continue;
             Activity a = dialog.getOwnerActivity();
             if (a == null || a.isDestroyed() || a.isFinishing()) continue;

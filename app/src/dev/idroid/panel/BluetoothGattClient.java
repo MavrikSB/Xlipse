@@ -167,7 +167,7 @@ final class BluetoothGattClient extends BluetoothGattCallback {
         BluetoothGattCharacteristic c = pending.target;
         boolean started;
         deadline = SystemClock.elapsedRealtime() + 10_000;
-        operation = p[0];
+        operation = p[0] == 12 ? 10 : p[0];
         if (operation == 10) {
             started = client.readCharacteristic(c);
         } else if (pending.configuration) {

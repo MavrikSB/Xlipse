@@ -288,35 +288,21 @@ public final class IosFiles extends DocumentsProvider {
         if ((access & ParcelFileDescriptor.MODE_WRITE_ONLY) == 0)
             return ParcelFileDescriptor.open(f, access);
         String key = mac ? null : identity(f);
-        if (key != null) {
-            synchronized (WRITERS) {
-                WRITERS.merge(key, 1, Integer::sum);
-            }
-        }
+        WRITES.opened(key);
         try {
             return ParcelFileDescriptor.open(f, access, new android.os.Handler(android.os.Looper.getMainLooper()),
                     e -> {
-                        if (key != null) {
-                            synchronized (WRITERS) {
-                                if (WRITERS.computeIfPresent(key, (k, n) -> n > 1 ? n - 1 : null) == null)
-                                    PLACEHOLDERS.remove(key);
-                            }
-                        }
+                        WRITES.closed(key);
                         if (!mac) shared(f);
                         changed(parent(id));
                     });
         } catch (IOException e) {
-            if (key != null) {
-                synchronized (WRITERS) {
-                    WRITERS.computeIfPresent(key, (k, n) -> n > 1 ? n - 1 : null);
-                }
-            }
+            WRITES.failed(key);
             throw new FileNotFoundException(id + ": " + e.getMessage());
         }
     }
 
-    private static final java.util.Map<String, Integer> WRITERS = new java.util.HashMap<>();
-    private static final java.util.Set<String> PLACEHOLDERS = new java.util.HashSet<>();
+    private static final FileWrites WRITES = new FileWrites();
 
     private static String identity(File f) {
         try {
@@ -328,17 +314,11 @@ public final class IosFiles extends DocumentsProvider {
     }
 
     static boolean writing(File f) {
-        String key = identity(f);
-        synchronized (WRITERS) {
-            return key != null && WRITERS.containsKey(key);
-        }
+        return WRITES.writing(identity(f));
     }
 
     static boolean placeholder(File f) {
-        String key = identity(f);
-        synchronized (WRITERS) {
-            return key != null && PLACEHOLDERS.contains(key);
-        }
+        return WRITES.placeholder(identity(f));
     }
 
     @Override
@@ -366,11 +346,7 @@ public final class IosFiles extends DocumentsProvider {
             boolean made = Document.MIME_TYPE_DIR.equals(mimeType) ? f.mkdir() : f.createNewFile();
             if (!made) throw new IOException("not made");
             String key = !mac && f.isFile() ? identity(f) : null;
-            if (key != null) {
-                synchronized (WRITERS) {
-                    PLACEHOLDERS.add(key);
-                }
-            }
+            WRITES.made(key);
         } catch (IOException e) {
             throw new FileNotFoundException("cannot make " + id + ": " + e.getMessage());
         }
@@ -394,7 +370,7 @@ public final class IosFiles extends DocumentsProvider {
     @Override
     public void deleteDocument(String id) throws FileNotFoundException {
         if (IosFileTree.isRootId(id)) throw new FileNotFoundException("a root is not deleted");
-        if (!delete(file(id, true))) throw new FileNotFoundException("cannot delete " + id);
+        if (!forget(file(id, true))) throw new FileNotFoundException("cannot delete " + id);
         changed(parent(id));
     }
 
@@ -403,14 +379,59 @@ public final class IosFiles extends DocumentsProvider {
     }
 
     static void shared(File f) {
-        if (!f.setReadable(true, false) || !f.setWritable(true, false))
-            Log.w(TAG, "cannot share " + f);
-        if (f.isDirectory()) f.setExecutable(true, false);
+        String failed = IosFileTree.share(f);
+        if (failed != null) Log.w(TAG, "cannot share " + f + ": not " + failed);
     }
 
     private void changed(String parentId) {
         Context c = getContext();
         Uri uri = DocumentsContract.buildChildDocumentsUri(AUTHORITY, parentId);
         c.getContentResolver().notifyChange(uri, null, false);
+    }
+
+    private static boolean forget(File f) {
+        String key = ownIdentity(f);
+        if (key == null) return delete(f);
+        java.io.FileDescriptor fd = null;
+        long links = -1;
+        try {
+            fd = android.system.Os.open(f.getPath(),
+                    android.system.OsConstants.O_RDONLY | android.system.OsConstants.O_CLOEXEC, 0);
+            android.system.StructStat st = android.system.Os.fstat(fd);
+            if (key.equals(st.st_dev + ":" + st.st_ino)) links = st.st_nlink;
+            else {
+                android.system.Os.close(fd);
+                fd = null;
+            }
+        } catch (android.system.ErrnoException e) {
+            fd = null;
+        }
+        final java.io.FileDescriptor held = fd;
+        final long before = links;
+        boolean gone = WRITES.deleted(key, () -> {
+            if (!delete(f)) return false;
+            if (held == null) return false;
+            try {
+                return android.system.Os.fstat(held).st_nlink < before;
+            } catch (android.system.ErrnoException e) {
+                return false;
+            }
+        });
+        if (held != null) {
+            try {
+                android.system.Os.close(held);
+            } catch (android.system.ErrnoException ignored) {
+            }
+        }
+        return gone;
+    }
+
+    private static String ownIdentity(File f) {
+        try {
+            android.system.StructStat st = android.system.Os.lstat(f.getPath());
+            return FileWrites.ownFile(st.st_mode) ? st.st_dev + ":" + st.st_ino : null;
+        } catch (android.system.ErrnoException e) {
+            return null;
+        }
     }
 }

@@ -8,10 +8,12 @@ final class CameraMetering {
     static final class Point {
         int command, cropWidth, cropHeight;
 
-        void update(int value, int width, int height) {
+        boolean update(int value, int width, int height) {
+            boolean cropOnly = value == command && (width != cropWidth || height != cropHeight);
             command = value == CLEAR_POINT ? 0 : value;
             cropWidth = width;
             cropHeight = height;
+            return hasPoint() && !cropOnly;
         }
 
         boolean hasPoint() { return command != 0; }

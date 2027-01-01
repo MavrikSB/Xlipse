@@ -80,6 +80,7 @@ final class CarPlay {
                 wm.addLocalOnlyConnectionFailureListener(main::post, failureListener);
                 failureListenerRegistered = true;
             } catch (RuntimeException unavailable) {
+                Log.w(TAG, "No local-only Wi-Fi failure reasons", unavailable);
                 failureListenerRegistered = false;
             }
         }
@@ -228,10 +229,18 @@ final class CarPlay {
             used = true;
             boolean hidden = peer == null && ssid.equals(lastReadySsid) && lastReadyHidden;
             join(this, ssid, passphrase, peer, hidden, security, channel, 0);
-            requested = true;
+            synchronized (joinLock) {
+                requested = true;
+            }
         }
 
         @Override public boolean requested() { return requested; }
+
+        @Override public boolean requestSpent() {
+            synchronized (joinLock) {
+                return requested && (joined == null || !joined.active());
+            }
+        }
 
         @Override public boolean joining() {
             synchronized (joinLock) {
@@ -285,6 +294,7 @@ final class CarPlay {
             req.pending = null;
             try {
                 owner.cm.requestNetwork(pending, req, owner.main, 45000);
+                req.approved();
                 Log.i(TAG, "Requested head unit Wi-Fi");
             } catch (RuntimeException failure) {
                 Log.w(TAG, "Unable to request head unit Wi-Fi");
@@ -350,6 +360,7 @@ final class CarPlay {
             return;
         }
         Request old = request;
+        Request next = null;
         try {
             WifiNetworkSpecifier.Builder specBuilder = new WifiNetworkSpecifier.Builder()
                     .setSsid(ssid);
@@ -368,7 +379,7 @@ final class CarPlay {
                 if (old != null) release(old);
                 return;
             }
-            Request next = new Request(handoff, ssid, peer == null ? passphrase : null, peer, hidden,
+            next = new Request(handoff, ssid, peer == null ? passphrase : null, peer, hidden,
                     effectiveSec, channel, retryStep, spec, req);
             synchronized (joinLock) {
                 if (old != null && old.handoff != null && old.handoff != handoff) {
@@ -383,7 +394,11 @@ final class CarPlay {
             WifiLink.refresh();
         } catch (RuntimeException | IOException failure) {
             Log.w(TAG, "Unable to request head unit Wi-Fi");
-            release(request);
+            if (next != null) {
+                release(next);
+            } else if (retryStep > 0 && handoff != null && old != null && old.handoff == handoff) {
+                release(old);
+            }
         }
     }
 
@@ -473,6 +488,12 @@ final class CarPlay {
 
         void waitForAddress() {
             if (waiting) return;
+            waiting = true;
+            main.postDelayed(expiry, 45000);
+        }
+
+        void approved() {
+            main.removeCallbacks(expiry);
             waiting = true;
             main.postDelayed(expiry, 45000);
         }
@@ -607,6 +628,8 @@ final class CarPlay {
                 release(this);
                 return;
             }
+            main.removeCallbacks(expiry);
+            waiting = false;
             if (retryableFailure) {
                 scheduleFactoryRetry();
                 return;

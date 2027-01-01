@@ -5,12 +5,17 @@
 #include "../../kernel/fileport.h"
 #include "../../kernel/trap.h"
 
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <thread>
 
@@ -18,24 +23,107 @@ using namespace idroid::avc;
 
 uint64_t idroid::fsevents::watcher(int) { return 0; }
 
-enum class End { Normal, BeforeClaim, BetweenPlanes, Timeout, Fork };
+static std::atomic<int> g_signals{0};
+static void on_sigusr1(int) { g_signals.fetch_add(1, std::memory_order_relaxed); }
+
+enum class End {
+  Normal,
+  AckInterrupted,
+  AckSplitInterrupted,
+  AckPartialTimeout,
+  AckTimeoutInterrupted,
+  BeforeClaim,
+  BetweenPlanes,
+  Timeout,
+  Fork
+};
+
+static bool wait_for_signals(int target) {
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (g_signals.load(std::memory_order_acquire) >= target) return true;
+    std::this_thread::yield();
+  }
+  return g_signals.load(std::memory_order_acquire) >= target;
+}
+
+static bool wait_for_socket_drained(int fd) {
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline) {
+    int avail = -1;
+    if (ioctl(fd, FIONREAD, &avail) == 0 && avail == 0) return true;
+    std::this_thread::yield();
+  }
+  return false;
+}
+
+static bool thread_is_sleeping(int tid) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return false;
+  char buf[512];
+  ssize_t n = read(fd, buf, sizeof(buf) - 1);
+  close(fd);
+  if (n <= 0) return false;
+  buf[n] = '\0';
+  const char* rparen = strrchr(buf, ')');
+  return rparen && rparen[1] == ' ' && rparen[2] == 'S';
+}
+
+static bool wait_thread_sleeping(int tid) {
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (thread_is_sleeping(tid)) return true;
+    struct timespec ts{0, 200 * 1000};
+    nanosleep(&ts, nullptr);
+  }
+  return false;
+}
 
 static void transfer(End end) {
+  const bool intr = end == End::AckInterrupted || end == End::AckSplitInterrupted ||
+                    end == End::AckTimeoutInterrupted;
+  const bool want_complete =
+      end == End::Normal || end == End::AckInterrupted || end == End::AckSplitInterrupted;
+  struct sigaction old_sa{};
+  if (intr) {
+    g_signals.store(0, std::memory_order_relaxed);
+    struct sigaction sa{};
+    sa.sa_handler = on_sigusr1;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    assert(!sigaction(SIGUSR1, &sa, &old_sa));
+  }
   int link[2];
   assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, link));
   int ram = static_cast<int>(syscall(SYS_memfd_create, "test", 1));
   assert(ram >= 0 && !ftruncate(ram, 16));
   std::atomic<bool> reused{false};
-  if (end == End::Timeout) {
+  std::atomic<pthread_t> guest_tid{};
+  std::atomic<int> guest_linux_tid{0};
+  std::atomic<bool> tid_ready{false};
+  std::atomic<int64_t> elapsed_ms{0};
+  if (end == End::Timeout || end == End::AckPartialTimeout || end == End::AckTimeoutInterrupted) {
     timeval timeout{0, 100000};
     assert(!setsockopt(link[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout));
   }
   std::thread guest([&] {
+    guest_tid.store(pthread_self(), std::memory_order_release);
+    guest_linux_tid.store(static_cast<int>(syscall(SYS_gettid)), std::memory_order_release);
+    tid_ready.store(true, std::memory_order_release);
+    auto start = std::chrono::steady_clock::now();
     auto result = write_surface(link[0], ram, 4, 8);
-    assert(result == (end == End::Normal ? Transfer::Complete : Transfer::Failed));
+    elapsed_ms.store(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start)
+            .count(),
+        std::memory_order_release);
+    assert(result == (want_complete ? Transfer::Complete : Transfer::Failed));
     assert(pwrite(ram, "new", 3, 4) == 3 && pwrite(ram, "new", 3, 12) == 3);
     reused = true;
   });
+  while (!tid_ready.load(std::memory_order_acquire)) std::this_thread::yield();
 
   int gate[2];
   pid_t child = -1;
@@ -78,14 +166,54 @@ static void transfer(End end) {
     assert(read(fds[0], &token, 1) == 1 && token == 1);
     assert(pwrite(fds[1], "old", 3, 4) == 3);
     if (end == End::BetweenPlanes || end == End::Fork) shutdown(link[0], SHUT_RDWR);
-    if (end != End::Normal) {
+    if (!want_complete && end != End::AckTimeoutInterrupted && end != End::AckPartialTimeout) {
       usleep(end == End::Timeout ? 200000 : 30000);
       assert(!reused);
     }
     assert(pwrite(fds[1], "old", 3, 12) == 3);
   }
-  close(fds[0]);
-  close(fds[1]);
+  if (end == End::AckInterrupted) {
+    const int tid = guest_linux_tid.load(std::memory_order_acquire);
+    assert(wait_for_socket_drained(link[1]));
+    assert(tid > 0 && wait_thread_sleeping(tid));
+    assert(!reused);
+    assert(!pthread_kill(guest_tid.load(std::memory_order_acquire), SIGUSR1));
+    assert(wait_for_signals(1) && !reused);
+    assert(wait_thread_sleeping(tid) && !reused);
+  } else if (end == End::AckSplitInterrupted) {
+    const int tid = guest_linux_tid.load(std::memory_order_acquire);
+    uint32_t ack = __builtin_bswap32(1u);
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(&ack);
+    assert(write(link[1], p, 2) == 2);
+    assert(wait_for_socket_drained(link[0]));
+    assert(tid > 0 && wait_thread_sleeping(tid));
+    assert(!pthread_kill(guest_tid.load(std::memory_order_acquire), SIGUSR1));
+    assert(wait_for_signals(1) && !reused);
+    assert(wait_thread_sleeping(tid) && !reused);
+    assert(write(link[1], p + 2, 2) == 2);
+  } else if (end == End::AckPartialTimeout) {
+    close(fds[0]);
+    close(fds[1]);
+    fds[0] = fds[1] = -1;
+    uint32_t ack = __builtin_bswap32(1u);
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(&ack);
+    for (int i = 0; i < 4 && !reused; ++i) {
+      if (write(link[1], p + i, 1) != 1) break;
+      usleep(60000);
+    }
+  } else if (end == End::AckTimeoutInterrupted) {
+    close(fds[0]);
+    close(fds[1]);
+    fds[0] = fds[1] = -1;
+    for (int i = 0; i < 12 && !reused; ++i) {
+      usleep(35000);
+      if (reused) break;
+      pthread_kill(guest_tid.load(std::memory_order_acquire), SIGUSR1);
+    }
+    assert(wait_for_signals(1));
+  }
+  if (fds[0] >= 0) close(fds[0]);
+  if (fds[1] >= 0) close(fds[1]);
   if (child > 0) {
     for (int i = 0; !reused && i < 200; ++i) usleep(10000);
     int status;
@@ -94,11 +222,19 @@ static void transfer(End end) {
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(completed);
   }
-  if (end == End::Normal) {
+  if (end == End::Normal || end == End::AckInterrupted) {
     uint32_t ack = __builtin_bswap32(1u);
     assert(write(link[1], &ack, sizeof ack) == sizeof ack);
   }
   if (guest.joinable()) guest.join();
+  if (end == End::AckTimeoutInterrupted || end == End::AckPartialTimeout) {
+    assert(elapsed_ms.load(std::memory_order_acquire) < 250);
+    timeval after{};
+    socklen_t len = sizeof after;
+    assert(!getsockopt(link[0], SOL_SOCKET, SO_RCVTIMEO, &after, &len));
+    assert(after.tv_sec == 0 && after.tv_usec == 100000);
+  }
+  if (intr) assert(!sigaction(SIGUSR1, &old_sa, nullptr));
   char plane[3];
   for (int pos : {4, 12}) assert(pread(ram, plane, 3, pos) == 3 && !memcmp(plane, "new", 3));
   close(ram);
@@ -113,6 +249,9 @@ int main() {
     files.rlim_cur = idroid::fileport::kPrivate + 2;
     assert(!setrlimit(RLIMIT_NOFILE, &files));
   }
-  for (End end : {End::Normal, End::BeforeClaim, End::BetweenPlanes, End::Timeout, End::Fork}) transfer(end);
+  for (End end : {End::Normal, End::AckInterrupted, End::AckSplitInterrupted,
+                  End::AckPartialTimeout, End::AckTimeoutInterrupted, End::BeforeClaim,
+                  End::BetweenPlanes, End::Timeout, End::Fork})
+    transfer(end);
   puts("ok video surface cancellation");
 }

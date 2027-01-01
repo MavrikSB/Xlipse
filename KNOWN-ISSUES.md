@@ -22,6 +22,20 @@ moment. **Settings → Hardware and permissions** has a switch that turns the ca
 proven on every Xclipse phone. Turn it off if you see noise or wrong colors. If iOS does not reach
 the Home Screen with it on, Xlipse turns it off for the next start.
 
+## Wine shared page on macOS
+
+Wine needs a fixed mapping at `0x7ffe0000` for its shared user data
+([#5390](https://github.com/tiann/iDroid/issues/5390)). An ordinary arm64
+executable reserves the first 4 GiB with `__PAGEZERO`, which covers that address.
+The [mapping test](tests/abi/vmfixed.c) gets `KERN_INVALID_ADDRESS` with this
+layout on native Apple silicon macOS too.
+
+iDroid supports fixed mappings in the gap left by a macOS executable with
+an explicit smaller `__PAGEZERO` and `__TEXT` at or above 4 GiB. This requires
+the host range from 1 GiB to 4 GiB to be free at startup. If it is occupied,
+iDroid keeps the 4 GiB minimum. Check `TASK_VM_INFO.min_address` in the
+loader process. A successful mapping at another address cannot satisfy Wine.
+
 ## Bluetooth stays off in macOS
 
 Xlipse does not start its Bluetooth bridge for macOS. Granting Nearby devices access on

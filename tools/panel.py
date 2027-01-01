@@ -39,7 +39,6 @@ KEYBOARD_LEDS, GAMEPAD_LIGHTS, GAMEPAD_MOTOR = 0x4C4B4449, 0x4C474449, 0x5647444
 GAMEPAD_COLOR, GAMEPAD_ENABLE = 0x43474449, 0x45474449
 AUDIO = 0x55414449
 
-
 def recv_exact(s, n):
     buf = bytearray()
     while len(buf) < n:
@@ -49,14 +48,11 @@ def recv_exact(s, n):
         buf += chunk
     return bytes(buf)
 
-
 MAX_FRAME_BYTES = 64 << 20
-
 
 def link_magic(magic):
     tag = struct.pack("<I", magic)
     return tag[:1] == b"I" and all(65 <= c <= 90 or 48 <= c <= 57 for c in tag[1:])
-
 
 def read_message(s):
 
@@ -71,7 +67,6 @@ def read_message(s):
     if a == 0 or b == 0 or size > MAX_FRAME_BYTES:
         raise ValueError(f"invalid panel frame dimensions: {a}x{b}")
     return "frame", (a, b, c, recv_exact(s, size))
-
 
 class Frames(threading.Thread):
 
@@ -90,7 +85,7 @@ class Frames(threading.Thread):
                     if kind == "power":
                         self.on = f
                     else:
-                        self.last, self.count, self.at = f, self.count + 1, time.time()
+                        self.last, self.count, self.at = f, self.count + 1, time.monotonic()
                         if self.keep is not None:
                             self.keep.append(f)
                     self.cond.notify_all()
@@ -103,17 +98,20 @@ class Frames(threading.Thread):
                 self.closed = True
                 self.cond.notify_all()
 
-    def settled(self, quiet):
+    def settled(self, quiet, after=None):
         with self.cond:
             while self.last is None and not self.closed:
                 self.cond.wait()
             if self.last is None:
                 raise EOFError(self.close_reason or "panel link closed")
-            end = time.time() + 2 * quiet
-            while time.time() - self.at < quiet and time.time() < end:
-                self.cond.wait(min(quiet - (time.time() - self.at), end - time.time()) + 0.01)
+            end = time.monotonic() + 2 * quiet
+            while not self.closed:
+                latest = self.at if after is None else max(self.at, after)
+                remaining = min(latest + quiet, end) - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.cond.wait(remaining)
             return self.last
-
 
 def write_png(path, w, h, rgba):
     def chunk(tag, data):
@@ -142,10 +140,8 @@ def write_png(path, w, h, rgba):
         chunk(b"IDAT", encoder.flush())
         chunk(b"IEND", b"")
 
-
 def touch(s, phase, x, y, finger=0):
     s.sendall(struct.pack("<3I2f", TOUCH, finger, phase, x, y))
-
 
 def panel_port():
     value = os.environ.get("IDROID_PANEL_PORT", "27042")
@@ -157,18 +153,15 @@ def panel_port():
         sys.exit(f"IDROID_PANEL_PORT={value}: not a port number")
     return port
 
-
 def argument(argv, i):
     if i + 1 >= len(argv):
         sys.exit(__doc__)
     return argv[i + 1]
 
-
 def directory(path):
     if not os.path.isdir(path):
         sys.exit(f"{path}: not a directory")
     return path
-
 
 def numbers(argv, i, count):
     if i + count >= len(argv):
@@ -178,13 +171,11 @@ def numbers(argv, i, count):
     except ValueError:
         sys.exit(__doc__)
 
-
 def positions(argv, i, count):
     values = numbers(argv, i, count)
     if not all(math.isfinite(v) and 0 <= v <= 1 for v in values):
         sys.exit(__doc__)
     return values
-
 
 def _optional_duration(argv, i, default):
     if i < len(argv) and argv[i] and all(c in "+-0123456789." for c in argv[i]):
@@ -194,14 +185,12 @@ def _optional_duration(argv, i, default):
         return dur, i + 1
     return default, i
 
-
 def listen(path, seconds):
     s = socket.create_connection(("127.0.0.1", panel_port() + 1))
     try:
         _listen(s, path, seconds)
     finally:
         _close_socket(s)
-
 
 def _listen(s, path, seconds):
     import wave
@@ -255,7 +244,6 @@ def _listen(s, path, seconds):
         w.writeframes(bytes(out))
     heard_as = "Float32 input, PCM16 WAV" if bits == 32 else "PCM16"
     print(f"{path}: {rate} Hz, {channels} channels, {heard_as}; {heard // frame / rate:.2f} s of sound in {seconds:g} s")
-
 
 def parse(argv):
 
@@ -325,7 +313,6 @@ def parse(argv):
             sys.exit(__doc__)
     return actions
 
-
 def main(argv):
     if argv[:1] == ["listen"]:
         if len(argv) not in (2, 3):
@@ -342,7 +329,6 @@ def main(argv):
     finally:
         _close_socket(s)
 
-
 def _close_socket(s):
     try:
         s.shutdown(socket.SHUT_RDWR)
@@ -350,18 +336,17 @@ def _close_socket(s):
         pass
     s.close()
 
-
 def _run_panel(s, actions):
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     frames = Frames(s)
     frames.start()
-    acted = False
+    last_input = None
     for action in actions:
         cmd = action[0]
         if cmd == "shot":
             path = action[1]
             try:
-                w, h, seq, px = frames.settled(1.5 if acted else 0.3)
+                w, h, seq, px = frames.settled(1.5 if last_input is not None else 0.3, after=last_input)
             except EOFError as e:
                 sys.exit(e)
             write_png(path, w, h, px)
@@ -371,13 +356,13 @@ def _run_panel(s, actions):
             touch(s, 0, x, y)
             time.sleep(0.08)
             touch(s, 2, x, y)
-            acted = True
+            last_input = time.monotonic()
         elif cmd == "hold":
             _, x, y, seconds = action
             touch(s, 0, x, y)
             time.sleep(seconds)
             touch(s, 2, x, y)
-            acted = True
+            last_input = time.monotonic()
         elif cmd == "swipe":
             _, x1, y1, x2, y2, seconds = action
             steps = max(2, int(seconds / 0.016))
@@ -386,7 +371,7 @@ def _run_panel(s, actions):
                 time.sleep(seconds / steps)
                 touch(s, 1, x1 + (x2 - x1) * k / steps, y1 + (y2 - y1) * k / steps)
             touch(s, 2, x2, y2)
-            acted = True
+            last_input = time.monotonic()
         elif cmd == "wake":
             with frames.cond:
                 while frames.on is None and not frames.closed:
@@ -398,26 +383,26 @@ def _run_panel(s, actions):
                 for down in (1, 0):
                     s.sendall(struct.pack("<5I", KEY, 0x0C, 0x30, down, 0))
                     time.sleep(0.08)
+                last_input = time.monotonic()
                 with frames.cond:
                     frames.cond.wait_for(lambda: frames.on, 5)
                     on = frames.on
                 if not on:
                     sys.exit("the panel is still off: the side button did not wake it")
-            acted = True
         elif cmd == "key":
             name = action[1]
             usage = {"power": 0x30, "volup": 0xE9, "voldown": 0xEA, "home": 0x40}[name]
             s.sendall(struct.pack("<5I", KEY, 0x0C, usage, 1, 0))
             time.sleep(0.08)
             s.sendall(struct.pack("<5I", KEY, 0x0C, usage, 0, 0))
-            acted = True
+            last_input = time.monotonic()
         elif cmd == "crown":
             total = action[1]
             steps = 20
             for _ in range(steps):
                 s.sendall(struct.pack("<If3I", WHEEL, total / steps, 0, 0, 0))
                 time.sleep(0.02)
-            acted = True
+            last_input = time.monotonic()
         elif cmd == "watch":
             out, seconds = action[1], action[2]
             with frames.cond:
@@ -444,7 +429,6 @@ def _run_panel(s, actions):
         else:
             sys.exit(__doc__)
     time.sleep(0.05)
-
 
 if __name__ == "__main__":
     main(sys.argv[1:])

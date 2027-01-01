@@ -9,7 +9,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import panel
 
-
 class PanelPortsTest(unittest.TestCase):
     def test_panel_and_audio_ports(self):
         for env, base in (({}, 27042), ({"IDROID_PANEL_PORT": "27142"}, 27142)):

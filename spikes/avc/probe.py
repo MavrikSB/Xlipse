@@ -13,7 +13,6 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
-
 def sample():
     raw = bytearray()
     for i in range(12):
@@ -42,7 +41,6 @@ def sample():
     lines.extend(f"  {{nal{i}, sizeof nal{i}}}," for i in range(len(units)))
     return "\n".join(lines) + "\n};\n"
 
-
 def build_guest(tmp):
     (tmp / "sample.h").write_text(sample(), encoding="ascii")
     guest = tmp / "avc"
@@ -52,7 +50,6 @@ def build_guest(tmp):
                     "-framework", "IOSurface", "-o", guest], check=True)
     subprocess.run(["codesign", "-f", "-s", "-", guest], check=True)
     return guest
-
 
 def build_host(tmp, sdk):
     jar = sdk / "platforms/android-36/android.jar"
@@ -65,7 +62,6 @@ def build_host(tmp, sdk):
     subprocess.run(["java", "-cp", d8, "com.android.tools.r8.D8", "--min-api", "29", "--lib", jar,
                     "--output", tmp, *tmp.rglob("*.class")], check=True)
     return tmp / "classes.dex"
-
 
 def device(package, guest, dex):
     serial = os.environ.get("ANDROID_SERIAL") or subprocess.check_output(
@@ -114,7 +110,6 @@ def device(package, guest, dex):
         if "ok AVC frames=12" not in result.stdout.splitlines():
             raise RuntimeError("No AVC round-trip confirmation")
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", default="dev.idroid.panel")
@@ -132,7 +127,6 @@ def main():
         if args.guest and not args.guest.is_file():
             parser.error("--guest must point to an existing build of guest.c")
         device(args.package, args.guest or build_guest(tmp), build_host(tmp, Path(os.environ["ANDROID_HOME"])))
-
 
 if __name__ == "__main__":
     main()

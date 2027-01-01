@@ -70,7 +70,7 @@ fi
 resolve_island_fill() {
   IDROID_ISLAND_FILL=""
   IDROID_ISLAND_SCRATCH=""
-  IDROID_ISLAND_SILEO=""
+  IDROID_ISLAND_PACKAGES=""
   while [ $# -gt 0 ]; do
     opt=$1
     case "$opt" in
@@ -78,8 +78,8 @@ resolve_island_fill() {
       *) break ;;
     esac
     case "$opt" in
-      --sileo)
-        IDROID_ISLAND_SILEO=1
+      --packages)
+        IDROID_ISLAND_PACKAGES=1
         ;;
       --avc-decoder|--hevc-decoder|--vp9-decoder|--av1-decoder|--pacga-trap|\
       --direct-lookup|--carplay|--carplay-bluetooth|--home-cores|--adaptive-phase|--no-frame-pace|--tweaks|--no-qos-nice)

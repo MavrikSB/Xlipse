@@ -336,6 +336,54 @@ public final class IosFileTreeTest {
         }
     }
 
+    private static final class PermissionFile extends File {
+        private static final long serialVersionUID = 1L;
+        private final boolean readable, writable;
+        boolean askedReadable, askedWritable;
+
+        PermissionFile(boolean readable, boolean writable) {
+            super("/nonexistent/permissions-" + readable + "-" + writable);
+            this.readable = readable;
+            this.writable = writable;
+        }
+
+        @Override
+        public boolean setReadable(boolean on, boolean ownerOnly) {
+            askedReadable = true;
+            return readable;
+        }
+
+        @Override
+        public boolean setWritable(boolean on, boolean ownerOnly) {
+            askedWritable = true;
+            return writable;
+        }
+    }
+
+    private static void testShare(Path tmp) throws IOException {
+        PermissionFile writeOnly = new PermissionFile(false, true);
+        String failed = IosFileTree.share(writeOnly);
+        check(writeOnly.askedWritable, "setWritable is asked for even when setReadable fails");
+        check("readable".equals(failed), "the permission that failed is named: " + failed);
+
+        PermissionFile readOnly = new PermissionFile(true, false);
+        check("writable".equals(IosFileTree.share(readOnly)), "writable is named");
+
+        PermissionFile neither = new PermissionFile(false, false);
+        check("readable or writable".equals(IosFileTree.share(neither)), "both are named");
+
+        PermissionFile both = new PermissionFile(true, true);
+        check(IosFileTree.share(both) == null, "nothing to report");
+
+        Path shared = tmp.resolve("shared-note");
+        writeText(shared, "note");
+        Files.setPosixFilePermissions(shared, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        check(IosFileTree.share(shared.toFile()) == null, "a file this user owns is shared");
+        Set<PosixFilePermission> after = Files.getPosixFilePermissions(shared);
+        check(after.contains(PosixFilePermission.OTHERS_READ) && after.contains(PosixFilePermission.OTHERS_WRITE),
+                "readable and writable by everyone: " + after);
+    }
+
     public static void main(String[] args) throws Exception {
         check(IosFileTree.isRootId("phone.files:"), "empty path is the root");
         check(!IosFileTree.isRootId("phone.files:notes:"), "colon in a file name");
@@ -484,8 +532,9 @@ public final class IosFileTreeTest {
 
             testLocalStorage();
             testMacDownloads(tmp);
+            testShare(tmp);
 
-            System.out.println("IosFileTreeTest passed: root bookkeeping, user dotfiles, confinement, folder move, localStorage");
+            System.out.println("IosFileTreeTest passed: root bookkeeping, user dotfiles, confinement, folder move, localStorage, share");
         } finally {
             deleteTree(tmp);
         }

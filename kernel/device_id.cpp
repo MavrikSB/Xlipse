@@ -241,11 +241,16 @@ void ensure_xart_gigalocker(const char* uuid) {
   char gl_path[path::kMax + 64];
   int n = snprintf(gl_path, sizeof gl_path, "%s/%s.gl", xarts_dir, uuid);
   if (n <= 0 || static_cast<size_t>(n) >= sizeof gl_path) return;
-  int fd = open(gl_path, O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
-  if (fd >= 0) {
-    (void)fchmod(fd, 0644);
-    close(fd);
+  int fd = open(gl_path, O_CREAT | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (fd < 0) {
+    logf("ikernel: xART gigalocker %s: not written (%s)", gl_path, strerror(errno));
+    return;
   }
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+    logf("ikernel: xART gigalocker %s: not a regular file, left as it is", gl_path);
+  else
+    (void)fchmod(fd, 0644);
+  close(fd);
 }
 
 }

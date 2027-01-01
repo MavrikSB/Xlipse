@@ -19,7 +19,6 @@ spec = importlib.util.spec_from_file_location(
 web_panel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(web_panel)
 
-
 class ContentLength(unittest.TestCase):
     def test_valid_lengths(self):
         self.assertEqual(web_panel.parse_content_length("0"), 0)
@@ -37,8 +36,6 @@ class ContentLength(unittest.TestCase):
             web_panel.parse_content_length("9" * 10000)
         self.assertEqual(web_panel.parse_content_length("0" * 10000), 0)
         self.assertEqual(web_panel.parse_content_length("0" * 5000 + "7"), 7)
-
-
 
 class ControlBody(unittest.TestCase):
 

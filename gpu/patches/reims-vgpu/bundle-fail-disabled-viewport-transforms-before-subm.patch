@@ -7,24 +7,28 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-The existing host reports disabled coordinates as REFUSED and continues later draws. Do not silently render them with its normal transform. Retain the true command, but mark false as sticky unsupported encoding and fail before publishing any work or naming surface accesses. Discard the unrun surface/shadow writebacks and use the existing ordered error completion, handlers, waiters and resource cleanup. Publish a local failure error before scheduled handlers so a failed buffer never presents an image it did not render.
-
-Exercise the actual private Objective-C selector for normal and parallel encoders, before/after draws and across false-to-true; require zero submission, no event signal or present, one error completion, slot recovery and the next valid buffer. Follow-up to tiann/iDroid#2840 (80d3073e). Disabled coordinate rendering remains unsupported; no device capability is reduced.
+Reject disabled viewport transforms before publishing any work or
+naming surface accesses. Discard outstanding surface and shadow writes
+and use the existing ordered error completion, handlers, waiters and
+resource cleanup. Publish a local error before scheduled handlers so
+a failed buffer never presents an image it did not render. Exercise
+both settings on ordinary and parallel encoders.
 
 Signed-off-by: 枫秋秋秋秋秋 <cnmsgkqing@hotmail.com>
 Upstream-Status: Pending
 Signed-off-by: FengQiuFQ <251616687+FengQiuFQ@users.noreply.github.com>
+Signed-off-by: weishu <twsxtd@gmail.com>
 ---
- guest/bundle/src/RgfxCommandObjects.mm  |  42 ++++++-
+ guest/bundle/src/RgfxCommandObjects.mm  |  40 ++++++-
  guest/bundle/tests/protocol_members.txt |   2 +-
- guest/bundle/tests/shell_tests.mm       | 146 +++++++++++++++++++++++-
- 3 files changed, 182 insertions(+), 8 deletions(-)
+ guest/bundle/tests/shell_tests.mm       | 140 +++++++++++++++++++++++-
+ 3 files changed, 175 insertions(+), 7 deletions(-)
 
 diff --git a/guest/bundle/src/RgfxCommandObjects.mm b/guest/bundle/src/RgfxCommandObjects.mm
-index 29112b41f2be0112d458c04ede9d452e274b5119..5b48b8bfc73bf68cb146441ef3fea793e3e65432 100644
+index 6b8f8df790df39aaff10e4457728d2c908e16c30..4b01cd8c7799914e4471aaaa2889869eb21db8c7 100644
 --- a/guest/bundle/src/RgfxCommandObjects.mm
 +++ b/guest/bundle/src/RgfxCommandObjects.mm
-@@ -1790,6 +1790,8 @@ - (dispatch_group_t)rgfxCommittedGroup
+@@ -2117,6 +2117,8 @@ - (void)finish
  // RgfxCmdBuffer
  // =============================================================================
  
@@ -33,15 +37,15 @@ index 29112b41f2be0112d458c04ede9d452e274b5119..5b48b8bfc73bf68cb146441ef3fea793
  // The delivery entries the reader's handlers call (defined below); declared here so the
  // lambdas in `commit` see their signatures.
  @interface RgfxCmdBuffer () <RgfxTurnBuffer>
-@@ -1805,6 +1807,7 @@ - (void)rgfxWaitFor:(dispatch_group_t)group reached:(const std::atomic<bool> *)r
+@@ -2136,6 +2138,7 @@ - (void)rgfxWaitFor:(dispatch_group_t)group reached:(const std::atomic<bool> *)r
  - (void)rgfxWaitSubmittedInKext;
  - (void)rgfxFailUnposted:(NSInteger)code;
  - (void)rgfxNoteAttachmentTransferFailure;
 +- (void)rgfxNoteUnsupportedViewportTransform;
  - (void)rgfxLetRegionWorkGo;
  - (void)rgfxTakeStopped;
- @end
-@@ -1965,6 +1968,7 @@ @implementation RgfxCmdBuffer {
+ // A new encoder's entry in the buffer's error, or nil where its descriptor did not ask for them.
+@@ -2329,6 +2332,7 @@ @implementation RgfxCmdBuffer {
  	std::atomic<CFTimeInterval> _gpuEnd;
  	NSError *_cbError;
  	std::atomic<bool> _attachmentTransferFailed;
@@ -49,15 +53,15 @@ index 29112b41f2be0112d458c04ede9d452e274b5119..5b48b8bfc73bf68cb146441ef3fea793
  	// The handlers, added until the commit, which `_handlersLock` orders them against: once
  	// committed, the lists are only read, by the thread that delivers.
  	std::mutex _handlersLock;
-@@ -2128,6 +2132,7 @@ + (instancetype)commandBufferForQueue:(RgfxCommandQueue *)queue
+@@ -2526,6 +2530,7 @@ + (instancetype)commandBufferForQueue:(RgfxCommandQueue *)queue
  		cb->_ring = ring;
  		cb->_status.store(MTLCommandBufferStatusNotEnqueued);
  		cb->_attachmentTransferFailed.store(false);
 +		cb->_unsupportedViewportTransform.store(false);
- 		cb->_completedHandlers = [NSMutableArray array];
- 		cb->_scheduledHandlers = [NSMutableArray array];
- 		cb->_completedWaiters = [NSMutableArray array];
-@@ -2588,6 +2593,20 @@ - (void)rgfxPost
+ 		cb->_stageTimes[kRgfxStageCreation].store(mach_absolute_time());
+ 		// It profiles from its start where its queue does, as Metal's buffer takes the switch.
+ 		cb->_profilingEnabled.store([queue isProfilingEnabled]);
+@@ -3108,6 +3113,20 @@ - (void)rgfxPost
  {
  	[self rgfxNoteStage:kRgfxStageSubmitToKernel];
  	RgfxCommandQueue *queue = _queue;
@@ -78,7 +82,7 @@ index 29112b41f2be0112d458c04ede9d452e274b5119..5b48b8bfc73bf68cb146441ef3fea793
  	// The device stopped (its queue's reader was stopped, RgfxReplyReader::stop): nothing goes on
  	// the ring, which may be gone from the process with the context's window, and nothing of its
  	// surfaces is named. It fails here, as a buffer behind a create the stopped device never took
-@@ -2829,6 +2848,8 @@ - (void)rgfxPost
+@@ -3478,6 +3497,8 @@ - (void)rgfxPost
  // would be done with goes back here, and its handlers run off the committing thread.
  - (void)rgfxFailUnposted:(NSInteger)code
  {
@@ -87,7 +91,7 @@ index 29112b41f2be0112d458c04ede9d452e274b5119..5b48b8bfc73bf68cb146441ef3fea793
  	RgfxCbComplete failed = {};
  	failed.header.type = RGFX_EVT_CB_COMPLETE;
  	failed.cb_obj_id = [self rgfxObjId];
-@@ -3628,16 +3649,21 @@ - (void)rgfxPresent:(id<MTLDrawable>)drawable with:(void (^)(id<MTLDrawable>))pr
+@@ -4336,16 +4357,21 @@ - (void)rgfxPresent:(id<MTLDrawable>)drawable with:(void (^)(id<MTLDrawable>))pr
  		return;
  	RgfxCommandQueue *queue = _queue;
  	[queue rgfxNotePresents];
@@ -111,7 +115,7 @@ index 29112b41f2be0112d458c04ede9d452e274b5119..5b48b8bfc73bf68cb146441ef3fea793
  	}];
  }
  
-@@ -3689,6 +3715,10 @@ - (void)rgfxNoteAttachmentTransferFailure
+@@ -4391,6 +4417,10 @@ - (void)rgfxNoteAttachmentTransferFailure
  {
  	_attachmentTransferFailed.store(true, std::memory_order_release);
  }
@@ -120,21 +124,15 @@ index 29112b41f2be0112d458c04ede9d452e274b5119..5b48b8bfc73bf68cb146441ef3fea793
 +	_unsupportedViewportTransform.store(true, std::memory_order_release);
 +}
  
- - (NSError *)error
- {
-@@ -4587,13 +4617,15 @@ - (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState
- 	_enc->renderSetDepthStencilState(rgfxNamed(_enc, depthStencilState));
- }
- // cameracaptured sends this SPI on iOS (#2825). The Vulkan host accepts the
--// normal transform only. Sending NO would refuse the entire command buffer.
-+// normal transform only. Disabled coordinates fail this buffer before submission.
+ RGFX_ANSWERS(NSError *, error, _cbError)
+ RGFX_ANSWERS(MTLCommandBufferErrorOption, errorOptions, _errorOptions)
+@@ -5474,8 +5504,10 @@ - (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState
+ // viewport transform. Enabling it leaves the viewport and its depth range alone.
  - (void)setViewportTransformEnabled:(BOOL)enabled
  {
- 	if (enabled)
- 		_enc->renderSetViewportTransformEnabled(true);
--	else
+-	if (!enabled)
 -		RGFX_UNSUPPORTED("disabling the viewport transform");
-+	else {
++	if (!enabled) {
 +		RGFX_UNSUPPORTED("disabling the viewport transform; command buffer fails before submission");
 +		[(RgfxCmdBuffer *)_commandBufferHold rgfxNoteUnsupportedViewportTransform];
 +	}
@@ -142,10 +140,10 @@ index 29112b41f2be0112d458c04ede9d452e274b5119..5b48b8bfc73bf68cb146441ef3fea793
  
  // cameracaptured sends this SPI on iOS. Forward the reference value over the
 diff --git a/guest/bundle/tests/protocol_members.txt b/guest/bundle/tests/protocol_members.txt
-index 735ade61e1a548e971b398a0e1b423dd4df9fcad..a2bdf243449df6fde609a16b09e8e052143f2f65 100644
+index d6e8426e1e389c5339651a798fed40468ab86d8d..0ad267e28dd68f89d25b48a9e219fd18659f6e20 100644
 --- a/guest/bundle/tests/protocol_members.txt
 +++ b/guest/bundle/tests/protocol_members.txt
-@@ -1811,7 +1811,7 @@ setTransformFeedbackState: absent %spi-neither
+@@ -1789,7 +1789,7 @@ setTransformFeedbackState: absent %spi-neither
  setTriangleFrontFillMode:backFillMode: absent %spi-neither
  setVertexAmplificationMode:value: unsupported a vertex amplification mode
  setVertexSamplerState:lodMinClamp:lodMaxClamp:lodBias:atIndex: absent %spi-neither
@@ -155,10 +153,10 @@ index 735ade61e1a548e971b398a0e1b423dd4df9fcad..a2bdf243449df6fde609a16b09e8e052
  useResidencySets:count: partial %x86-residency
  useResourceGroup:usage:stages: absent %spi-neither
 diff --git a/guest/bundle/tests/shell_tests.mm b/guest/bundle/tests/shell_tests.mm
-index 3c457a73bfc652adfac30cf08eeb98c8cb4f0c31..9e491cb10546ef8e9464f57f34e1bba31f141a8a 100644
+index 95555961ceba7a427e343d45929781778a69296b..e598e6af9d2781d47bc83ae986cfe1cc51ef3dce 100644
 --- a/guest/bundle/tests/shell_tests.mm
 +++ b/guest/bundle/tests/shell_tests.mm
-@@ -12589,8 +12589,6 @@ RgfxRingWriter submitWriter(submit.base(), submit.dataSize, /*ring_id*/ 1, TestR
+@@ -13259,8 +13259,6 @@ RgfxRingWriter submitWriter(submit.base(), submit.dataSize, /*ring_id*/ 1, TestR
  	SEL transform = NSSelectorFromString(@"setViewportTransformEnabled:");
  	CHECK([renc respondsToSelector:transform]);
  	auto setTransform = (void (*)(id, SEL, BOOL))objc_msgSend;
@@ -167,7 +165,7 @@ index 3c457a73bfc652adfac30cf08eeb98c8cb4f0c31..9e491cb10546ef8e9464f57f34e1bba3
  	setTransform(renc, transform, YES);
  	SEL alphaTest = NSSelectorFromString(@"setAlphaTestReferenceValue:");
  	CHECK([renc respondsToSelector:alphaTest]);
-@@ -13770,6 +13768,144 @@ uint64_t nextSeqno()
+@@ -14504,6 +14502,138 @@ uint64_t nextSeqno()
  	}
  };
  
@@ -263,20 +261,14 @@ index 3c457a73bfc652adfac30cf08eeb98c8cb4f0c31..9e491cb10546ef8e9464f57f34e1bba3
 +			RgfxCommandBuffer header = {};
 +			std::memcpy(&header, bytes.data(), sizeof(header));
 +			OpWalk walk(bytes.data() + RGFX_COMMAND_BUFFER_OPS_OFFSET, header.op_bytes);
-+			unsigned transforms = 0, viewports = 0, scissors = 0, draws = 0;
++			unsigned viewports = 0, scissors = 0, draws = 0;
 +			while (!walk.done()) {
 +				uint16_t tag = 0;
 +				uint32_t len = 0;
 +				const uint8_t *body = nullptr;
 +				size_t bodyLen = 0;
 +				CHECK(walk.next(&tag, &len, &body, &bodyLen));
-+				if (tag == RGFX_OP_RENDER_SET_VIEWPORT_TRANSFORM_ENABLED) {
-+					RgfxOpSetViewportTransformEnabled op = {};
-+					CHECK(bodyLen >= sizeof(op));
-+					std::memcpy(&op, body, sizeof(op));
-+					CHECK(op.enabled == 1 && op.reserved_04 == 0);
-+					transforms++;
-+				} else if (tag == RGFX_OP_RENDER_SET_VIEWPORT) {
++				if (tag == RGFX_OP_RENDER_SET_VIEWPORT) {
 +					viewports++;
 +				} else if (tag == RGFX_OP_RENDER_SET_SCISSOR_RECT) {
 +					scissors++;
@@ -284,7 +276,7 @@ index 3c457a73bfc652adfac30cf08eeb98c8cb4f0c31..9e491cb10546ef8e9464f57f34e1bba3
 +					draws++;
 +				}
 +			}
-+			CHECK(transforms == 1 && viewports == 1 && scissors == 1 && draws == 1);
++			CHECK(viewports == 1 && scissors == 1 && draws == 1);
 +			CHECK(header.cb_obj_id == ((RgfxResource *)next).rgfxObjId);
 +			RgfxCbComplete done = cbComplete(h.seqno, header.cb_obj_id);
 +			CHECK(f.completion.postFromHost(&done, sizeof(done)));
@@ -312,7 +304,7 @@ index 3c457a73bfc652adfac30cf08eeb98c8cb4f0c31..9e491cb10546ef8e9464f57f34e1bba3
  // A command buffer's event ops go in its stream between its encoders, in order, each naming
  // its event and value, an event and a shared event alike; one naming an event no device of
  // ours made is not carried.
-@@ -26835,6 +26971,11 @@ void test_separate_depth_stencil_failures()
+@@ -30106,6 +30236,11 @@ void test_separate_depth_stencil_failures()
  int main(int argc, char **argv)
  {
  	g_self = argv[0];
@@ -324,7 +316,7 @@ index 3c457a73bfc652adfac30cf08eeb98c8cb4f0c31..9e491cb10546ef8e9464f57f34e1bba3
  	if (argc == 3 && std::strcmp(argv[1], "--dies") == 0)
  		return dies_case(argv[2]);
  	if (argc == 2 && std::strcmp(argv[1], "--log-line") == 0) {
-@@ -26980,6 +27121,7 @@ int main(int argc, char **argv)
+@@ -30262,6 +30397,7 @@ int main(int argc, char **argv)
  		test_library_members_as_metal();
  		test_library_type_and_install_name();
  		test_command_graph();

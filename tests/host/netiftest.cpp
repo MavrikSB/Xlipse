@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <arpa/inet.h>
+#include <cerrno>
+#include <ifaddrs.h>
 #include <initializer_list>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +11,40 @@
 #include "../../kernel/wifi.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/trap.h"
+
+namespace {
+bool g_mock_ifaddrs = false;
+bool g_fail_netlink = false;
+int g_netlink_attempts = 0;
+char g_clat_name[] = "v4-rmnet_data0";
+sockaddr_in g_clat_addr{};
+sockaddr_in g_clat_mask{};
+ifaddrs g_clat_if{};
+}
+
+extern "C" int __real_getifaddrs(struct ifaddrs**);
+extern "C" int __wrap_getifaddrs(struct ifaddrs** ifap) {
+  if (!g_mock_ifaddrs) return __real_getifaddrs(ifap);
+  *ifap = &g_clat_if;
+  return 0;
+}
+
+extern "C" void __real_freeifaddrs(struct ifaddrs*);
+extern "C" void __wrap_freeifaddrs(struct ifaddrs* ifa) {
+  if (g_mock_ifaddrs && ifa == &g_clat_if) return;
+  __real_freeifaddrs(ifa);
+}
+
+extern "C" int __real_socket(int, int, int);
+extern "C" int __wrap_socket(int domain, int type, int protocol) {
+  if (g_fail_netlink && domain == AF_NETLINK) {
+    ++g_netlink_attempts;
+    errno = EACCES;
+    return -1;
+  }
+  return __real_socket(domain, type, protocol);
+}
+
 namespace idroid::wifi {
 CarPlayLink active;
 CarPlayLink carplay_link() { return active; }
@@ -72,5 +108,37 @@ int main() {
     active.mdns_responder = false;
   }
   active = {};
+  fixture.addr = htonl(0x0a141e28);
+  fixture.mask = htonl(0xffffffffu);
+  fixture.gateway = 0;
+  fixture.flags = 0x076d;
+  fixture.published = true;
+  if (dump() != 144 || bytes[92 + 16 + 1] != 18 ) return 10;
+  const int gw_flags[] = {4, 17, 0, 2, 2 , 2 };
+  uint64_t gw_size = sizeof bytes;
+  if (net_mib(gw_flags, 6, reinterpret_cast<uint64_t>(bytes), reinterpret_cast<uint64_t>(&gw_size)).err || gw_size != 0)
+    return 11;
+  g_clat_addr.sin_family = AF_INET;
+  g_clat_addr.sin_addr.s_addr = htonl(0xc0000004u);
+  g_clat_mask.sin_family = AF_INET;
+  g_clat_mask.sin_addr.s_addr = htonl(0xfffffff8u);
+  g_clat_if.ifa_next = nullptr;
+  g_clat_if.ifa_name = g_clat_name;
+  g_clat_if.ifa_addr = reinterpret_cast<sockaddr*>(&g_clat_addr);
+  g_clat_if.ifa_netmask = reinterpret_cast<sockaddr*>(&g_clat_mask);
+  g_mock_ifaddrs = true;
+  g_fail_netlink = true;
+  g_netlink_attempts = 0;
+  fixture = {};
+  fixture.addr = g_clat_addr.sin_addr.s_addr;
+  fixture.published = false;
+  if (dump() != 144 || bytes[92 + 16 + 1] != 18  || g_netlink_attempts != 1) return 12;
+  if (!net_en0_ipv4(&addr, &mask) || addr != g_clat_addr.sin_addr.s_addr ||
+      mask != g_clat_mask.sin_addr.s_addr || g_netlink_attempts != 2) return 13;
+  g_netlink_attempts = 0;
+  fixture.addr = htonl(0xc6336401u);
+  if (dump() != 0 || g_netlink_attempts != 0) return 14;
+  g_mock_ifaddrs = false;
+  g_fail_netlink = false;
   puts("route interface replay: default and scoped addresses ok");
 }

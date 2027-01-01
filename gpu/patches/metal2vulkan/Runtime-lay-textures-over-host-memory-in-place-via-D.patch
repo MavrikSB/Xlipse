@@ -49,24 +49,22 @@ Screen / App Library / Control Center / Spotlight swipe run (with the preceding
 - `rt-shared-flushed-bytes`: 13.28 GB -> 10.79 GB (-18.7%)
 - `rt-commit-to-scheduled-ns`: 3,465 ms -> 2,318 ms (-33.1%)
 
-RUNTIME_VERSION 2647 -> 2648.
-
 Upstream-Status: Pending
 Signed-off-by: Phapoom Saksri <hello@mindhas403.dev>
 Signed-off-by: weishu <twsxtd@gmail.com>
 ---
  crates/metal2vulkan-runtime/README.md         |  13 +-
- .../src/tests/host_in_place.rs                | 245 +++++++++--
- .../metal2vulkan-runtime/src/tests/labels.rs  |   1 +
- crates/metal2vulkan-runtime/src/texture.rs    | 399 +++++++++++++++---
+ .../src/tests/host_in_place.rs                | 247 ++++++++++---
+ .../src/tests/sampled_view.rs                 |   3 +-
+ crates/metal2vulkan-runtime/src/texture.rs    | 339 +++++++++++++++---
  crates/metal2vulkan/src/cache/mod.rs          |   2 +-
- 5 files changed, 565 insertions(+), 95 deletions(-)
+ 5 files changed, 514 insertions(+), 90 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
-index f4fecb17b8d0cf4d7256dc07bd80ca4436f614ad..330f4855068dabcf6628e0772d8545fb8ce46bfb 100644
+index 9da5cd8a919b2c5cf45a7f54bd4684c7298bb22c..609825519aa2cc1ba2e413bae4fec0e1a5b6c5f8 100644
 --- a/crates/metal2vulkan-runtime/README.md
 +++ b/crates/metal2vulkan-runtime/README.md
-@@ -1169,8 +1169,17 @@ integrated or CPU device (`Device::has_unified_memory`, Vulkan's device type), w
+@@ -1526,8 +1526,17 @@ integrated or CPU device (`Device::has_unified_memory`, Vulkan's device type), w
  image query for host memory's handle (`VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT`, of
  the linear tiling, format, usage and flags) answers it importable, compatible and not dedicated-only
  at the texture's extent, and the image meets the layout, alignment and feature tests of any texture
@@ -87,10 +85,19 @@ index f4fecb17b8d0cf4d7256dc07bd80ca4436f614ad..330f4855068dabcf6628e0772d8545fb
  (`VUID-vkBindImageMemory-memory-02989`), and an image made with a handle type starts in the
  undefined layout (`VUID-VkImageCreateInfo-pNext-01443`). A move out of the undefined layout may
 diff --git a/crates/metal2vulkan-runtime/src/tests/host_in_place.rs b/crates/metal2vulkan-runtime/src/tests/host_in_place.rs
-index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1bf77a55b 100644
+index 6454130a455e8f75e39b3aa5239fa8eacded192c..783a30486980d25eadf44a1578a99a1548f61e04 100644
 --- a/crates/metal2vulkan-runtime/src/tests/host_in_place.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/host_in_place.rs
-@@ -318,29 +318,36 @@ mod on_device {
+@@ -59,7 +59,7 @@ fn a_restore_copies_a_tight_texture_whole_and_any_other_row_by_row() {
+ mod on_device {
+     use crate::tests::command::on_device::ran;
+     use crate::tests::command::on_device::{each_device, each_device_in_both_forms};
+-    use crate::tests::import::on_device::HostImport;
++    use crate::tests::import::on_device::{free, host_memory, releasing, wait_until, HostImport};
+     use crate::tests::layouts::{moves, no_external_preinitialized, Recording};
+     use crate::texture::TextureObject;
+     use crate::{
+@@ -400,29 +400,36 @@ mod on_device {
      /// `OverCause::HostMemoryRestore`. Two reads by a blit, each in a command buffer of its own:
      /// in place, neither copies; copied, each copies the texels' bytes in once and nothing back,
      /// under `OverCause::HostMemory`. The texture counts in
@@ -136,7 +143,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              (core.instance.vk()).get_physical_device_image_format_properties2(
                  core.physical,
                  &linear,
-@@ -348,14 +355,35 @@ mod on_device {
+@@ -430,14 +437,35 @@ mod on_device {
              )
          }
          .is_ok();
@@ -178,7 +185,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
      }
  
      /// `Metrics::textures_in_place_over_imports` where it is in place alone.
-@@ -371,7 +399,6 @@ mod on_device {
+@@ -449,7 +477,6 @@ mod on_device {
              if cfg!(m2v_cpu_icd) {
                  assert!(offers, "{name}: lavapipe offers the linear image");
              }
@@ -186,7 +193,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              let answer = (device.minimum_linear_texture_alignment(PixelFormat::RGBA8Unorm))
                  .unwrap_or_else(|error| panic!("{name}: {error}"));
              let pitch = ROW.next_multiple_of(answer);
-@@ -395,6 +422,28 @@ mod on_device {
+@@ -469,6 +496,28 @@ mod on_device {
              let mut d =
                  TextureDescriptor::new(TextureType::Type2D, PixelFormat::RGBA8Unorm, WIDTH, HEIGHT);
              d.usage = TextureUsage::SHADER_READ;
@@ -215,7 +222,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              let texture = (buffer.new_texture(&d, Some(first), 0, pitch))
                  .unwrap_or_else(|error| panic!("{name}: a texture over host memory: {error}"));
              let in_place = texture.copied_over().is_none();
-@@ -419,10 +468,10 @@ mod on_device {
+@@ -493,10 +542,10 @@ mod on_device {
                  ));
              }
              println!(
@@ -230,7 +237,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              );
              assert_eq!(
                  (in_place, counted, restored),
-@@ -431,14 +480,16 @@ mod on_device {
+@@ -505,14 +554,16 @@ mod on_device {
                      u64::from(expect_in_place),
                      2 * u64::from(expect_in_place)
                  ),
@@ -249,7 +256,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              };
              for (round, (((count, bytes), restores, all), want)) in
                  reads.iter().zip(want).enumerate()
-@@ -446,9 +497,10 @@ mod on_device {
+@@ -520,9 +571,10 @@ mod on_device {
                  assert_eq!(
                      (*count, *restores, *all),
                      want,
@@ -262,7 +269,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
                      assert_eq!(*bytes, out_len, "{name}: read {round} copies its texels");
                  }
              }
-@@ -578,7 +630,6 @@ mod on_device {
+@@ -628,7 +680,6 @@ mod on_device {
              if cfg!(m2v_cpu_icd) {
                  assert!(offers, "{name}: lavapipe offers the linear image");
              }
@@ -270,7 +277,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              let answer = (device.minimum_linear_texture_alignment(PixelFormat::RGBA8Unorm))
                  .unwrap_or_else(|error| panic!("{name}: {error}"));
              let pitch = ROW.next_multiple_of(answer);
-@@ -604,6 +655,17 @@ mod on_device {
+@@ -650,6 +701,17 @@ mod on_device {
              let mut d =
                  TextureDescriptor::new(TextureType::Type2D, PixelFormat::RGBA8Unorm, WIDTH, HEIGHT);
              d.usage = TextureUsage::SHADER_READ;
@@ -288,7 +295,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              // A commit on the other queue of a fill of a buffer of its own.
              let commit_other = |value: u8| {
                  let command_buffer = other_queue.command_buffer().expect("a command buffer");
-@@ -633,11 +695,10 @@ mod on_device {
+@@ -679,11 +741,10 @@ mod on_device {
                      assert!(
                          matches!(
                              refused,
@@ -303,7 +310,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
                      );
                      index += 1;
                      continue;
-@@ -967,7 +1028,6 @@ mod on_device {
+@@ -1005,7 +1066,6 @@ mod on_device {
              if cfg!(m2v_cpu_icd) {
                  assert!(offers, "{name}: lavapipe offers the linear image");
              }
@@ -311,7 +318,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              let counters = device.counters();
              let first = IndexClass::Texture.range().start;
              (device.grant_indices(IndexClass::Texture, first, 48)).expect("a grant");
-@@ -988,6 +1048,17 @@ mod on_device {
+@@ -1022,6 +1082,17 @@ mod on_device {
              let mut frame =
                  TextureDescriptor::new(TextureType::Type2D, PixelFormat::BGRA8Unorm, width, height);
              frame.usage = TextureUsage::SHADER_READ;
@@ -329,7 +336,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
              let gate = Mutex::new(());
              let told = Handshake::default();
  
-@@ -1047,11 +1118,10 @@ mod on_device {
+@@ -1076,11 +1147,10 @@ mod on_device {
                  assert!(
                      matches!(
                          refused,
@@ -344,7 +351,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
                  );
                  assert_eq!(
                      (fence.befores, fence.afters),
-@@ -1218,6 +1288,9 @@ mod on_device {
+@@ -1212,6 +1282,9 @@ mod on_device {
                  ),
              ];
              for (over, descriptor, rows, shape) in sizes {
@@ -354,7 +361,7 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
                  let mut timed = Gate::new(&gate, None);
                  let mut makes = Vec::new();
                  let before = counters.metrics();
-@@ -1233,17 +1306,29 @@ mod on_device {
+@@ -1232,20 +1305,110 @@ mod on_device {
                  let (pairs, _) = restore_pair(&before, &counters.metrics());
                  assert_eq!(
                      (timed.befores, timed.afters, pairs),
@@ -389,10 +396,8 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
 +                    );
 +                }
              }
-             drop((small_buffer, small_import, buffer, import));
-             wait_until(&device, "the releases", || {
-@@ -1253,4 +1338,82 @@ mod on_device {
-             free(small_mapping);
+             host.end(&device);
+             of_small.end(&device);
          });
      }
 +
@@ -402,9 +407,9 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
 +    /// (`OverCause::ImageMemory`), and the sentinel bytes past the logical buffer remain untouched.
 +    #[test]
 +    fn each_device_keeps_host_restore_within_a_short_logical_buffer() {
-+        each_device_in_both_forms(Label::HostShortBuffer, |name, _, device| {
++        each_device_in_both_forms(|name, _, device| {
 +            let Some(&(_, alignment)) = device.core().imports.host.as_ref() else {
-+                println!("host_short_buffer: {name}: imports no host memory; skipped");
++                crate::tests::skips::skipped(name, "imports no host memory");
 +                return;
 +            };
 +            let answer = (device.minimum_linear_texture_alignment(PixelFormat::RGBA8Unorm))
@@ -474,35 +479,49 @@ index 0b6548984a32ba9555837a291e9421e35ef7e3b0..9df38c082a3ce521fd0756ef744cf3c1
 +        });
 +    }
  }
-diff --git a/crates/metal2vulkan-runtime/src/tests/labels.rs b/crates/metal2vulkan-runtime/src/tests/labels.rs
-index 465b21c90aea4188165d61686362ea7d799b2d27..946217940146c0a4d05764c742c7207e0e20aef4 100644
---- a/crates/metal2vulkan-runtime/src/tests/labels.rs
-+++ b/crates/metal2vulkan-runtime/src/tests/labels.rs
-@@ -569,6 +569,7 @@ labels! {
-     HostLimitShared = "host_limit_shared",
-     HostLimitSpill = "host_limit_spill",
-     HostMake = "host_make",
-+    HostShortBuffer = "host_short_buffer",
-     IcbCaches = "icb_caches",
-     IcbEmptiesNoIndices = "icb_empties_no_indices",
-     IcbEmptiesNoInstances = "icb_empties_no_instances",
+diff --git a/crates/metal2vulkan-runtime/src/tests/sampled_view.rs b/crates/metal2vulkan-runtime/src/tests/sampled_view.rs
+index ae684139c8ca29ff0eb3a6287864c9b091d01f89..0a13773c74041ae1c3256990538b052b562eeddf 100644
+--- a/crates/metal2vulkan-runtime/src/tests/sampled_view.rs
++++ b/crates/metal2vulkan-runtime/src/tests/sampled_view.rs
+@@ -141,7 +141,8 @@ fn a_linear_render_target_stays_in_place_without_the_sampled_usage_where_it_woul
+         at: 0,
+         bytes_per_row: 256,
+         reach: None,
+-        dma_buf: None,
++        restore_limit: None,
++        explicit: super::Explicit::None,
+     };
+     for (looped, inputs) in [(false, false), (true, false), (false, true)] {
+         for fits in [true, false] {
 diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
-index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf6570d448da 100644
+index 676370e87d7cced1f664bd341f0b79d0073d5b5b..1fc97d68b55793fe0f6b8b7c2135f3de28739651 100644
 --- a/crates/metal2vulkan-runtime/src/texture.rs
 +++ b/crates/metal2vulkan-runtime/src/texture.rs
-@@ -3912,7 +3912,10 @@ fn check_over(
-                 memory_type,
-                 ..
-             }),
--        ) if core.unified_memory() => Laid::HostMemory { memory_type },
-+        ) if core.unified_memory() => Laid::HostMemory {
-+            memory_type,
-+            explicit: false,
-+        },
-         (None, Some(own)) => return Ok(Err(memory_cause(own))),
-     };
-     let spilled = copy.is_none() && block.memory.spilled();
-@@ -3931,24 +3934,36 @@ fn check_over(
+@@ -3962,7 +3962,13 @@ impl Device {
+                     first = vk::ImageLayout::PREINITIALIZED;
+                 }
+                 (acquired, span) = (over.acquired, over.span);
+-                let bound = matches!(over.bind, Bind::InPlace { dma_buf: None, .. });
++                let bound = matches!(
++                    over.bind,
++                    Bind::InPlace {
++                        explicit: Explicit::None | Explicit::InBlock,
++                        ..
++                    }
++                );
+                 let under = Under::Buffer {
+                     _buffer: Arc::clone(buffer.object()),
+                     _import: ground.import.clone().filter(|_| bound),
+@@ -4021,7 +4027,7 @@ impl Device {
+             offset,
+             size: span.unwrap_or(bytes),
+             keep: match (laid, &named, texels) {
+-                (Some(Laid::HostMemory), Some(named), Some(rows)) => Keep::Restore {
++                (Some(Laid::HostMemory { .. }), Some(named), Some(rows)) => Keep::Restore {
+                     rows,
+                     scratch: Mutex::new(None),
+                     kind: OverCopyKind {
+@@ -4963,17 +4969,28 @@ fn check_over(
          )
      };
      // The in-place image `plan` takes over the buffer's memory `base`, and its answers (`held`).
@@ -525,54 +544,59 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
 +    // form alike.
      let route = |plan: &Plan| {
          let (extent, features) = held(plan, base);
--        if let Laid::DmaBuf {
--            memory_type,
--            explicit: false,
--        } = base
--        {
--            let explicit = Laid::DmaBuf {
+-        if let Laid::DmaBuf { explicit: false } = base {
+-            let explicit = Laid::DmaBuf { explicit: true };
 +        let explicit = match base {
-+            Laid::DmaBuf {
-+                memory_type,
-+                explicit: false,
-+            } => Some(Laid::DmaBuf {
-                 memory_type,
-                 explicit: true,
--            };
-+            }),
-+            Laid::HostMemory {
-+                memory_type,
-+                explicit: false,
-+            } => explicit_host_usage_allowed(plan.linear_usage()).then_some(Laid::HostMemory {
-+                memory_type,
-+                explicit: true,
-+            }),
++            Laid::DmaBuf { explicit: false } => Some(Laid::DmaBuf { explicit: true }),
++            Laid::HostMemory { explicit: false }
++                if explicit_host_usage_allowed(plan.linear_usage()) =>
++            {
++                Some(Laid::HostMemory { explicit: true })
++            }
 +            _ => None,
 +        };
 +        if let Some(explicit) = explicit {
              let modifiers = core.exports.modifiers;
              if !(extent && features) && modifiers && held(plan, explicit) == (true, true) {
                  return (explicit, true, true);
-@@ -4221,7 +4236,7 @@ fn tiling_features(
+@@ -5050,7 +5067,7 @@ fn check_over(
+         // An import's linear image is asked of its external query for the handle.
+         Err(match laid {
+             Laid::DmaBuf { .. } => OverCause::DmaBuf,
+-            Laid::HostMemory => OverCause::HostMemory,
++            Laid::HostMemory { .. } => OverCause::HostMemory,
+             Laid::Own => OverCause::Linear,
+         })
+     } else if !features {
+@@ -5237,7 +5254,9 @@ pub(crate) fn over_imported(texture: &Texture) -> bool {
+ /// buffer is sparse, bound to many imports.
+ fn import_laid(core: &Core, handle: ImportHandle) -> Result<Laid, OverCause> {
+     match handle {
+-        ImportHandle::HostMemory if core.unified_memory() => Ok(Laid::HostMemory),
++        ImportHandle::HostMemory if core.unified_memory() => {
++            Ok(Laid::HostMemory { explicit: false })
++        }
+         ImportHandle::HostMemory => Err(OverCause::HostMemory),
+         ImportHandle::DmaBuf if core.exports.foreign => Ok(Laid::DmaBuf { explicit: false }),
+         // On a device without the foreign queue family.
+@@ -5418,7 +5437,7 @@ fn tiling_features(
  ) -> (vk::FormatFeatureFlags2, vk::FormatFeatureFlags2) {
      let (linear, optimal) = core.format_features(format);
      match laid {
--        Laid::DmaBuf { explicit: true, .. } => (
-+        Laid::DmaBuf { explicit: true, .. } | Laid::HostMemory { explicit: true, .. } => (
+-        Laid::DmaBuf { explicit: true } => (
++        Laid::DmaBuf { explicit: true } | Laid::HostMemory { explicit: true } => (
              crate::surface::mod_linear_features(core, format).unwrap_or_default(),
              optimal,
          ),
-@@ -4236,8 +4251,15 @@ fn tiling_features(
+@@ -5433,18 +5452,24 @@ fn tiling_features(
  /// is always bound in an import of its own, dedicated to it, so an answer of dedicated only is no
  /// bar.
  fn laid_extent(core: &Core, shape: &Shape, plan: &Plan, laid: Laid) -> Option<vk::Extent3D> {
--    let Laid::DmaBuf { explicit: true, .. } = laid else {
+-    let Laid::DmaBuf { explicit: true } = laid else {
 -        return linear_extent(core, shape, plan, laid.handle());
 +    let (handle, dedicated_ok) = match laid {
-+        Laid::DmaBuf { explicit: true, .. } => {
-+            (vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT, true)
-+        }
-+        Laid::HostMemory { explicit: true, .. } => (
++        Laid::DmaBuf { explicit: true } => (vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT, true),
++        Laid::HostMemory { explicit: true } => (
 +            vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT,
 +            false,
 +        ),
@@ -580,46 +604,34 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
      };
      // The device tests' stand-ins, as for the linear image ([`linear_extent`]).
      #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
-@@ -4249,7 +4271,6 @@ fn laid_extent(core: &Core, shape: &Shape, plan: &Plan, laid: Laid) -> Option<vk
-     {
+     if linear_refused(core, plan) {
          return None;
      }
 -    let handle = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
-     let mut list = plan.format_list();
-     let mut modifier = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
-         .drm_format_modifier(0)
-@@ -4268,7 +4289,7 @@ fn laid_extent(core: &Core, shape: &Shape, plan: &Plan, laid: Laid) -> Option<vk
-     let mut answer = vk::ExternalImageFormatProperties::default();
-     let max = {
-         let mut properties = vk::ImageFormatProperties2::default().push_next(&mut answer);
--        // SAFETY: the physical device is the instance's, which is Vulkan 1.3; the dma-buf's
-+        // SAFETY: the physical device is the instance's, which is Vulkan 1.3; the import's
-         // extensions are enabled (the import was made) and so is the modifier extension.
-         unsafe {
-             (core.instance.vk()).get_physical_device_image_format_properties2(
-@@ -4281,8 +4302,9 @@ fn laid_extent(core: &Core, shape: &Shape, plan: &Plan, laid: Laid) -> Option<vk
-         properties.image_format_properties.max_extent
-     };
-     let memory = answer.external_memory_properties;
--    let binds = (memory.external_memory_features)
--        .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
-+    let features = memory.external_memory_features;
-+    let binds = features.contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
-+        && (dedicated_ok || !features.contains(vk::ExternalMemoryFeatureFlags::DEDICATED_ONLY))
-         && memory.compatible_handle_types.contains(handle);
-     binds.then_some(max)
+     let tiling = vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT;
+     let (max, features) = imported_extent(core, shape, plan, handle, tiling)?;
+-    (features.contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)).then_some(max)
++    (features.contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
++        && (dedicated_ok || !features.contains(vk::ExternalMemoryFeatureFlags::DEDICATED_ONLY)))
++    .then_some(max)
  }
-@@ -4303,8 +4325,20 @@ enum Laid {
-     DmaBuf { memory_type: u32, explicit: bool },
-     /// Host memory's import (`Device::import_host_memory`), in its memory type: the image is made
-     /// for host memory's handle, undefined, and its move home comes between a save of the bytes
+ 
+ /// The largest extent of an image of `plan`'s format and linear usage of `shape`'s type, of
+@@ -5477,10 +5502,22 @@ enum Laid {
+     /// device makes no linear image for the dma-buf that binds in its import
+     /// ([`check_over`]); else a linear image bound in the import.
+     DmaBuf { explicit: bool },
+-    /// Host memory's import (`Device::import_host_memory`): the image is made for host memory's
+-    /// handle, undefined, and its move home comes between a save of the bytes
 -    /// under it and their write-back ([`Image::homing`]).
--    HostMemory { memory_type: u32 },
+-    HostMemory,
++    /// Host memory's import (`Device::import_host_memory`), the image is made
++    /// for host memory's handle, undefined, and its move home comes between a save of the bytes
 +    /// under it and their write-back ([`Image::homing`]). `explicit`: an explicit
 +    /// `DRM_FORMAT_MOD_LINEAR` image bound directly in the host memory import at the texture's
 +    /// place for non-attachment, non-storage usages where the device makes no `LINEAR` image for
 +    /// host memory's handle ([`check_over`]); else a `LINEAR` image bound in the import.
-+    HostMemory { memory_type: u32, explicit: bool },
++    HostMemory { explicit: bool },
 +}
 +
 +/// Whether a host-memory texture's `linear_usage` is eligible for the explicit
@@ -632,7 +644,16 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
  }
  
  impl Laid {
-@@ -5944,6 +5978,7 @@ unsafe fn unfit(
+@@ -5489,7 +5526,7 @@ impl Laid {
+         match self {
+             Laid::Own => None,
+             Laid::DmaBuf { .. } => Some(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT),
+-            Laid::HostMemory => Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT),
++            Laid::HostMemory { .. } => Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT),
+         }
+     }
+ }
+@@ -7338,11 +7375,15 @@ unsafe fn unfit(device: &ash::Device, made: &Unbound, bind: Bind) -> Option<Over
          at,
          bytes_per_row,
          reach,
@@ -640,8 +661,16 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
          ..
      } = bind
      else {
-@@ -5960,7 +5995,8 @@ unsafe fn unfit(
-         && requirements.memory_type_bits & (1 << memory_type) != 0
+         return None;
+     };
++    if let Some(laid) = &made.laid {
++        return unfit_explicit_in_block(laid, &made.requirements, made.own, bind);
++    }
+     let color = vk::ImageSubresource {
+         aspect_mask: vk::ImageAspectFlags::COLOR,
+         mip_level: 0,
+@@ -7355,7 +7396,8 @@ unsafe fn unfit(device: &ash::Device, made: &Unbound, bind: Bind) -> Option<Over
+         && requirements.memory_type_bits & memory_types != 0
          && at
              .checked_add(requirements.size)
 -            .is_some_and(|end| end <= block_len);
@@ -650,62 +679,32 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
      if layout.offset != 0 || layout.row_pitch != bytes_per_row {
          Some(OverCause::Pitch)
      } else if !in_reach(&layout, requirements.size, reach) {
-@@ -5989,14 +6025,49 @@ unsafe fn in_place_fit(
+@@ -7383,7 +7425,7 @@ unsafe fn in_place_fit(
+     plan: &Plan,
      bind: Bind,
  ) -> Result<(), Unmade> {
-     let Bind::InPlace {
--        handle, dma_buf, ..
-+        handle, explicit, ..
-     } = bind
-     else {
+-    let Bind::InPlace { dma_buf, .. } = bind else {
++    let Bind::InPlace { explicit, .. } = bind else {
          return Ok(());
      };
--    if let Some(fd) = dma_buf {
--        // SAFETY: the caller's contract.
--        return unsafe { explicit_fit(core, d, shape, plan, bind, fd) };
-+    match explicit {
-+        Explicit::DmaBuf(fd) => {
-+            // SAFETY: the caller's contract.
-+            return unsafe { explicit_fit(core, d, shape, plan, bind, fd) };
-+        }
-+        Explicit::InBlock => {
-+            let device = &core.device;
-+            let mut list = plan.format_list();
-+            let mut external = vk::ExternalMemoryImageCreateInfo::default();
-+            let planes = explicit_planes(bind);
-+            let mut explicit_ci = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default();
-+            let handle = handle.unwrap_or(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT);
-+            let info = explicit_info(
-+                image_info(d, shape, plan, &mut list),
-+                plan,
-+                handle,
-+                &planes,
-+                &mut external,
-+                &mut explicit_ci,
-+            );
-+            // SAFETY: the caller's contract: the device's queries offer the modifier's image.
-+            let (image, laid) = unsafe { explicit_image(core, &info, bind, plan.unit) }?;
-+            let mut dedicated = vk::MemoryDedicatedRequirements::default();
-+            let mut needs = vk::MemoryRequirements2::default().push_next(&mut dedicated);
-+            let of = vk::ImageMemoryRequirementsInfo2::default().image(image);
-+            // SAFETY: the image is the device's.
-+            unsafe { device.get_image_memory_requirements2(&of, &mut needs) };
-+            let requirements = needs.memory_requirements;
-+            let own = dedicated.requires_dedicated_allocation != vk::FALSE;
-+            let cause = unfit_explicit_in_block(&laid, &requirements, own, bind);
-+            // SAFETY: nothing else holds the image, which is bound to nothing.
-+            unsafe { device.destroy_image(image, None) };
-+            return match cause {
-+                Some(cause) => Err(Unmade::Unfit(cause)),
-+                None => Ok(()),
-+            };
-+        }
-+        Explicit::None => {}
-     }
-     let device = &core.device;
-     let mut list = plan.format_list();
-@@ -6028,12 +6099,53 @@ unsafe fn in_place_fit(
-     }
+     #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
+@@ -7391,11 +7433,11 @@ unsafe fn in_place_fit(
+     let mut trial = Parts::default();
+     // SAFETY: the caller's contract.
+     let made = unsafe { trial.image(core, d, shape, plan, bind) };
+-    let fit = made.and_then(|made| match dma_buf {
+-        Some(fd) => explicit_fit(core, &made, bind, fd),
++    let fit = made.and_then(|made| match explicit {
++        Explicit::DmaBuf(fd) => explicit_fit(core, &made, bind, fd),
+         // SAFETY: the image is the device's, linear, of one level and layer of a color format (a
+         // texture over a buffer's, `over_texel`).
+-        None => match unsafe { unfit(&core.device, &made, bind) } {
++        Explicit::None | Explicit::InBlock => match unsafe { unfit(&core.device, &made, bind) } {
+             Some(cause) => Err(Unmade::Unfit(cause)),
+             None => Ok(()),
+         },
+@@ -7405,12 +7447,54 @@ unsafe fn in_place_fit(
+     fit
  }
  
 +/// Why an explicit `DRM_FORMAT_MOD_LINEAR` image bound directly in the import's existing memory
@@ -721,9 +720,10 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
 +) -> Option<OverCause> {
 +    let Bind::InPlace {
 +        base,
-+        memory_type,
++        memory_types,
 +        block_len,
 +        at,
++        reach,
 +        restore_limit,
 +        ..
 +    } = bind
@@ -731,12 +731,12 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
 +        return None;
 +    };
 +    let memory_fits = !own
-+        && requirements.memory_type_bits & (1 << memory_type) != 0
++        && requirements.memory_type_bits & memory_types != 0
 +        && at
 +            .checked_add(requirements.size)
 +            .is_some_and(|end| end <= block_len)
 +        && restore_limit.is_none_or(|limit| requirements.size <= limit);
-+    if explicit_past_reach(laid, requirements.size, bind) {
++    if !in_reach(laid, requirements.size, reach) {
 +        Some(OverCause::RenderReach)
 +    } else if !(base + at).is_multiple_of(requirements.alignment) {
 +        Some(OverCause::Alignment)
@@ -761,7 +761,7 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
          base,
          at,
          bytes_per_row,
-@@ -6042,8 +6154,13 @@ fn explicit_planes(bind: Bind) -> Option<[vk::SubresourceLayout; 1]> {
+@@ -7419,8 +7503,13 @@ fn explicit_planes(bind: Bind) -> Option<[vk::SubresourceLayout; 1]> {
      else {
          return None;
      };
@@ -776,7 +776,7 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
          size: 0,
          row_pitch: bytes_per_row,
          array_pitch: 0,
-@@ -6051,18 +6168,19 @@ fn explicit_planes(bind: Bind) -> Option<[vk::SubresourceLayout; 1]> {
+@@ -7428,18 +7517,19 @@ fn explicit_planes(bind: Bind) -> Option<[vk::SubresourceLayout; 1]> {
      }])
  }
  
@@ -799,7 +799,7 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
      *explicit = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
          .drm_format_modifier(0)
          .plane_layouts(planes.as_ref().map_or(&[], |planes| &planes[..]));
-@@ -6143,6 +6261,7 @@ unsafe fn explicit_image(
+@@ -7522,6 +7612,7 @@ unsafe fn explicit_image(
      let unfit = |cause| Err(Unmade::Unfit(OverCause::PlaneLayout(cause)));
      let asked = explicit_planes(bind);
      if let Bind::InPlace {
@@ -807,43 +807,19 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
          base,
          at,
          bytes_per_row,
-@@ -6283,6 +6402,7 @@ unsafe fn explicit_fit(
-     let info = explicit_info(
-         image_info(d, shape, plan, &mut list),
-         plan,
-+        vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT,
-         &planes,
-         &mut external,
-         &mut explicit,
-@@ -6517,16 +6637,22 @@ fn over_bind(
-         (block, None) => (&block.memory, block.memory.class, buffer.offset()),
-     };
-     let (memory_type, handle, acquired) = match laid {
--        Some(laid @ (Laid::DmaBuf { memory_type, .. } | Laid::HostMemory { memory_type })) => {
-+        Some(laid @ (Laid::DmaBuf { memory_type, .. } | Laid::HostMemory { memory_type, .. })) => {
-             (memory_type, laid.handle(), Some(memory.range(at + offset)))
-         }
-         _ => (core.memory_type(class), None, None),
-     };
+@@ -7789,6 +7880,11 @@ fn over_bind(
      let rows = u64::from(d.height) * bytes_per_row;
--    let reach = render_reach(rows, buffer.length() - offset);
--    let dma_buf = match laid {
--        Some(Laid::DmaBuf { explicit: true, .. }) => dma_buf_fd(buffer),
--        _ => None,
-+    let buffer_tail = buffer.length() - offset;
-+    let reach = render_reach(rows, buffer_tail);
-+    let restore_limit = matches!(laid, Some(Laid::HostMemory { .. })).then_some(buffer_tail);
-+    let (explicit, span) = match laid {
-+        Some(Laid::DmaBuf { explicit: true, .. }) => match dma_buf_fd(buffer) {
-+            Some(fd) => (Explicit::DmaBuf(fd), Some(reach)),
-+            None => (Explicit::None, None),
-+        },
-+        Some(Laid::HostMemory { explicit: true, .. }) => (Explicit::InBlock, None),
-+        _ => (Explicit::None, None),
-     };
+     let reach = render_reach(rows, ground.length - offset);
+     let dma_buf = (ground.dma_buf).filter(|_| matches!(laid, Laid::DmaBuf { explicit: true }));
++    let restore_limit = matches!(laid, Laid::HostMemory { .. }).then_some(ground.length - offset);
++    let explicit = match laid {
++        Laid::HostMemory { explicit: true } => Explicit::InBlock,
++        _ => dma_buf.map_or(Explicit::None, Explicit::DmaBuf),
++    };
      OverBind {
          bind: Bind::InPlace {
-@@ -6539,10 +6665,11 @@ fn over_bind(
+             memory: ground.memory,
+@@ -7800,7 +7896,8 @@ fn over_bind(
              bytes_per_row,
              reach: (usage.contains(TextureUsage::RENDER_TARGET) || plan.linear_resolves)
                  .then_some(reach),
@@ -851,13 +827,9 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
 +            restore_limit,
 +            explicit,
          },
-         acquired,
--        span: dma_buf.map(|_| reach),
-+        span,
-     }
- }
- 
-@@ -6584,6 +6711,19 @@ enum Unplaced {
+         acquired: (laid.handle()).map(|_| (ground.buffer.0, ground.buffer.1 + offset)),
+         span: dma_buf.map(|_| reach),
+@@ -7854,6 +7951,19 @@ enum Unplaced {
      Tiled,
  }
  
@@ -877,12 +849,12 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
  /// Where [`make`] binds the image.
  #[derive(Clone, Copy)]
  enum Bind {
-@@ -6595,10 +6735,8 @@ enum Bind {
-     /// memory is an import's), at `at` in a block at `base` in the allocation `memory`, of type
-     /// `memory_type` and of `block_len` bytes, where the device lays its rows `bytes_per_row`
-     /// apart from there. An attachment's backing must end within `reach` bytes of
--    /// there ([`in_reach`]). Over a dma-buf's one import, where `dma_buf` names the fd its block
--    /// holds of the dma-buf (`memory::Block::dma_buf`), an explicit `DRM_FORMAT_MOD_LINEAR` image
+@@ -7865,10 +7975,8 @@ enum Bind {
+     /// memory is an import's), at `at` in a block at `base` in the allocation `memory`, of a type
+     /// of `memory_types`, one bit each, and of `block_len` bytes, where the device lays its rows
+     /// `bytes_per_row` apart from there. An attachment's backing must end within `reach` bytes of
+-    /// there ([`in_reach`]). Over a dma-buf's one import, where `dma_buf` names the fd the
+-    /// import holds of the dma-buf (`memory::Block::dma_buf`), an explicit `DRM_FORMAT_MOD_LINEAR` image
 -    /// instead, its one plane at `base + at` at `bytes_per_row`, bound at the start of an import
 -    /// of its own of the dma-buf's `block_len` bytes ([`explicit_import`]).
 +    /// there ([`in_reach`]). Under [`Explicit::DmaBuf`] or [`Explicit::InBlock`], an explicit
@@ -890,7 +862,7 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
      InPlace {
          memory: vk::DeviceMemory,
          base: u64,
-@@ -6608,7 +6746,8 @@ enum Bind {
+@@ -7878,7 +7986,8 @@ enum Bind {
          at: u64,
          bytes_per_row: u64,
          reach: Option<u64>,
@@ -900,7 +872,7 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
      },
      /// `offset` in `heap`, whose block of `block_len` bytes and of the memory class `class` lies
      /// at `base` in the allocation `memory`.
-@@ -6797,8 +6936,10 @@ impl Made {
+@@ -8086,8 +8195,10 @@ impl Parts {
          let mut explicit = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default();
          let info = match bind {
              Bind::InPlace {
@@ -913,39 +885,16 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
              Bind::InPlace { handle, .. } => linear_info(info, plan, handle, &mut external),
              Bind::Pooled | Bind::Transient | Bind::Heap { .. } => info,
          };
-@@ -6838,7 +6979,7 @@ impl Made {
+@@ -8164,7 +8275,7 @@ impl Parts {
              false => None,
          };
          let (backing, memory, offset) = if let Bind::InPlace {
 -            dma_buf: Some(fd),
 +            explicit: Explicit::DmaBuf(fd),
              block_len,
-             memory_type,
+             memory_types,
              ..
-@@ -6852,6 +6993,22 @@ impl Made {
-             let memory =
-                 unsafe { explicit_import(core, image, fd, block_len, memory_type, &requirements) }?;
-             (Backing::OverImport(memory), memory, 0)
-+        } else if let Bind::InPlace {
-+            explicit: Explicit::InBlock,
-+            memory,
-+            base,
-+            at,
-+            ..
-+        } = bind
-+        {
-+            let own = dedicated.requires_dedicated_allocation != vk::FALSE;
-+            if let Some(cause) = laid
-+                .as_ref()
-+                .and_then(|laid| unfit_explicit_in_block(laid, &requirements, own, bind))
-+            {
-+                return Err(Unmade::Unfit(cause));
-+            }
-+            (Backing::InBlock, memory, base + at)
-         } else if let Bind::InPlace {
-             memory, base, at, ..
-         } = bind
-@@ -12172,3 +12329,143 @@ mod sampled_view_tests;
+@@ -15306,3 +15417,143 @@ mod sampled_view_tests;
  #[cfg(test)]
  #[path = "tests/memoryless_transient.rs"]
  mod memoryless_transient_tests;
@@ -963,7 +912,7 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
 +        Bind::InPlace {
 +            memory: vk::DeviceMemory::null(),
 +            base: 0,
-+            memory_type: 1,
++            memory_types: 1 << 1,
 +            handle: Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT),
 +            block_len,
 +            at,
@@ -983,7 +932,7 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
 +        let dma_buf = Bind::InPlace {
 +            memory: vk::DeviceMemory::null(),
 +            base: 0x4000,
-+            memory_type: 1,
++            memory_types: 1 << 1,
 +            handle: Some(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT),
 +            block_len: 0x200000,
 +            at: 0x1000,
@@ -1031,7 +980,7 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
 +            None
 +        );
 +        let offset = vk::SubresourceLayout { offset: 64, ..laid };
-+        assert!(!explicit_past_reach(&offset, padded.size, rows));
++        assert!(in_reach(&offset, padded.size, Some(laid.size)));
 +
 +        let short_reach = bind_in_block(0x10000, 0x200000, Some(294_911), Some(294_912));
 +        assert_eq!(
@@ -1090,15 +1039,15 @@ index 54885e5343c5e0736c574040113c7704fe0ad2d1..41ad565efec0b9fe09c2e3ca5f29bf65
 +    }
 +}
 diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
-index d8c978c3cf45cea31912afacc5338562882eb414..f93dffbc5db46e9abec73fdce74e65b12ac3107b 100644
+index 5c9625e1fd882e25e629516cec8eff3d2f1e43bc..e85c656618eaee1cf333b6b2496f5ad0fd5c6bbf 100644
 --- a/crates/metal2vulkan/src/cache/mod.rs
 +++ b/crates/metal2vulkan/src/cache/mod.rs
-@@ -93,7 +93,7 @@ pub const ARTIFACT_FORMAT_VERSION: u32 = 638;
+@@ -90,7 +90,7 @@ pub const ARTIFACT_FORMAT_VERSION: u32 = 667;
  /// changes no behaviour, and then updates that hash alone with the commit saying why, or changes
  /// behaviour and also bumps this version. The commit that bumps it says what changed; this comment
  /// keeps no history.
--pub const RUNTIME_VERSION: u32 = 2647;
-+pub const RUNTIME_VERSION: u32 = 2648;
+-pub const RUNTIME_VERSION: u32 = 2725;
++pub const RUNTIME_VERSION: u32 = 2726;
  
  /// Writes a digest as lowercase hex.
  pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, name: &str, hash: &Hash256) -> fmt::Result {

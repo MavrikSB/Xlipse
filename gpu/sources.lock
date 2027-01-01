@@ -1,3 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-reims-vgpu https://github.com/steelbrain/reims-vgpu e343e4c18365b9e0fcd17b6f6b4bdc8f9fa9fbf1
-metal2vulkan https://github.com/steelbrain/metal2vulkan e57bd01c3643bb89bf70814d7563ec0b1d899fa2
+# The upstream sources the GPU path is built from, each at the commit this tree was made
+# against (scripts/gpu-sources.sh reads this): a name, where it is fetched from, the commit.
+# A move to a newer commit changes its line here and nothing else (gpu/README.md, "The patches").
+reims-vgpu https://github.com/steelbrain/reims-vgpu 54088c083375e137b27a1cc341d1333e0948c391
+metal2vulkan https://github.com/steelbrain/metal2vulkan 9d1c797cecca18753654ff53e7e088c65bd083f1
+libadrenotools https://github.com/bylaws/libadrenotools 8fae8ce254dfc1344527e05301e43f37dea2df80

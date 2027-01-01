@@ -12,9 +12,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Environment;
 import android.os.FileObserver;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.StatFs;
 import android.provider.MediaStore;
 import android.util.Log;
 import android.webkit.MimeTypeMap;
@@ -184,7 +186,7 @@ final class SendToAndroid {
             sizes.remove(f.getPath());
             closed.remove(f.getName());
             if (!f.delete()) Log.w(TAG, "send to Android: cannot remove " + f);
-            announce(f.getName(), u);
+            announce(f, u);
         }
     }
 
@@ -227,7 +229,7 @@ final class SendToAndroid {
                 continue;
             }
             sizes.remove(f.getPath());
-            announce(f.getName(), u);
+            announce(f, u);
             if (done == null) done = new HashSet<>(storedDone);
             done.add(key);
             newest = Math.max(newest, m);
@@ -246,7 +248,29 @@ final class SendToAndroid {
         return m != null ? m : "application/octet-stream";
     }
 
+    private final Set<String> noRoom = new HashSet<>();
+
+    private boolean room(File f) {
+        long free;
+        try {
+            free = new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes();
+        } catch (IllegalArgumentException e) {
+            return true;
+        }
+        String key = f.getPath() + "\n" + version(f);
+        if (free - Math.min(IpaSpace.RESERVE, f.length()) >= f.length()) {
+            noRoom.remove(key);
+            return true;
+        }
+        if (noRoom.add(key)) {
+            Log.w(TAG, "send to Android: no room for " + f + ": " + f.length() + " bytes, " + free + " free");
+            notice(f, context.getString(R.string.firmware_no_space), null);
+        }
+        return false;
+    }
+
     private Uri export(File f) {
+        if (!room(f)) return null;
         ContentResolver cr = context.getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
@@ -280,24 +304,30 @@ final class SendToAndroid {
         }
     }
 
-    private void announce(String name, Uri u) {
+    private void announce(File f, Uri u) {
+        String name = f.getName();
+        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime(name))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        notice(f, context.getString(R.string.send_to_android_received),
+                PendingIntent.getActivity(context, f.getPath().hashCode(), Intent.createChooser(view, name)
+                .setIdentifier(f.getPath())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+    }
+
+    private void notice(File f, String title, PendingIntent open) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.send_to_android_channel),
                 NotificationManager.IMPORTANCE_DEFAULT));
-        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime(name))
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent open = PendingIntent.getActivity(context, name.hashCode(), Intent.createChooser(view, name)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
-                .setContentTitle(context.getString(R.string.send_to_android_received))
-                .setContentText(name)
+                .setContentTitle(title)
+                .setContentText(f.getName())
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build();
         try {
-            nm.notify(("ios-file:" + name).hashCode(), n);
+            nm.notify(f.getPath(), 0, n);
         } catch (SecurityException e) {
             Log.w(TAG, "send to Android: cannot notify", e);
         }

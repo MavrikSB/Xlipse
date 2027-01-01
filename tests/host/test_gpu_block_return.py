@@ -8,11 +8,9 @@ import unittest
 
 SOURCE = (Path(__file__).resolve().parents[2] / 'gpu/host/gpu-host.cpp').read_text()
 
-
 def methods(first, after):
     start = SOURCE.index(first)
     return SOURCE[start:SOURCE.index(after, start)]
-
 
 HARNESS = r'''
 #include <algorithm>
@@ -65,6 +63,7 @@ struct Host {
   }
 ''' + methods('  struct BlockReturn {', '  void release_loop()') + r'''
   std::array<BlockReturn, kReturnSlots> returns_{};
+  std::vector<PendingSurfaceBlock> pending_surface_blocks_;
 ''' + methods('  struct BlockDeadline', '  void zero_block(') + methods(
     '  void reclaim_block(', '  static bool in_blocks(') + r'''
 };
@@ -185,7 +184,6 @@ int main() {
 }
 '''
 
-
 class BlockReturnTest(unittest.TestCase):
     def test_pressure_and_out_of_order(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,7 +192,6 @@ class BlockReturnTest(unittest.TestCase):
                             '-Wall', '-Wextra', '-Werror', '-x', 'c++', '-', '-o', output],
                            input=HARNESS, text=True, check=True)
             subprocess.run([output], timeout=5, check=True)
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="panel_brightness">Яркость Xlipse</string>
     <string name="panel_brightness_follow">Как в системе</string>

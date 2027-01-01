@@ -4,8 +4,6 @@ const fs = require('node:fs');
 const HOUR_MS = 60 * 60 * 1000;
 const MAIN_GRACE_MS = 15 * 60 * 1000;
 
-
-
 const RULES = [
     { prefix: 'gpu-linux-', group: 'gpu-linux', keepMain: 2, maxNonMainAgeHours: 12 },
     { prefix: 'gpu-patches-metal2vulkan-', group: 'gpu-patches-metal2vulkan', keepMain: 2, maxNonMainAgeHours: 12 },

@@ -114,6 +114,16 @@ The setup guide in the app checks your phone.
    minute.
 4. Settings are behind the button on the start menu, or a long press on Xlipse's icon.
 
+### Getting back to Android
+
+Leave iDroid the way you leave any app, with the Android home gesture or the recents button, then long press the iDroid icon on your home screen, open Settings, and scroll to the bottom of the first page. **Shut down all instances** stops the running systems, the GPU host and the background service, then closes the app, and you are back on Android. Apps and data stay where they are.
+
+The Android back button will not do it. On iPhone it sends the iOS home command, which keeps you inside.
+
+Swiping the app away is not the same thing either. iOS keeps running in the background until you shut it down, unless you turn on **Shut down iOS on swipe** under Settings, Navigation and input.
+
+If you want the space back rather than a way out, delete the system instead: Settings, Device, **Delete a system**.
+
 ### External keyboards
 
 Connect a physical keyboard to Android before boot or while iOS is running. The phone
@@ -239,6 +249,8 @@ Other people's work in the repository and in the app stays under its own license
   sources at the commits `gpu/sources.lock` pins, with these patches.
 - `tools/fwprep/aea/` is blacktop's, under the MIT license
   ([its LICENSE](tools/fwprep/aea/LICENSE)).
+- `kernel/gen/unicode_names.inc` is data of the Unicode Character Database, under the
+  Unicode License V3 ([its text](kernel/gen/UNICODE-LICENSE.txt)).
 
 Contributions are under the license of the files they change, signed off under the
 Developer Certificate of Origin: [CONTRIBUTING.md](CONTRIBUTING.md).

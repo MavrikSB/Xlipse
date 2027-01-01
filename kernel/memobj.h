@@ -45,6 +45,8 @@ bool on_write_fault(uint64_t addr);
 bool handle_write_fault(int sig, int si_code, uint64_t pc, uint64_t addr);
 
 bool prepare_write(uint64_t addr, uint64_t len);
+uint64_t first_protected(uint64_t addr, uint64_t len);
+uint32_t ranges_to_search();
 
 struct Region {
   uint64_t lo, hi, offset;

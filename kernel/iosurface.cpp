@@ -42,6 +42,9 @@ constexpr int32_t kIOReturnBadArgument = static_cast<int32_t>(0xe00002c2);
 constexpr int32_t kIOReturnNoMemory = static_cast<int32_t>(0xe00002bd);
 constexpr int32_t kIOReturnNotFound = static_cast<int32_t>(0xe00002f0);
 constexpr int32_t kIOReturnUnsupported = static_cast<int32_t>(0xe00002c7);
+constexpr int32_t kIOReturnNoResources = static_cast<int32_t>(0xe00002be);
+constexpr int32_t kIOReturnExclusiveAccess = static_cast<int32_t>(0xe00002c5);
+constexpr int32_t kIOReturnNotReady = static_cast<int32_t>(0xe00002d8);
 
 constexpr int kMaxSurfaces = 4096;
 constexpr uint64_t kStatePage = vm::kPage;
@@ -49,7 +52,9 @@ constexpr uint64_t kState2 = 0x2000;
 
 constexpr uint64_t kStRegistryId = 0x0, kStSeed = 0xc, kStUseCount = 0x18,
                    kStAttachSeed = 0x20, kStAttachSize = 0x28, kStDisplayable = 0x2d,
-                   kStBulk = 0x34;
+                   kStBulk = 0x34,
+                   kStMatrix = kStBulk + 58;
+constexpr uint64_t kStCpuWritten = kStatePage - 16;
 constexpr uint64_t kStOnGpu = kStatePage - 8;
 
 struct Registration {
@@ -67,6 +72,10 @@ struct Surface {
   uint64_t ram_at, ram_len;
   Registration* unconfirmed = nullptr;
   uint64_t poller = 0;
+  bool texture_token = false;
+  uint64_t event = 0;
+  bool named = false;
+  bool crowded = false;
 };
 
 constexpr size_t kKvLockStripes = 64;
@@ -88,6 +97,7 @@ struct Table {
   std::atomic<uint64_t> retiring[kMaxSurfaces / 64];
   KvStripe kv_locks[kKvLockStripes];
   std::atomic<uint64_t> holders[kMaxSurfaces][kHolders];
+  std::atomic<uint64_t> uses[kMaxSurfaces][kHolders];
   uint32_t slots_used;
   bool uncounted;
 };
@@ -288,7 +298,8 @@ struct KvEntry {
   std::vector<uint8_t> val;
 };
 
-bool oss_parse_set_value(const uint8_t* buf, size_t len, std::vector<KvEntry>& updates) {
+bool oss_parse_set_value(const uint8_t* buf, size_t len, std::vector<KvEntry>& updates,
+                         bool creation = false) {
   updates.clear();
   if (len < 12) return false;
   uint32_t magic = 0;
@@ -299,7 +310,7 @@ bool oss_parse_set_value(const uint8_t* buf, size_t len, std::vector<KvEntry>& u
   OssVal root;
   bool root_end = false;
   if (!oss_decode_one(buf, len, off, 0, state, root, &root_end)) return false;
-  if (root.type == 2 && root.items.size() == 2) {
+  if (!creation && root.type == 2 && root.items.size() == 2) {
     std::string key;
     if (!oss_as_key(root.items[1], key)) return false;
     updates.push_back({std::move(key), oss_serialize_standalone(root.items[0])});
@@ -315,8 +326,11 @@ bool oss_parse_set_value(const uint8_t* buf, size_t len, std::vector<KvEntry>& u
     for (size_t i = 0; i + 1 < dict->items.size(); i += 2) {
       std::string key;
       if (!oss_as_key(dict->items[i], key)) return false;
+      if (creation && key != "kMetalRegistryID") continue;
       updates.push_back({std::move(key), oss_serialize_standalone(dict->items[i + 1])});
     }
+    if (creation && !updates.empty())
+      updates.push_back({"CreationProperties", oss_serialize_standalone(*dict)});
     return !updates.empty();
   }
   return false;
@@ -500,25 +514,54 @@ bool local(uint32_t id, Local* out) {
   return false;
 }
 
-void count_holder(const Surface& s, int change) {
+constexpr uint32_t uses_of(uint64_t uses, uint32_t category) {
+  return static_cast<uint32_t>(uses >> (32 * category));
+}
+
+uint32_t change_uses(std::atomic<uint64_t>& uses, uint32_t category, bool more, uint32_t by = 1) {
+  uint64_t was = uses.load(std::memory_order_acquire), now;
+  do {
+    const uint32_t had = uses_of(was, category);
+    const uint64_t change = uint64_t{std::min(by, more ? UINT32_MAX - had : had)} << (32 * category);
+    now = more ? was + change : was - change;
+  } while (!uses.compare_exchange_weak(was, now, std::memory_order_acq_rel, std::memory_order_acquire));
+  return uses_of(was, category);
+}
+
+std::atomic<uint64_t>* uses_here(const Surface& s, bool last = false) {
+  const uint64_t me = static_cast<uint64_t>(proc::self_pid());
+  const size_t slot = &s - g->s;
+  for (int i = 0; i < kHolders; ++i) {
+    const uint64_t v = g->holders[slot][i].load(std::memory_order_relaxed);
+    if (v >> 32 == me) return last && (static_cast<uint32_t>(v) != 1 || s.crowded) ? nullptr : &g->uses[slot][i];
+  }
+  return nullptr;
+}
+
+void count_holder(Surface& s, int change) {
   std::atomic_signal_fence(std::memory_order_seq_cst);
   const uint64_t me = static_cast<uint64_t>(proc::self_pid());
   std::atomic<uint64_t>* cell = nullptr;
+  std::atomic<uint64_t>* uses = nullptr;
   uint32_t held = 0;
-  for (auto& h : g->holders[&s - g->s]) {
+  bool known = false;
+  for (int i = 0; i < kHolders && !known; ++i) {
+    auto& h = g->holders[&s - g->s][i];
+    auto& u = g->uses[&s - g->s][i];
     const uint64_t v = h.load(std::memory_order_relaxed);
-    if (v >> 32 == me) {
-      cell = &h;
-      held = static_cast<uint32_t>(v);
-      break;
-    }
-    if (!v && !cell) cell = &h;
+    known = v >> 32 == me;
+    if (known) held = static_cast<uint32_t>(v);
+    if (known || (!cell && (!v || (!static_cast<uint32_t>(v) && !u.load(std::memory_order_relaxed))))) cell = &h, uses = &u;
   }
   if (cell && (held || change > 0)) {
+    if (!known) uses->store(0, std::memory_order_relaxed);
     held += change;
-    cell->store(held ? me << 32 | held : 0, std::memory_order_relaxed);
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    const bool stays = held || (s.crowded && uses->load(std::memory_order_relaxed));
+    cell->store(stays ? me << 32 | held : 0, std::memory_order_relaxed);
   }
   std::atomic_signal_fence(std::memory_order_seq_cst);
+  if (!cell && change > 0) s.crowded = true;
   if (!cell && change > 0 && !g->uncounted) {
     g->uncounted = true;
     logf("ikernel: IOSurface %u has more than %d processes: pid %d leaves it behind if it is killed", s.id,
@@ -529,6 +572,17 @@ void count_holder(const Surface& s, int change) {
 uint64_t align(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
 
 constexpr uint64_t kRowAlign = 64;
+
+uint64_t rt_tail_bytes(uint64_t width, uint64_t height, const gpu::SurfacePlaneLayout& pl) {
+  if (!pl.rt_tile_bytes || !width || !height) return 0;
+  const uint64_t tx = (width + 127) / 128;
+  const uint64_t ty = (height + 63) / 64;
+  uint64_t tiles, bytes, total;
+  if (__builtin_mul_overflow(tx, ty, &tiles)) return 0;
+  if (__builtin_mul_overflow(tiles, uint64_t{pl.rt_tile_bytes}, &bytes)) return 0;
+  if (__builtin_add_overflow(bytes, uint64_t{pl.rt_header_bytes}, &total)) return 0;
+  return total;
+}
 
 bool layout_rows(uint64_t width, uint64_t height, uint64_t ew, uint64_t eh, uint64_t bytes,
                  uint64_t row_align, bool bytes_known, uint64_t lead, uint64_t& stride, uint64_t& size,
@@ -573,6 +627,7 @@ uint16_t plane_format_bpe(uint32_t format, uint32_t plane) {
 }
 
 bool layout_plane(Plane& pl, uint32_t pixel_format, uint32_t plane_index, uint64_t row_align,
+                  const gpu::SurfacePlaneLayout& host_pl, bool use_host_pl,
                   uint64_t at, bool first, uint64_t& plane_end, uint64_t& plane_backed) {
   if (!pl.element_width) pl.element_width = 1;
   if (!pl.element_height) pl.element_height = 1;
@@ -622,6 +677,8 @@ bool layout_plane(Plane& pl, uint32_t pixel_format, uint32_t plane_index, uint64
   if (pl.ext_left && left_bytes >= stride) return false;
   if (__builtin_add_overflow(top_bytes, left_bytes, &top_lead)) return false;
 
+  const uint64_t plane_align = std::max<uint64_t>(row_align, host_pl.alignment);
+  const uint64_t size_align = std::max<uint64_t>(row_align, host_pl.size_alignment);
   const bool offset_given = pl.has_offset || pl.offset != 0;
   if (pl.has_base) {
     if (!offset_given) {
@@ -633,8 +690,8 @@ bool layout_plane(Plane& pl, uint32_t pixel_format, uint32_t plane_index, uint64
     if (pl.offset < top_lead) return false;
     pl.base = pl.offset - top_lead;
   } else {
-    if (!first && at > UINT64_MAX - (row_align - 1)) return false;
-    pl.base = first ? 0 : align(at, row_align);
+    if (!first && at > UINT64_MAX - (plane_align - 1)) return false;
+    pl.base = first ? 0 : align(at, plane_align);
     if (__builtin_add_overflow(pl.base, top_lead, &pl.offset)) return false;
   }
   const uint64_t lead = pl.offset - pl.base;
@@ -646,7 +703,15 @@ bool layout_plane(Plane& pl, uint32_t pixel_format, uint32_t plane_index, uint64
   if (!pl.size) {
     const uint64_t extra_lead = lead - top_lead;
     if (extra_lead > UINT64_MAX - total_extent) return false;
-    pl.size = total_extent + extra_lead;
+    if (use_host_pl) {
+      const uint64_t tail = rt_tail_bytes(total_w, total_h, host_pl);
+      uint64_t raw_size;
+      if (__builtin_add_overflow(total_extent + extra_lead, tail, &raw_size)) return false;
+      if (raw_size > UINT64_MAX - (size_align - 1)) return false;
+      pl.size = align(raw_size, size_align);
+    } else {
+      pl.size = total_extent + extra_lead;
+    }
   } else {
     const uint64_t min_total_extent = total_rows ? (total_rows - 1) * stride + total_row_bytes : 0;
     if (pl.size < min_total_extent) return false;
@@ -860,17 +925,39 @@ void retire_surfaces(int fd, bool polling, uint32_t released_gpu = 0) {
   }
 }
 
+void* map_state_page(uint32_t id, bool in_ram, uint64_t ram_at);
+
+void return_uses(uint32_t id, bool in_ram, uint64_t ram_at, uint64_t uses) {
+  void* state = map_state_page(id, in_ram, ram_at);
+  if (!state) return;
+  auto& all = *reinterpret_cast<std::atomic<uint64_t>*>(static_cast<uint8_t*>(state) + kStUseCount);
+  for (uint32_t category = 0; category < 2; ++category)
+    change_uses(all, category, false, uses_of(uses, category));
+  munmap(state, kStatePage);
+}
+
 void drop_global(uint32_t id, bool counted = false) {
-  bool gone = false, in_ram = false;
+  shm::QuiesceGuard quiesce;
+  bool gone = false, in_ram = false, texture = false;
+  uint64_t uses = 0, ram_at = 0, event = 0;
   uint32_t released_gpu = 0;
   {
     shm::Hold h(g->lock);
     Surface* s = find(id);
-    if (s && counted) count_holder(*s, -1);
-    if (s && s->refs > 1) --s->refs;
-    else if (s) {
+    if (auto* mine = s && counted && s->refs > 1 ? uses_here(*s, true) : nullptr)
+      uses = mine->exchange(0, std::memory_order_relaxed), in_ram = s->in_ram, ram_at = s->ram_at;
+    if (s && counted && !uses) count_holder(*s, -1);
+    if (uses) {
+    } else if (s && s->refs > 1) {
+      --s->refs;
+    } else if (s) {
       gone = true;
+      event = std::exchange(s->event, 0);
+      s->named = false;
+      if (s->crowded)
+        for (auto& h : g->holders[s - g->s]) h.store(0, std::memory_order_relaxed);
       in_ram = s->in_ram;
+      texture = s->texture_token;
       if (in_ram) {
         if (s->on_gpu) released_gpu = id;
         const size_t slot = s - g->s;
@@ -879,7 +966,13 @@ void drop_global(uint32_t id, bool counted = false) {
       } else s->used = false;
     }
   }
+  if (uses) {
+    return_uses(id, in_ram, ram_at, uses);
+    return drop_global(id, true);
+  }
   if (!gone) return;
+  if (texture) gpu::surface_gone(id);
+  if (event) gpu::event_port_gone(event);
   {
     char aux[path::kMax + 64];
     kv_file_of(id, aux, sizeof aux);
@@ -1120,7 +1213,7 @@ bool planes_overlap(const Props& p, const uint64_t (&backed_end)[4]) {
   return false;
 }
 
-bool layout_at(Props& p, uint64_t row_align) {
+bool layout_at(Props& p, uint64_t row_align, const gpu::SurfacePlaneLayout& host_pl, bool use_host_pl) {
   compress_normalize(p);
   if (!p.pixel_format && !p.bytes_per_element && !p.plane_count && !p.alloc_size) p.pixel_format = 0x42475241;
   if (!p.element_width) p.element_width = 1;
@@ -1139,7 +1232,7 @@ bool layout_at(Props& p, uint64_t row_align) {
     uint64_t backed_end[4]{};
     for (uint32_t i = 0; i < p.plane_count; ++i) {
       uint64_t plane_end, plane_backed;
-      if (!layout_plane(p.planes[i], p.pixel_format, i, row_align, next_at, i == 0, plane_end, plane_backed))
+      if (!layout_plane(p.planes[i], p.pixel_format, i, row_align, host_pl, use_host_pl, next_at, i == 0, plane_end, plane_backed))
         return false;
       backed_end[i] = plane_backed;
       min_alloc = std::max(min_alloc, plane_end);
@@ -1180,14 +1273,19 @@ bool layout_at(Props& p, uint64_t row_align) {
 bool layout(Props& p) {
   const Props asked = p;
   const uint64_t host = gpu::surface_row_alignment();
-  if (host > kRowAlign) {
+  const gpu::SurfacePlaneLayout host_pl = gpu::surface_plane_layout();
+  const gpu::SurfacePlaneLayout plain{kRowAlign, kRowAlign, 0, 0};
+  const bool need_host = host > kRowAlign || host_pl.alignment > kRowAlign ||
+                         host_pl.size_alignment > kRowAlign || host_pl.rt_tile_bytes != 0 ||
+                         host_pl.rt_header_bytes != 0;
+  if (need_host) {
     Props wide = p;
-    if (layout_at(wide, host)) {
+    if (layout_at(wide, host, host_pl, true)) {
       p = wide;
       return true;
     }
   }
-  if (layout_at(p, kRowAlign)) return true;
+  if (layout_at(p, kRowAlign, plain, false)) return true;
   if (!biplanar_format(asked.pixel_format) || !asked.plane_count) return false;
   for (uint32_t i = 0; i < asked.plane_count && i < 4; ++i) {
     const Plane& pl = asked.planes[i];
@@ -1199,12 +1297,50 @@ bool layout(Props& p) {
   derived.bytes_per_element = 0;
   derived.offset = 0;
   for (Plane& pl : derived.planes) pl = {};
-  if (!layout_at(derived, kRowAlign)) return false;
+  if (!layout_at(derived, kRowAlign, plain, false)) return false;
   p = derived;
   return true;
 }
 
 void port_gone(uint32_t id) { drop_global(id); }
+
+uint64_t event_name(uint32_t id) {
+  shm::Hold h(g->lock);
+  const Surface* s = find(id);
+  return s && s->named ? s->event : 0;
+}
+
+int32_t event_token(uint32_t id, bool exporting, std::span<const uint64_t> in, std::span<uint64_t> out) {
+  SurfacePin pin(id, Access::Read);
+  if (!pin.local_pinned) return kIOReturnNotFound;
+  if (!exporting) {
+    const uint64_t name = event_name(id);
+    return name ? gpu::event_method(name, gpu::kEventImport, in, out) : kIOReturnNotReady;
+  }
+
+  const uint64_t name = gpu::event_port_open();
+  if (!name) return kIOReturnNoResources;
+  Surface* token;
+  {
+    shm::Hold h(g->lock);
+    token = find(id);
+    if (token && !token->event) token->event = name;
+    else token = nullptr;
+  }
+  if (!token) {
+    gpu::event_port_gone(name);
+    return kIOReturnExclusiveAccess;
+  }
+  const int32_t result = gpu::event_method(name, gpu::kEventExport, in, out);
+  const bool named = !result && out[0] == 0;
+  {
+    shm::Hold h(g->lock);
+    if (named) token->named = true;
+    else token->event = 0;
+  }
+  if (!named) gpu::event_port_gone(name);
+  return result;
+}
 
 void process_gone(int32_t pid) {
   if (!g) return;
@@ -1213,6 +1349,22 @@ void process_gone(int32_t pid) {
     for (auto& cell : g->holders[i]) {
       if (static_cast<int32_t>(cell.load(std::memory_order_relaxed) >> 32) != pid) continue;
       uint32_t id;
+      uint64_t uses = 0, ram_at = 0;
+      bool in_ram = false;
+      {
+        shm::Hold h(g->lock);
+        Surface& s = g->s[i];
+        const uint64_t v = cell.load(std::memory_order_relaxed);
+        if (static_cast<int32_t>(v >> 32) != pid) continue;
+        if (!static_cast<uint32_t>(v)) {
+          ++s.refs;
+          std::atomic_signal_fence(std::memory_order_seq_cst);
+          cell.store(v | 1, std::memory_order_relaxed);
+        }
+        uses = g->uses[i][&cell - g->holders[i]].exchange(0, std::memory_order_relaxed);
+        id = s.id, in_ram = s.in_ram, ram_at = s.ram_at;
+      }
+      if (uses) return_uses(id, in_ram, ram_at, uses);
       {
         shm::Hold h(g->lock);
         const uint64_t v = cell.load(std::memory_order_relaxed);
@@ -1301,15 +1453,15 @@ void set_bulk_attachments(uint8_t* at, const uint8_t* from, uint64_t have, uint6
 static int32_t change_bulk_attachments(uint32_t id, const uint8_t* from, uint64_t have, uint64_t changed) {
   if (have > kBulkAttachments) return kIOReturnBadArgument;
   const bool seed_empty_dict = from && changed && have >= kBulkAttachments;
+  SurfacePin pin(id, Access::Read);
+  if (!pin.state_addr) return kIOReturnNotFound;
   std::optional<shm::Hold> kh;
   if (seed_empty_dict) kh.emplace(kv_lock_for(id));
-  Local l;
-  if (!local(id, &l)) return kIOReturnNotFound;
   shm::Hold h(g->lock);
-  set_bulk_attachments(reinterpret_cast<uint8_t*>(l.addr + kStBulk), from, have, changed);
-  if (seed_empty_dict && word(l, kStAttachSize)->load() == 0) {
-    word(l, kStAttachSize)->store(8);
-    if (word(l, kStAttachSeed)->load() == 0) word(l, kStAttachSeed)->store(3);
+  set_bulk_attachments(reinterpret_cast<uint8_t*>(pin.state_addr + kStBulk), from, have, changed);
+  if (seed_empty_dict && word(pin.state_addr, kStAttachSize)->load() == 0) {
+    word(pin.state_addr, kStAttachSize)->store(8);
+    if (word(pin.state_addr, kStAttachSeed)->load() == 0) word(pin.state_addr, kStAttachSeed)->store(3);
   }
   return 0;
 }
@@ -1364,6 +1516,27 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       memcpy(reinterpret_cast<void*>(l.addr + kStRegistryId), &rid, 8);
       *reinterpret_cast<uint8_t*>(l.addr + kStDisplayable) = 1;
       word(l, kStSeed)->store(1);
+      word(l, kStAttachSeed)->store(1);
+      word(l, kStAttachSize)->store(8);
+      if (struct_in.find("kMetalRegistryID") != std::string::npos) {
+        std::vector<KvEntry> entries;
+        if (oss_parse_set_value(reinterpret_cast<const uint8_t*>(struct_in.data()), struct_in.size(),
+                                entries, true)) {
+          SurfacePin pin(id);
+          bool saved = false;
+          if (pin.state_addr) {
+            shm::Hold kh(kv_lock_for(id));
+            std::vector<uint8_t> blob;
+            oss_build_dict(entries, blob);
+            saved = kv_save(id, entries);
+            if (saved) pin.bump_attach_state(static_cast<uint32_t>(blob.size()));
+          }
+          if (!saved) {
+            if (detach(id)) drop_global(id, true);
+            return kIOReturnNoMemory;
+          }
+        }
+      }
       reply(p, id, l, struct_out);
       ILOG(kMissing, "IOSurface create id %u %llux%llu fmt %#x planes %u size %#llx at %#llx", id,
            (unsigned long long)p.width, (unsigned long long)p.height, p.pixel_format, p.plane_count,
@@ -1375,8 +1548,11 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       return lookup(static_cast<uint32_t>(in[0]), struct_out);
     case 13: {
       struct_out.assign(40, 0);
-      const uint32_t mask = gpu::surface_row_alignment() - 1;
-      uint32_t align_masks[2] = {mask, mask};
+      const uint32_t row_align = gpu::surface_row_alignment();
+      const gpu::SurfacePlaneLayout host_pl = gpu::surface_plane_layout();
+      const uint32_t off_mask = static_cast<uint32_t>(std::max(row_align, host_pl.alignment) - 1);
+      const uint32_t row_mask = row_align - 1;
+      uint32_t align_masks[2] = {off_mask, row_mask};
       memcpy(struct_out.data(), align_masks, sizeof align_masks);
       uint64_t v[3] = {16384ull * 16, 16384, 16384};
       memcpy(struct_out.data() + 8, v, sizeof v);
@@ -1500,7 +1676,7 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
                                        [&](const KvEntry& e) { return e.key == key; }),
                         entries.end());
         }
-        uint32_t dict_size = 0;
+        uint32_t dict_size = 8;
         if (!entries.empty()) {
           std::vector<uint8_t> dict_blob;
           oss_build_dict(entries, dict_blob);
@@ -1542,15 +1718,24 @@ uint64_t trap(uint32_t index, const uint64_t* p) {
   uint32_t id = static_cast<uint32_t>(p[0]);
   switch (index) {
     case 0: case 1: {
-      Local l;
-      if (!local(id, &l)) return static_cast<uint32_t>(kIOReturnNotFound);
-      auto* n = reinterpret_cast<std::atomic<uint64_t>*>(l.addr + kStUseCount);
+      const uint32_t category = static_cast<uint32_t>(p[1]);
+      std::lock_guard<std::mutex> hold(g_local_lock);
+      const auto l = std::find_if(g_local.begin(), g_local.end(),
+                                  [&](const Local& l) { return l.id == id && l.refs > 0; });
+      if (l == g_local.end()) return static_cast<uint32_t>(kIOReturnNotFound);
+      if (category > 1) return 0;
+      auto& all = *reinterpret_cast<std::atomic<uint64_t>*>(l->addr + kStUseCount);
+      shm::Hold h(g->lock);
+      Surface* s = find(id);
+      std::atomic<uint64_t>* mine = s ? uses_here(*s) : nullptr;
+      if (!mine && !(s && s->crowded)) return static_cast<uint32_t>(kIOReturnNotFound);
       if (index == 0) {
-        n->fetch_add(1);
-      } else {
-        uint64_t cur = n->load(std::memory_order_acquire);
-        while (cur != 0 && !n->compare_exchange_weak(cur, cur - 1, std::memory_order_acq_rel,
-                                                     std::memory_order_acquire)) {}
+        change_uses(all, category, true);
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        if (mine) change_uses(*mine, category, true);
+      } else if ((mine && change_uses(*mine, category, false)) || s->crowded) {
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        change_uses(all, category, false);
       }
       return 0;
     }
@@ -1563,7 +1748,10 @@ uint64_t trap(uint32_t index, const uint64_t* p) {
         SurfacePin pin(id, access);
         const uint64_t addr = pin.state_addr;
         if (!addr) return static_cast<uint32_t>(kIOReturnNotFound);
-        if (index == 2 && word(addr, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, read_only);
+        if (index == 2) {
+          if (!read_only) word(addr, kStCpuWritten)->store(1, std::memory_order_seq_cst);
+          if (word(addr, kStOnGpu)->load(std::memory_order_seq_cst)) gpu::surface_lock(id, read_only);
+        }
         seed = (index == 3 && !read_only) ? word(addr, kStSeed)->fetch_add(1) + 1 : word(addr, kStSeed)->load();
       }
       if (p[2] && !trap::copy_out(p[2], &seed, 4)) {
@@ -1582,7 +1770,7 @@ uint64_t trap(uint32_t index, const uint64_t* p) {
       return 0;
     }
     case 8:
-      return 0;
+      return static_cast<uint32_t>(change_bulk_attachments(id, nullptr, kBulkAttachments, 0xe0));
     case 9:
       return static_cast<uint32_t>(change_bulk_attachments(id, nullptr, kBulkAttachments, p[1]));
     default:
@@ -1606,6 +1794,10 @@ bool hold(uint32_t id, Props* layout_out, void** base) {
   }
   Local l;
   if (!attach(id, p.alloc_size, false, &l, in_ram, ram_at)) { drop_global(id, true); return false; }
+  {
+    shm::Hold h(g->lock);
+    p.matrix = *reinterpret_cast<const uint8_t*>(l.addr + kStMatrix);
+  }
   *layout_out = p;
   *base = reinterpret_cast<void*>(l.addr + kStatePage);
   return true;
@@ -1633,7 +1825,22 @@ bool keep(uint32_t id) {
 
 void let_go(uint32_t id) { drop_global(id); }
 
-bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, uint64_t* pages_length) {
+bool retain_texture_token(uint32_t id, bool exporting) {
+  Local l;
+  if (!local(id, &l)) return false;
+  shm::Hold h(g->lock);
+  Surface* s = find(id);
+  if (!s) return false;
+  ++s->refs;
+  count_holder(*s, 1);
+  if (exporting) s->texture_token = true;
+  return true;
+}
+
+void release_texture_token(uint32_t id) { drop_global(id, true); }
+
+bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, uint64_t* pages_length,
+                   bool* may_defer) {
   std::lock_guard<std::mutex> hold(g_local_lock);
   for (auto& l : g_local) {
     if (l.id != id || l.refs <= 0) continue;
@@ -1646,7 +1853,8 @@ bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, ui
       s->on_gpu = true;
     }
     ++l.refs, ++l.requests;
-    word(l, kStOnGpu)->store(1);
+    word(l, kStOnGpu)->store(1, std::memory_order_seq_cst);
+    if (may_defer) *may_defer = word(l, kStCpuWritten)->load(std::memory_order_seq_cst) == 0;
     *at = l.ram_at + kStatePage;
     *pages_length = l.len - kStatePage;
     return true;
@@ -1671,15 +1879,16 @@ void registration_done(uint32_t id, uint64_t client) {
 }
 
 void cpu_reads(uint32_t id) {
-  Local l;
-  if (local(id, &l) && word(l, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, true);
+  SurfacePin pin(id, Access::Read);
+  if (pin.state_addr && word(pin.state_addr, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, true);
 }
 
 void cpu_writes(uint32_t id) {
-  Local l;
-  if (!local(id, &l)) return;
-  if (word(l, kStOnGpu)->load(std::memory_order_relaxed)) gpu::surface_lock(id, false);
-  word(l, kStSeed)->fetch_add(1);
+  SurfacePin pin(id, Access::Read);
+  if (!pin.state_addr) return;
+  word(pin.state_addr, kStCpuWritten)->store(1, std::memory_order_seq_cst);
+  if (word(pin.state_addr, kStOnGpu)->load(std::memory_order_seq_cst)) gpu::surface_lock(id, false);
+  word(pin.state_addr, kStSeed)->fetch_add(1);
 }
 
 }

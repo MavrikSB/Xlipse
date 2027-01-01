@@ -62,11 +62,28 @@ grep -aE '^ikernel: .*the window server stays on the CPU$' "$L" |
 grep -aE "^ikernel: --gpu .*(no host there|the host gave no device|not a socket)" "$L" |
   sed -E 's/^ikernel: //' | count 10
 grep -aE "^ikernel: the GPU's host at .* is gone" "$L" |
-  sed -E 's/^ikernel: //' | count 5
+  awk '
+    {
+      sub(/^ikernel: /, "")
+      if (/ is gone \(errno [0-9]+\), refusals so far: [0-9]+$/) {
+        n = $NF + 0
+        sub(/, refusals so far: [0-9]+$/, "")
+        if (n > peak[$0]) peak[$0] = n
+      }
+      lines[$0]++
+    }
+    END {
+      for (host in lines) {
+        suffix = host in peak ? sprintf(", highest logged refusal count: %.0f", peak[host]) : ""
+        printf "%7d %s%s\n", lines[host], host, suffix
+      }
+    }
+  ' | sort -rn | head -n 5
 grep -aE "^ikernel: no thread for the display's swaps" "$L" |
   sed -E 's/^ikernel: //' | count 5
 grep -aE "^ikernel: IOSurface .*no surface RAM here" "$L" |
   sed -E 's/^ikernel: //' | count 5
+sed -nE "s/^ikernel: ([^:]+: IOSurface create refused \((surface table full|no layout|cannot map its memory)\): [0-9]+x[0-9]+ fmt [^ ]+).*/\1/p" "$L" | count 10
 
 reboot='^ikernel: reboot\([^)]*\)( from pid [0-9]+: (restart|shut down))?$'
 section "memory pressure (jetsam) and reboots"
@@ -75,8 +92,18 @@ grep -aE "$reboot" "$L" | sed -E 's/^ikernel: //' | count 5
 
 section "firmware and links that did not come up"
 grep -aE '^ikernel: cannot load .*: errno [0-9]+$' "$L" | sed -E 's/^ikernel: //' | count 10
-grep -aE '^ikernel: (no IOKit registry at|out of memory entries|fatal:)' "$L" |
-  sed -E 's/^ikernel: //' | count 10
+awk '
+  pending {
+    pending = 0
+    if (NF && !/^ikernel:/) { print "fatal: " $0; next }
+    print "fatal:"
+  }
+  /^ikernel: fatal:$/ { pending = 1; next }
+  /^ikernel: (no IOKit registry at|out of memory entries|fatal:)/ {
+    sub(/^ikernel: /, ""); print
+  }
+  END { if (pending) print "fatal:" }
+' "$L" | count 10
 grep -aE '^ikernel: (panel|audio|volume|torch|battery|wifi) link: ' "$L" |
   sed -E 's/^ikernel: //' | count 10
 

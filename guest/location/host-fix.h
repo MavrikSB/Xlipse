@@ -31,3 +31,19 @@ static inline struct HostFixAction host_fix(struct HostFixState* state, uint32_t
   action.simulate = true;
   return action;
 }
+
+struct HostDemandGate {
+  uint64_t generation;
+};
+
+static inline uint64_t host_demand_next(struct HostDemandGate* gate) {
+  return ++gate->generation;
+}
+
+static inline uint64_t host_demand_current(const struct HostDemandGate* gate) {
+  return gate->generation;
+}
+
+static inline bool host_demand_is_current(const struct HostDemandGate* gate, uint64_t generation) {
+  return generation == gate->generation;
+}

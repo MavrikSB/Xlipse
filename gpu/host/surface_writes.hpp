@@ -19,6 +19,7 @@ class SurfaceWrites {
     using Write = List::value_type;
     std::optional<Write> first_;
     std::map<uint64_t, uint64_t> rest_;
+    List earlier_;
 
    public:
     bool empty() const { return !first_; }
@@ -28,16 +29,32 @@ class SurfaceWrites {
         first_ = write;
         return;
       }
-      auto& through = first_->first == write.first ? first_->second : rest_[write.first];
+      auto& through = first_->first == write.first
+                          ? first_->second
+                          : rest_.try_emplace(write.first, write.second).first->second;
+      if (through == write.second) return;
+      earlier_.emplace_back(write.first, std::min(through, write.second));
       through = std::max(through, write.second);
     }
 
+    template <class Runs, class Alone>
+    std::optional<Write> pending(Runs runs, Alone alone) const {
+      auto left = [&](uint64_t queue, uint64_t through) -> std::optional<Write> {
+        if (runs(queue, through)) return Write{queue, through};
+        if (earlier_.empty() || !alone(queue, through)) return std::nullopt;
+        for (const auto& w : earlier_)
+          if (w.first == queue && runs(queue, w.second)) return w;
+        return std::nullopt;
+      };
+      if (!first_) return std::nullopt;
+      if (auto w = left(first_->first, first_->second)) return w;
+      for (const auto& [queue, through] : rest_)
+        if (auto w = left(queue, through)) return w;
+      return std::nullopt;
+    }
     template <class Runs>
     std::optional<Write> pending(Runs runs) const {
-      if (first_ && runs(first_->first, first_->second)) return first_;
-      for (const auto& [queue, through] : rest_)
-        if (runs(queue, through)) return Write{queue, through};
-      return std::nullopt;
+      return pending(runs, [](uint64_t, uint64_t) { return false; });
     }
   };
 
@@ -47,19 +64,20 @@ class SurfaceWrites {
     list.emplace_back(queue, seqno);
   }
 
-  void retire(uint64_t queue, uint64_t through) {
+  void retire(uint64_t queue, uint64_t through, uint64_t alone = 0) {
+    auto done = [=](uint64_t seqno) { return seqno <= through || (alone && seqno == alone); };
     auto& entries = bucket(queue);
     entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
       if (e.queue != queue) return false;
       auto& list = *e.list;
-      if (list.size() == 1 && list.front().second <= through) {
+      if (list.size() == 1 && done(list.front().second)) {
         list.clear();
         return true;
       }
       bool remains = false;
       list.erase(std::remove_if(list.begin(), list.end(), [&](const auto& w) {
         if (w.first != queue) return false;
-        if (w.second <= through) return true;
+        if (done(w.second)) return true;
         remains = true;
         return false;
       }), list.end());

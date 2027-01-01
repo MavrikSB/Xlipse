@@ -23,6 +23,7 @@ typedef struct voucher_s* voucher_t;
 voucher_t voucher_copy_with_persona_mach_voucher(mach_voucher_t);
 voucher_t voucher_adopt(voucher_t);
 uid_t voucher_get_current_persona(void);
+int posix_spawnattr_set_persona_np(posix_spawnattr_t*, uid_t persona, uint32_t flags);
 int sandbox_container_path_for_pid(pid_t, char* buffer, size_t size);
 int _sandbox_in_a_container(void);
 int sandbox_check(pid_t pid, const char* operation, int type, ...);
@@ -64,7 +65,30 @@ static mach_voucher_t persona_voucher(uint32_t persona) {
   return kr ? MACH_VOUCHER_NULL : kv;
 }
 
+static int setexec_takes_no_persona(char* self) {
+  fflush(stdout);
+  pid_t child = fork();
+  if (!child) {
+    posix_spawnattr_t attr;
+    char* argv[] = {self, "--in-place", NULL};
+    char* envp[] = {NULL};
+    uint32_t info[87] = {2};
+    int (*pidinfo)(pid_t, void*) = dlsym(RTLD_DEFAULT, "kpersona_pidinfo");
+    int before = pidinfo(getpid(), info) ? 0 : (int)info[1];
+    if (posix_spawnattr_init(&attr) || posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETEXEC) ||
+        posix_spawnattr_set_persona_np(&attr, 1000, 1 )) _exit(4);
+    if (posix_spawn(NULL, "/no/such/program", NULL, &attr, argv, envp) != ENOTSUP) _exit(5);
+    if (posix_spawn(NULL, self, NULL, &attr, argv, envp) != ENOTSUP) _exit(6);
+    _exit((pidinfo(getpid(), info) ? 0 : (int)info[1]) == before ? 0 : 7);
+  }
+  int st = 0;
+  int ok = child > 0 && waitpid(child, &st, 0) == child && st == 0;
+  printf("exec in place with a persona: %s (status %#x)\n", ok ? "refused" : "FAIL", st);
+  return ok;
+}
+
 int main(int argc, char** argv) {
+  if (argc == 2 && strcmp(argv[1], "--in-place") == 0) return 3;
   if (argc >= 3 && strcmp(argv[1], "--check-container") == 0) {
     char cpath[1024] = {};
     int r = sandbox_container_path_for_pid(getpid(), cpath, sizeof cpath);
@@ -157,7 +181,7 @@ int main(int argc, char** argv) {
         errno != EPERM) return 24;
     return 0;
   }
-  int bad = 0;
+  int bad = !setexec_takes_no_persona(argv[0]);
   int (*lookup)(uid_t, void*) = dlsym(RTLD_DEFAULT, "kpersona_info");
   int (*find)(const char*, uid_t, uid_t*, size_t*) = dlsym(RTLD_DEFAULT, "kpersona_find");
   int (*find_by_type)(int, uid_t*, size_t*) = dlsym(RTLD_DEFAULT, "kpersona_find_by_type");

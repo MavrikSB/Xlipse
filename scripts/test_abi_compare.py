@@ -17,7 +17,6 @@ abi_compare = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = abi_compare
 SPEC.loader.exec_module(abi_compare)
 
-
 class RecordTest(unittest.TestCase):
     def test_records_parse_pairs_and_ignore_blank_lines(self):
         with tempfile.TemporaryDirectory() as d:
@@ -46,7 +45,6 @@ class RecordTest(unittest.TestCase):
     def test_valid_record(self):
         self.assertIsNone(abi_compare.record_error([("a", "1"), ("end", "reached")]))
 
-
 class DeviationsTest(unittest.TestCase):
     def write(self, text):
         tmp = tempfile.TemporaryDirectory()
@@ -73,7 +71,6 @@ class DeviationsTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             abi_compare.deviations(p)
         self.assertIn("listed twice", str(cm.exception.code))
-
 
 class CompareTest(unittest.TestCase):
     def expected(self):
@@ -127,7 +124,6 @@ class CompareTest(unittest.TestCase):
     def test_invalid_expected_record_is_reported(self):
         wrong, _ = abi_compare.compare("t", [("a", "1")], [("a", "1")], {})
         self.assertIn("does not end with 'end: reached'", wrong[0])
-
 
 class MainTest(unittest.TestCase):
     def setUp(self):
@@ -190,6 +186,21 @@ class MainTest(unittest.TestCase):
         proc = self.run_cli("--kernel", "ikernel", self.root / "expected", self.root / "got", "t")
         self.assertIn("records of ikernel are not XNU's", proc.stdout)
 
+    def test_malformed_records_fail_validation_and_comparison(self):
+        for line in ("name", "name:value", ": value"):
+            with self.subTest(line=line):
+                bad = self.write("got/t.txt", f"a: 1\n{line}\nend: reached\n")
+                proc = self.run_cli("--check-record", bad)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn(f"{bad}:2:", proc.stderr)
+                proc = self.run_cli(self.root / "expected", self.root / "got", "t")
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn(f"{bad}:2:", proc.stdout)
+
+    def test_empty_value_is_a_record(self):
+        path = self.write("empty.txt", "name: \nend: reached\n")
+        self.assertEqual(self.run_cli("--check-record", path).returncode, 0)
+
     def test_check_record_command(self):
         good = self.write("good.txt", "a: 1\nend: reached\n")
         bad = self.write("bad.txt", "a: 1\n")
@@ -200,7 +211,6 @@ class MainTest(unittest.TestCase):
         proc = self.run_cli("--check-record", self.root / "missing.txt")
         self.assertEqual(proc.returncode, 1)
         self.assertIn("is missing", proc.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,8 +8,17 @@ namespace idroid::vm {
 
 inline constexpr uint64_t kPage = 0x4000;
 inline constexpr uint64_t kGuestLo = 0x100000000ull;
+inline constexpr uint64_t kMacLowBase = 1ull << 30;
+inline uint64_t g_reserved_lo = kGuestLo;
+inline uint64_t g_guest_lo = kGuestLo;
+inline uint64_t reserved_lo() { return g_reserved_lo; }
+inline uint64_t guest_lo() { return g_guest_lo; }
+void set_pagezero(uint64_t size);
+
 inline constexpr uint64_t kGuestHiDefault = 0x1800000000ull;
-inline constexpr uint64_t kGuestHiMac = 0x3000000000ull;
+inline constexpr uint64_t kGuestHiMacLegacy = 0x3000000000ull;
+inline constexpr uint64_t kGuestHiMacFallback = 0x4000000000ull;
+inline constexpr uint64_t kGuestHiMac = 0x5000000000ull;
 inline constexpr uint64_t kGuestHiMax = kGuestHiMac;
 inline uint64_t g_guest_hi = kGuestHiDefault;
 inline uint64_t guest_hi() { return g_guest_hi; }
@@ -34,10 +43,13 @@ inline bool heap_fits_range(uint64_t len, uint64_t align) {
 
 inline uint64_t round_up(uint64_t v) { return (v + kPage - 1) & ~(kPage - 1); }
 inline uint64_t round_down(uint64_t v) { return v & ~(kPage - 1); }
-inline bool in_guest(uint64_t a) { return a >= kGuestLo && a < guest_hi(); }
-inline bool range_in_guest(uint64_t a, uint64_t len) {
+inline bool in_guest(uint64_t a) { return a >= guest_lo() && a < guest_hi(); }
+inline bool range_in_guest_from(uint64_t a, uint64_t len, uint64_t lo) {
   uint64_t hi = guest_hi();
-  return a >= kGuestLo && a <= hi && len <= hi - a;
+  return a >= lo && a <= hi && len <= hi - a;
+}
+inline bool range_in_guest(uint64_t a, uint64_t len) {
+  return range_in_guest_from(a, len, guest_lo());
 }
 
 inline bool mprotect_range(uint64_t addr, uint64_t size, uint64_t* len_out) {
@@ -68,6 +80,10 @@ inline Range private_file_tail(uint64_t in_file, uint64_t len, uint64_t host_pag
 void reset_keeping(const Range* kept, int nkept);
 void set_ro_cache_ranges(const Range* ranges, int nranges);
 void note_ro_cache_write(uint64_t addr, uint64_t len);
+void set_cache_data(const Range* ranges, int nranges);
+void note_cache_data_change(uint64_t addr, uint64_t len);
+bool cache_data_plain(int index);
+bool cache_data_protect(uint64_t addr, uint64_t len, int prot);
 bool ro_cache_dirty();
 void clear_ro_cache_dirty();
 

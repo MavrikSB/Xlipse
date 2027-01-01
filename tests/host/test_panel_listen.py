@@ -14,7 +14,6 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import panel
 
-
 class PanelListenTest(unittest.TestCase):
     def capture(self, samples, bits=16):
         with tempfile.TemporaryDirectory() as tmp:

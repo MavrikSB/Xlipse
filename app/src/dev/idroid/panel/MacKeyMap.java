@@ -83,6 +83,11 @@ final class MacKeyMap {
             return keys != null && keys.get(usage);
         }
 
+        boolean pressOrRepeat(int device, int usage) {
+            if (pressedBy(device, usage)) return !isModifier(usage) && usage != HID_CAPS_LOCK;
+            return press(device, usage);
+        }
+
         boolean press(int device, int usage) {
             boolean first = !get(usage);
             devices.computeIfAbsent(device, ignored -> new BitSet()).set(usage);
@@ -117,6 +122,21 @@ final class MacKeyMap {
             });
         }
 
+        void takeKeyboardsHolding(HeldKeys from, int key, int orKey) {
+            from.devices.entrySet().removeIf(held -> {
+                BitSet keys = held.getValue();
+                if (!keys.get(key) && !keys.get(orKey)) return false;
+                keys.stream().forEach(usage -> press(held.getKey(), usage));
+                return true;
+            });
+        }
+
+        void drain(java.util.function.BiConsumer<Integer, Integer> each) {
+            Map<Integer, BitSet> held = new HashMap<>(devices);
+            devices.clear();
+            held.forEach((device, keys) -> keys.stream().forEach(key -> each.accept(device, key)));
+        }
+
         BitSet clear() {
             BitSet released = new BitSet();
             for (BitSet keys : devices.values()) released.or(keys);
@@ -132,6 +152,12 @@ final class MacKeyMap {
 
     static boolean canTypeShortcut(CharSequence text) {
         return text.length() == 1 && text.charAt(0) < 128 && charKey(text.charAt(0)) != 0;
+    }
+
+    static boolean canTypeKeys(CharSequence text) {
+        for (int i = 0; i < text.length(); i++)
+            if (charKey(text.charAt(i)) == 0) return false;
+        return true;
     }
 
     static boolean canTypeText(CharSequence text) {
@@ -249,6 +275,7 @@ final class MacKeyMap {
             case 123: return HID_LANG2_EISU;
             case 127: return HID_MENU;
             case 99: return HID_SYSRQ;
+            case 58: return HID_CAPS_LOCK;
             case 70: return HID_SCROLL_LOCK;
             case 119: return HID_PAUSE;
             case 110: return HID_INSERT;

@@ -1,14 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-
-
-
-
-
 #   - SPDX-License-Identifier headers and license zones on newly added source/script/app XML files
-
-
-
 name: PR hygiene
 
 on:
@@ -41,11 +33,6 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-
-
-
-
-
             if [ -n "$PR_HEAD_SHA" ] \
               && [ "$(git rev-parse HEAD)" != "$PR_HEAD_SHA" ] \
               && [ "$(git rev-parse -q --verify HEAD^2 2>/dev/null || true)" = "$PR_HEAD_SHA" ]; then

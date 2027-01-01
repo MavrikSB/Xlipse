@@ -38,7 +38,8 @@ void report_location(const Report& r) {
   const int64_t now = boottime_ns();
   const int64_t at = r.boottime_ns > 0 && r.boottime_ns <= now ? r.boottime_ns : now;
   if (!g_shared || !std::isfinite(f.latitude) || !std::isfinite(f.longitude) || f.latitude < -90 ||
-      f.latitude > 90 || f.longitude < -180 || f.longitude > 180 || !(f.horizontal_accuracy > 0))
+      f.latitude > 90 || f.longitude < -180 || f.longitude > 180 ||
+      !std::isfinite(f.horizontal_accuracy) || !(f.horizontal_accuracy > 0))
     return;
   bool first;
   {

@@ -16,6 +16,7 @@ import (
 type cameraLens struct {
 	Width, Height                       int
 	MaxFrameRate                        int
+	OpticalZoomMax                      float64
 	PixelSize, FocalLength, LensFNumber *float64
 	HasAutoFocus                        *bool
 }
@@ -162,14 +163,14 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 		if unique == padFrontCamera && !hasFront {
 			name = "Front Camera"
 			device["uniqueName"] = name
-			delete(device, "geometricDistortionCorrection")
-			delete(device, "GeometricDistortionCorrectionExpandsImageDimensions")
 		}
 		lens, ok := lenses[name]
 		if !ok || seen[name] {
 			continue
 		}
 		seen[name] = true
+		delete(device, "geometricDistortionCorrection")
+		delete(device, "GeometricDistortionCorrectionExpandsImageDimensions")
 		multi, _ := device["MultiStream"].(map[string]any)
 		presets, _ := multi["AVCaptureSessionPresets"].(map[string]any)
 		if len(presets) == 0 && name == ultraWideCamera {
@@ -258,6 +259,10 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 			}
 		}
 		device["iDroidLensProperties"] = props
+		delete(device, "iDroidOpticalZoomMax")
+		if name != "Front Camera" && lens.OpticalZoomMax >= 1 && lens.OpticalZoomMax <= 128 {
+			device["iDroidOpticalZoomMax"] = lens.OpticalZoomMax
+		}
 		kind := cameraLensKinds[name]
 		device["iDroidStream"] = kind.stream
 		device["iDroidPortType"] = kind.port

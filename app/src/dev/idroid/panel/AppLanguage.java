@@ -68,10 +68,6 @@ final class AppLanguage {
         return labels;
     }
 
-    static String guestSummary(Context c) {
-        return guestLabels(c)[guestSelected(c)];
-    }
-
     static LocaleList guestLocales(Context c) {
         String tag = guest(c);
         if (!tag.isEmpty()) return new LocaleList(Locale.forLanguageTag(tag));

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,7 +18,9 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
-const launchdPruneVersion = "p1-2-v42\n"
+const launchdPruneVersion = "p1-2-v45\n"
+
+const callServicesLabel = "com.apple.telephonyutilities.callservicesd"
 
 const (
 	appCryptexPrefix   = "/System/Cryptexes/App/"
@@ -82,7 +85,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.DumpBasebandCrash",
 	"com.apple.terminusd",
 
-	"com.apple.osanalytics.osanalyticshelper",
 	"com.apple.osanalytics.osanalyticshelper.agent",
 	"com.apple.analyticsagent",
 	"com.apple.audioanalyticsd",
@@ -133,14 +135,12 @@ var launchdDisabledLabels = []string{
 
 	"com.apple.CommCenter",
 	"com.apple.CommCenterMobileHelper",
-	"com.apple.telephonyutilities.callservicesd",
 	"com.apple.callverificationd",
 	"com.apple.voicemail.vmd",
 	"com.apple.safetyalertsd",
 	"com.apple.sosd",
 	"com.apple.communicationtrustd",
 	"com.apple.transparencyd",
-	"com.apple.StatusKitAgent",
 	"com.apple.sociallayerd",
 	"com.apple.cmfsyncagent",
 
@@ -224,6 +224,9 @@ var accountServiceLabels = []string{
 }
 
 var launchdReenabledLabels = append([]string{
+	callServicesLabel,
+	"com.apple.StatusKitAgent",
+	"com.apple.osanalytics.osanalyticshelper",
 	"com.apple.fitcore",
 	"com.apple.passd",
 	"com.apple.gamepolicyd",
@@ -389,6 +392,9 @@ func hasAppCryptex(root string) bool {
 }
 
 func launchdPruneStamp(root string) string {
+	if isVision(root) {
+		return strings.TrimSpace(launchdPruneVersion) + "-vision2\n"
+	}
 	if isTV(root) {
 		return strings.TrimSpace(launchdPruneVersion) + "-tv1\n"
 	}
@@ -438,6 +444,7 @@ func pruneLaunchdCache(root string) error {
 		return fmt.Errorf("read .launchd.pruned: %w", stampErr)
 	}
 	watch := isWatch(root)
+	vision := isVision(root)
 	appCryptex := watch || hasAppCryptex(root)
 	wantStamp := launchdPruneStamp(root)
 	current := stampErr == nil && string(stamp) == wantStamp
@@ -486,11 +493,11 @@ func pruneLaunchdCache(root string) error {
 	}
 
 	tv := isTV(root)
-	pruneLaunchdDocWith(doc, watch, appCryptex, tv)
+	pruneSystemJobs(doc, watch, appCryptex, tv, vision)
 	if jobs, ok := doc["LaunchDaemons"].(map[string]any); origErr == nil && !watch && (!ok || !hasNativeJobs(jobs)) {
 		return fmt.Errorf("launchd.plist.orig has no usable LaunchDaemons after pruning; restore the matching firmware's original and retry")
 	}
-	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok && !watch {
+	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok && !watch && !vision {
 		ownJobs(root, lds)
 	}
 
@@ -501,7 +508,7 @@ func pruneLaunchdCache(root string) error {
 	if err := writeLaunchdCache(cachePath, out); err != nil {
 		return err
 	}
-	if !watch {
+	if !watch && !vision {
 		if st, err := os.Stat(cachePath); err == nil {
 			_ = writeFileAtomic(filepath.Join(xpcDir, ".launchd.own"), []byte(ownJobsStamp(root, st)))
 		}
@@ -524,6 +531,7 @@ var watchOwnLabels = map[string]bool{
 }
 
 var watchDisabledLabels = []string{
+	callServicesLabel,
 	"com.apple.deviceconfigurationd",
 	"com.apple.DeviceConfigurationAgent",
 	"com.apple.accessoryd",
@@ -535,6 +543,8 @@ var watchDisabledLabels = []string{
 	"com.apple.locationd",
 	"com.apple.passd",
 	"com.apple.fitcore",
+	"com.apple.osanalytics.osanalyticshelper",
+	"com.apple.StatusKitAgent",
 }
 
 func productName(root string) string {
@@ -552,6 +562,8 @@ func productName(root string) string {
 func isWatch(root string) bool { return productName(root) == "Watch OS" }
 
 func isTV(root string) bool { return productName(root) == "Apple TVOS" }
+
+func isVision(root string) bool { return productName(root) == "xrOS" }
 
 func isMac(root string) bool { return productName(root) == "macOS" }
 
@@ -574,9 +586,13 @@ func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocWith(doc, false, true,
 func pruneLaunchdDocFor(doc map[string]any, watch bool) { pruneLaunchdDocWith(doc, watch, true, false) }
 
 func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
+	pruneSystemJobs(doc, watch, appCryptex, tv, false)
+}
+
+func pruneSystemJobs(doc map[string]any, watch, appCryptex, tv, vision bool) {
 	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok {
 		disabled := map[string]bool{}
-		for _, l := range disabledLabels(watch) {
+		for _, l := range systemDisabledLabels(watch, tv, vision) {
 			disabled[l] = true
 		}
 		for key, rawJob := range lds {
@@ -585,6 +601,15 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 				continue
 			}
 			label, _ := job["Label"].(string)
+			if vision {
+				if visionUIJob(label) {
+					continue
+				}
+				if disabled[label] && !launchdCoreKeepLabels[label] {
+					delete(lds, key)
+					continue
+				}
+			}
 			if launchdCoreKeepLabels[label] || launchdEagerLabels[label] || (watch && watchKeepLabels[label]) || (tv && (label == "com.apple.PineBoard" || label == "com.apple.BreadBoard")) {
 				continue
 			}
@@ -596,11 +621,17 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 				delete(job, "RunAtLoad")
 			}
 			delete(job, "KeepAlive")
-			if watch || label != "com.apple.weatherd" {
+			if watch || (label != "com.apple.weatherd" && label != "com.apple.osanalytics.osanalyticshelper") {
 				delete(job, "LaunchEvents")
 			}
 			if label == "com.apple.spaceattributiond" {
 				delete(job, "_LimitLoadToDeviceTree")
+			}
+			if label == callServicesLabel {
+				services, _ := job["MachServices"].(map[string]any)
+				maps.DeleteFunc(services, func(name string, _ any) bool {
+					return name != "com.apple.callkit.callcontrollerhost" && name != "com.apple.callkit.callsourcehost"
+				})
 			}
 			if services, ok := job["MachServices"].(map[string]any); ok && label == "com.apple.fitcore" {
 				delete(services, "com.apple.aps.seymour")
@@ -614,11 +645,27 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 	}
 }
 
+const daemonJobKey = "/System/Library/LaunchDaemons/dev.idroid.daemon.plist"
 const installerJobKey = "/System/Library/LaunchDaemons/dev.idroid.installd.plist"
 const dnsJobKey = "/System/Library/LaunchDaemons/dev.idroid.dns.plist"
 const locationJobKey = "/System/Library/LaunchDaemons/dev.idroid.location.plist"
 const cellularJobKey = "/System/Library/LaunchDaemons/dev.idroid.cellular.plist"
 const mdnsJobKey = "/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist"
+
+func daemonJob(takeDnssd bool) map[string]any {
+	job := map[string]any{
+		"Label":            "dev.idroid.daemon",
+		"ProgramArguments": []any{"/usr/libexec/idroid-daemon"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        true,
+		"ProcessType":      "Background",
+	}
+	if takeDnssd {
+		job["MachServices"] = map[string]any{"com.apple.dnssd.service": true}
+	}
+	return job
+}
 
 func installerJob() map[string]any {
 	return map[string]any{
@@ -653,9 +700,10 @@ func cellularJob() map[string]any {
 	}
 }
 
-const ownJobsStampVersion = "own-v3"
+const ownJobsStampVersion = "own-v4"
 
 func ownJobsStamp(root string, st os.FileInfo) string {
+	_, daemonErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-daemon"))
 	_, instErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-installd"))
 	_, dnsErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-dns"))
 	_, locErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-location"))
@@ -664,12 +712,12 @@ func ownJobsStamp(root string, st os.FileInfo) string {
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		ino = sys.Ino
 	}
-	return fmt.Sprintf("%s inst=%t dns=%t loc=%t cell=%t size=%d mtime=%d ino=%d\n",
-		ownJobsStampVersion, instErr == nil, dnsErr == nil, locErr == nil, cellErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
+	return fmt.Sprintf("%s daemon=%t inst=%t dns=%t loc=%t cell=%t size=%d mtime=%d ino=%d\n",
+		ownJobsStampVersion, daemonErr == nil, instErr == nil, dnsErr == nil, locErr == nil, cellErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
 }
 
 func ensureOwnJobs(root string) error {
-	if isWatch(root) {
+	if isWatch(root) || isVision(root) {
 		return nil
 	}
 	xpcDir := filepath.Join(root, "System/Library/xpc")
@@ -716,6 +764,37 @@ func ensureOwnJobs(root string) error {
 
 func ownJobs(root string, lds map[string]any) bool {
 	changed := false
+	mdns, _ := lds[mdnsJobKey].(map[string]any)
+	services, _ := mdns["MachServices"].(map[string]any)
+	const service = "com.apple.dnssd.service"
+
+	if _, daemonErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-daemon")); daemonErr == nil {
+		takeDnssd := services != nil
+		want := daemonJob(takeDnssd)
+		if takeDnssd && services[service] != nil {
+			delete(services, service)
+			changed = true
+		}
+		if !reflect.DeepEqual(lds[daemonJobKey], want) {
+			lds[daemonJobKey] = want
+			changed = true
+		}
+		for _, legacy := range []string{installerJobKey, dnsJobKey, locationJobKey, cellularJobKey} {
+			if lds[legacy] != nil {
+				delete(lds, legacy)
+				changed = true
+			}
+		}
+		return changed
+	}
+	if lds[daemonJobKey] != nil {
+		delete(lds, daemonJobKey)
+		if services != nil {
+			services[service] = true
+		}
+		changed = true
+	}
+
 	_, instErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-installd"))
 	if instErr == nil || !isTV(root) {
 		want := installerJob()
@@ -727,9 +806,6 @@ func ownJobs(root string, lds map[string]any) bool {
 		delete(lds, installerJobKey)
 		changed = true
 	}
-	mdns, _ := lds[mdnsJobKey].(map[string]any)
-	services, _ := mdns["MachServices"].(map[string]any)
-	const service = "com.apple.dnssd.service"
 	_, err := os.Stat(filepath.Join(root, "usr/libexec/idroid-dns"))
 	if err == nil && services != nil {
 		job := map[string]any{
@@ -787,9 +863,23 @@ func phoneRoot(root string) bool {
 	return false
 }
 
+func screenTimeUsageEnabled(root string) bool {
+	if name := productName(root); name != "iPhone OS" && name != "iOS" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "private/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist"))
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	var prefs map[string]any
+	_, err = plist.Unmarshal(raw, &prefs)
+	return err == nil && prefs["ScreenTimeEnabled"] != false
+}
+
 func jobCmd(args []string) (result error) {
 	fl := flag.NewFlagSet("job", flag.ExitOnError)
 	root := fl.String("root", "", "the root")
+	vision := fl.Bool("vision", false, "require the supported visionOS build and shared cache")
 	companion := fl.Bool("watch-companion", false, "restore WatchConnectivity on demand on iPhone")
 	carPlay := fl.Bool("carplay", false, "restore the iPhone's CarPlay services on demand")
 	packages := fl.Bool("packages", false, "register the launch daemons of the rootless bootstrap's packages")
@@ -805,9 +895,22 @@ func jobCmd(args []string) (result error) {
 	if *lockscreen != "" && *lockscreen != "yes" && *lockscreen != "no" {
 		usage()
 	}
+	if *vision || isVision(*root) {
+		if err := checkVisionRoot(*root); err != nil {
+			return err
+		}
+		clearSetAside(*root)
+		if err := refreshCachePatches(*root); err != nil {
+			return err
+		}
+		if err := prepareVisionServices(*root); err != nil {
+			return err
+		}
+		return refreshSoftPacga(*root, pacgaProbe)
+	}
 	if isTV(*root) {
 		clearSetAside(*root)
-		if err := disableDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), false); err != nil {
+		if err := disableSystemDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), false, true, false, nil); err != nil {
 			return err
 		}
 		if err := pruneLaunchdCache(*root); err != nil {
@@ -815,6 +918,9 @@ func jobCmd(args []string) (result error) {
 		}
 		if err := ensureOwnJobs(*root); err != nil {
 			return err
+		}
+		if err := ensureTVNoAutoSleep(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot disable TV auto-sleep: %v\n", err)
 		}
 		if err := disableTVEnhanceDialogue(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot disable TV EnhanceDialogue DSP: %v\n", err)
@@ -826,6 +932,9 @@ func jobCmd(args []string) (result error) {
 	}
 	if isMac(*root) {
 		clearSetAside(*root)
+		if err := ensureMacApplicationsLinks(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot link macOS Applications: %v\n", err)
+		}
 		if err := refreshMacLaunchd(*root); err != nil {
 			return err
 		}
@@ -847,16 +956,31 @@ func jobCmd(args []string) (result error) {
 		if err := enableMacApps(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot enable macOS Apps: %v\n", err)
 		}
+		if err := refreshMacDockDefaults(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot refresh macOS Dock defaults: %v\n", err)
+		}
 		if err := syncMacEthernet(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set macOS's Ethernet address: %v\n", err)
 		}
 		if err := refreshMacClickToShowDesktop(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot turn off click to show the desktop: %v\n", err)
 		}
+		if err := removeMacRestoreLog(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot remove the system updates' log: %v\n", err)
+		}
 		if err := ensureMacLinearWindowServerSurfaces(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set the WindowServer surface default: %v\n", err)
 		}
 		if err := preferMacLoginJPEG(*root); err != nil {
+			return err
+		}
+		if err := refreshMacDarwinShadowHash(*root); err != nil {
+			return err
+		}
+		if err := refreshMacAdminGroup(*root); err != nil {
+			return err
+		}
+		if err := refreshMacDeveloperGroup(*root); err != nil {
 			return err
 		}
 		if err := refreshMacLoginHint(*root); err != nil {
@@ -887,6 +1011,9 @@ func jobCmd(args []string) (result error) {
 		if err := syncSpringBoardManagedPrefs(*root, *lockscreen != "", *lockscreen == "yes", fill, true); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set SpringBoard preferences: %v\n", err)
 		}
+		if err := preparePadSpeakerAudio(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot prepare iPad speaker audio: %v\n", err)
+		}
 	}
 	restored, err := syncPackageServices(*root, *packages && !isWatch(*root))
 	if err != nil {
@@ -903,13 +1030,30 @@ func jobCmd(args []string) (result error) {
 		restored["com.apple.carkitd"] = true
 		restored["com.apple.caraccessoryd"] = true
 	}
+	withoutUsage := restored
+	if screenTimeUsageEnabled(*root) {
+		restored = maps.Clone(restored)
+		restored["com.apple.contextstored"] = true
+		restored["com.apple.coreduetd"] = true
+		restored["com.apple.UsageTrackingAgent"] = true
+	}
 	if len(restored) == 0 {
 		if err := syncRestoredJobs(*root, nil); err != nil {
 			packagesErr = errors.Join(packagesErr, fmt.Errorf("optional firmware jobs are still registered: %w", err))
 		}
 	}
+	if phoneRoot(*root) {
+		res, err := repairOwners(*root, []verifiedFileSpec{keychainOwnerSpec})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot restore the keychain's owner: %v\n", err)
+		}
+		if res.repaired > 0 {
+			fmt.Fprintf(os.Stderr, "fwprep: restored the owner of %d keychain files\n", res.repaired)
+		}
+	}
 	stageErr := stageSystemApps(*root)
-	jobErr := disableDaemonsBut(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root), restored)
+	launchdDB := filepath.Join(*root, "private/var/db/com.apple.xpc.launchd")
+	jobErr := disableDaemonsBut(launchdDB, isWatch(*root), restored)
 	if jobErr == nil {
 		jobErr = pruneLaunchdCache(*root)
 	}
@@ -943,7 +1087,14 @@ func jobCmd(args []string) (result error) {
 		return err
 	}
 	if len(restored) > 0 {
-		if err := syncRestoredJobs(*root, restored); err != nil {
+		err := syncRestoredJobs(*root, restored)
+		if err != nil && phone && len(restored) > len(withoutUsage) {
+			fmt.Fprintf(os.Stderr, "fwprep: retrying without Screen Time usage jobs: %v\n", err)
+			if err = syncRestoredJobs(*root, withoutUsage); err == nil {
+				err = disableDaemonsBut(launchdDB, isWatch(*root), withoutUsage)
+			}
+		}
+		if err != nil {
 			if phone {
 				restoreErr := fmt.Errorf("restore optional firmware jobs: %w", err)
 				defer func() { result = errors.Join(restoreErr, result) }()

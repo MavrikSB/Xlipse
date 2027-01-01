@@ -38,11 +38,9 @@ test('keeps newest keepMain entries on main by created_at and respects grace win
         entry(4, 'gpu-linux-old2', 'refs/heads/main', 4 * H),
         entry(5, 'gpu-linux-just-now', 'refs/heads/main', 5 * M),
     ];
-    
     const { toDelete } = selectCachesToDelete(caches, { nowMs: NOW });
     assert.deepEqual(toDelete.map(x => x.cache.id).sort((a, b) => a - b), [2, 3, 4]);
 
-    
     const fresh = [
         entry(10, 'gpu-linux-a', 'refs/heads/main', 1 * M),
         entry(11, 'gpu-linux-b', 'refs/heads/main', 2 * M),
@@ -56,17 +54,14 @@ test('prunes legacy gpu-patches-* only when both split caches exist on main', ()
         entry(1, 'gpu-patches-oldhash1', 'refs/heads/main', 5 * H),
         entry(2, 'gpu-patches-oldhash2', 'refs/pull/10/merge', 5 * H),
     ];
-    
     assert.equal(selectCachesToDelete(legacy, { nowMs: NOW }).toDelete.length, 0);
 
-    
     const partial = [
         ...legacy,
         entry(3, 'gpu-patches-metal2vulkan-aaa', 'refs/heads/main', 1 * H),
     ];
     assert.equal(selectCachesToDelete(partial, { nowMs: NOW }).toDelete.length, 0);
 
-    
     const ready = [
         ...partial,
         entry(4, 'gpu-patches-reims-vgpu-bbb', 'refs/heads/main', 1 * H),
@@ -117,13 +112,11 @@ test('pruneCaches deletes selected caches, ignores 404, and respects dryRun', as
     const core = { info: m => logs.push(m), warning: m => warnings.push(m) };
     const context = { repo: { owner: 'tiann', repo: 'iDroid' }, payload: { repository: { default_branch: 'main' } } };
 
-    
     const dry = await pruneCaches({ github, context, core, dryRun: true });
     assert.equal(dry.deletedCount, 2);
     assert.deepEqual(deleted, []);
     assert.match(logs.at(-1), /- After: \*\*2\*\* caches \(\*\*20\.0 MiB\*\*\)/);
 
-    
     const res = await pruneCaches({ github, context, core, dryRun: false });
     assert.deepEqual(deleted, [3]);
     assert.equal(res.deletedCount, 1);

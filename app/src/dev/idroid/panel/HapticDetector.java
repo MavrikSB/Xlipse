@@ -62,6 +62,10 @@ final class HapticDetector {
 
     void end() {
         if (started < 0) return;
+        if (lobeSign != 0 && tapPeak == 0 && (pendingAttack ? attackHz == 0 : previousPeak == 0)) {
+            endLobe(now);
+            lobeSign = 0;
+        }
         if (pendingAttack) finishAttack();
         else if (tapPeak == 0 && previousPeak > FAINT / 2) tap(previousPeak, pitch);
         if (sustained) sink.sustainEnd();

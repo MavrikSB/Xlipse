@@ -2,6 +2,8 @@
 
 #include "memobj.h"
 
+#include "gpu.h"
+
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -29,6 +31,7 @@
 #include "fileport.h"
 #include "ipc.h"
 #include "isa_compat.h"
+#include "loader.h"
 #include "lock.h"
 #include "log.h"
 #include "maps_reader.h"
@@ -1061,7 +1064,8 @@ int classify_copy_target(uint64_t dst, uint64_t size, CopyTarget* target, int* p
     visit_maps(dst, [&](uint64_t lo, uint64_t hi, uint64_t, int host_prot, bool shared, const char*) {
       if (lo > addr) return false;
       const uint64_t next = std::min(hi, end);
-      const bool writable = (host_prot & PROT_WRITE) || writable_cow_range(addr, next);
+      const bool writable = (host_prot & PROT_WRITE) || writable_cow_range(addr, next) ||
+                            gpu::is_watched_writable(addr, next);
       if (!writable) {
         denied = addr;
         kr = mapping_access_failure(addr, host_prot);
@@ -1118,7 +1122,7 @@ int write_guest_bytes(uint64_t dst, const void* from, uint64_t size) {
       continue;
     }
     if (got < 0 && errno == ENOMEM) return kKernResourceShortage;
-    if (retries++ < 3 && (prepare_write(dst + off, size - off) || vm::write_held(dst + off))) continue;
+    if (retries++ < 3 && (vm::write_held(dst + off) || prepare_write(dst + off, size - off))) continue;
     return write_fault_reason(dst + off);
   }
   return 0;
@@ -1159,7 +1163,7 @@ int zero_refusal(uint64_t addr, int prot, bool shared, const char* path) {
   while (*path == ' ') ++path;
   if (*path != '/') return 0;
   if (!strncmp(path, "/dev/", 5) || !strncmp(path, "/memfd:", 7) || !strncmp(path, "/dmabuf", 7) ||
-      strstr(path, "/.ikernel-shm/"))
+      (strstr(path, "/.ikernel-shm/") && !strstr(path, loader::kDyldTextName)))
     return 0;
   return shared ? kKernProtectionFailure : kKernNoAccess;
 }
@@ -1237,6 +1241,7 @@ bool begin_cow_guard(uint64_t addr, uint64_t len, int orig_prot) {
   for (int i = 0; i < g_local_used; ++i) {
     if (g_local[i].cow_ro && g_local[i].lo < end && g_local[i].hi > addr) return false;
   }
+  vm::note_cache_data_change(addr, len);
   remove_overlap_locked(addr, end);
   LocalMap m{addr, end, 0, 0, orig_prot, true, false, true};
   if (!insert_slot_locked(m)) return false;
@@ -1348,7 +1353,6 @@ bool copy_sparse_snapshot(void* dst, uint64_t src, uint64_t len, int idx, const 
   }
   return false;
 }
-
 
 int new_view(int backing_id, uint64_t base_off, uint64_t len, int imm_filter) {
   if (threshold_reached_unlocked() && !request_async_collect()) reclaim_dead_remote();
@@ -1571,7 +1575,7 @@ bool host_region(uint64_t at, Region* out) {
     return true;
   };
 
-  const uint64_t glo = vm::kGuestLo;
+  const uint64_t glo = vm::guest_lo();
   const uint64_t ghi = vm::guest_hi();
   const uint64_t gen = g_maps_gen.load(std::memory_order_acquire);
   const pid_t pid = getpid();
@@ -1673,7 +1677,7 @@ void coalesce_subpage_tails(std::vector<Region>& regs) {
 }
 
 bool region_from_maps_fd(int fd, uint64_t at, Region* out) {
-  const uint64_t glo = vm::kGuestLo;
+  const uint64_t glo = vm::reserved_lo();
   const uint64_t ghi = vm::guest_hi();
   const uint64_t start = at > glo ? at : glo;
   bool found = false, need_snapshot = false;
@@ -1773,10 +1777,12 @@ bool handle_write_fault(int sig, int si_code, uint64_t pc, uint64_t addr) {
 }
 
 bool prepare_write(uint64_t addr, uint64_t len) {
-  if (!len || g_cow_count.load(std::memory_order_relaxed) == 0) return false;
+  if (!len) return false;
+  bool changed = gpu::prepare_write(addr, len);
+  if (g_cow_count.load(std::memory_order_relaxed) == 0) return changed;
   uint64_t hi = addr + len;
-  if (hi < addr) return false;
-  bool changed = false;
+  if (hi < addr) return changed;
+  bool unguarded = false;
   LocalGuard lg;
   for (int i = g_local_used - 1; i >= 0; --i) {
     LocalMap& m = g_local[i];
@@ -1786,11 +1792,11 @@ bool prepare_write(uint64_t addr, uint64_t len) {
       if (mprotect(reinterpret_cast<void*>(mlo), mhi - mlo, prot) != 0) continue;
       record_completed_mapping(mlo, mhi, PROT_WRITE);
       erase_slot_locked(i);
-      changed = true;
+      unguarded = true;
     }
   }
-  if (changed) bump_maps_gen();
-  return changed;
+  if (unguarded) bump_maps_gen();
+  return changed || unguarded;
 }
 
 void note_region(uint64_t addr, uint64_t len) { g_regions.add(addr, addr + vm::round_up(len)); }
@@ -1802,6 +1808,7 @@ void note_fresh(uint64_t addr, uint64_t len) { g_fresh.add(addr, addr + vm::roun
 
 void on_unmap(uint64_t addr, uint64_t len) {
   if (!len) return;
+  gpu::on_unmap(addr, len);
   bump_maps_gen(addr, addr + len);
   g_regions.forget(addr, addr + len);
   g_fresh.forget(addr, addr + len);
@@ -1874,6 +1881,8 @@ void on_unmap(uint64_t addr, uint64_t len) {
 
 void on_protect(uint64_t addr, uint64_t len, int new_prot) {
   if (!len) return;
+  gpu::on_protect(addr, len, new_prot);
+  vm::note_cache_data_change(addr, len);
   bump_maps_gen();
   g_regions.forget(addr, addr + len);
   g_fresh.forget(addr, addr + len);
@@ -1950,6 +1959,8 @@ void reset_lock_after_fork() {
 }
 
 int logical_prot(uint64_t addr, int host_prot) {
+  if (!(host_prot & PROT_WRITE) && gpu::is_watched_writable(addr, addr + 1))
+    host_prot |= PROT_WRITE;
   if (g_cow_count.load(std::memory_order_relaxed) == 0) return host_prot;
   LocalGuard lg;
   for (int i = 0; i < g_local_used; ++i) {
@@ -1960,6 +1971,7 @@ int logical_prot(uint64_t addr, int host_prot) {
 }
 
 bool uniform_logical_prot(uint64_t lo, uint64_t hi, int host_prot, int* out_prot) {
+  if (!(host_prot & PROT_WRITE) && gpu::is_watched_writable(lo, hi)) host_prot |= PROT_WRITE;
   if (g_cow_count.load(std::memory_order_relaxed) == 0) {
     *out_prot = host_prot;
     return true;
@@ -1986,6 +1998,15 @@ bool uniform_logical_prot(uint64_t lo, uint64_t hi, int host_prot, int* out_prot
   return true;
 }
 
+uint64_t first_protected(uint64_t addr, uint64_t len) {
+  const uint64_t hi = addr + len;
+  return hi <= addr ? hi : unwritten_copy(addr, gpu::first_protected(addr, hi));
+}
+
+uint32_t ranges_to_search() {
+  return g_cow_count.load(std::memory_order_relaxed) ? g_local_count.load(std::memory_order_relaxed) : 0;
+}
+
 int zero(uint64_t addr, uint64_t size) {
   constexpr uint64_t kStep = 256 * vm::kPage;
   const uint64_t end = addr + size;
@@ -2010,6 +2031,8 @@ int vm_copy(uint64_t src, uint64_t size, uint64_t dst) {
   if (size < kCowMinSize || ((src | dst | size) & (vm::kPage - 1)) ||
       (src < dst + size && dst < src + size))
     return copy_bytes(src, size, dst, false);
+
+  gpu::prepare_write(dst, size);
 
   CopyTarget target;
   int dst_prot;
@@ -2341,6 +2364,7 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
       bool mapped_any = false;
       {
         LocalGuard lg;
+        vm::note_ro_cache_write(addr, len);
         remove_overlap_locked(addr, addr + len);
         for (const auto& s : slices) {
           void* sr = mmap(reinterpret_cast<void*>(s.lo), s.hi - s.lo, s.prot,
@@ -2370,7 +2394,6 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
         }
         return exec_denied(map_error) ? 2 : 1;
       }
-      vm::note_ro_cache_write(addr, len);
     }
   }
 

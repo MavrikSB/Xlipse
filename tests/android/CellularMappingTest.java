@@ -37,7 +37,7 @@ public final class CellularMappingTest {
         type(2, 0, 3);
         type(15, 0, 4);
         type(13, 0, 6);
-        type(13, 1, 9);
+        type(13, 1, 6);
         type(13, 3, 10);
         type(20, 0, 10);
         type(20, 5, 11);

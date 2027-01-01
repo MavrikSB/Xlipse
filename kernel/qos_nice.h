@@ -32,6 +32,7 @@ enum : uint64_t {
 };
 inline constexpr int kNiceRealtime = -6, kNiceHighPriority = -5, kNiceUserInteractive = -4;
 inline constexpr int kNiceUserInitiated = -2, kNiceDefault = 0, kNiceUtility = 2, kNiceBackground = 6;
+inline constexpr int kNiceLast = 12;
 inline constexpr int kGuestNiceFloor = -7;
 inline constexpr int kMinRelpri = -15, kDarwinEinval = 22;
 inline constexpr int32_t kMinPri = 0, kMaxPriThrottle = 4, kBasePriUtility = 20, kBasePriDefault = 31;
@@ -52,7 +53,7 @@ struct PolicyAction {
 };
 struct DecodedPriority { uint32_t qos = 0, override_qos = 0; int relpri = 0; bool relpri_valid = false, has_override_bits = false; };
 struct WorkqRequestQos { uint32_t upcall_qos = kQosDefault, sched_qos = kQosDefault; };
-struct SetSelfAction { int err = 0; uint32_t qos = 0; bool update_qos = false, clear_rt = false, opt_out_qos = false; };
+struct SetSelfAction { int err = 0; uint32_t qos = 0; bool update_qos = false, clear_rt = false; };
 
 constexpr int clamp_nice(int v) { return v < -20 ? -20 : (v > 19 ? 19 : v); }
 constexpr int target_nice(int base_nice, int min_nice, int delta) {
@@ -120,7 +121,7 @@ constexpr uint32_t apply_policy_state(uint32_t st, PolicyAction act) {
 }
 constexpr uint32_t apply_set_self_state(uint32_t st, SetSelfAction act) {
   if (act.update_qos) st = (st & ~kStateQosMask) | (act.qos < kQosLast ? act.qos : 0u);
-  if (act.clear_rt) st &= ~(kStateRealtimeBit | (act.opt_out_qos ? kStateQosMask : 0u));
+  if (act.clear_rt) st &= ~kStateRealtimeBit;
   return st;
 }
 
@@ -163,7 +164,7 @@ inline SetSelfAction decode_bsdthread_set_self(uint64_t priority, uint64_t flags
     act.update_qos = true;
     act.qos = eff;
   }
-  if (flags & kSetSelfFixedPriorityFlag) act.clear_rt = act.opt_out_qos = true;
+  if (flags & kSetSelfFixedPriorityFlag) act.clear_rt = true;
   else if (flags & kSetSelfTimeshareFlag) act.clear_rt = true;
   return act;
 }

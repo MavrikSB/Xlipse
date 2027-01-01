@@ -7,7 +7,6 @@ import sys
 import tempfile
 import unittest
 
-
 @unittest.skipUnless(sys.platform == "darwin", "requires CoreFoundation")
 class DnsProxyTest(unittest.TestCase):
     def test_service_selection(self):
@@ -57,7 +56,6 @@ int main(void) {
             check(0)
             del wifi["Proxies"]
             check(0)
-
 
 if __name__ == "__main__":
     unittest.main()

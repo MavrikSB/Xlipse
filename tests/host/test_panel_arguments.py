@@ -11,7 +11,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import panel
 
-
 class PanelArgumentsTest(unittest.TestCase):
     def test_argument(self):
         self.assertEqual(panel.argument(["shot", "out.png"], 0), "out.png")
@@ -159,7 +158,6 @@ class PanelArgumentsTest(unittest.TestCase):
             frames.return_value.cond = threading.Condition()
             panel.main(["sleep", "0"])
             self.assertEqual(client.fileno(), -1)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,6 +35,12 @@ final class BundleAssets {
         void chmod(File f, int mode) throws IOException;
     }
 
+    interface Flush {
+        void flush(FileOutputStream out) throws IOException;
+    }
+
+    static Flush flush = out -> out.getFD().sync();
+
     static int install(File archive, String prefix, File to, boolean executableFiles) throws IOException {
         return install(archive, prefix, to, executableFiles, BundleAssets::setPosixMode, null);
     }
@@ -132,8 +138,9 @@ final class BundleAssets {
                 } else {
                     File fresh = File.createTempFile(".bundle-", ".new", parent);
                     try {
-                        try (OutputStream out = new FileOutputStream(fresh)) {
+                        try (FileOutputStream out = new FileOutputStream(fresh)) {
                             out.write(bytes);
+                            if (stampFile != null) flush.flush(out);
                         }
                         chmod.chmod(fresh, mode);
                         if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");

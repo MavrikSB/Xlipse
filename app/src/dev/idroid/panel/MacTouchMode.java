@@ -2,6 +2,7 @@
 
 package dev.idroid.panel;
 
+import android.app.Activity;
 import android.content.SharedPreferences;
 
 enum MacTouchMode {
@@ -29,12 +30,12 @@ enum MacTouchMode {
         return prefs.getBoolean(PAD, false) ? TRACKPAD : direct(prefs);
     }
 
-    static void choose(Ui ui, SharedPreferences prefs) {
+    static void choose(Activity a, SharedPreferences prefs) {
         MacTouchMode[] modes = values();
         String[] labels = new String[modes.length];
-        for (int i = 0; i < modes.length; ++i) labels[i] = ui.a.getString(modes[i].label);
-        ui.choose(ui.a.getString(R.string.settings_mac_touch), labels, get(prefs).ordinal(),
-                which -> modes[which].select(prefs));
+        for (int i = 0; i < modes.length; ++i) labels[i] = a.getString(modes[i].label);
+        Dialogs.builder(a).setTitle(R.string.settings_mac_touch)
+                .setChoices(labels, get(prefs).ordinal(), (dialog, which) -> modes[which].select(prefs)).show();
     }
 
     void select(SharedPreferences prefs) {

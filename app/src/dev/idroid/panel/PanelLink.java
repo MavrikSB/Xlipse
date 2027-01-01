@@ -47,7 +47,8 @@ final class PanelLink {
     private static final int GAMEPAD_COLOR = 0x43474449;
     private static final int GAMEPAD_ENABLE = 0x45474449;
 
-    static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
+    static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3, HOVER = 4;
+    private volatile Runnable onPress;
     static final int STYLUS_HOVER_ENTER = 0, STYLUS_HOVER_MOVE = 1, STYLUS_HOVER_EXIT = 2,
             STYLUS_DOWN = 3, STYLUS_MOVE = 4, STYLUS_UP = 5, STYLUS_CANCEL = 6,
             STYLUS_PENCIL_TAP = 7;
@@ -87,8 +88,8 @@ final class PanelLink {
     private volatile HostSocket socket;
     private OutputStream output;
     private boolean firstTouch;
-    private volatile boolean ringer = true;
-    private volatile boolean ringerSet;
+    private boolean ringer = true;
+    private boolean ringerSet;
     final Keyboard keyboard = new Keyboard(this);
     private Thread reader, writer;
 
@@ -157,6 +158,7 @@ final class PanelLink {
 
     synchronized void touch(long nanos, int finger, int phase, float x, float y, boolean trackpad) {
         if (!inputReady) return;
+        if (phase == DOWN) pressed();
         if (!trackpad && firstTouch && phase == DOWN) {
             firstTouch = false;
             sensors.refreshOrientation();
@@ -167,6 +169,7 @@ final class PanelLink {
     synchronized void stylus(long nanos, int phase, int flags, float x, float y,
                 float pressure, float tiltRad, float azimuthRad) {
         if (!inputReady) return;
+        if (phase == STYLUS_DOWN) pressed();
         sample(nanos, STYLUS_ATTR).putFloat(pressure).putFloat(tiltRad).putFloat(azimuthRad).putInt(flags)
                 .putInt(STYLUS).putInt(phase).putInt(flags).putFloat(x).putFloat(y);
     }
@@ -192,6 +195,7 @@ final class PanelLink {
     }
     synchronized void pointer(long nanos, int buttons, int flags, float x, float y) {
         if (!inputReady) return;
+        if (buttons != 0) pressed();
         sample(nanos, POINTER).putInt(buttons).putInt(flags).putFloat(x).putFloat(y);
     }
 
@@ -229,6 +233,15 @@ final class PanelLink {
         hidKey(PAGE_CONSUMER, usage, down);
     }
 
+    void onPress(Runnable r) {
+        onPress = r;
+    }
+
+    private void pressed() {
+        Runnable r = onPress;
+        if (r != null) r.run();
+    }
+
     synchronized void hidKey(int page, int usage, boolean down) {
         if (!running || socket == null) return;
         packet(KEY).putInt(page).putInt(usage).putInt(down ? 1 : 0).putInt(0);
@@ -236,6 +249,15 @@ final class PanelLink {
 
     void consumerChord(int... changes) {
         send(chord(PAGE_CONSUMER, changes));
+    }
+
+    void keyboardTap(int usage, boolean shift) {
+        if (shift) {
+            int modifier = MacKeyMap.HID_LSHIFT;
+            send(chord(PAGE_KEYBOARD, new int[]{modifier, usage, -usage, -modifier}));
+        } else {
+            keyPair(PAGE_KEYBOARD, usage, true, usage, false);
+        }
     }
 
     private static ByteBuffer chord(int page, int[] changes) {
@@ -287,14 +309,14 @@ final class PanelLink {
         outgoing.cancelText();
     }
 
-    void ringer(boolean ring) {
+    synchronized void ringer(boolean ring) {
         if (ringerSet && ringer == ring) return;
         ringer = ring;
         ringerSet = true;
         sendRinger();
     }
 
-    private void sendRinger() {
+    private synchronized void sendRinger() {
         hidKey(0x0B, 0x2E, ringer);
     }
 
@@ -311,6 +333,17 @@ final class PanelLink {
         if (socket == null) return;
         send(devicePacket(KEYBOARD, slot, device == null ? 0 : device.getVendorId(),
                 device == null ? 0 : device.getProductId(), flags, uuid, device == null ? null : device.getName()));
+    }
+
+    synchronized void screenKeyboard(int slot, String uuid) {
+        send(devicePacket(KEYBOARD, slot, 0, 0, 1 | (1 << 9), uuid, "Xlipse Keyboard"));
+    }
+
+    synchronized void screenKey(int slot, int usage, boolean shifted) {
+        if (shifted) keyboardKey(0, slot, PAGE_KEYBOARD, MacKeyMap.HID_LSHIFT, true);
+        keyboardKey(0, slot, PAGE_KEYBOARD, usage, true);
+        keyboardKey(0, slot, PAGE_KEYBOARD, usage, false);
+        if (shifted) keyboardKey(0, slot, PAGE_KEYBOARD, MacKeyMap.HID_LSHIFT, false);
     }
 
     synchronized void mouseDevice(int slot, MouseState.Device device) {
@@ -367,6 +400,7 @@ final class PanelLink {
 
     synchronized void mouseReport(long nanos, int slot, int buttons, float dx, float dy, float sx, float sy) {
         if (!inputReady) return;
+        if (buttons != 0) pressed();
         if (outgoing.size() == 0) notifyAll();
         outgoing.mouse(nanos, MOUSE_REPORT, slot, buttons, dx, dy, sx, sy);
     }
@@ -459,7 +493,7 @@ final class PanelLink {
                     } else if (magic == GAMEPAD_MOTOR) {
                         gamepad.vibrate(this, c, a, b);
                     } else if (magic == SENSOR_RATE) {
-                        if (a == LOCATION_SENSOR) LocationLink.setDemanded(context, this, b != 0);
+                        if (a == LOCATION_SENSOR) LocationLink.setDemand(context, this, b);
                         else sensors.rate(a, b);
                     } else if (magic == FRAME && a > 0 && b > 0 && a <= 8192 && b <= 8192) {
                         readFrame(in, a, b);
@@ -497,7 +531,7 @@ final class PanelLink {
             } finally {
                 releaseFrameBuffer();
                 sensors.off();
-                LocationLink.setDemanded(context, this, false);
+                LocationLink.setDemand(context, this, 0);
                 synchronized (this) {
                     socket = null;
                     output = null;

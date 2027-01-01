@@ -8,10 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import panel
 
-
 def magic(tag):
     return int.from_bytes(tag.encode("ascii"), "little")
-
 
 class UnknownRecords(unittest.TestCase):
     def read(self, data):
@@ -55,7 +53,6 @@ class UnknownRecords(unittest.TestCase):
     def test_the_link_closing_among_unknown_records_ends_the_read(self):
         with self.assertRaises(EOFError):
             self.read(struct.pack("<4I", magic("IDZZ"), 0, 0, 0))
-
 
 if __name__ == "__main__":
     unittest.main()

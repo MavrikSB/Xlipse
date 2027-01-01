@@ -13,12 +13,10 @@ DEFS = ["osfmk/mach/mach_host.defs", "osfmk/mach/host_priv.defs", "osfmk/mach/ho
         "osfmk/mach/mach_exc.defs", "osfmk/device/device.defs", "osfmk/mach/task_access.defs",
         "osfmk/mach/mach_eventlink.defs", "osfmk/mach/arcade_register.defs"]
 
-
 def strip(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
     return text
-
 
 def parse(path: Path):
     text = strip(path.read_text(errors="replace"))
@@ -61,7 +59,6 @@ def parse(path: Path):
         names.append(re.match(r"\s*(\w+)", rest).group(1))
     return (m.group(1), base), names
 
-
 def main(xnu_dir: str) -> None:
     xnu = Path(xnu_dir)
     entries = []
@@ -92,8 +89,7 @@ def main(xnu_dir: str) -> None:
     dst.write_text("\n".join(lines))
     print(f"{dst}: {len(entries)} routines")
 
-
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit(__doc__)
+        sys.exit("usage: gen_mig_names.py DIRECTORY")
     main(sys.argv[1])

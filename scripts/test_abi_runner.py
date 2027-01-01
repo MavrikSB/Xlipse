@@ -7,7 +7,6 @@ import subprocess
 import tempfile
 import unittest
 
-
 class AbiRunnerTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -124,7 +123,6 @@ case "$lines" in 'name: p'*) exit 1 ;; esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("recorded  p", result.stdout)
         self.assertEqual(kept.read_text(), "name: p\nend: reached\n")
-
 
 if __name__ == "__main__":
     unittest.main()

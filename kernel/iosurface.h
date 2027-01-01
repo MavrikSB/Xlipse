@@ -2,6 +2,7 @@
 
 #pragma once
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@ struct Props {
   uint8_t element_width, element_height;
   Plane planes[4];
   uint64_t offset = 0;
+  uint8_t matrix = 0;
 };
 
 bool layout(Props& p);
@@ -38,6 +40,10 @@ void after_fork(bool child);
 void reset_after_fork();
 void finish_fork_cleanup();
 void port_gone(uint32_t id);
+
+int32_t event_token(uint32_t id, bool exporting, std::span<const uint64_t> in, std::span<uint64_t> out);
+uint64_t event_name(uint32_t id);
+
 void process_gone(int32_t pid);
 
 int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::string& struct_in,
@@ -48,11 +54,15 @@ uint64_t trap(uint32_t index, const uint64_t* p);
 bool hold(uint32_t id, Props* layout, void** base);
 void unhold(uint32_t id);
 
-bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, uint64_t* pages_length);
+bool pages_for_gpu(uint32_t id, uint64_t base, uint64_t length, uint64_t* at, uint64_t* pages_length,
+                   bool* may_defer = nullptr);
 void registration_done(uint32_t id, uint64_t unconfirmed_client);
 bool ram_pixels(uint32_t id, uint64_t base, uint64_t length, uint64_t* at);
 bool keep(uint32_t id);
 void let_go(uint32_t id);
+
+bool retain_texture_token(uint32_t id, bool exporting);
+void release_texture_token(uint32_t id);
 void cpu_reads(uint32_t id);
 void cpu_writes(uint32_t id);
 

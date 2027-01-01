@@ -347,6 +347,53 @@ int main() {
     check(frames.on_glass(3, &timed, &stamp) == 33 && !stamp, "no transit sample for an uncertain match");
   }
 
+  {
+    const DisplayColorState kNeutral = {true, {1, 0, 0, 0, 1, 0, 0, 0, 1}};
+    const DisplayColorState kWarm = {true, {1, 0, 0, 0, 0.85f, 0, 0, 0, 0.65f}};
+    SwapImages images;
+    images.posted(1, kStart + 0 * kUs, 1001, kNeutral);
+    images.drawn(1, kStart + 700 * kUs);
+    images.posted(2, kStart + 1000 * kUs, 1002, kWarm);
+    uint64_t t = 0;
+    bool sure = false;
+    DisplayColorState got;
+    const uint32_t sw1 = images.image(kStart + 650 * kUs, kStart + 1200 * kUs, &t, &sure, &got);
+    check(sw1 == 1 && sure && got.same_as(kNeutral),
+          "delayed image A queued before warm present B retains A's neutral baked matrix");
+    images.refused(2);
+    images.posted(3, kStart + 2000 * kUs, 1003, kWarm);
+    const uint32_t sw3 = images.image(kStart + 2500 * kUs, kStart + 2600 * kUs, &t, &sure, &got);
+    check(sw3 == 3 && sure && got.same_as(kWarm),
+          "next present after refused replacement receives its own warm baked matrix");
+  }
+
+  {
+    const DisplayColorState kNeutral = {true, {1, 0, 0, 0, 1, 0, 0, 0, 1}};
+    const DisplayColorState kWarm = {true, {1, 0, 0, 0, 0.85f, 0, 0, 0, 0.65f}};
+    SwapImages images;
+    images.posted(1, kStart + 0 * kUs, 1001, kWarm);
+    images.drawn(1, kStart + 440 * kUs);
+    images.posted(2, kStart + 449 * kUs, 1002, kWarm);
+    uint64_t t = 0;
+    bool sure = false;
+    DisplayColorState got;
+    const uint32_t sw1 = images.image(kStart + 451 * kUs, kStart + 500 * kUs, &t, &sure, &got);
+    check(sw1 == 1 && !sure && got.same_as(kWarm),
+          "ambiguous image with unanimous warm candidates preserves warm baked state");
+    images.drawn(2, kStart + 900 * kUs);
+    const uint32_t sw2 = images.image(kStart + 950 * kUs, kStart + 1000 * kUs, &t, &sure, &got);
+    check(sw2 == 2 && sure && got.same_as(kWarm), "following image resolves cleanly");
+
+    images.posted(3, kStart + 10000 * kUs, 1003, kNeutral);
+    images.drawn(3, kStart + 10440 * kUs);
+    images.posted(4, kStart + 10449 * kUs, 1004, kWarm);
+    const uint32_t sw3 = images.image(kStart + 10451 * kUs, kStart + 10500 * kUs, &t, &sure, &got);
+    check(sw3 == 3 && !sure && !got.applied,
+          "ambiguous image across neutral->warm boundary conservatively clears applied");
+    images.refused(4);
+    check(images.waiting() == 0, "refusing B leaves queue clean");
+  }
+
   printf("%s\n", failures ? "FAILED" : "done");
   return failures ? 1 : 0;
 }

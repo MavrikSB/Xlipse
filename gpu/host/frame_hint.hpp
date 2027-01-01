@@ -37,7 +37,7 @@ class FrameHint {
  public:
   enum class ThreadKind { kWindow, kFrame, kVgpu, kHost, kLibrary };
 
-  enum class VgpuRole : uint8_t { kControl, kLane, kOther, kQueue };
+  enum class VgpuRole : uint8_t { kControl, kLane, kOther, kQueue, kClient };
 
   struct Thread {
     int32_t tid = 0;
@@ -60,7 +60,8 @@ class FrameHint {
   static ThreadKind classify_comm(const char* comm) {
     if (strncmp(comm, "reims-vgpu.wind", 15) == 0) return ThreadKind::kWindow;
     if (strncmp(comm, "m2v-submit", 10) == 0 || strncmp(comm, "m2v-complete", 12) == 0 ||
-        strncmp(comm, "gpu-service", 11) == 0 || strncmp(comm, "display-link", 12) == 0)
+        strncmp(comm, "gpu-service", 11) == 0 || strncmp(comm, "display-link", 12) == 0 ||
+        strncmp(comm, "display-panvk", 13) == 0)
       return ThreadKind::kFrame;
     if (strncmp(comm, "rvg-control", 11) == 0 || strncmp(comm, "rvg-refresh", 11) == 0 ||
         strncmp(comm, "rvg-ring0-", 10) == 0 || matches_worker(comm, "rvg-queue", 9) ||
@@ -68,7 +69,7 @@ class FrameHint {
         strncmp(comm, "rvg-surfaces-", 13) == 0 || matches_indexed(comm, "rvg-views-", 10) ||
         strncmp(comm, "rvg-into-pages-", 15) == 0 || strncmp(comm, "reims-vgpu.rt-h", 15) == 0 ||
         strncmp(comm, "reims-vgpu.page", 15) == 0 || strncmp(comm, "ImageReader-", 12) == 0 ||
-        strncmp(comm, "mali-event-hand", 15) == 0)
+        strncmp(comm, "mali-event-hand", 15) == 0 || matches_indexed(comm, "gpu-client-", 11))
       return ThreadKind::kVgpu;
     if (strncmp(comm, "reims-vgpu", 10) == 0 || strncmp(comm, "rvg-", 4) == 0)
       return ThreadKind::kLibrary;
@@ -82,6 +83,7 @@ class FrameHint {
       return VgpuRole::kControl;
     if (matches_worker(comm, "rvg-lane", 8)) return VgpuRole::kLane;
     if (matches_worker(comm, "rvg-queue", 9)) return VgpuRole::kQueue;
+    if (matches_indexed(comm, "gpu-client-", 11)) return VgpuRole::kClient;
     return VgpuRole::kOther;
   }
 
@@ -96,6 +98,7 @@ class FrameHint {
     for (int field = 3; field <= 15; ++field) {
       while (*p == ' ' || *p == '\t') ++p;
       if (!*p || *p == '\n' || *p == '\r') return false;
+      if (field == 3 && (*p == 'Z' || *p == 'X' || *p == 'x')) return false;
       if (field == 14 || field == 15) {
         if (*p < '0' || *p > '9') return false;
         errno = 0;
@@ -130,6 +133,23 @@ class FrameHint {
 
   static bool proc_thread_alive(int32_t tid) {
     return tid > 0 && syscall(SYS_tgkill, getpid(), static_cast<pid_t>(tid), 0) == 0;
+  }
+
+  static bool any_thread_comm(int32_t tid, char (&comm)[64]) {
+    if (tid <= 0) return false;
+    char path[48];
+    snprintf(path, sizeof path, "/proc/%d/stat", tid);
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[512];
+    const ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return false;
+    buf[n] = '\0';
+    std::string parsed;
+    if (!parse_proc_stat(buf, &parsed, nullptr)) return false;
+    snprintf(comm, sizeof comm, "%s", parsed.c_str());
+    return true;
   }
 
   struct Seams {
@@ -170,6 +190,21 @@ class FrameHint {
     if (!hold) return;
     pending_at_ = seams_.now();
     pending_.swap(threads);
+  }
+
+  bool needs_snapshot(int64_t actual_ns) {
+    std::unique_lock<std::mutex> hold(lock_, std::try_to_lock);
+    if (!hold || unsupported_) return false;
+    const int64_t now = seams_.now();
+    if (threads_at_ < 0 || now - threads_at_ < kThreadRefreshNs) return false;
+    if (pending_at_ > threads_at_ && now - pending_at_ <= 500000000) return false;
+    if (snapshot_requested_at_ >= 0 && now - snapshot_requested_at_ < kThreadRefreshNs) return false;
+    const int64_t gap = last_report_at_ < 0 ? 0 : now - last_report_at_;
+    const bool active_or_resumed =
+        gap > 0 && (active_interval(gap) || gap > kIdleGapNs || busy_frame(gap, actual_ns));
+    if (sparse_since_ >= 0 && !active_or_resumed) return false;
+    snapshot_requested_at_ = now;
+    return true;
   }
 
   void report(int64_t actual_ns, int64_t period_ns, bool drawn = true, bool placement_scans = false) {
@@ -366,16 +401,6 @@ class FrameHint {
       return false;
     }
     return true;
-  }
-
-  static bool any_thread_comm(int32_t tid, char (&comm)[64]) {
-    char path[48];
-    snprintf(path, sizeof path, "/proc/%d/comm", tid);
-    const int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return false;
-    const ssize_t n = read(fd, comm, sizeof comm - 1);
-    close(fd);
-    return n > 0;
   }
 
   static ThreadKind thread_kind(int32_t tid) {
@@ -578,8 +603,8 @@ class FrameHint {
         if (c.active) return 0;
         if (c.held && fg) return 1;
         if (c.fresh && fg) return 2;
-        if (c.held && c.role != VgpuRole::kQueue) return 3;
-        if (c.fresh && c.role != VgpuRole::kQueue) return 4;
+        if (c.held && c.role != VgpuRole::kQueue && c.role != VgpuRole::kClient) return 3;
+        if (c.fresh && c.role != VgpuRole::kQueue && c.role != VgpuRole::kClient) return 4;
         if (c.held) return 5;
         return 6;
       };
@@ -667,7 +692,8 @@ class FrameHint {
         for (const ClassifiedThread& e : classified) {
           if (e.kind != ThreadKind::kVgpu || std::binary_search(tids_.begin(), tids_.end(), e.tid))
             continue;
-          if (e.tick_delta >= kPromoteTickDelta || (e.fresh_vgpu && e.role != VgpuRole::kQueue))
+          if (e.tick_delta >= kPromoteTickDelta ||
+              (e.fresh_vgpu && e.role != VgpuRole::kQueue && e.role != VgpuRole::kClient))
             promoted_vgpu.push_back(e.tid);
         }
         if (promoted_vgpu.empty()) return;
@@ -762,7 +788,8 @@ class FrameHint {
   }
 
   static bool is_shell_guest(const std::string& comm) {
-    return comm == "SpringBoard" || comm == "SpringBoard\n";
+    return comm == "SpringBoard" || comm == "SpringBoard\n" ||
+           comm == "PineBoard" || comm == "PineBoard\n";
   }
 
   std::vector<int32_t> ranked_guests() const {
@@ -937,6 +964,7 @@ class FrameHint {
   int32_t reporter_ = 0;
   std::vector<Thread> pending_;
   int64_t pending_at_ = -1;
+  int64_t snapshot_requested_at_ = -1;
   int64_t threads_at_ = -1;
   int64_t last_report_at_ = -1;
   int64_t sparse_since_ = -1;

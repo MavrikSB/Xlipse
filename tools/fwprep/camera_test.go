@@ -165,8 +165,10 @@ func TestCameraUltraWide(t *testing.T) {
 		}
 		return b
 	}
-	lens := cameraLens{Width: 4080, Height: 3060}
-	three := map[string]cameraLens{"Back Camera": lens, "Front Camera": lens, ultraWideCamera: lens}
+	lens := cameraLens{Width: 4080, Height: 3060, OpticalZoomMax: 3.2}
+	ultra := lens
+	ultra.OpticalZoomMax = 4.8
+	three := map[string]cameraLens{"Back Camera": lens, "Front Camera": lens, ultraWideCamera: ultra}
 	out, err := configureCameraProfile(profile("Back Camera", "Back Dual Wide Camera", "Back Ultra Wide Camera", "Front Camera"), three, false)
 	if err != nil {
 		t.Fatal(err)
@@ -177,10 +179,26 @@ func TestCameraUltraWide(t *testing.T) {
 	}
 	streams := map[string]uint64{}
 	for _, d := range got.AVCaptureDevices {
-		streams[d["uniqueName"].(string)] = d["iDroidStream"].(uint64)
+		name := d["uniqueName"].(string)
+		streams[name] = d["iDroidStream"].(uint64)
+		expected := map[string]any{"Back Camera": 3.2, ultraWideCamera: 4.8}
+		if got := d["iDroidOpticalZoomMax"]; got != expected[name] {
+			t.Errorf("%s optical limit = %v, want %v", name, got, expected[name])
+		}
 	}
 	if len(streams) != 3 || streams["Back Camera"] != 5 || streams["Back Ultra Wide Camera"] != 6 || streams["Front Camera"] != 7 {
 		t.Fatalf("streams = %v", streams)
+	}
+	legacy, err := configureCameraProfile(out, map[string]cameraLens{
+		"Back Camera": {Width: 4080, Height: 3060},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old struct{ AVCaptureDevices []map[string]any }
+	if _, err := plist.Unmarshal(legacy, &old); err != nil || len(old.AVCaptureDevices) != 1 ||
+		old.AVCaptureDevices[0]["iDroidOpticalZoomMax"] != nil {
+		t.Fatalf("legacy inventory left optical control enabled: %v", err)
 	}
 	if out, err = configureCameraProfile(profile("Back Camera", "Front Camera"), three, false); err != nil {
 		t.Fatal(err)
@@ -221,13 +239,21 @@ func TestCameraUltraWideWithoutPresets(t *testing.T) {
 		}
 		return got.AVCaptureDevices
 	}
-	got := build(device("Back Camera", true), device("Back Ultra Wide Camera", false), device("Front Camera", true))
+	ultra := device(ultraWideCamera, false)
+	ultra["geometricDistortionCorrection"] = true
+	ultra["GeometricDistortionCorrectionExpandsImageDimensions"] = true
+	got := build(device("Back Camera", true), ultra, device("Front Camera", true))
 	if len(got) != 3 {
 		t.Fatalf("%d devices, want 3", len(got))
 	}
 	for _, d := range got {
-		if d["uniqueName"] != "Back Ultra Wide Camera" {
+		if d["uniqueName"] != ultraWideCamera {
 			continue
+		}
+		for _, key := range []string{"geometricDistortionCorrection", "GeometricDistortionCorrectionExpandsImageDimensions"} {
+			if _, ok := d[key]; ok {
+				t.Errorf("Camera2 ultra wide still advertises %s", key)
+			}
 		}
 		presets := d["MultiStream"].(map[string]any)["AVCaptureSessionPresets"].(map[string]any)
 		if _, ok := presets["Photo"]; !ok || len(presets) != 3 {

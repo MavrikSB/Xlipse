@@ -21,7 +21,6 @@ static PFN_vkEnumerateDeviceExtensionProperties real_enum_device_ext;
 static int require_panvk;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
-
 static VkResult VKAPI_CALL shim_enumerate_device_extension_properties(
     VkPhysicalDevice pd, const char* layer, uint32_t* n, VkExtensionProperties* out) {
     if (!real_enum_device_ext) return VK_ERROR_INITIALIZATION_FAILED;

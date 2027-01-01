@@ -7,9 +7,8 @@ import sys
 
 COMMENT = re.compile(r'^\s*(/\*|\*|//|#|;|--)')
 MARKER = re.compile(r'^\s*(/\*+|\*+(?!/)|//+|#+|;+|--)\s?')
-HOLDER = re.compile(r'(?i)^\s*(copyright\s*(\(c\)|©|\d|by\b)|\(c\)\s*\d)')
+HOLDER = re.compile(r'(?i)^\s*(copyright\s*(\(c\)|©|\d|by\b)|(?:\(c\)|©)\s*\d)')
 TERMS = re.compile(r'(?i)permission|redistribution|licen[cs]e')
-
 
 def terms(text):
     if 'SPDX-License-Identifier' in text:
@@ -56,7 +55,6 @@ def terms(text):
         return None
     return '\n'.join(lines).strip('\n'), ' '.join(rest.split()).lower()
 
-
 def main():
     root = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else None
     seen = {}
@@ -72,12 +70,12 @@ def main():
             seen.setdefault(found[1], [found[0], []])[1].append(path)
     for body, paths in seen.values():
         more = ' and %d more' % (len(paths) - 1) if len(paths) > 1 else ''
-        shown = (os.path.relpath(os.path.abspath(paths[0]), root) if root
-                 else re.sub(r'^.*?/mesa/', '', paths[0])).replace(os.sep, '/')
+        shown = (os.path.relpath(os.path.abspath(paths[0]), root) if root else paths[0]).replace(os.sep, '/')
+        if not root:
+            shown = re.sub(r'^(?:mesa/|.*?/mesa/)', '', shown)
         print('--- %s%s' % (shown, more))
         print(body)
         print()
-
 
 if __name__ == '__main__':
     main()

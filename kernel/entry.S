@@ -299,11 +299,14 @@ idroid_signal_entry:
     mov x29, sp
     mov x9, sp
     and x9, x9, #~(0x40000 - 1)         // ThreadHost at the 256 KiB-aligned stack base
-    ldr x10, [x9, #TH_MAGIC]
+    mov x3, xzr                         // 1 iff interrupted TPIDR_EL0 == ThreadHost*
+    ldr x12, [x9, #TH_MAGIC]
     movz x11, #0x4944
     movk x11, #0x524f, lsl #16
-    cmp x10, x11
+    cmp x12, x11
     b.ne 1f
+    cmp x10, x9
+    cset x3, eq
     ldr x18, [x9, #TH_X18]
     ldr x10, [x9, #TH_TPIDR]
     msr tpidr_el0, x10
@@ -494,10 +497,136 @@ idroid_guest_store_rel:
     ret
     .size idroid_guest_store_rel, .-idroid_guest_store_rel
 
+// int idroid_guest_cas(void* addr, uint64_t* expected, uint64_t desired, unsigned size)
+// Fault-contained compare-exchange of 1, 2, 4 or 8 bytes of naturally aligned guest memory, for
+// software LSE: sequentially consistent, and a full barrier after it. *expected has no bits above
+// the size. Returns 1 on swap, 0 on mismatch (*expected updated), -1 on SIGSEGV/SIGBUS.
+    .globl idroid_guest_cas
+    .type idroid_guest_cas, %function
+idroid_guest_cas:
+    ldr x4, [x1]
+    cmp w3, #2
+    b.lo 1f
+    b.eq 2f
+    cmp w3, #4
+    b.eq 3f
+4:  ldaxr x5, [x0]
+    cmp x5, x4
+    b.ne 6f
+    stlxr w6, x2, [x0]
+    cbnz w6, 4b
+    b 5f
+3:  ldaxr w5, [x0]
+    cmp w5, w4
+    b.ne 6f
+    stlxr w6, w2, [x0]
+    cbnz w6, 3b
+    b 5f
+2:  ldaxrh w5, [x0]
+    cmp w5, w4
+    b.ne 6f
+    stlxrh w6, w2, [x0]
+    cbnz w6, 2b
+    b 5f
+1:  ldaxrb w5, [x0]
+    cmp w5, w4
+    b.ne 6f
+    stlxrb w6, w2, [x0]
+    cbnz w6, 1b
+5:  dmb ish
+    mov w0, #1
+    ret
+6:  clrex
+    dmb ish
+    str x5, [x1]
+    mov w0, #0
+    ret
+    .size idroid_guest_cas, .-idroid_guest_cas
+
+// int idroid_guest_cas_pair(void* addr, uint64_t* expected, const uint64_t* desired, unsigned size)
+// The same for two words of 4 or 8 bytes each. What was read is one value only once a store of
+// it succeeds, so a mismatch writes it back.
+    .globl idroid_guest_cas_pair
+    .type idroid_guest_cas_pair, %function
+idroid_guest_cas_pair:
+    ldp x4, x5, [x1]
+    ldp x6, x7, [x2]
+    cmp w3, #4
+    b.eq 3f
+1:  ldaxp x9, x10, [x0]
+    cmp x9, x4
+    ccmp x10, x5, #0, eq
+    b.ne 2f
+    stlxp w11, x6, x7, [x0]
+    cbnz w11, 1b
+    b 5f
+2:  stlxp w11, x9, x10, [x0]
+    cbnz w11, 1b
+    b 6f
+3:  ldaxp w9, w10, [x0]
+    cmp w9, w4
+    ccmp w10, w5, #0, eq
+    b.ne 4f
+    stlxp w11, w6, w7, [x0]
+    cbnz w11, 3b
+    b 5f
+4:  stlxp w11, w9, w10, [x0]
+    cbnz w11, 3b
+    b 6f
+5:  dmb ish
+    mov w0, #1
+    ret
+6:  dmb ish
+    stp x9, x10, [x1]
+    mov w0, #0
+    ret
+    .size idroid_guest_cas_pair, .-idroid_guest_cas_pair
+
 idroid_guest_word_fault_hi:
 idroid_guest_word_recover:
     clrex
     mov w0, #-1
     ret
+
+// Zero-window cancelable Linux syscall helper, in its own section so host tests linking
+// entry.S with --gc-sections do not pull it in unless referenced.
+// long idroid_cancel_syscall(const uint32_t* cancel_flags, long num,
+//                            long a0, long a1, long a2, long a3, long a4, long a5)
+// Checks (flags & (UT_NOTCANCELPT|UT_CANCELDISABLE|UT_CANCEL|UT_CANCELED)) == UT_CANCEL
+// ((flags & 0x3c) == 0x08) immediately before `svc #0`. Any kCancelSignal delivered while
+// PC is in [idroid_cancel_syscall_lo, idroid_cancel_syscall_hi) redirects PC to
+// idroid_cancel_syscall_eintr (-EINTR), closing the lost-wakeup window before kernel entry.
+    .section .text.cancel_syscall,"ax",@progbits
+    .p2align 2
+    .globl idroid_cancel_syscall
+    .globl idroid_cancel_syscall_lo
+    .globl idroid_cancel_syscall_hi
+    .globl idroid_cancel_syscall_eintr
+    .type idroid_cancel_syscall, %function
+idroid_cancel_syscall:
+    mov  x9, x0
+    mov  x8, x1
+    mov  x0, x2
+    mov  x1, x3
+    mov  x2, x4
+    mov  x3, x5
+    mov  x4, x6
+    mov  x5, x7
+    cbz  x9, .Lcs_plain
+idroid_cancel_syscall_lo:
+    ldar w10, [x9]
+    and  w10, w10, #0x3c
+    cmp  w10, #0x08
+    b.eq idroid_cancel_syscall_eintr
+    svc  #0
+idroid_cancel_syscall_hi:
+    ret
+.Lcs_plain:
+    svc  #0
+    ret
+idroid_cancel_syscall_eintr:
+    mov  x0, #-4                // -EINTR
+    ret
+    .size idroid_cancel_syscall, .-idroid_cancel_syscall
 
     .section .note.GNU-stack,"",%progbits

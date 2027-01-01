@@ -812,9 +812,22 @@ inline int32_t unseal_payload(int32_t keybag_handle, const ParsedRefKey& rk, Der
   return kReturnDecodeError;
 }
 
+inline std::string printable_op(const std::string& op) {
+  std::string out;
+  for (char c : op) {
+    if (out.size() == 16) {
+      out += "...";
+      break;
+    }
+    out += (c >= 0x20 && c < 0x7f) ? c : '?';
+  }
+  return out;
+}
+
 inline int32_t ref_key_method(int32_t keybag_handle, const uint8_t* in, size_t in_len,
                               std::vector<uint8_t>& out, RandomFn rng = default_random,
-                              const uint8_t* master_key = nullptr) {
+                              const uint8_t* master_key = nullptr,
+                              std::string* unsupported_op = nullptr) {
   out.clear();
   const DerView req{in, in_len};
   if (!dict_validate(req)) return kReturnBadArgument;
@@ -887,6 +900,8 @@ inline int32_t ref_key_method(int32_t keybag_handle, const uint8_t* in, size_t i
     return kReturnSuccess;
   }
 
+  if (unsupported_op)
+    unsupported_op->assign(reinterpret_cast<const char*>(op_str.data), op_str.len);
   return kReturnUnsupported;
 }
 

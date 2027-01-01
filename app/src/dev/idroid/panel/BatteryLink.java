@@ -169,21 +169,33 @@ final class BatteryLink {
                 seenPoke = pokeGen;
                 s = socket;
                 if (s == null) device = Device.current(app);
-                boolean ios = device.ios() && Device.current(app).ios();
-                for (java.util.Map.Entry<Integer, byte[]> e : last.entrySet()) {
-                    if (!fresh.contains(e.getKey())) continue;
-                    if (e.getKey() != MAGIC && !ios) continue;
-                    byte[] record = e.getValue();
-                    if (e.getKey() == MAGIC && device == Device.WATCH && !watchOnCharger(app)) {
-                        record = record.clone();
-                        ByteBuffer b = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN);
+                Device current = Device.current(app);
+                boolean ios = device.ios() && current.ios();
+                boolean locationOk = ios || (device == Device.MAC && current == Device.MAC);
+                byte[] battery = fresh.contains(MAGIC) ? last.get(MAGIC) : null;
+                if (battery != null) {
+                    if (device == Device.WATCH && !watchOnCharger(app)) {
+                        battery = battery.clone();
+                        ByteBuffer b = ByteBuffer.wrap(battery).order(ByteOrder.LITTLE_ENDIAN);
                         b.putInt(8, BatteryManager.BATTERY_STATUS_DISCHARGING);
                         b.putInt(12, 0);
                         b.putInt(28, -Math.abs(b.getInt(28)));
                     }
+                    reports.write(battery, 0, battery.length);
+                }
+                for (java.util.Map.Entry<Integer, byte[]> e : last.entrySet()) {
+                    int key = e.getKey();
+                    if (key == MAGIC || !fresh.contains(key)) continue;
+                    if (key == LocationLink.MAGIC) {
+                        if (!locationOk) continue;
+                    } else if (!ios) {
+                        continue;
+                    }
+                    byte[] record = e.getValue();
                     reports.write(record, 0, record.length);
                 }
                 fresh.clear();
+                if (reports.size() == 0) continue;
             }
             try {
                 if (s == null) s = connect(device);

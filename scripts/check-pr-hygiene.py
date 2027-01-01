@@ -22,7 +22,6 @@ import re
 import subprocess
 import sys
 
-
 DCO_LINE_RE = re.compile(
     r"^Signed-off-by:\s+\S.*?\s+<[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>\s*$"
 )
@@ -53,6 +52,8 @@ SPDX_SOURCE_EXTS = {
     ".inc",
     ".s",
     ".java",
+    ".kt",
+    ".kts",
     ".go",
     ".py",
     ".sh",
@@ -73,14 +74,12 @@ SKIP_PREFIXES = (
 
 SPECIAL_GIT_MODES = {"120000", "160000"}
 
-
 @dataclass(frozen=True)
 class DiffEntry:
     status: str
     dst_mode: str
     path: str
     old_path: str | None = None
-
 
 def run_git(repo: Path, args: list[str], *, binary: bool = False):
     proc = subprocess.run(
@@ -95,7 +94,6 @@ def run_git(repo: Path, args: list[str], *, binary: bool = False):
         return proc.stdout
     return proc.stdout.decode("utf-8", errors="replace")
 
-
 def requires_spdx(rel_path: str) -> bool:
     if any(rel_path.startswith(prefix) for prefix in SKIP_PREFIXES):
         return False
@@ -106,11 +104,9 @@ def requires_spdx(rel_path: str) -> bool:
         return True
     return False
 
-
 def is_inner_patch_source(rel_path: str) -> bool:
     ext = PurePosixPath(rel_path).suffix.lower()
     return ext in SPDX_SOURCE_EXTS
-
 
 def expected_licenses(rel_path: str) -> tuple[str, ...]:
     if rel_path.startswith("gpu/patches/mesa/"):
@@ -123,13 +119,11 @@ def expected_licenses(rel_path: str) -> tuple[str, ...]:
         return ("GPL-2.0-or-later",)
     return ("GPL-3.0-or-later",)
 
-
 def is_generated_source(lines: list[str]) -> bool:
     if not lines:
         return False
     first = lines[0].lstrip("\ufeff")
     return first.startswith("// Code generated ") and "DO NOT EDIT." in first
-
 
 def extract_spdx(lines: list[str], *, is_xml: bool) -> tuple[str | None, bool]:
     if not lines:
@@ -155,7 +149,6 @@ def extract_spdx(lines: list[str], *, is_xml: bool) -> tuple[str | None, bool]:
     later = any("SPDX-License-Identifier:" in line for line in lines[:20])
     return None, later
 
-
 def check_spdx_lines(
     label: str,
     zone_path: str,
@@ -179,7 +172,6 @@ def check_spdx_lines(
     if spdx not in allowed:
         return f"{label}: wrong SPDX-License-Identifier '{spdx}' (expected {expected_desc})"
     return None
-
 
 def unquote_git_path(raw: str) -> str:
     raw = raw.strip()
@@ -215,7 +207,6 @@ def unquote_git_path(raw: str) -> str:
         return out.decode("utf-8", errors="surrogateescape")
     return raw
 
-
 DIFF_HEADER_PREFIXES = (
     "index ",
     "new file mode ",
@@ -231,14 +222,12 @@ DIFF_HEADER_PREFIXES = (
     "GIT binary patch",
 )
 
-
 def is_real_diff_git_line(lines: list[str], idx: int) -> bool:
     if not lines[idx].startswith("diff --git "):
         return False
     if idx + 1 >= len(lines):
         return False
     return lines[idx + 1].startswith(DIFF_HEADER_PREFIXES)
-
 
 def split_patch_header_and_diff(patch_text: str) -> tuple[str, list[str]]:
     lines = patch_text.splitlines()
@@ -257,10 +246,8 @@ def split_patch_header_and_diff(patch_text: str) -> tuple[str, list[str]]:
             return "\n".join(lines[:m]), lines[m:]
     return "\n".join(lines), []
 
-
 def is_trailer_line(line: str) -> bool:
     return bool(TRAILER_LINE_RE.match(line) or UPSTREAM_STATUS_LINE_RE.match(line))
-
 
 def extract_patch_trailer_lines(header: str) -> list[str]:
     lines = header.splitlines()
@@ -301,7 +288,6 @@ def extract_patch_trailer_lines(header: str) -> list[str]:
             else:
                 break
     return trailers
-
 
 def parse_patch_new_files(patch_text: str) -> list[tuple[str, list[str]]]:
     _, lines = split_patch_header_and_diff(patch_text)
@@ -363,7 +349,6 @@ def parse_patch_new_files(patch_text: str) -> list[tuple[str, list[str]]]:
 
     return results
 
-
 def check_dco(repo: Path, base: str, head: str) -> tuple[int, list[str]]:
     raw = run_git(
         repo,
@@ -390,7 +375,6 @@ def check_dco(repo: Path, base: str, head: str) -> tuple[int, list[str]]:
         if not valid:
             errors.append(f"commit {sha[:12]} ({subject}): missing valid Signed-off-by trailer")
     return len(records), errors
-
 
 def parse_diff_raw_z(raw: bytes) -> list[DiffEntry]:
     tokens = raw.decode("utf-8", errors="surrogateescape").split("\x00")
@@ -424,7 +408,6 @@ def parse_diff_raw_z(raw: bytes) -> list[DiffEntry]:
             i += 1
         entries.append(DiffEntry(status=status, dst_mode=dst_mode, path=path, old_path=old_path))
     return entries
-
 
 def check_diff_spdx(
     repo: Path, base: str, head: str
@@ -527,7 +510,6 @@ def check_diff_spdx(
                     errors.append(err)
 
     return checked_added, checked_patches, errors
-
 
 def check_gpu_patches_tree(patches_dir: Path) -> tuple[int, int, list[str]]:
     if not patches_dir.is_dir():
@@ -692,7 +674,6 @@ def check_gpu_patches_tree(patches_dir: Path) -> tuple[int, int, list[str]]:
 
     return series_count, total_patches, errors
 
-
 def _repo_root() -> Path:
     here = Path(__file__).resolve()
     for parent in here.parents:
@@ -702,7 +683,6 @@ def _repo_root() -> Path:
         if (parent / "CMakeLists.txt").is_file():
             return parent
     return here.parents[1]
-
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -763,7 +743,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.skip_patches and args.base is None:
         parser.error("--skip-patches requires --base or --range")
     return args
-
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
@@ -827,7 +806,6 @@ def main(argv: list[str] | None = None) -> int:
         for err in patch_errors:
             print(f"  - {err}", file=sys.stderr)
     return 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

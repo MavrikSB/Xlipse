@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=C3=81d=C3=A1m=20Hidegkuti?= <adam.hidegkuti@gmail.com>
+Date: Mon, 21 Dec 2026 20:12:16 +0100
+Subject: [PATCH] guest: support opaque pointees and note argument bindings in
+ pipeline reflection
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Two Metal pipeline reflection fixes needed by VFX.framework (e.g. macOS
+Weather animated backgrounds):
+
+1. Forward-declared or opaque pointees in buffer structs (such as
+   `constant metal::rasterization_rate_map_data *` or incomplete struct
+   pointers in VFX argument buffers) omit `air.buffer_size` and
+   `air.buffer_align`. Apple Metal reflects them as `MTLDataTypePointer`
+   with `elementType = MTLDataTypeNone`, `dataSize = 0`, and
+   `elementStructType = nil`. Allow these in `RgfxPipelineReflection.mm`
+   instead of failing the entire pipeline reflection.
+
+2. Register reflected buffer bindings with `RgfxNoteArgumentBinding()` in
+   `RgfxStageReflectionOf()` (matching `RgfxLibrary.mm`), so
+   `-[MTLDevice newArgumentEncoderWithBufferBinding:]` resolves the
+   originating function's host argument layout even when the argument
+   buffer struct contains nested struct members (such as VFX's `material`
+   argument buffer).
+
+Upstream-Status: Pending
+Signed-off-by: Ádám Hidegkuti <adam.hidegkuti@gmail.com>
+---
+ guest/bundle/src/RgfxArgumentEncoder.mm      | 19 +++++++------------
+ guest/bundle/src/RgfxPipelineReflection.mm   | 17 ++++++++++++++---
+ guest/bundle/src/RgfxPipelineReflectionOf.mm |  5 +++++
+ 3 files changed, 26 insertions(+), 15 deletions(-)
+
+diff --git a/guest/bundle/src/RgfxArgumentEncoder.mm b/guest/bundle/src/RgfxArgumentEncoder.mm
+index 6c97ba22fa14ab45d43a778d14afe5d7668e034c..2b8e6c1a713129bf8c5605bb24cae053cda4ab51 100644
+--- a/guest/bundle/src/RgfxArgumentEncoder.mm
++++ b/guest/bundle/src/RgfxArgumentEncoder.mm
+@@ -40,7 +40,7 @@ @implementation RgfxFunctionLayouts
+ RgfxFunctionLayouts *rgfxLayoutsOf(RgfxFunction *function)
+ {
+ 	static char key;
+-	static std::mutex &making = *new std::mutex(); // never destroyed, as g_bindingsLock
++	static std::mutex &making = *new std::mutex(); // a function may go during process exit
+ 	std::lock_guard<std::mutex> hold(making);
+ 	RgfxFunctionLayouts *layouts = objc_getAssociatedObject(function, &key);
+ 	if (layouts == nil) {
+@@ -126,16 +126,14 @@ uint64_t resourceId(MTLResourceID id)
+ 	return id._impl;
+ }
+ 
+-/// The functions the device's reflections of buffer bindings were noted for, by binding, each
+-/// held while its binding lives. The lock is never destroyed: a binding may go while the process
+-/// exits.
+-std::mutex &g_bindingsLock = *new std::mutex();
+-NSMapTable<id, RgfxFunction *> *g_bindings;
++/// Hold the originating function for exactly the binding's lifetime. A weak-key
++/// map can keep a dead binding's value until a later insertion, past teardown of
++/// the serializer its library uses for the destroy.
++char kBindingFunction;
+ 
+ RgfxFunction *notedFunction(id binding)
+ {
+-	std::lock_guard<std::mutex> hold(g_bindingsLock);
+-	return g_bindings != nil ? [g_bindings objectForKey:binding] : nil;
++	return objc_getAssociatedObject(binding, &kBindingFunction);
+ }
+ 
+ /// What a function's AIR declares at a buffer index.
+@@ -168,10 +166,7 @@ void RgfxNoteArgumentBinding(id<MTLBinding> binding, RgfxFunction *function)
+ {
+ 	if (binding == nil || function == nil)
+ 		return;
+-	std::lock_guard<std::mutex> hold(g_bindingsLock);
+-	if (g_bindings == nil)
+-		g_bindings = [NSMapTable weakToStrongObjectsMapTable];
+-	[g_bindings setObject:function forKey:binding];
++	objc_setAssociatedObject(binding, &kBindingFunction, function, OBJC_ASSOCIATION_RETAIN);
+ }
+ 
+ NSArray<MTLArgumentDescriptor *> *RgfxDescriptorsOfArguments(MTLStructType *type)
+diff --git a/guest/bundle/src/RgfxPipelineReflection.mm b/guest/bundle/src/RgfxPipelineReflection.mm
+index 9a9f583a99522d472535ea8eb8c5143a21d71fbf..5cd305064b47458abda5cc3e1ce3c2fa0a7217e2 100644
+--- a/guest/bundle/src/RgfxPipelineReflection.mm
++++ b/guest/bundle/src/RgfxPipelineReflection.mm
+@@ -969,11 +969,22 @@ id resource(const RgfxAirNode &n, RgfxAirEntryStage stage, id __strong *info, co
+ 		// MTLDataTypeNone, of 0 bytes aligned to 0 (measured: the M3 Max, macOS 27.0.1, c_void and
+ 		// c_ab_void; a constant one's alignment is the device's least, as any other's).
+ 		const bool ofVoid = !argumentBuffer && n.layout == nullptr && n.typeName == "void";
+-		if (!n.hasAddressSpace || (!ofVoid && (!n.hasTypeSize || !n.hasTypeAlign))) {
++		if (!n.hasAddressSpace) {
+ 			fail(@"a buffer of no address space or pointee");
+ 			return nil;
+ 		}
+-		NSUInteger type = MTLDataTypeStruct;
++		// Forward-declared or opaque pointees (e.g. `constant metal::rasterization_rate_map_data *`
++		// or incomplete struct pointers in VFX argument buffers) omit `air.buffer_size` and
++		// `air.buffer_align`. Apple Metal reflects them as MTLDataTypePointer with
++		// elementType = MTLDataTypeNone, dataSize = 0, elementStructType = nil.
++		const bool opaquePointee = !argumentBuffer && n.layout == nullptr &&
++		                           (!n.hasTypeSize || !n.hasTypeAlign) &&
++		                           (n.addressSpace == 1 || n.addressSpace == 2);
++		if (!ofVoid && !opaquePointee && (!n.hasTypeSize || !n.hasTypeAlign)) {
++			fail(@"a buffer of no address space or pointee");
++			return nil;
++		}
++		NSUInteger type = opaquePointee ? MTLDataTypeNone : MTLDataTypeStruct;
+ 		uint32_t align = 0;
+ 		id st = nil;
+ 		if (ofVoid) {
+@@ -982,7 +993,7 @@ id resource(const RgfxAirNode &n, RgfxAirEntryStage stage, id __strong *info, co
+ 			st = structType(*n.layout, argumentBuffer);
+ 			if (st == nil)
+ 				return nil;
+-		} else if (argumentBuffer || !valueType(n.typeName, type, align)) {
++		} else if (!opaquePointee && (argumentBuffer || !valueType(n.typeName, type, align))) {
+ 			fail([NSString stringWithFormat:@"a buffer of %s was not measured", n.typeName.c_str()]);
+ 			return nil;
+ 		}
+diff --git a/guest/bundle/src/RgfxPipelineReflectionOf.mm b/guest/bundle/src/RgfxPipelineReflectionOf.mm
+index aa9e1dcd6dd2e561a061e5504993f134ae649e4b..b34810812e486db2fef1092d4f8391b1f6a84ffa 100644
+--- a/guest/bundle/src/RgfxPipelineReflectionOf.mm
++++ b/guest/bundle/src/RgfxPipelineReflectionOf.mm
+@@ -5,6 +5,7 @@
+ // Apart from RgfxPipelineReflection.mm, which tools/pipeline_reflection_check.mm builds alone.
+ #import "RgfxPipelineReflection.h"
+ 
++#import "RgfxArgumentEncoder.h"
+ #import "RgfxFunction.h"
+ #import "RgfxGLFunction.h"
+ #import "RgfxLibrary.h"
+@@ -119,6 +120,10 @@ bool RgfxStageReflectionOf(id<MTLFunction> function, NSString *prefix, const std
+ 		return false;
+ 	if (out.leftOut != nil && firstTime(out.leftOut))
+ 		rgfxLogLine(@"RGFX: function %@: a reflection of all but one built-in (%@)", f.name, out.leftOut);
++	for (id<MTLBinding> binding in out.bindings) {
++		if (binding.type == MTLBindingTypeBuffer)
++			RgfxNoteArgumentBinding(binding, f);
++	}
+ 	out.pluginReturnData = RgfxGLPluginReturnData(function);
+ 	return true;
+ }

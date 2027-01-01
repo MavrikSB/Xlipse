@@ -158,7 +158,12 @@ final class GuestAirDrop {
         MainActivity panel = MainActivity.shown();
         if (panel == null || !store.isDirectory() && !store.mkdirs() || !from.renameTo(share)) {
             Log.w(TAG, "cannot take what AirDrop shares");
-            answer(share, false);
+            FirmwareInstall.deleteTree(from);
+            try {
+                new File(dir, name + ".failed").createNewFile();
+            } catch (IOException e) {
+                Log.w(TAG, "cannot answer AirDrop: " + e);
+            }
             return;
         }
         try {

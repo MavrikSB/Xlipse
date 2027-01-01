@@ -8,9 +8,10 @@
 #include <stdint.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
+
+#include "mac_input_io.h"
 
 static CFFileDescriptorRef client;
 enum { kPendingLimit = 3 };
@@ -138,9 +139,6 @@ static CFFileDescriptorRef watch(int fd, CFFileDescriptorCallBack callback) {
 enum { kTextLimit = 65534 };
 
 static void clipboard(int fd, bool get) {
-  struct timeval timeout = {.tv_sec = 1};
-  if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
-      setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))) return;
   uint8_t data[kTextLimit + 2];
   unsigned n = 0;
   static PasteboardRef board;
@@ -158,15 +156,18 @@ static void clipboard(int fd, bool get) {
       n = len > kTextLimit ? 0xffff : (unsigned)len;
       if (n <= kTextLimit) CFDataGetBytes(text, CFRangeMake(0, len), data + 2);
     }
-  } else if (recv(fd, data, 2, MSG_WAITALL) == 2) {
-    unsigned len = data[0] * 256u + data[1];
-    if (len && len <= kTextLimit && recv(fd, data + 2, len, MSG_WAITALL) == len) {
-      CFStringRef valid = CFStringCreateWithBytes(NULL, data + 2, len, kCFStringEncodingUTF8, false);
-      if (valid) {
-        CFRelease(valid);
-        text = CFDataCreate(NULL, data + 2, len);
-        if (text && PasteboardClear(board) == noErr &&
-            PasteboardPutItemFlavor(board, (PasteboardItemID)1, type, text, 0) == noErr) n = len;
+  } else {
+    int64_t deadline_us = mac_input_deadline_us(1000);
+    if (deadline_us >= 0 && mac_input_recv_all(fd, data, 2, deadline_us)) {
+      unsigned len = data[0] * 256u + data[1];
+      if (len && len <= kTextLimit && mac_input_recv_all(fd, data + 2, len, deadline_us)) {
+        CFStringRef valid = CFStringCreateWithBytes(NULL, data + 2, len, kCFStringEncodingUTF8, false);
+        if (valid) {
+          CFRelease(valid);
+          text = CFDataCreate(NULL, data + 2, len);
+          if (text && PasteboardClear(board) == noErr &&
+              PasteboardPutItemFlavor(board, (PasteboardItemID)1, type, text, 0) == noErr) n = len;
+        }
       }
     }
   }
@@ -174,12 +175,8 @@ static void clipboard(int fd, bool get) {
   data[0] = n >> 8;
   data[1] = n & 255;
   unsigned size = get && n <= kTextLimit ? n + 2 : 2;
-  for (unsigned sent = 0; sent < size;) {
-    ssize_t written = write(fd, data + sent, size - sent);
-    if (written < 0 && errno == EINTR) continue;
-    if (written <= 0) break;
-    sent += (unsigned)written;
-  }
+  int64_t send_deadline_us = mac_input_deadline_us(1000);
+  if (send_deadline_us >= 0) (void)mac_input_send_all(fd, data, size, send_deadline_us);
 }
 
 static void menu_bar(int fd) {

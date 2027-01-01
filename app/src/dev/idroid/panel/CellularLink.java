@@ -35,6 +35,7 @@ final class CellularLink {
     private static final long SETTLE_MS = 200;
 
     private static CellularLink running;
+    private static java.lang.ref.WeakReference<Context> owner;
 
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -45,6 +46,7 @@ final class CellularLink {
     private boolean networkRegistered;
     private boolean subscriptionsRegistered;
     private List<Sim> sims;
+    private Network defaultNetwork;
     private boolean mobileData;
 
     private final SubscriptionManager.OnSubscriptionsChangedListener subscriptionListener =
@@ -57,12 +59,17 @@ final class CellularLink {
     private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
         @Override
         public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+            if (running != CellularLink.this) return;
+            defaultNetwork = network;
             mobileData = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
             changed();
         }
 
         @Override
         public void onLost(Network network) {
+            if (running != CellularLink.this) return;
+            if (defaultNetwork != null && !defaultNetwork.equals(network)) return;
+            defaultNetwork = null;
             mobileData = false;
             changed();
         }
@@ -162,7 +169,12 @@ final class CellularLink {
     }
 
     static void start(Context c) {
-        if (running != null || !optedIn(c)) return;
+        if (!optedIn(c)) {
+            stop();
+            return;
+        }
+        owner = new java.lang.ref.WeakReference<>(c);
+        if (running != null) return;
         if (!granted(c)) {
             clear(c);
             return;
@@ -183,7 +195,14 @@ final class CellularLink {
         }
     }
 
+    static void stopFor(Context c) {
+        Context o = owner == null ? null : owner.get();
+        if (o != null && o != c) return;
+        stop();
+    }
+
     static void stop() {
+        owner = null;
         CellularLink link = running;
         if (link == null) return;
         running = null;
@@ -198,6 +217,8 @@ final class CellularLink {
             try { link.subscriptions.removeOnSubscriptionsChangedListener(link.subscriptionListener); }
             catch (RuntimeException ignored) { }
         }
+        link.defaultNetwork = null;
+        link.mobileData = false;
         link.drop(link.sims);
         link.sims = null;
     }

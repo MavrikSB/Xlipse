@@ -10,9 +10,7 @@ import sys
 import tempfile
 import unittest
 
-
 CHECKER = Path(__file__).resolve().parent / "check-pr-hygiene.py"
-
 
 def make_patch(
     subject: str,
@@ -44,7 +42,6 @@ def make_patch(
     lines.append(diff_body.rstrip("\n"))
     lines.append("")
     return "\n".join(lines)
-
 
 class PrHygieneTest(unittest.TestCase):
     def test_unquote_git_path_decodes_octal_utf8(self):
@@ -200,6 +197,8 @@ class PrHygieneTest(unittest.TestCase):
 
     def test_spdx_valid_positions_and_zones(self):
         self.write("kernel/new.cpp", "// SPDX-License-Identifier: GPL-3.0-or-later\nint x;\n")
+        self.write("app/src/Page.kt", "// SPDX-License-Identifier: GPL-3.0-or-later\nclass Page\n")
+        self.write("app/build.gradle.kts", "// SPDX-License-Identifier: GPL-3.0-or-later\nplugins {}\n")
         self.write("tests/guest/shader.metal", "// SPDX-License-Identifier: GPL-3.0-or-later\nkernel void k() {}\n")
         self.write("gpu/host/fns.inc", "// SPDX-License-Identifier: GPL-3.0-or-later\nFN(Foo)\n")
         self.write("scripts/tool.sh", "#!/bin/sh\n# SPDX-License-Identifier: GPL-3.0-or-later\necho hi\n")
@@ -241,6 +240,8 @@ class PrHygieneTest(unittest.TestCase):
     def test_spdx_missing_wrong_zone_and_misplaced(self):
         cases = [
             ("kernel/missing.cpp", "int x;\n", "missing SPDX-License-Identifier: GPL-3.0-or-later"),
+            ("app/src/Page.kt", "class Page\n", "missing SPDX-License-Identifier: GPL-3.0-or-later"),
+            ("app/build.gradle.kts", "plugins {}\n", "missing SPDX-License-Identifier: GPL-3.0-or-later"),
             (
                 "tests/guest/missing.metal",
                 "kernel void k() {}\n",
@@ -959,7 +960,6 @@ class PrHygieneTest(unittest.TestCase):
         bad = self.commit("unsigned with showSignature", signoff=False)
         out = self.assert_fails("--base", self.base, contains=f"commit {bad[:12]}")
         self.assertNotIn("gpg:", out)
-
 
 if __name__ == "__main__":
     unittest.main()

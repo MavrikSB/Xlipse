@@ -6,7 +6,6 @@ import subprocess
 import tempfile
 import unittest
 
-
 SYMBOLIZER = Path(__file__).with_name("sym.sh").resolve()
 MOCK_IPSW = """#!/bin/sh
 case "$4" in
@@ -19,7 +18,6 @@ case "$4" in
     *) exit 99 ;;
 esac
 """
-
 
 class SymbolizerTest(unittest.TestCase):
     def run_symbolizer(self, *addresses):
@@ -47,7 +45,6 @@ class SymbolizerTest(unittest.TestCase):
             (result.returncode, result.stdout, result.stderr),
             (1, "0x10 first_symbol\n0x30 last_symbol\n", "cache lookup failed for 0x20\n"),
         )
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,9 @@
 #include "darwin.h"
 #include "gen/trap_names.inc"
 #include "launch_boost.h"
+#include "start_boost.h"
 #include "log.h"
+#include "pthread_cancel.h"
 #include "signals.h"
 #include "proc.h"
 #include "vm.h"
@@ -55,10 +57,45 @@ const char* mach_name(int n) {
   return "?";
 }
 
+struct CancelableBsdTable {
+  static constexpr int kMax = 576;
+  uint64_t bits[kMax / 64] = {};
+  constexpr CancelableBsdTable() {
+    constexpr int kCalls[] = {
+        gen::B_read,      gen::B_write,     gen::B_open,        gen::B_close,
+        gen::B_wait4,     gen::B_recvmsg,   gen::B_sendmsg,     gen::B_recvfrom,
+        gen::B_accept,    gen::B_msync,     gen::B_fcntl,       gen::B_select,
+        gen::B_fsync,     gen::B_connect,   gen::B_sigsuspend,  gen::B_readv,
+        gen::B_writev,    gen::B_sendto,    gen::B_pread,       gen::B_pwrite,
+        gen::B_waitid,    gen::B_fdatasync, gen::B_poll,        gen::B_msgsnd,
+        gen::B_msgrcv,    gen::B_sem_wait,  gen::B_aio_suspend, gen::B___sigwait,
+        gen::B_pselect,   gen::B_connectx,  gen::B_openat,      gen::B_preadv,
+        gen::B_pwritev,
+    };
+    for (int n : kCalls) bits[n / 64] |= 1ull << (n % 64);
+  }
+  constexpr bool test(int n) const {
+    return static_cast<unsigned>(n) < static_cast<unsigned>(kMax) &&
+           ((bits[n / 64] >> (n % 64)) & 1ull) != 0;
+  }
+};
+static constexpr CancelableBsdTable kCancelableBsd{};
+
+static bool is_cancelable_bsd(int n, uint64_t a0) {
+  if (__builtin_expect(kCancelableBsd.test(n), 0)) return true;
+  if (__builtin_expect(n == gen::B_ulock_wait || n == gen::B_ulock_wait2, 0)) {
+    return (static_cast<uint32_t>(a0) & pthread_cancel::kUlfWaitCancelPoint) != 0;
+  }
+  return false;
+}
+
 static void call(ucontext_t* uc) {
   probe_tick();
   Ctx c{uc, current_thread()};
-  if (c.th && (c.th->traps++ & 15) == 0) commpage::quiescent_tick();
+  if (c.th && (c.th->traps++ & 15) == 0) {
+    commpage::quiescent_tick();
+  }
+  start_boost::on_trap();
   if (__builtin_expect(launch_boost::active(), 0)) launch_boost::tick();
   uint64_t* x = c.x();
   uint64_t num = x[16];
@@ -131,14 +168,23 @@ static void call(ucontext_t* uc) {
     }
     return;
   }
-  Sys r = bsd(c, n, a);
+  const bool cancelable = c.th != nullptr && is_cancelable_bsd(n, a[0]);
+  Sys r;
+  if (__builtin_expect(cancelable, 0)) {
+    pthread_cancel::CancelPointGuard cancel_guard(&c.th->cancel_flags);
+    r = cancel_guard.should_cancel_now() ? Sys::fail(darwin::EINTR_) : bsd(c, n, a);
+  } else {
+    r = bsd(c, n, a);
+  }
   ILOG(kTrap, "[%d] %s(%#llx, %#llx, %#llx, %#llx) = %s%#llx", c.th ? c.th->host_tid : 0,
        bsd_name(n), (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2],
        (unsigned long long)a[3], r.err ? "errno " : "",
        (unsigned long long)(r.err ? static_cast<uint64_t>(r.err) : r.v0));
   constexpr uint64_t kCarry = 1ull << 29;
   if (__builtin_expect(r.err != 0, 0)) {
-    if (__builtin_expect(r.err == darwin::EINTR_ && c.th != nullptr, 0)) {
+    if (__builtin_expect(r.err == darwin::EINTR_ && c.th != nullptr &&
+                         !(cancelable && pthread_cancel::should_cancel_atomic(&c.th->cancel_flags)),
+                         0)) {
       switch (n) {
         case gen::B_read: case gen::B_read_nocancel:
         case gen::B_write: case gen::B_write_nocancel:

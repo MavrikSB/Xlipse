@@ -6,7 +6,6 @@ import subprocess
 import tempfile
 import unittest
 
-
 class ApkVersion(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -14,17 +13,13 @@ class ApkVersion(unittest.TestCase):
         self.root = Path(directory.name).resolve()
         (self.root / "scripts").mkdir()
         shutil.copy(Path(__file__).with_name("build-apk.sh"), self.root / "scripts")
-        jar = self.root / "sdk/platforms/android-37/android.jar"
-        jar.parent.mkdir(parents=True)
-        jar.touch()
-        tools = self.root / "sdk/build-tools/37"
-        tools.mkdir(parents=True)
-        for name in ("d8", "zipalign", "apksigner", "zip"):
-            (tools / name).touch(mode=0o755)
-        aapt = tools / "aapt2"
-        aapt.write_text('#!/bin/sh\n[ "$1" = link ] || exit 0\nprintf "%s\\n" "$@" > args\nexit 42\n')
-        aapt.chmod(0o755)
-        for name in ("dirname", "ls", "sort", "tail", "sed", "rm", "mkdir", "git"):
+        tools = self.root / "tools"
+        tools.mkdir()
+        ls = tools / "ls"
+        ls.write_text("#!/bin/sh\nexit 0\n")
+        ls.chmod(0o755)
+        (self.root / "sdk").mkdir()
+        for name in ("dirname", "sed", "rm", "mkdir", "head", "git"):
             (tools / name).symlink_to(shutil.which(name))
         self.env = dict(PATH=str(tools), HOME=str(self.root), ANDROID_HOME=str(self.root / "sdk"),
                         GIT_CEILING_DIRECTORIES=str(self.root.parent), GIT_CONFIG_NOSYSTEM="1")
@@ -33,10 +28,9 @@ class ApkVersion(unittest.TestCase):
         done = subprocess.run(["/bin/sh", "scripts/build-apk.sh"], cwd=self.root,
                               env={**self.env, **overrides}, capture_output=True, text=True,
                               timeout=30)
-        self.assertEqual(done.returncode, 42, done.stdout + done.stderr)
-        args = (self.root / "args").read_text().splitlines()
-        self.assertEqual(args[args.index("--version-name") + 1], name)
-        self.assertEqual(args[args.index("--version-code") + 1], code)
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        written = (self.root / "build/apk/version.properties").read_text()
+        self.assertEqual(written, f"name={name}\ncode={code}\n")
 
     def test_source_archive(self):
         self.check_version("0.0-unknown", "1")
@@ -63,7 +57,6 @@ class ApkVersion(unittest.TestCase):
         git("tag", "v0.3")
         self.check_version("0.3", "2")
         self.check_version("release", "23", VERSION_NAME="release", VERSION_CODE="23")
-
 
 if __name__ == "__main__":
     unittest.main()

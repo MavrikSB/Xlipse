@@ -51,14 +51,22 @@ final class Pin {
     }
 
     static java.util.List<String> wrap(java.util.List<String> cmd) {
-        if (!applies()) return cmd;
+        return wrap(applies(), cmd);
+    }
+
+    static java.util.List<String> wrap(boolean pin, java.util.List<String> cmd) {
+        if (!pin) return cmd;
         cmd.add(0, TASKSET);
         cmd.add(1, MASK);
         return cmd;
     }
 
     static String[] wrap(String... cmd) {
-        if (!applies()) return cmd;
+        return wrap(applies(), cmd);
+    }
+
+    static String[] wrap(boolean pin, String... cmd) {
+        if (!pin) return cmd;
         String[] out = new String[cmd.length + 2];
         out[0] = TASKSET;
         out[1] = MASK;

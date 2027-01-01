@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "base.h"
+#include "encoder_io.h"
 #ifdef IDROID_FTVC_ENCODER
 #include <pthread.h>
 #include "../carplay/avc_timing.h"
@@ -31,6 +32,7 @@ static atomic_uint configuring;
 bool cameraEncoderStarting(void) {
   return atomic_load_explicit(&configuring, memory_order_relaxed) != 0;
 }
+static char cameraQueueKey;
 #endif
 
 struct Encoder {
@@ -55,16 +57,10 @@ struct Encoder {
 #endif
 };
 
+enum { kEncoderIoTimeoutMs = 2000 };
+
 static bool transfer(int fd, void *bytes, size_t count, bool sendFrame) {
-  uint8_t *p = bytes;
-  while (count) {
-    ssize_t n = sendFrame ? send(fd, p, count, 0) : read(fd, p, count);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return false;
-    p += n;
-    count -= n;
-  }
-  return true;
+  return encoder_io_transfer(fd, bytes, count, sendFrame, kEncoderIoTimeoutMs);
 }
 
 static OSStatus failSession(struct Encoder *e, OSStatus status) {
@@ -93,7 +89,8 @@ static int invalidate(CFTypeRef object) {
   closeDisplayStream(e);
   pthread_mutex_unlock(&e->submitLock);
 #else
-  if (e->queue) dispatch_sync(e->queue, ^{});
+  if (e->queue && dispatch_get_specific(&cameraQueueKey) != e) dispatch_sync(e->queue, ^{});
+  if (e->socket >= 0) failSession(e, kVTInvalidSessionErr);
   if (e->socket >= 0) close(e->socket);
   e->socket = -1;
 #endif
@@ -124,11 +121,10 @@ static bool configure(struct Encoder *e) {
     return false;
   }
   e->socket = fd;
-  struct timeval timeout = {2, 0};
   int one = 1;
   setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  int fl = fcntl(fd, F_GETFL, 0);
+  if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) return false;
   uint32_t words[] = {htonl(e->width), htonl(e->height)};
   if (!transfer(fd, words, sizeof(words), true) || !transfer(fd, words, sizeof(words), false))
     return false;
@@ -150,11 +146,10 @@ static bool connectCodec(struct Encoder *e) {
   int fd = open(e->screen ? "/dev/idroid-screen-encoder" : "/dev/idroid-camera-encoder", O_RDWR | O_CLOEXEC);
   if (fd < 0) return false;
   e->socket = fd;
-  struct timeval timeout = {2, 0};
   int one = 1;
   setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  int fl = fcntl(fd, F_GETFL, 0);
+  if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) return false;
   uint32_t ready;
   return !e->screen || transfer(fd, &ready, sizeof(ready), false);
 }
@@ -208,8 +203,13 @@ static int start(CFTypeRef object, void *session, CMVideoDimensions size) {
 #else
   bool ready = connectCodec(e) && (e->screen || configure(e));
   atomic_fetch_sub_explicit(&configuring, 1, memory_order_relaxed);
-  if (!ready) return kVTVideoEncoderNotAvailableNowErr;
+  if (!ready) {
+    if (e->socket >= 0) close(e->socket);
+    e->socket = -1;
+    return kVTVideoEncoderNotAvailableNowErr;
+  }
   e->queue = dispatch_queue_create("dev.idroid.video-encoder", DISPATCH_QUEUE_SERIAL);
+  dispatch_queue_set_specific(e->queue, &cameraQueueKey, e, NULL);
 #endif
   e->slots = dispatch_semaphore_create(6);
   NSDictionary *attributes = @{
@@ -230,7 +230,9 @@ static int start(CFTypeRef object, void *session, CMVideoDimensions size) {
   if (status) invalidate(object);
   return status;
 #else
-  return setAttributes(session, (CFDictionaryRef)attributes);
+  OSStatus status = setAttributes(session, (CFDictionaryRef)attributes);
+  if (status) invalidate(object);
+  return status;
 #endif
 }
 
@@ -397,9 +399,7 @@ static int encode(CFTypeRef object, void *source, CVPixelBufferRef pixel, CMTime
     return failure;
   }
   if (flags) *flags = kVTEncodeInfo_Asynchronous;
-#ifdef IDROID_FTVC_ENCODER
   CFRetain(object);
-#endif
   dispatch_async(e->queue, ^{
     @autoreleasepool {
       CMSampleBufferRef sample = NULL;
@@ -416,9 +416,7 @@ static int encode(CFTypeRef object, void *source, CVPixelBufferRef pixel, CMTime
 #endif
       if (sample) CFRelease(sample);
       dispatch_semaphore_signal(e->slots);
-#ifdef IDROID_FTVC_ENCODER
       CFRelease(object);
-#endif
     }
   });
 #ifdef IDROID_FTVC_ENCODER
@@ -432,6 +430,9 @@ static int complete(CFTypeRef object, CMTime until) {
 #ifdef IDROID_FTVC_ENCODER
   if (!e->queue) return kVTInvalidSessionErr;
   if (dispatch_get_specific(&displayQueueKey) == e) return atomic_load(&e->failure);
+#else
+  if (!e->queue) return kVTInvalidSessionErr;
+  if (dispatch_get_specific(&cameraQueueKey) == e) return atomic_load(&e->failure);
 #endif
   dispatch_sync(e->queue, ^{});
   return atomic_load(&e->failure);

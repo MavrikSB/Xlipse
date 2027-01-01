@@ -6,7 +6,6 @@ import json
 import struct
 import subprocess
 
-
 def check_stream(run_as, name, mode, shots):
     with subprocess.Popen([*run_as, "toybox", "nc", "-W", "8", "-U", "files/camera.sock"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as link:
@@ -45,15 +44,23 @@ def check_stream(run_as, name, mode, shots):
         finally:
             link.terminate()
 
+def inventory_lenses(inventory):
+    return [(name, mode) for name, mode in (("Back Camera", 5),
+                                           ("Back Ultra Wide Camera", 6),
+                                           ("Front Camera", 7)) if name in inventory]
 
-parser = argparse.ArgumentParser(description=USAGE)
-parser.add_argument("--package", default="dev.idroid.panel")
-parser.add_argument("--burst", action="store_true", help="request two stills in one write")
-args = parser.parse_args()
-run_as = ["adb", "shell", "-T", "run-as", args.package]
-inventory = json.loads(subprocess.check_output([*run_as, "cat", "files/camera-capabilities.json"]))
-lenses = [(name, mode) for name, mode in (("Back Camera", 5), ("Front Camera", 7)) if name in inventory]
-if not lenses:
-    parser.exit(message="No front or rear YUV camera in the inventory.\n")
-for name, mode in [*lenses, lenses[0]]:
-    check_stream(run_as, name, mode, 2 if args.burst else 1)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package", default="dev.idroid.panel")
+    parser.add_argument("--burst", action="store_true", help="request two stills in one write")
+    args = parser.parse_args(argv)
+    run_as = ["adb", "shell", "-T", "run-as", args.package]
+    inventory = json.loads(subprocess.check_output([*run_as, "cat", "files/camera-capabilities.json"]))
+    lenses = inventory_lenses(inventory)
+    if not lenses:
+        parser.exit(message="No front, rear or ultra wide YUV camera in the inventory.\n")
+    for name, mode in [*lenses, lenses[0]]:
+        check_stream(run_as, name, mode, 2 if args.burst else 1)
+
+if __name__ == "__main__":
+    main()

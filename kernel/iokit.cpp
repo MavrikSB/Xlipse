@@ -1381,6 +1381,14 @@ void restore_backlight() {
   }
 }
 
+void share_backlight_table() {
+  constexpr const char* kTable = "backlight-marketing-table";
+  for (auto& n : g_nodes) {
+    if (n.cls != "AppleARMBacklight" || n.parent < 0 || n.props.get(kTable)) continue;
+    if (const Value* table = g_nodes[n.parent].props.get(kTable)) set_prop(n.props, kTable, *table);
+  }
+}
+
 void size_disk() {
   char hp[path::kMax];
   path::resolve("/private/var", true, hp);
@@ -1709,6 +1717,7 @@ void load() {
   configure_platform();
   size_disk();
   restore_backlight();
+  if (identity::older()) share_backlight_table();
   add_virtual_services();
   add_credential_manager();
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
@@ -4654,7 +4663,9 @@ void service_properties(int node, uint32_t generation, const Request& rq) {
     return;
   }
   if (g_nodes[node].cls == "AppleARMBacklight") {
+    ILOG(kMissing, "backlight: %s", describe(v).c_str());
     const Value* level = v.get("DisplayBrightnessSliderPosition");
+    if (!level && identity::older() && v.get("backlight-level")) level = v.get("brightness");
     if (level && level->t == Value::kNumber && !level->is_float() && level->num <= 65536)
       hostlink::brightness(static_cast<uint32_t>(level->num));
     if (const Value* display = v.get("DisplayBrightness")) keep_backlight(*display);

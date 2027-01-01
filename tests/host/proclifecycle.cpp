@@ -14,6 +14,10 @@
 #include "../../kernel/ipc.cpp"
 #include "../../kernel/mig.cpp"
 
+namespace idroid::loader {
+int ro_cache_ranges(const vm::Range**) { return 0; }
+}
+
 namespace idroid {
 bool thread_ending() { return false; }
 static thread_local ThreadHost* test_thread;

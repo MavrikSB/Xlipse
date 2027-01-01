@@ -50,6 +50,7 @@ int map_dylinker(const char* guest_path, Image* out);
 void rewrite_tpidrro(uint64_t addr, uint64_t len);
 int map_executable(const char* guest_path, Image* out);
 void start_cache_prefetch();
+int ro_cache_ranges(const vm::Range** ranges);
 void stop_cache_prefetch();
 
 uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const char* const* argv,

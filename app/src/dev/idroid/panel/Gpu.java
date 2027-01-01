@@ -321,10 +321,11 @@ final class Gpu {
         File dir = new File(home, "gpu"), log = new File(home, "gpu-probe.log");
         new File(dir, "tmp").mkdirs();
         log.delete();
-        DriverPolicy policy = DriverPolicy.current(c, home);
-        List<Attempt> order = attempts(c, home, policy);
-        boolean allRefused = !order.isEmpty();
+        boolean allRefused = false;
         try {
+            DriverPolicy policy = DriverPolicy.current(c, home);
+            List<Attempt> order = attempts(c, home, policy);
+            allRefused = !order.isEmpty();
             boolean timedOut = false;
             for (Attempt a : order) {
                 List<String> cmd = a.command(libs, host, policy.turnip);
@@ -343,7 +344,7 @@ final class Gpu {
                 if (timedOut || !missingCapabilities(log, from)) allRefused = false;
             }
             Log.w(TAG, "GPU check failed (see " + log + ")");
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException | InterruptedException | RuntimeException e) {
             Log.w(TAG, "the GPU's host did not start", e);
             return Probe.FAILED;
         }

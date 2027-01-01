@@ -2813,7 +2813,6 @@ void shed_under_pressure() {
   const int64_t hidden_for = (hidden_since > 0 && now > hidden_since) ? (now - hidden_since) : 0;
 
   ShedLevels levels = shed_levels(total_kb);
-  const long low_pct = levels.interactive_pct;
   if (is_mac) levels.interactive_pct = levels.severe_pct;
   int early_appex = 0;
   int live_procs = 0;
@@ -2993,7 +2992,7 @@ void shed_under_pressure() {
         if (orig_killed >= orig_budget) continue;
       }
       if (!history.may_shed(victims[i].path, now, severe)) continue;
-      const bool respawn_guarded = (victims[i].from_swap_policy || tier == 0) && pct >= low_pct;
+      const bool respawn_guarded = (victims[i].from_swap_policy || tier == 0) && !severe;
       if (respawn_guarded && victims[i].stamp_ns > 0 &&
           !idle_history.may_reap(victims[i].path, victims[i].stamp_ns)) {
         continue;

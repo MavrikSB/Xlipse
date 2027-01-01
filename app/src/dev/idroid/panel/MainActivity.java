@@ -1945,7 +1945,7 @@ public class MainActivity extends Activity {
             inputFocus(false);
         }
         if (volume != null) volume.stop();
-        if (sound != null && !(visible == self && BackgroundService.keepAudio(sound))) sound.stop();
+        if (sound != null && !(visible == self && BackgroundService.keepAudio(sound, isChangingConfigurations()))) sound.stop();
         if (panel != null && panel.guestLockPending()) {
             linkRetiring = true;
             lockRetiringSince = android.os.SystemClock.uptimeMillis();

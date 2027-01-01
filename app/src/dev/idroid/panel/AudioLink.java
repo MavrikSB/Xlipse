@@ -63,6 +63,8 @@ final class AudioLink {
     private boolean focusGranted;
     private boolean focusPending;
     private volatile boolean focusLostForBurst;
+    private boolean away;
+    private volatile boolean askAgain;
     private volatile boolean trackWantsFocus;
     private long nextFocusRetryMs;
 
@@ -111,6 +113,32 @@ final class AudioLink {
         if (l != null && trackWantsFocus && focusLostForBurst) l.onFocusLost();
     }
 
+    synchronized void left() {
+        away = true;
+        askAgain = false;
+    }
+
+    synchronized void returned() {
+        if (away) askAgain = trackWantsFocus && focusLostForBurst;
+        away = false;
+    }
+
+    private void askAgainIfHeard(byte[] pcm, int length, int bits) {
+        if (!sounds(pcm, length, bits)) return;
+        synchronized (this) {
+            if (!askAgain) return;
+            askAgain = false;
+            requestFocus();
+        }
+    }
+
+    static boolean sounds(byte[] pcm, int length, int bits) {
+        ByteBuffer b = ByteBuffer.wrap(pcm, 0, length).order(ByteOrder.LITTLE_ENDIAN);
+        while (b.hasRemaining())
+            if (bits == 32 ? Math.abs(b.getFloat()) > 1f / 32768 : Math.abs(b.getShort()) > 1) return true;
+        return false;
+    }
+
     boolean playing() {
         return trackWantsFocus && !focusLostForBurst;
     }
@@ -118,6 +146,7 @@ final class AudioLink {
     private void setPlaying(boolean on) {
         if (trackWantsFocus == on) return;
         if (on) focusLostForBurst = false;
+        askAgain = false;
         trackWantsFocus = on;
         Listener l = listener;
         if (l != null) l.onPlaying();
@@ -529,6 +558,7 @@ final class AudioLink {
                         latencyMs = clampSyncMs(halLatencyMs + (int) (written * 1000L / rate));
                         s.setSoTimeout(IDLE_MS);
                     } else {
+                        if (askAgain) askAgainIfHeard(buf, usable, bits);
                         int head = track.getPlaybackHeadPosition();
                         int delta = head - lastHead;
                         if (delta > 0) {

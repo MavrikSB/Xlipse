@@ -59,10 +59,11 @@ public class BackgroundService extends Service {
                 && c.getSharedPreferences("panel", MODE_PRIVATE).getBoolean(BACKGROUND_AUDIO, false);
     }
 
-    static boolean keepAudio(AudioLink link) {
+    static boolean keepAudio(AudioLink link, boolean recreated) {
         BackgroundService s = running;
         if (s == null || !audioWanted(s)) return false;
         s.audio = link;
+        if (!recreated) link.left();
         link.listen(new AudioLink.Listener() {
             @Override public void onPlaying() { s.main.post(s::audioChanged); }
             @Override public void onFocusLost() {
@@ -75,7 +76,9 @@ public class BackgroundService extends Service {
 
     static AudioLink takeAudio() {
         BackgroundService s = running;
-        return s == null ? null : s.releaseAudio();
+        AudioLink link = s == null ? null : s.releaseAudio();
+        if (link != null) link.returned();
+        return link;
     }
 
     static void audioSettingsChanged() {

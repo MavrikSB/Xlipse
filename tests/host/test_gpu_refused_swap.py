@@ -14,11 +14,22 @@ int main(){
   g_front_on_host=g_host_layer_up=true;  // the swap before this one is on the host's layer
   answer_status=0;answer_value=static_cast<uint64_t>(Result::Panel);
   waits=hides=view_posts=scans=hostlink::resends=0;g_link_took_over=false;
-  recovery_probe=[&]{assert(scans==0 && "the layer hides before the panel link reads the picture");};
+  recovery_probe=[&]{if(hides)assert(scans==0 && "the layer hides before the panel link reads the picture");};
   Swap swap;
   if(!combined){swap.waits.clear();swap.signals.clear();}
   assert(!present(17,7,&swap,combined,123456));
   assert(g_front.id==7 && scans==1 && !g_front_on_host);
+  assert(hides==0 && g_host_layer_up && "one refusal must not blank the screen");
+  now_ms+=kHostRefusedGraceMs-1;
+  Swap soon;
+  if(!combined){soon.waits.clear();soon.signals.clear();}
+  assert(!present(17,8,&soon,combined,123456));
+  assert(hides==0 && g_host_layer_up);
+  now_ms+=1;
+  scans=0;
+  Swap late;
+  if(!combined){late.waits.clear();late.signals.clear();}
+  assert(!present(17,7,&late,combined,123456));
   assert(hides==1 && "a refused swap leaves the host's old picture over the panel link's");
   // The link's clients dropped its pictures meanwhile: this one is sent though it is the last one.
   assert(hostlink::resends==1 && g_link_took_over);
@@ -47,6 +58,14 @@ int main(){
  Swap swap;
  assert(present(17,9,&swap,true,123456));
  assert(hides==0 && scans==0 && hostlink::resends==0 && g_front_on_host && g_host_layer_up);
+ // A picture taken after a refusal ends it: the next refusal has its own time.
+ answer_value=static_cast<uint64_t>(Result::Panel);
+ Swap refused;
+ assert(!present(17,10,&refused,true,123456) && hides==0 && g_host_refused_ms);
+ now_ms+=kHostRefusedGraceMs*2;
+ answer_value=static_cast<uint64_t>(Result::Released);
+ Swap taken;
+ assert(present(17,9,&taken,true,123456) && hides==0 && !g_host_refused_ms && g_host_layer_up);
 }
 """
 
@@ -56,6 +75,7 @@ class RefusedSwap(unittest.TestCase):
         program = (fixture.KERNEL_SETUP + function(fixture.GPU, 'gpulink::SwapResult swap_surface(') + fixture.KERNEL_END
                    + function(fixture.IOKIT, 'bool front_lock(hostlink::Picture* out)')
                    + function(fixture.IOKIT, 'void front_unlock()')
+                   + function(fixture.IOKIT, 'void hide_host_layer()')
                    + function(fixture.IOKIT, 'bool present(uint32_t swap_id, uint32_t surface_id,')
                    + TESTS)
         fixture.UnconfirmedSwap.run_fixture(self, program)

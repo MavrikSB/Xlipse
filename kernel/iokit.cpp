@@ -2676,6 +2676,8 @@ void retire_front() {
 std::atomic<bool> g_front_on_host{false};
 std::atomic<bool> g_host_layer_up{true};
 std::atomic<bool> g_link_took_over{false};
+std::atomic<uint64_t> g_host_refused_ms{0};
+constexpr uint64_t kHostRefusedGraceMs = 100;
 
 uint64_t frames_now_ns() {
   struct timespec ts;
@@ -2972,6 +2974,14 @@ void wait_failed(uint32_t id, const SwapEvent& e) {
        (unsigned long long)e.name, (unsigned long long)e.value);
 }
 
+void hide_host_layer() {
+  g_host_refused_ms.store(0);
+  if (!g_host_layer_up.exchange(false)) return;
+  gpu::present_surface(0);
+  hostlink::changed(true);
+  g_link_took_over.store(true);
+}
+
 bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool combine = false,
              uint64_t not_before_ns = 0, bool* hidden = nullptr, bool pace_hidden = false) {
   using Result = gpulink::SwapResult;
@@ -3037,14 +3047,15 @@ bool present(uint32_t swap_id, uint32_t surface_id, Swap* swap = nullptr, bool c
   if (swap && (result == Result::Separate || result == Result::WaitFailed))
     on_host = gpu::present_surface(surface_id, &copied, swap->queued_ns, period_ns, swap_id, not_before_ns, hidden,
                                    pace_hidden);
-  g_front_on_host.store(on_host);
+  const bool was_on_host = g_front_on_host.exchange(on_host);
   if (on_host && hidden) *hidden = false;
   if (on_host) {
     g_host_layer_up.store(true);
-  } else if (g_host_layer_up.exchange(false)) {
-    gpu::present_surface(0);
-    hostlink::changed(true);
-    g_link_took_over.store(true);
+    g_host_refused_ms.store(0);
+  } else {
+    if (swap && was_on_host) g_host_refused_ms.store(frames_now_ms());
+    const uint64_t refused_ms = g_host_refused_ms.load();
+    if (!swap || !refused_ms || frames_now_ms() - refused_ms >= kHostRefusedGraceMs) hide_host_layer();
   }
   if (!on_host) hostlink::changed();
   if (!on_host || frame_info_untold()) frame_info_tell(swap_id, 0, 0);
@@ -3226,6 +3237,7 @@ void* show_swaps(void*) {
         } else if (g_swaps_changed.wait_for(hold, std::chrono::milliseconds(100)) == std::cv_status::timeout) {
           settle = false;
           hold.unlock();
+          if (!g_front_on_host.load() && g_host_refused_ms.load()) hide_host_layer();
           if (g_link_took_over.exchange(false) && !g_front_on_host.load()) hostlink::changed(true);
           hostlink::changed(g_front_on_host.load());
           hold.lock();

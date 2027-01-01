@@ -25,6 +25,7 @@ def kernel_program(iokit):
             + function(iokit, 'void front_unlock()')
             + function(iokit, 'void retire_front()')
             + function(iokit, 'bool shared_front_lock(hostlink::Picture* out)')
+            + function(iokit, 'void hide_host_layer()')
             + function(iokit, 'bool present(uint32_t swap_id, uint32_t surface_id,')
             + KERNEL_TESTS)
 
@@ -89,6 +90,10 @@ std::atomic<uint32_t> shared_front{0};
 auto* g_shared_front=&shared_front;
 static bool retire_while_mapping=false;
 std::atomic<bool> g_host_layer_up{true},g_link_took_over{false};
+std::atomic<uint64_t> g_host_refused_ms{0};
+constexpr uint64_t kHostRefusedGraceMs=100;
+uint64_t now_ms=1000;
+uint64_t frames_now_ms(){return now_ms;}
 thread_local uint32_t t_front_read=0;
 bool prepare_picture(uint32_t,uint32_t surface,hostlink::Picture* picture){
  if(retire_while_mapping)shared_front=0;

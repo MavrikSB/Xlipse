@@ -84,7 +84,7 @@ final class PhoneDisplay {
         return fillTall || ratio <= 21f / 9;
     }
 
-    private static final float WINDOW_DEPTH = 1.75f;
+    private static final float MAX_CAMERA_CENTRE = 36f;
 
     static String cameraHole(int width, int height, int scale, int navigation, int turns,
             int panelWidth, int panelHeight, float left, float top, float right, float bottom) {
@@ -107,7 +107,8 @@ final class PhoneDisplay {
         if (area - height * ratio > 2 * point || panelWidth - width * ratio > 2 * point) return null;
         float across = right - left;
         if (across <= 0) return null;
-        boolean window = rectangle && bottom > WINDOW_DEPTH * across;
+        boolean window = rectangle && (bottom >= 2 * across
+                || bottom - across / 2 > MAX_CAMERA_CENTRE * point);
         float cameraTop = top > 0 ? top : (window ? (bottom - across) / 2 : bottom - across);
         float cameraBottom = top > 0 ? bottom : cameraTop + across;
         float centrePt = (cameraTop + cameraBottom) / 2 / point;

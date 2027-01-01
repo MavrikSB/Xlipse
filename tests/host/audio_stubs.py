@@ -283,6 +283,7 @@ STUBS = {
     "dev.idroid.panel.Device": """
         static final Device PHONE = new Device();
         static Device current(android.content.Context c) { return PHONE; }
+        boolean iphone() { return true; }
         static volatile boolean ios = true;
         boolean ios() { return ios; }
         java.io.File home(android.content.Context c) { return new java.io.File("home"); }

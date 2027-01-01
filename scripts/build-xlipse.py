@@ -248,6 +248,8 @@ def main():
             taken.append(i.filename)
         missing = [n for n in up.namelist() if n.startswith("lib/arm64-v8a/") and not NOT_CARRIED.search(n)
                    and not os.path.exists(os.path.join(lib, os.path.basename(n)))]
+    from_gradle = [n for n in missing if os.path.basename(n).startswith("libandroidx.")]
+    missing = [n for n in missing if n not in from_gradle]
     if missing:
         sys.exit("build-xlipse: upstream libraries not built here: " + ", ".join(missing))
     for need in ("gpu", "gpu-mac", "gpu-vision", "gpu-watch", "audio", "audio-mac", "airplay", "camera", "daemons",
@@ -268,6 +270,9 @@ def main():
     shutil.copy(os.path.join(ROOT, "build", "gradle", "app", "outputs", "apk", "release", "app-release.apk"), apk)
     with zipfile.ZipFile(apk) as z:
         packed = set(z.namelist())
+    for name in from_gradle:
+        if name not in packed:
+            sys.exit("build-xlipse: missing from the package: " + name)
     for top, _, files in os.walk(STAGE):
         for f in files:
             name = os.path.relpath(os.path.join(top, f), STAGE).replace(os.sep, "/")

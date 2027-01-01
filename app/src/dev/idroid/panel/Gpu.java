@@ -387,6 +387,7 @@ final class Gpu {
             cmd.add(host.getPath());
             cmd.addAll(driver(libs, driver, turnip));
             if (adapt) cmd.add("--adapt");
+            cmd.add("--all-cpus");
             return cmd;
         }
 

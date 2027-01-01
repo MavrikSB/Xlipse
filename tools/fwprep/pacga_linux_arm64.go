@@ -21,8 +21,7 @@ struct answer { uint64_t code; uint32_t state; };
 
 static sigjmp_buf on_trap;
 static void trapped(int sig) { (void)sig; siglongjmp(on_trap, 1); }
-
-static int ask_cores(struct answer* got) {
+static int ask_cores(struct answer* got, int every) {
   pid_t pid = fork();
   if (pid == 0) {
     struct sigaction sa;
@@ -34,6 +33,8 @@ static int ask_cores(struct answer* got) {
     sigaddset(&ill, SIGILL);
     sigprocmask(SIG_UNBLOCK, &ill, 0);
     cpu_set_t allowed;
+    memset(&allowed, 0xff, sizeof allowed);
+    if (every) sched_setaffinity(0, sizeof allowed, &allowed);
     CPU_ZERO(&allowed);
     if (sched_getaffinity(0, sizeof allowed, &allowed) != 0) _exit(1);
     for (int cpu = 0; cpu < kCores; ++cpu) {
@@ -59,13 +60,12 @@ static int ask_cores(struct answer* got) {
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
   return pid > 0 && status == 0 ? 0 : -1;
 }
-
-static void ask_twice(struct answer* out) {
+static void ask_twice(struct answer* out, int every) {
   size_t len = sizeof(struct answer) * kCores * kAsks;
   struct answer* got = mmap(0, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (got == MAP_FAILED) return;
   for (int i = 0; i < kAsks; ++i)
-    if (ask_cores(got + i * kCores) != 0) memset(got + i * kCores, 0, sizeof(struct answer) * kCores);
+    if (ask_cores(got + i * kCores, every) != 0) memset(got + i * kCores, 0, sizeof(struct answer) * kCores);
   memcpy(out, got, len);
   munmap(got, len);
 }
@@ -74,7 +74,11 @@ import "C"
 
 func pacgaByCore() []coreCode {
 	var got [C.kCores * C.kAsks]C.struct_answer
-	C.ask_twice(&got[0])
+	every := C.int(0)
+	if pacgaOnAllCPUs {
+		every = 1
+	}
+	C.ask_twice(&got[0], every)
 	var cores []coreCode
 	for i, a := range got {
 		if a.state != 0 {

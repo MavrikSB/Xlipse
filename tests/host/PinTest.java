@@ -88,6 +88,18 @@ public final class PinTest {
             "pinned list command prepends taskset 3f in place");
     }
 
+    private static void testWrapOrWiden() {
+        java.util.List<String> cmd = java.util.Arrays.asList("/path/libikernel.so", "--root", "r");
+        check(java.util.Arrays.asList("/path/libikernel.so", "--all-cpus", "--root", "r").equals(
+                Pin.wrapOrWiden(false, true, new java.util.ArrayList<>(cmd), 1, "--all-cpus")),
+            "without an M5 core the command asks for every core");
+        check(java.util.Arrays.asList("/system/bin/taskset", "3f", "/path/libikernel.so", "--root", "r").equals(
+                Pin.wrapOrWiden(true, true, new java.util.ArrayList<>(cmd), 1, "--all-cpus")),
+            "with one it is held to the others");
+        check(cmd.equals(Pin.wrapOrWiden(true, false, new java.util.ArrayList<>(cmd), 1, "--all-cpus")),
+            "and where it cannot be held, it does not ask for the M5 cores");
+    }
+
     public static void main(String[] args) {
         testExynos990IsPinned();
         testOtherMongooseAreNotPinned();
@@ -97,6 +109,7 @@ public final class PinTest {
         testDeviceScanIsStable();
         testWrapVarargs();
         testWrapList();
+        testWrapOrWiden();
         if (failures != 0) {
             System.err.println(failures + " PinTest failure(s)");
             System.exit(1);

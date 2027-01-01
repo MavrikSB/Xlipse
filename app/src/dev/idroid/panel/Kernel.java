@@ -173,6 +173,7 @@ final class Kernel {
         java.util.List<String> extra = safe ? java.util.Collections.emptyList() : lines(new File(home, "ikernel.args"));
         boolean customArgs = !extra.isEmpty();
         BootStats.CarPlayMode carPlay = BootStats.takeCarPlay(extra);
+        BootStats.takeFlag(extra, "--all-cpus");
         if (!device.ios() && !device.tvos()) extra = BootStats.withoutPhonePackageFlags(extra);
         java.util.List<String> decoders = takeDecoderOptions(extra, device == Device.MAC);
         String customSerial = serial(c);
@@ -400,7 +401,7 @@ final class Kernel {
         }
         try {
             LogShare.beforeBoot(home);
-            Pin.wrap(cmd);
+            Pin.wrapOrWiden(cmd, 1, "--all-cpus");
             ProcessBuilder builder = new ProcessBuilder(cmd);
             String hole = device.iphone() && (display != null || !PhoneDisplay.panel(extra))
                     ? Device.cameraHole(c, display) : null;

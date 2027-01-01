@@ -1390,6 +1390,8 @@ var pacgaImages = []string{
 	"/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore",
 }
 
+var pacgaOnAllCPUs bool
+
 var pacgaProbe = pacgaByCore
 
 const softPacgaVersion = "1\n"

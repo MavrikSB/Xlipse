@@ -470,7 +470,7 @@ final class GuestFiles {
                 command.add("-lockscreen");
                 command.add(lockScreen);
             }
-            Pin.wrap(command);
+            Pin.wrapOrWiden(command, 2, "-all-cpus");
             Process p = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))

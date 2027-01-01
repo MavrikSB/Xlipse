@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <sched.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -9,6 +10,7 @@
 #include <cstdint>
 
 #include "commpage.h"
+#include "cpu_topo.h"
 #include "shm.h"
 
 namespace idroid::start_boost {
@@ -38,6 +40,25 @@ inline long sys_clamped() {
   return syscall(SYS_sched_getattr, 0, &a, sizeof a, 0) ? -1 : static_cast<long>(a.util_min);
 }
 
+inline uint32_t g_background_util = 256;
+
+inline bool sys_capped(int32_t tid) {
+  SchedAttr a{};
+  return g_background_util && !syscall(SYS_sched_getattr, tid, &a, sizeof a, 0) && a.util_max == g_background_util;
+}
+
+inline void sys_set_background(int32_t tid, bool background) {
+  if (!g_background_util || (!background && !sys_capped(tid))) return;
+  SchedAttr a{};
+  a.size = sizeof a;
+  a.flags = 0x08 | 0x10 | 0x40;
+  a.util_max = background ? g_background_util : 1024;
+  if (background) a.flags |= 0x20;
+  if (syscall(SYS_sched_setattr, tid, &a, 0)) return;
+  const auto& cpus = cpu_topo::g_info;
+  if (cpus.heterogeneous) sched_setaffinity(tid, sizeof(cpu_set_t), background ? &cpus.e_mask : &cpus.all_mask);
+}
+
 inline int64_t sys_now() {
   uint64_t v;
   asm volatile("mrs %0, cntvct_el0" : "=r"(v));
@@ -50,6 +71,7 @@ inline int64_t sys_ticks(int64_t ns) {
 
 inline long (*g_clamp)(uint32_t) = sys_clamp;
 inline long (*g_clamped)() = sys_clamped;
+inline bool (*g_capped)() = [] { return sys_capped(0); };
 inline int64_t (*g_now)() = sys_now;
 inline int64_t (*g_ticks)(int64_t) = sys_ticks;
 
@@ -78,6 +100,7 @@ inline void begin(int64_t ns, uint32_t level = kFastest) {
   if (before > static_cast<long>(level)) level = static_cast<uint32_t>(before);
   if (!active()) {
     if (before < 0 || g_clamp(level) != 0) {
+      if (before >= 0 && g_capped()) return;
       g_refused.store(true, std::memory_order_relaxed);
       return;
     }

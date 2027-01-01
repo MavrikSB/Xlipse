@@ -259,7 +259,33 @@ final class BootStats {
         if (ready < 0) ready = now;
     }
 
-    private boolean shown;
+    private boolean shown, visionScene;
+    private int visionProbes;
+    private long visionWaitStart = -1;
+
+    synchronized boolean canProbeVisionScene() {
+        return shown && !visionScene && visionProbes < 3 && !ended();
+    }
+
+    synchronized boolean waitForVisionLauncher(long now) {
+        if (!canProbeVisionScene()) return false;
+        if (visionWaitStart < 0) visionWaitStart = now;
+        return now - visionWaitStart < 60_000;
+    }
+
+    synchronized boolean beginVisionProbe() {
+        if (!canProbeVisionScene()) return false;
+        ++visionProbes;
+        return true;
+    }
+
+    synchronized void confirmVisionScene() {
+        if (shown && !ended()) visionScene = true;
+    }
+
+    synchronized boolean visionSceneShown() {
+        return visionScene;
+    }
 
     synchronized void show() {
         shown = true;

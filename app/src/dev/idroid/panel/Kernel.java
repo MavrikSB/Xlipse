@@ -55,7 +55,7 @@ final class Kernel {
     private static Reattached reattached;
     private static volatile int shownBoot = -1;
 
-    enum State { NO_FIRMWARE, RUNNING, FAILED }
+    enum State { NO_FIRMWARE, NEEDS_SETUP, RUNNING, FAILED }
 
     private static volatile boolean gpuRequired;
     private static volatile boolean visionPrepFailed;
@@ -135,6 +135,8 @@ final class Kernel {
             if (Device.current(c).wifiBridge()) WifiLink.start(c);
             return State.RUNNING;
         }
+        boolean reconnect = runsWithoutHandle(c);
+        if (!reconnect && Setup.needsVisionGuide(c)) return State.NEEDS_SETUP;
         gpuRequired = false;
         visionPrepFailed = false;
         ExitReport.finish();
@@ -142,7 +144,7 @@ final class Kernel {
         NetworkLink.start(c, networkHome, booted.ios()
                 && new File(networkHome, "network-dns-bridge-only").isFile());
         AndroidFolder.start(c, Device.current(c));
-        if (runsWithoutHandle(c)) {
+        if (reconnect) {
             Device current = Device.current(c);
             if (current == Device.MAC) activeMacPanelSpec = savedMacPanelSpec(c);
             if ((current.iphone() || current == Device.MAC) && video == null)
@@ -895,11 +897,13 @@ final class Kernel {
             ++generation;
         }
         Device device = Device.current(app);
-        boolean restart = displayRecovery.computeIfAbsent(device, d -> new BootWait.DisplayRecovery())
-                .restart(android.os.SystemClock.elapsedRealtime());
+        BootStats begun = stats;
+        boolean ran = begun != null && (device == Device.VISION ? begun.visionSceneShown() : begun.wasShown());
+        boolean restart = (device != Device.VISION || ran)
+                && displayRecovery.computeIfAbsent(device, d -> new BootWait.DisplayRecovery())
+                        .restart(android.os.SystemClock.elapsedRealtime());
         Log.e(TAG, "GPU host exited with status " + status + (restart ? ", restarting" : ", stopping"));
         LogShare.saveTail(home(app), "gpu-host.log", LogShare.LOST_GPU);
-        boolean ran = stats != null && stats.wasShown();
         if (!restart) failedDisplay = new DisplayFailure(generation, ran, status);
         powerOff(app, restart);
         awaitPanelGone(app);

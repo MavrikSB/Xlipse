@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BT_LINK = ROOT / "app/src/dev/idroid/panel/BluetoothLink.java"
 BT_DISCOVERY = ROOT / "app/src/dev/idroid/panel/BluetoothDiscovery.java"
 BT_ATTRIBUTES = ROOT / "app/src/dev/idroid/panel/BluetoothAttributes.java"
+BT_CAR = ROOT / "app/src/dev/idroid/panel/CarPlayWindow.java"
 
 STUBS = {
     "android/Manifest.java": """
@@ -301,6 +302,7 @@ final class BluetoothPairing {
     void request(LocalSocket s) {}
     void select(LocalSocket s, byte[] req, long now) {}
     void startCarInquiry(LocalSocket s) {}
+    void renewCarInquiry(long now) {}
     void stopCarInquiry() {}
 }
 """,
@@ -405,7 +407,7 @@ class BluetoothLinkInitTest(unittest.TestCase):
             harness = src / "dev/idroid/panel/BluetoothLinkInitHarness.java"
             harness.parent.mkdir(parents=True, exist_ok=True)
             harness.write_text(HARNESS, encoding="utf-8")
-            sources = [str(p) for p in src.rglob("*.java")] + [str(BT_DISCOVERY), str(BT_ATTRIBUTES), str(BT_LINK)]
+            sources = [str(p) for p in src.rglob("*.java")] + [str(BT_DISCOVERY), str(BT_ATTRIBUTES), str(BT_CAR), str(BT_LINK)]
             compile_res = subprocess.run(
                 [javac, "--release", "8", "-encoding", "UTF-8", "-Xlint:-options", "-nowarn",
                  "-d", str(classes), *sources],

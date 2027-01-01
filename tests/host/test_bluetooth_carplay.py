@@ -983,6 +983,29 @@ public class BluetoothCarPlaySessionTest {
                 "the next check sees the later bond result");
         Build.VERSION.SDK_INT = 36;
 
+        // 15. The listener's own window outlasts the guest's J cadence (a J arrives about 47.5 s
+        //     after an accepted one, issue #5920), and continued inquiries renew it: an accepted
+        //     request is still bounded, and each later inquiry moves the deadline and the
+        //     scheduled timeout together instead of only the separate renewal window.
+        long window = 90_000L;  // BluetoothCarPlay.LISTENER_WINDOW_MS
+        check(window > 47_500L, "the listener window outlasts the guest's J cadence");
+        SystemClock.nowMs = 1_000L;
+        BluetoothCarPlay bounded = new BluetoothCarPlay(act, new LocalSocket(), () -> true);
+        check(bounded.active(), "an accepted listener is inside its window");
+        SystemClock.nowMs = 1_000L + window - 1;
+        check(bounded.active(), "the listener answers up to its 90-second boundary");
+        SystemClock.nowMs = 1_000L + window;
+        check(!bounded.active(), "an unrenewed listener closes at the 90-second boundary");
+
+        SystemClock.nowMs = 1_000L;
+        BluetoothCarPlay renewed = new BluetoothCarPlay(act, new LocalSocket(), () -> true);
+        long renewedAt = 1_000L + window - 1;
+        renewed.renew(renewedAt);
+        SystemClock.nowMs = renewedAt + window - 1;
+        check(renewed.active(), "continued inquiries keep the listener open past the 90-second boundary");
+        SystemClock.nowMs = renewedAt + window;
+        check(!renewed.active(), "a renewed listener is still a window, not a permanent one");
+
         System.out.println("BluetoothCarPlaySessionTest: ok");
     }
 }

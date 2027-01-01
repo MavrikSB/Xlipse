@@ -36,6 +36,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
     private static final String TAG = "iDroidCarPlay";
     private static final UUID DEVICE = UUID.fromString("00000000-deca-fade-deca-deafdecacafe");
     private static final long REATTACH_WINDOW_MS = 90_000L;
+    private static final long LISTENER_WINDOW_MS = 90_000L;
     private static final long PENDING_RETIRE_MS = 1_500L;
     private static volatile Session activeSession;
     private final Activity activity;
@@ -45,7 +46,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
     private final Runnable timeout = this::close;
     private final HashMap<BluetoothDevice, Integer> sizes = new HashMap<>();
     private final int generation = Kernel.generation();
-    private final long deadline = SystemClock.elapsedRealtime() + BluetoothDiscovery.BondWindow.VISIBLE_SECONDS * 1000L;
+    private volatile long deadline = SystemClock.elapsedRealtime() + LISTENER_WINDOW_MS;
     private volatile BluetoothServerSocket server;
     private final BluetoothDiscovery.Incoming<BluetoothSocket> incoming = new BluetoothDiscovery.Incoming<>();
     private volatile boolean closed;
@@ -68,6 +69,13 @@ final class BluetoothCarPlay extends BroadcastReceiver {
 
     boolean waitingForSelection() {
         return active() && incoming.pending() != null;
+    }
+
+    void renew(long now) {
+        if (closed) return;
+        deadline = now + LISTENER_WINDOW_MS;
+        main.removeCallbacks(timeout);
+        main.postDelayed(timeout, LISTENER_WINDOW_MS);
     }
 
     void listen() {
@@ -95,7 +103,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
             activity.registerReceiver(this, filter, Manifest.permission.BLUETOOTH_PRIVILEGED,
                     null, Context.RECEIVER_EXPORTED);
             registered = true;
-            main.postDelayed(timeout, BluetoothDiscovery.BondWindow.VISIBLE_SECONDS * 1000L);
+            main.postDelayed(timeout, LISTENER_WINDOW_MS);
             Log.i(TAG, "CarPlay listening for Wireless iAP");
             new Thread(() -> accept(adapter), "bt-carplay-listen").start();
         } catch (RuntimeException unavailable) {

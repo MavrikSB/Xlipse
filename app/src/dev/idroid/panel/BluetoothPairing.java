@@ -71,6 +71,11 @@ final class BluetoothPairing extends BroadcastReceiver {
         carInquiry.listen();
     }
 
+    void renewCarInquiry(long now) {
+        BluetoothCarPlay inquiry = carInquiry;
+        if (inquiry != null) inquiry.renew(now);
+    }
+
     void stopCarInquiry() {
         carRecheckPending = false;
         handler.removeCallbacks(recheckCar);

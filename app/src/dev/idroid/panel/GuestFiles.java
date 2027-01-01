@@ -102,20 +102,21 @@ final class GuestFiles {
         if (enableCamera) camera(c, root);
     }
 
-    static void cancelAppCryptexBackfill(File root) {
+    static boolean cancelAppCryptexBackfill(File root) {
         String key = rootKey(root);
         BackfillTask task;
         synchronized (BACKFILL_LOCK) {
             task = activeBackfills.get(key);
         }
-        if (task == null) return;
+        if (task == null) return true;
         task.download.stop();
         task.thread.interrupt();
         try {
-            task.thread.join(2_000L);
+            task.thread.join(15_000L);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        return !task.thread.isAlive();
     }
 
     private static String rootKey(File root) {

@@ -676,12 +676,14 @@ final class Kernel {
             killAll(false, true);
         }
         File home = d.home(c), trash = trash(c);
-        GuestFiles.cancelAppCryptexBackfill(new File(home, "root"));
+        boolean backfillStopped = GuestFiles.cancelAppCryptexBackfill(new File(home, "root"));
+        if (!backfillStopped) Log.w(TAG, "the App cryptex backfill is still writing: leaving this device's root in place");
         trash.mkdirs();
         boolean moved = true;
         for (String name : new String[] {"root", "root.new", "firmware", "pending-shares", SendActivity.PARTS,
                 "mac-apps.new"}) {
             if (d != Device.MAC && name.equals("mac-apps.new")) continue;
+            if (!backfillStopped && name.equals("root")) continue;
             File f = new File(home, name);
             if (!f.exists()) continue;
             File to = new File(trash, d.model + "-" + name + "-" + System.nanoTime());
